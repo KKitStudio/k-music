@@ -251,6 +251,10 @@ const progressState = {
   // 日志游标：已渲染到的 seq（后端日志「新的在前」，靠 seq 精确取增量，不重不漏）。
   logSeq: 0,
   visible: false,
+  // 空积压单行模式：renderProgress 直接 return，避免残留轮询帧覆盖「无积压」提示。
+  emptyMode: false,
+  // 自动消失定时器（空积压场景用）。
+  autoHideTimer: null,
 };
 
 // 动作 key → 中文文案（与后端 progress.rs 的 ImportAction 对应）。
@@ -272,17 +276,63 @@ function showProgressPanel(title) {
   state.progressTitle = title || '正在处理…';
   const panel = $('progress-panel');
   if (!panel) return;
+  clearAutoHideProgressPanel();
+  progressState.emptyMode = false;
   panel.hidden = false;
   progressState.visible = true;
   progressState.logSeq = 0;
   $('pp-title').textContent = state.progressTitle;
   $('pp-count').textContent = '';
+  // 复位空积压模式隐藏的子元素与进度条状态。
+  const bar = panel.querySelector('.pp-bar');
+  if (bar) { bar.hidden = false; bar.classList.remove('indeterminate'); }
+  const log = $('pp-log');
+  if (log) { log.hidden = false; log.innerHTML = ''; }
+  const cur = $('pp-current');
+  if (cur) cur.hidden = false;
+  const spin = panel.querySelector('.pp-spinner');
+  if (spin) spin.hidden = false;
   $('pp-current').textContent = '';
   $('pp-summary').textContent = '';
-  const log = $('pp-log');
-  if (log) log.innerHTML = '';
+  $('pp-summary').hidden = false;
   const fill = $('pp-bar-fill');
   if (fill) fill.style.width = '0%';
+}
+
+// 空积压 / 无任务：显示单行提示，隐藏留白进度条与日志，随后由 scheduleAutoHideProgressPanel 自动消失。
+function showProgressEmpty(line) {
+  const panel = $('progress-panel');
+  if (!panel) return;
+  progressState.emptyMode = true;
+  $('pp-title').textContent = state.progressTitle || '处理完成';
+  const bar = panel.querySelector('.pp-bar');
+  if (bar) { bar.hidden = true; bar.classList.remove('indeterminate'); }
+  const log = $('pp-log');
+  if (log) { log.hidden = true; log.innerHTML = ''; }
+  const cur = $('pp-current');
+  if (cur) { cur.hidden = true; cur.textContent = ''; }
+  const spin = panel.querySelector('.pp-spinner');
+  if (spin) spin.hidden = true;
+  $('pp-count').textContent = '';
+  const sum = $('pp-summary');
+  if (sum) { sum.hidden = false; sum.textContent = line; }
+}
+
+// 几秒后自动收起进度面板（空积压场景用）；重复调用不会叠加定时器。
+function scheduleAutoHideProgressPanel(ms) {
+  clearAutoHideProgressPanel();
+  progressState.autoHideTimer = setTimeout(() => {
+    progressState.autoHideTimer = null;
+    progressState.emptyMode = false;
+    hideProgressPanel();
+  }, ms);
+}
+
+function clearAutoHideProgressPanel() {
+  if (progressState.autoHideTimer) {
+    clearTimeout(progressState.autoHideTimer);
+    progressState.autoHideTimer = null;
+  }
 }
 
 // 启动进度轮询（每 400ms 拉一次）。幂等：重复调用不会起多个定时器。
@@ -308,6 +358,8 @@ function renderProgress(p) {
   const panel = $('progress-panel');
   if (!panel) return;
   if (!progressState.visible) return;
+  // 空积压单行模式：残留轮询帧不要覆盖「无积压」提示。
+  if (progressState.emptyMode) return;
 
   // 标题：后端给出本次任务来源（如「本地网易云曲库」）。
   const title = $('pp-title');
@@ -387,6 +439,8 @@ function renderProgress(p) {
 
 function hideProgressPanel() {
   stopProgressPolling();
+  clearAutoHideProgressPanel();
+  progressState.emptyMode = false;
   const panel = $('progress-panel');
   if (panel) panel.hidden = true;
   progressState.visible = false;
@@ -3892,6 +3946,15 @@ async function applyNcmTool(inputId, copyId) {
   state.ncm_tool = data.tool_path || '';
   if (data.backlog) {
     const b = data.backlog;
+    const empty = b.imported === 0 && b.pending === 0 && b.failed === 0
+      && b.skipped === 0 && b.held === 0;
+    if (empty) {
+      // 空积压：显示单行「无积压 .ncm / 0 首」而非留白进度条，几秒后自动消失。
+      showProgressEmpty('无积压 .ncm / 0 首');
+      setHint('NCM 工具已应用：' + data.tool_path + '；无积压 .ncm');
+      scheduleAutoHideProgressPanel(3000);
+      return;
+    }
     setHint(`NCM 工具已应用：${data.tool_path}；pendingNcm 积压转换：入库 ${b.imported}，待转换 ${b.pending}，失败 ${b.failed}`);
   } else {
     setHint('NCM 工具已应用：' + data.tool_path);

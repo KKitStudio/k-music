@@ -96,10 +96,11 @@
     <button id="btn-switch-library" class="icon-btn" type="button" title="切换曲库" aria-label="切换曲库">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 6h-7.59l3.29-3.29L16 2l-6 6 6 6 1.7-1.71L13.41 10H21V6zM3 18h7.59l-3.29 3.29L8 22l6-6-6-6-1.7 1.71L10.59 14H3v4z"/></svg>
     </button>
-    <!-- 曲库维护操作组：来源管理（带待处理重复角标）与重新扫描，紧邻切换曲库 -->
+    <!-- 曲库维护操作组：来源管理（纯图标 + 悬浮提示，未决状态为无数字小圆点）与重新扫描，紧邻切换曲库 -->
     <div class="lib-extra-actions">
-      <button id="btn-sources" class="md-btn lib-btn" type="button" title="曲库来源管理" aria-label="曲库来源管理">
-        <span data-i18n="sources.btn">来源管理</span><i id="sources-badge" class="dup-badge" hidden>0</i>
+      <button id="btn-sources" class="md-btn icon-btn lib-btn" type="button" title="曲库来源管理" aria-label="曲库来源管理">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5 9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
+        <i id="sources-badge" class="src-dot" hidden></i>
       </button>
       <button id="btn-rescan" class="md-btn icon-btn lib-btn" type="button" title="重新扫描曲库" aria-label="重新扫描曲库">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>

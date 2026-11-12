@@ -54,6 +54,11 @@ html.skin-modern {
   --radius-lg: 18px;
   --rail-w: 236px;
   --rail-head-h: 152px;
+  /* v0.12.2：曲库卡片右侧三枚维护图标的尺寸 / 间距 / 定位基准。
+     无头 Edge 实测 brand 高 59px + padding-top 16 + gap 6 => 卡片 top=81px、高 46px。
+     窄屏 @media 在文件后半段覆盖尺寸值，故基础值必须定义在 media 之前。 */
+  --rail-hbtn: 28px; --rail-hgap: 4px; --rail-hinset: 22px;
+  --rail-hpad: 104px; --rail-htop: 81px; --rail-hh: 46px;
   --stage-head-h: 62px;
   --player-h: 80px;
 }
@@ -136,8 +141,13 @@ html.skin-modern .library-name::before {
   font-size: 9.5px; font-weight: 400; letter-spacing: .14em; text-transform: uppercase;
   color: var(--rail-muted);
 }
+/* v0.12.2：切换曲库与「来源管理 / 重新扫描」两枚图标同排收进曲库卡片右侧。
+   位置由 --rail-h* 变量统一计算（定义见本文件 v0.12.2 段），窄屏断点只改变量。 */
 html.skin-modern #btn-switch-library {
-  position: absolute; right: 18px; top: 78px;
+  position: absolute;
+  right: calc(var(--rail-hinset) + var(--rail-hbtn) + var(--rail-hbtn) + var(--rail-hgap) + var(--rail-hgap));
+  top: calc(var(--rail-htop) + (var(--rail-hh) - var(--rail-hbtn)) / 2);
+  width: var(--rail-hbtn); height: var(--rail-hbtn);
   color: var(--rail-muted); opacity: .9;
 }
 html.skin-modern #btn-switch-library:hover { background: var(--rail-hover); opacity: 1; }
@@ -293,12 +303,19 @@ html.skin-modern #al-back { margin-right: 10px; }
 
 /* ---------- 窄屏收窄 rail，保证表格可用宽度 ---------- */
 @media (max-width: 1100px) {
-  html.skin-modern { --rail-w: 196px; }
+  html.skin-modern {
+    --rail-w: 196px;
+    --rail-hbtn: 26px; --rail-hgap: 3px; --rail-hinset: 20px; --rail-hpad: 96px;
+  }
   html.skin-modern .toolbar::before { font-size: 17px; }
 }
 @media (max-width: 860px) {
-  html.skin-modern { --rail-w: 168px; --rail-head-h: 140px; }
+  html.skin-modern {
+    --rail-w: 168px; --rail-head-h: 140px;
+    --rail-hbtn: 24px; --rail-hgap: 2px; --rail-hinset: 16px; --rail-hpad: 82px;
+  }
   html.skin-modern .layout { padding: 10px 12px; gap: 10px; }
+  html.skin-modern .lib-extra-actions .lib-btn svg { width: 15px; height: 15px; }
 }
 
 /* ---------- #32：自绘窗口控制条 / 列表条计数 ---------- */
@@ -368,21 +385,32 @@ html.skin-modern .pane-handle,
 html.skin-modern .pane-resizer { display: none; }
 
 /* ------------------------------------------------------------
-   v0.12.0 曲库来源管理：rail 上段（--rail-head-h: 152px）里的紧凑操作组。
-   topbar 是 fixed 且作为 absolute 子元素的包含块；112px 起、按钮高 30px，
-   落在 152px 内，不与 sidebar（top:152px）或 #btn-switch-library（top:78px）重叠。
+   v0.12.2 曲库来源管理图标化：两枚维护图标收进「当前曲库」卡片右侧，
+   与 #btn-switch-library 同排，不再单独占一行（原 top:112px 与卡片底边重叠）。
+   topbar 是 fixed 且作为 absolute 子元素的包含块：brand 实测 59px + padding-top 16
+   + gap 6 => 卡片 top=81px、高 46px，图标在卡片内垂直居中，落在 152px（窄屏 140px）内。
+   DOM 层级保持不变：#library-name 由 updateLibraryName() 用 textContent 整体写入且
+   自身绑定切换曲库，把按钮移成其子节点会被清空并让点图标误触发切换。
    所有规则带 html.skin-modern 前缀，不触碰 body::before 皮肤底层。
    ------------------------------------------------------------ */
+/* min-height 让空曲库名时卡片仍保持 44px，图标始终落在卡片内（border-box 全局生效）。 */
+html.skin-modern .library-name {
+  padding-right: var(--rail-hpad); min-width: 0; min-height: var(--rail-hh);
+}
 html.skin-modern .lib-extra-actions {
-  position: absolute; left: 12px; right: 12px; top: 112px; gap: 6px; z-index: 33;
+  position: absolute; left: auto; right: var(--rail-hinset);
+  top: var(--rail-htop); height: var(--rail-hh);
+  display: flex; align-items: center; gap: var(--rail-hgap); z-index: 33;
 }
 html.skin-modern .lib-btn {
-  height: 30px; padding: 0 10px; font-size: 11.5px;
-  background: var(--rail-hover); color: var(--rail-text); border-color: var(--rail-line);
+  width: var(--rail-hbtn); height: var(--rail-hbtn);
+  padding: 0; flex: none; justify-content: center; position: relative;
+  background: transparent; color: var(--rail-muted); border-color: transparent;
 }
-html.skin-modern .lib-btn:hover { background: var(--rail-hover); color: var(--rail-text); opacity: .82; }
-html.skin-modern #btn-sources.lib-btn { flex: 1; justify-content: center; }
-html.skin-modern #btn-rescan.lib-btn { flex: none; width: 32px; }
+html.skin-modern .lib-btn:hover {
+  background: var(--rail-hover); color: var(--rail-text); opacity: 1; filter: none;
+}
+html.skin-modern .lib-btn svg { width: 17px; height: 17px; display: block; }
 html.skin-modern .sources-modal { border-radius: var(--radius); }
 html.skin-modern #sources-modal .settings-head,
 html.skin-modern #sources-modal .settings-nav { background: var(--surface-2); }

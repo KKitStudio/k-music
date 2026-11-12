@@ -2470,18 +2470,25 @@ const DUP_ORIGIN_LABELS = {
 function updateDupBadge(n) {
   const count = Number(n) || 0;
   state.pendingDuplicates = count;
-  // v0.12.0：角标挂在顶栏「来源管理」按钮与其左侧「待处理重复」项上。
-  // 按钮本身常驻（主界面更清爽），只有角标随未决组数显隐。
-  ['sources-badge', 'sources-nav-badge'].forEach((id) => {
-    const el = $(id);
-    if (!el) return;
-    el.textContent = String(count);
-    el.hidden = count === 0;
-  });
+  // v0.12.2：顶栏入口改纯图标，未决状态只显示无数字小圆点；组数仍写在悬浮提示里，
+  // 来源管理弹窗左侧沿用数字胶囊，数量信息不丢失。
+  const dot = $('sources-badge');
+  if (dot) dot.hidden = count === 0;
+  const nav = $('sources-nav-badge');
+  if (nav) {
+    nav.textContent = String(count);
+    nav.hidden = count === 0;
+  }
   const btn = $('btn-sources');
-  if (btn) btn.title = count
-    ? `${count} 组待处理重复文件，点开「来源管理」处理`
-    : '曲库来源管理（暂无待处理重复文件）';
+  if (btn) {
+    const label = (window.KQK && typeof window.KQK.t === 'function')
+      ? window.KQK.t('sources.btn', { _fallback: '来源管理' })
+      : '来源管理';
+    btn.setAttribute('aria-label', label);
+    btn.title = count
+      ? `${count} 组待处理重复文件，点开「${label}」处理`
+      : `${label}（暂无待处理重复文件）`;
+  }
   const sub = $('sources-dup-sub');
   if (sub) sub.textContent = count ? `${count} 组未决` : '逐组对比与决策';
 }

@@ -1679,13 +1679,28 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 
 /* ============================================================
    v0.12.0 曲库来源管理 —— 顶栏操作组 + 独立弹窗
-   只新增规则，既有 classic 规则一字未改；颜色 / 圆角 / 阴影全部走现有令牌。
+   v0.12.2：入口统一为纯图标 + 悬浮提示，未决状态改无数字小圆点。
+   只调整本段，既有 classic 基础规则一字未改。
    ============================================================ */
-.lib-extra-actions { display: flex; align-items: center; gap: 8px; }
-.lib-btn { height: 32px; padding: 0 12px; font-size: 12.5px; border-radius: var(--radius-sm); }
-#btn-sources.lib-btn { display: inline-flex; align-items: center; gap: 6px; }
-#btn-rescan.lib-btn { width: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-#btn-rescan.lib-btn svg { width: 17px; height: 17px; }
+.lib-extra-actions { display: flex; align-items: center; gap: 4px; }
+/* 与「切换曲库」同款：28px 透明方形、白色线稿，hover 才出底色。 */
+.lib-extra-actions .lib-btn {
+  width: 28px; height: 28px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  position: relative; border: none; border-radius: 8px;
+  background: transparent; color: #fff; opacity: .85;
+}
+.lib-extra-actions .lib-btn:hover {
+  background: rgba(255, 255, 255, .16); opacity: 1; filter: none; box-shadow: none;
+}
+.lib-extra-actions .lib-btn svg { width: 18px; height: 18px; display: block; }
+/* 未决重复只显示小圆点，不再渲染数字；hidden 由下方 ID 规则隐藏。 */
+.src-dot {
+  position: absolute; top: 1px; right: 1px;
+  display: block; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--primary); box-shadow: 0 0 0 2px var(--on-primary, #fff);
+  pointer-events: none;
+}
 #sources-badge[hidden], #sources-nav-badge[hidden] { display: none; }
 .legacy-source-config[hidden] { display: none !important; }
 

@@ -4101,9 +4101,9 @@ function clampSkinBlur(v) {
 }
 
 // #37：主题色预设（8 色）。名字只描述颜色，不与布局「经典 / 现代」混淆。
-// 品牌蓝改为图标主蓝 #324A6E（K 字母与波纹色），与出厂深海背景皮肤自动强调色一致。
+// 品牌蓝改为更亮品牌蓝 #4F7CFF（v0.11.4 起，浅色/深色都醒目），与出厂深海背景皮肤自动强调色一致。
 const ACCENT_PRESETS = [
-  { name: '品牌蓝', hex: '#324A6E' },
+  { name: '品牌蓝', hex: '#4F7CFF' },
   { name: '青绿', hex: '#00897b' },
   { name: '靛蓝', hex: '#3949ab' },
   { name: '紫', hex: '#7e57c2' },
@@ -4119,7 +4119,7 @@ const SKIN_PRESETS = [
   { id: 'sakura', name: '樱粉', gradient: 'linear-gradient(135deg,#ffecd2,#fcb69f)', accent: '#fb8c00' },
   { id: 'mint', name: '薄荷', gradient: 'linear-gradient(135deg,#a1ffce,#faffd1)', accent: '#00897b' },
   { id: 'purple', name: '紫霞', gradient: 'linear-gradient(135deg,#667eea,#764ba2)', accent: '#7e57c2' },
-  { id: 'ocean', name: '深海', gradient: 'linear-gradient(135deg,#2193b0,#6dd5ed)', accent: '#324A6E' },
+  { id: 'ocean', name: '深海', gradient: 'linear-gradient(135deg,#2193b0,#6dd5ed)', accent: '#4F7CFF' },
 ];
 
 // 顶栏主题切换图标（SVG，避免依赖图片资源）。
@@ -4138,11 +4138,11 @@ function resolveTheme(mode) {
 }
 
 function defaultAppearance() {
-  // 默认跟随系统：未保存过偏好时不做任何显式主题假设；accent 取图标主蓝 #324A6E（v0.6 起），
+  // 默认浅色主题（v0.11.4 起，用户要求首屏浅色）；accent 取更亮品牌蓝 #4F7CFF（浅色/深色都醒目），
   // 与出厂深海背景皮肤自动强调色一致，未设背景皮肤时作为回退强调色。
   return {
-    theme: 'system',
-    accent: '#324A6E',
+    theme: 'light',
+    accent: '#4F7CFF',
     lyricsOpacity: LYRICS_OPACITY_DEFAULT,
     skinBlur: SKIN_BLUR_DEFAULT,
     skin: { enabled: false, type: null, src: null, gradient: null, name: null, accent: null },
@@ -4470,7 +4470,7 @@ function renderAppearanceUI() {
       !!curAccent && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
   });
   const cc = $('ap-accent-custom');
-  if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#324A6E';
+  if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#4F7CFF';
 
   // 皮肤缩略图（仅首次构建）
   const sk = $('ap-skins');

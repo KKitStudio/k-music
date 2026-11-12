@@ -19,7 +19,7 @@
     try { local = JSON.parse(localStorage.getItem('kqk_appearance') || 'null'); } catch (e) {}
     // saved=false 表示旧配置尚未迁移：此时沿用本地旧偏好，避免首屏与迁移结果不一致。
     var src = (boot && boot.saved) ? boot : (local || {});
-    var theme = ['light', 'system', 'dark'].indexOf(src.theme) >= 0 ? src.theme : 'system';
+    var theme = ['light', 'system', 'dark'].indexOf(src.theme) >= 0 ? src.theme : 'light';
     var dark = theme === 'dark' || (theme === 'system' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches);

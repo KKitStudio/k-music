@@ -450,12 +450,12 @@ pub struct UiConfig {
     // 仍由前端 localStorage 兜底；配置文件只存能复现「主题方案」的轻量字段。
     // 一律用 String（空串 = 未设置），避免 Option::None 在 TOML 序列化时被跳过，
     // 导致「清除皮肤 / 恢复默认」时旧值无法被就地覆盖。
-    /// 主题模式：light(浅色) / system(跟随系统) / dark(暗色)。默认 system。
+    /// 主题模式：light(浅色) / system(跟随系统) / dark(暗色)。默认 light（v0.11.4 起，用户要求首屏浅色）。
     #[serde(default = "default_theme")]
     pub theme: String,
     /// 手动主题色（#RRGGBB，空串表示用各布局皮肤的出厂默认色）。
     /// #37 起恢复消费：前端写 `--primary` / `--primary-dark`，并同步原生标题栏颜色。
-    /// 默认 #324A6E（取自应用图标主蓝，K 字母与波纹色），作为清除背景皮肤后的回退强调色。
+    /// 默认 #4F7CFF（更亮品牌蓝，浅色/深色都醒目），作为清除背景皮肤后的回退强调色。
     #[serde(default = "default_accent")]
     pub accent: String,
     /// 皮肤类型：""(无皮肤) / preset(预设渐变) / custom(自定义图片)。默认 preset（深海蓝背景）。
@@ -466,7 +466,7 @@ pub struct UiConfig {
     pub skin_preset: String,
     /// 皮肤背景自动提取的强调色（#RRGGBB）。#37 起恢复消费：选图片时 64×64 canvas 取色，
     /// 落盘后首屏脚本可提前预设，重启无需重新解码图片；无皮肤时应为空串。
-    /// 默认 #324A6E（与图标蓝一致，深海背景的自动强调色）。
+    /// 默认 #4F7CFF（更亮品牌蓝，与出厂强调色一致，深海背景的自动强调色）。
     #[serde(default = "default_skin_accent")]
     pub skin_accent: String,
     /// 布局皮肤（界面整体风格）：classic(经典) / modern(现代)。默认 modern（v0.6 起）。
@@ -741,7 +741,7 @@ impl UiConfig {
                 }
             }
         }
-        // 外观偏好：非法主题回退 system；颜色必须是 #RGB / #RRGGBB；
+        // 外观偏好：非法主题回退 light（default_theme）；颜色必须是 #RGB / #RRGGBB；
         // 皮肤类型只认 ""/preset/custom，且非预设皮肤不留 preset id、无皮肤不留派生色。
         if !THEME_MODES.contains(&self.theme.as_str()) {
             self.theme = default_theme();
@@ -801,12 +801,12 @@ impl UiConfig {
 pub const THEME_MODES: [&str; 3] = ["light", "system", "dark"];
 
 fn default_theme() -> String {
-    "system".to_string()
+    "light".to_string()
 }
-/// 手动主题色出厂默认：图标主蓝 #324A6E（K 字母与波纹色）。
+/// 手动主题色出厂默认：更亮品牌蓝 #4F7CFF（浅色/深色都醒目，替代 0.11.3 的深海军蓝）。
 /// 作为清除背景皮肤后的回退强调色（空串会退回到各布局皮肤 CSS 出厂色，故此处显式给出）。
 fn default_accent() -> String {
-    "#324A6E".to_string()
+    "#4F7CFF".to_string()
 }
 /// 背景皮肤类型出厂默认：preset（深海蓝渐变背景）。
 fn default_skin_type() -> String {
@@ -816,9 +816,9 @@ fn default_skin_type() -> String {
 fn default_skin_preset() -> String {
     "ocean".to_string()
 }
-/// 背景皮肤自动强调色出厂默认：与图标蓝一致 #324A6E。
+/// 背景皮肤自动强调色出厂默认：更亮品牌蓝 #4F7CFF（与出厂强调色一致）。
 fn default_skin_accent() -> String {
-    "#324A6E".to_string()
+    "#4F7CFF".to_string()
 }
 /// 出厂即携带完整外观方案（modern + 深海蓝 + 图标蓝），首跑须保留默认而非清空。
 fn default_appearance_saved() -> bool {

@@ -366,3 +366,23 @@ html.skin-modern body.skin-active .toolbar { border-color: var(--divider); }
    不动 state / 持久化），切回经典时原样恢复，避免出现 0 宽且无展开入口。 */
 html.skin-modern .pane-handle,
 html.skin-modern .pane-resizer { display: none; }
+
+/* ------------------------------------------------------------
+   v0.12.0 曲库来源管理：rail 上段（--rail-head-h: 152px）里的紧凑操作组。
+   topbar 是 fixed 且作为 absolute 子元素的包含块；112px 起、按钮高 30px，
+   落在 152px 内，不与 sidebar（top:152px）或 #btn-switch-library（top:78px）重叠。
+   所有规则带 html.skin-modern 前缀，不触碰 body::before 皮肤底层。
+   ------------------------------------------------------------ */
+html.skin-modern .lib-extra-actions {
+  position: absolute; left: 12px; right: 12px; top: 112px; gap: 6px; z-index: 33;
+}
+html.skin-modern .lib-btn {
+  height: 30px; padding: 0 10px; font-size: 11.5px;
+  background: var(--rail-hover); color: var(--rail-text); border-color: var(--rail-line);
+}
+html.skin-modern .lib-btn:hover { background: var(--rail-hover); color: var(--rail-text); opacity: .82; }
+html.skin-modern #btn-sources.lib-btn { flex: 1; justify-content: center; }
+html.skin-modern #btn-rescan.lib-btn { flex: none; width: 32px; }
+html.skin-modern .sources-modal { border-radius: var(--radius); }
+html.skin-modern #sources-modal .settings-head,
+html.skin-modern #sources-modal .settings-nav { background: var(--surface-2); }

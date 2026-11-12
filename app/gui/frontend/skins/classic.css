@@ -1677,3 +1677,79 @@ body.detail-collapsed .inline-detail::before { display: none; }
 /* 皮肤激活时提示条仍要保证文字可读（玻璃拟态下补一层实底）。 */
 body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft) 88%, var(--surface)); }
 
+/* ============================================================
+   v0.12.0 曲库来源管理 —— 顶栏操作组 + 独立弹窗
+   只新增规则，既有 classic 规则一字未改；颜色 / 圆角 / 阴影全部走现有令牌。
+   ============================================================ */
+.lib-extra-actions { display: flex; align-items: center; gap: 8px; }
+.lib-btn { height: 32px; padding: 0 12px; font-size: 12.5px; border-radius: var(--radius-sm); }
+#btn-sources.lib-btn { display: inline-flex; align-items: center; gap: 6px; }
+#btn-rescan.lib-btn { width: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#btn-rescan.lib-btn svg { width: 17px; height: 17px; }
+#sources-badge[hidden], #sources-nav-badge[hidden] { display: none; }
+.legacy-source-config[hidden] { display: none !important; }
+
+/* 弹窗与设置面板同构：现有 .settings-* 规则以 #settings-modal 限定，故显式对齐一份。 */
+#sources-modal .settings-modal {
+  width: min(880px, calc(100vw - 32px)); max-height: min(86vh, 780px);
+  padding: 0; overflow: hidden; display: flex; flex-direction: column; text-align: left;
+}
+#sources-modal .settings-head {
+  flex: none; display: flex; align-items: center; gap: 16px;
+  padding: 18px 24px; border-bottom: 1px solid var(--divider); background: var(--surface-2);
+}
+#sources-modal .settings-head-text { flex: 1; min-width: 0; }
+#sources-modal .settings-head h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; }
+#sources-modal .settings-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
+#sources-modal .settings-head .md-btn { height: 34px; padding: 0 16px; font-size: 13px; }
+#sources-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
+#sources-modal .settings-nav {
+  flex: none; width: 216px; padding: 14px 10px; border-right: 1px solid var(--divider);
+  background: var(--surface-2); display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
+}
+#sources-modal .sources-list { display: flex; flex-direction: column; gap: 4px; }
+#sources-modal .sources-fixed-group {
+  display: flex; flex-direction: column; gap: 4px;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--divider);
+}
+#sources-modal .settings-tab {
+  position: relative; display: flex; align-items: center; gap: 11px; width: 100%;
+  padding: 10px 12px; border: none; border-radius: 10px; background: transparent;
+  color: var(--text-soft); cursor: pointer; text-align: left;
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+#sources-modal .settings-tab span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#sources-modal .settings-tab strong { font-size: 13px; font-weight: 600; color: inherit; }
+#sources-modal .settings-tab small {
+  font-size: 11px; color: var(--text-soft); opacity: .85;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#sources-modal .settings-tab:hover { background: var(--chip-bg); color: var(--text); }
+#sources-modal .settings-tab.active {
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  color: var(--primary); box-shadow: inset 3px 0 0 var(--primary);
+}
+#sources-modal .settings-tab.is-off { opacity: .55; }
+#sources-modal .settings-tab .dup-badge { margin-left: auto; }
+#sources-modal .sources-add { margin-top: auto; flex: none; }
+#sources-modal .settings-content { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 24px 26px; }
+#sources-modal .settings-pane { display: none; }
+#sources-modal .settings-pane.active { display: block; }
+#sources-modal .settings-pane-head { margin: 0 0 16px; }
+#sources-modal .settings-pane-head h4 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
+#sources-modal .settings-pane-head p { margin: 4px 0 0; font-size: 12px; color: var(--text-soft); }
+#sources-modal .settings-section {
+  padding: 16px 18px; margin: 0 0 14px; border: 1px solid var(--divider);
+  border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm);
+}
+#sources-modal .settings-section h4 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--text); }
+#sources-modal .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
+#sources-modal #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
+#sources-modal .src-actions { justify-content: flex-start; flex-wrap: wrap; }
+#sources-modal .sources-empty {
+  padding: 36px 20px; border: 1px dashed var(--divider); border-radius: var(--radius);
+  text-align: center; color: var(--text-soft); font-size: 13px; background: var(--surface-2);
+}
+#sources-modal #src-dup-groups { max-height: 40vh; overflow-y: auto; }
+#sources-modal .settings-value { margin-bottom: 10px; }
+

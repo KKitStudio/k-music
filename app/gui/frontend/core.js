@@ -5336,6 +5336,20 @@ const UPDATE_MAX_BYTES = 256 * 1024;
 const UPDATE_TIMEOUT_MS = 8000;
 const UPDATE_TAG_RE = /^v?\d+\.\d+\.\d+$/;
 
+// ---------- 【临时·测试专用】假更新开关（2026-11-13 用户要求；真机测试通过后必须整段删除） ----------
+// 目的：不访问 GitHub，每次启动稳定呈现「发现新版本」，以便真机验证项目主页与两处「前往下载」。
+// 零污染：不联网、不写 localStorage、不写 kqk-app.toml 的 [ui] 四键，回退后无残留。
+// 预览隔离：demo/tools/gen_preview.py 注入 window.__KQK_PREVIEW__，此时自动失效，
+//           K 组 FR-30 原有语义断言（默认不联网 / 节流 / 失败静默 / 红点）完全不受影响。
+// ★ 第二阶段回退（用户告知后执行）：删除本常量段 + 还原 readUpdateCache / writeUpdateCache /
+//   checkForUpdate / startUpdateCheckOnce 四处挂钩即可；FR-30 真实检测逻辑逐行无需改动。
+const FAKE_UPDATE_FOR_TEST = true;
+const FAKE_UPDATE_TAG = 'v99.0.0';
+const FAKE_UPDATE_URL = UPDATE_SOURCES.github.page;
+function fakeUpdateActive() {
+  return FAKE_UPDATE_FOR_TEST && !window.__KQK_PREVIEW__;
+}
+
 function parseVersion(v) {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v || '').trim());
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -5348,12 +5362,19 @@ function compareVersions(a, b) {
   return 0;
 }
 function readUpdateCache() {
+  // 【临时·测试专用】假更新：直接给出恒高于本地的结果，不读 localStorage。
+  if (fakeUpdateActive()) {
+    return { latestVersion: FAKE_UPDATE_TAG, htmlUrl: FAKE_UPDATE_URL,
+             checkedAt: Date.now(), seenFor: '' };
+  }
   try {
     const v = JSON.parse(localStorage.getItem(UPDATE_CACHE_KEY) || 'null');
     return (v && typeof v === 'object') ? v : {};
   } catch (e) { return {}; }
 }
 function writeUpdateCache(c) {
+  // 【临时·测试专用】零写入：假结果绝不落 localStorage，回退后不留残留。
+  if (fakeUpdateActive()) return;
   try { localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(c)); } catch (e) { /* 存储不可用则本次会话内仍生效 */ }
 }
 // 下载链接只接受 github.com 的 https URL，避免把远端返回的字符串直接塞进 href。
@@ -5414,6 +5435,12 @@ let updateCheckInFlight = false;
  */
 async function checkForUpdate(opts) {
   const o = opts || {};
+  // 【临时·测试专用】任何调用路径（启动 / 开关切换 / 立即检查）都不发真实请求、不写检测日志。
+  if (fakeUpdateActive()) {
+    if (o.manual) setNetHint('发现新版本 ' + FAKE_UPDATE_TAG + '（测试态，未联网）');
+    applyUpdateUI();
+    return { ok: true, tag: FAKE_UPDATE_TAG, cmp: 1, reason: 'fake-update-for-test' };
+  }
   // A3：总闸是硬门禁。关闭时绝不发出任何非本机请求，子项值仍保留。
   if (!state.networkEnabled || !state.updateCheckEnabled) {
     if (o.manual) setNetHint('请先开启联网总闸与「是否允许新版本检测」');
@@ -5552,6 +5579,8 @@ function renderNetworkUI(hasUpdate, gate) {
 }
 
 function saveNetworkPrefs(patch) {
+  // 【临时·测试专用】零配置写入：假模式下即使用户误触联网开关也不落盘 [ui] 四键。
+  if (fakeUpdateActive()) return Promise.resolve();
   return api('/api/ui-prefs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -5561,13 +5590,34 @@ function saveNetworkPrefs(patch) {
   }).catch(() => {});
 }
 
-// 外链统一走系统默认浏览器（Tauri 不处理 target=_blank）；无插件时回退 window.open。
+// 外链统一走系统默认浏览器（Tauri 不处理 target=_blank）。
+// Tauri v2 注意：窗口经 WebviewUrl::External 加载 http://127.0.0.1:<动态端口>，ACL 判为 Origin::Remote；
+// capability 须用 remote.urls 放行该来源，否则 IPC 被 ACL 拒绝、回退 window.open 被 WebView 吞掉 → 点击无反应。
+// 更正：withGlobalTauri 在 v2 下也会注入插件全局 API（__TAURI__.shell 并非「v1 恒空」）；旧写法与显式 IPC 落到同一条 ACL 检查。
+// 正确路径是 IPC 命令 plugin:shell|open（载荷 { path }），由 lib.rs 已注册的
+// tauri-plugin-shell 与 capabilities/update-download.json 的 shell:allow-open 授权给 main 窗口。
 function openExternal(url) {
+  if (!url) return;
+  const fallback = () => {
+    try { window.open(url, '_blank', 'noopener'); } catch (e) { /* 浏览器禁用弹窗/无 WebView */ }
+  };
+  let invoke = null;
   try {
     const t = window.__TAURI__;
-    if (t && t.shell && typeof t.shell.open === 'function') { t.shell.open(url); return; }
-  } catch (e) { /* 落到下方回退 */ }
-  window.open(url, '_blank', 'noopener');
+    if (t && t.core && typeof t.core.invoke === 'function') invoke = t.core.invoke;
+    else {
+      // 窗口经 WebviewUrl::External 加载本机 axum 页面时，withGlobalTauri 注入的 __TAURI__
+      // 可能不可用；Tauri v2 底层的 __TAURI_INTERNALS__.invoke 始终存在且命令签名一致。
+      const internals = window.__TAURI_INTERNALS__;
+      if (internals && typeof internals.invoke === 'function') invoke = internals.invoke;
+    }
+  } catch (e) { /* 落到浏览器回退 */ }
+  if (!invoke) { fallback(); return; }
+  try {
+    const p = invoke('plugin:shell|open', { path: url });
+    // 命令被拒 / 插件缺失 / capability 未生效时仍留一个出口，不让点击变成「无反应」。
+    if (p && typeof p.catch === 'function') p.catch(fallback);
+  } catch (e) { fallback(); }
 }
 
 function initUpdateEvents() {
@@ -5637,6 +5687,15 @@ function initUpdateEvents() {
 
 let updateStartupChecked = false;
 function startUpdateCheckOnce() {
+  // 【临时·测试专用】启动即呈现「发现新版本」：仅在内存里打开 gate，绝不落配置 / 绝不联网。
+  if (fakeUpdateActive()) {
+    state.networkEnabled = true;
+    state.updateCheckEnabled = true;
+    state.updateBarDismissed = false;
+    updateStartupChecked = true;
+    applyUpdateUI();
+    return;
+  }
   // A6：启动先按缓存重现提示条与红点（即使频率未到、不重新请求）。
   applyUpdateUI();
   if (updateStartupChecked) return;

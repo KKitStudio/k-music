@@ -1137,7 +1137,7 @@ function windowControl(action) {
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.detail > 1) return;
     if (!e.target.closest('.topbar, .toolbar')) return;
-    if (e.target.closest('button, input, select, textarea, a, label, [contenteditable], .win-controls, #library-name')) return;
+    if (e.target.closest('button, input, select, textarea, a, label, [contenteditable], .win-controls, #library-name, .topbar-search, .topbar-extras')) return;
     windowControl('drag');
   });
 })();
@@ -4973,14 +4973,14 @@ let layoutSkin = 'modern';
 // 否则 classic 的专辑页会残留 grid（破坏 classic 1:1）。
 let albumViewBeforeModern = 'list';
 // #32：modern 按重设计稿把「共 N 首 / 刷新」放在列表筛选条右侧；
-// classic 必须挂回 .toolbar，保证经典皮肤 1:1 不变。
+// v0.12.3：classic 改挂顶栏的 #topbar-extras（原 .toolbar 整行已隐藏）。
 function syncToolbarExtras(skin) {
   const count = $('track-count');
   const refresh = $('btn-refresh');
   const bar = $('track-filter-bar');
-  const toolbar = document.querySelector('.toolbar');
-  if (!count || !refresh || !bar || !toolbar) return;
-  const target = skin === 'modern' ? bar : toolbar;
+  const extras = $('topbar-extras');
+  if (!count || !refresh || !bar || !extras) return;
+  const target = skin === 'modern' ? bar : extras;
   [count, refresh].forEach((el) => { if (el.parentNode !== target) target.appendChild(el); });
 }
 

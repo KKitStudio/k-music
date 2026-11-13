@@ -140,27 +140,56 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
 #btn-switch-library svg { width: 18px; height: 18px; display: block; }
 .actions { display: flex; gap: 8px; margin-left: auto; flex: none; }
 
-/* ---------- 工具栏 ---------- */
+/* ---------- v0.12.3：搜索 / 计数 / 刷新上移顶栏，原工具栏整行隐藏 ---------- */
+/* 保留 DOM：switchTab()/initStageTitle() 仍写 data-title，窗口拖拽委托仍认 .toolbar。
+   flex-wrap:wrap 保留：modern.css 在其后声明 nowrap，demo 断言读取该计算值。 */
 .toolbar {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; align-content: flex-start;
+  display: none; align-items: center; gap: 10px; flex-wrap: wrap; align-content: flex-start;
   padding: 12px 20px; background: var(--surface);
   border-bottom: 1px solid var(--divider);
   box-shadow: var(--shadow-sm);
 }
-.toolbar #search {
-  flex: 1; max-width: 380px; height: 38px; padding: 0 16px;
-  border: 1px solid var(--divider); border-radius: 8px; font-size: 14px;
-  background: var(--surface-2); color: var(--text);
+/* 顶栏搜索框：蓝底反色、固定宽度。不再用 flex:1 / max-width:380px ——
+   那是 v0.12.1 删掉四个按钮后搜索栏位置与尺寸失常的根因。
+   放大镜为容器伪元素，pointer-events:none 让点击穿透到 input，不阻断聚焦。 */
+.topbar-search { position: relative; flex: 0 1 200px; min-width: 140px; height: 32px; }
+.topbar-search::before {
+  content: ""; position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
+  width: 15px; height: 15px; pointer-events: none;
+  background: rgba(255, 255, 255, .85);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>") center / contain no-repeat;
+          mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>") center / contain no-repeat;
+}
+.topbar-search #search {
+  display: block; width: 100%; height: 32px; box-sizing: border-box;
+  padding: 0 10px 0 32px; font-family: inherit; font-size: 12.5px;
+  border: 1px solid rgba(255, 255, 255, .38); border-radius: 8px;
+  background: rgba(255, 255, 255, .14); color: #fff;
   transition: border-color .2s, box-shadow .2s, background-color .2s;
 }
-.toolbar #search:focus {
-  outline: none; border-color: var(--primary); background: var(--surface);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+.topbar-search #search::placeholder { color: rgba(255, 255, 255, .78); }
+/* 路径 A：聚焦即浮出 360px 长框（同一个 input，值天然一致、零新增请求），失焦自动收回。
+   落点对齐内容区左上（侧栏右侧），不遮挡一级 Tab；input 浮走后原容器的放大镜淡出，
+   避免顶栏留下一个孤立图标。两套皮肤共用同一条基础规则。 */
+.topbar-search:focus-within::before { opacity: 0; }
+.topbar-search #search:focus {
+  position: fixed; left: calc(var(--sidebar-w, 144px) + 32px); top: 70px; z-index: 61;
+  width: 360px; max-width: calc(100vw - 40px); height: 38px;
+  outline: none; border-color: var(--primary);
+  background: var(--surface); color: var(--text);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .22);
 }
-.toolbar .track-count {
-  font-size: 13px; color: var(--text-soft); white-space: nowrap;
-  background: var(--chip-bg); border-radius: 999px; padding: 5px 14px; align-self: center;
+.topbar-search #search:focus::placeholder { color: var(--text-soft); }
+.topbar-extras { display: flex; align-items: center; gap: 8px; flex: none; }
+.topbar-extras .track-count {
+  font-size: 12px; color: #fff; white-space: nowrap; opacity: .92;
+  background: rgba(255, 255, 255, .16); border-radius: 999px; padding: 4px 10px;
 }
+.topbar-extras #btn-refresh {
+  height: 28px; padding: 0 10px; font-size: 12.5px;
+  background: rgba(255, 255, 255, .18); color: #fff;
+}
+.topbar-extras #btn-refresh:hover { background: rgba(255, 255, 255, .30); filter: none; }
 
 /* ---------- 按钮（Material 风，增强） ---------- */
 .md-btn {
@@ -191,6 +220,9 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   color: var(--hint-text); background: var(--hint-bg);
   border-bottom: 1px solid var(--divider);
 }
+/* v0.12.3：工具栏隐藏后，空提示条不再常驻 26px 淡黄带，内容区真正变大；
+   有提示内容时行为不变（setHint('') 只写空 textContent，:empty 恰好覆盖）。 */
+#hint.hint-bar:empty { display: none; }
 
 /* ---------- 导入进度面板（右下角浮层） ---------- */
 .progress-panel {

@@ -106,6 +106,16 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
       </button>
     </div>
+    <!-- v0.12.3：搜索 / 计数 / 刷新上移到顶栏「重新扫描」图标右侧，原 .toolbar 整行隐藏。
+         放大镜图标由 CSS 伪元素绘制（pointer-events:none，点击穿透到 input 不影响聚焦）。
+         #search 只有一个 DOM 节点：classic 是顶栏 flex 项，modern 由 CSS fixed 落到 rail 中段。 -->
+    <div class="topbar-search" id="topbar-search">
+      <input id="search" type="search" placeholder="搜索曲名 / 艺人 / 专辑" aria-label="搜索曲名 / 艺人 / 专辑" />
+    </div>
+    <div class="topbar-extras" id="topbar-extras">
+      <span id="track-count" class="track-count">共 0 首</span>
+      <button id="btn-refresh" class="md-btn">刷新</button>
+    </div>
     <div class="status" id="status">加载中…</div>
     <div class="actions">
       <button id="btn-theme" class="md-btn icon-btn" type="button" title="切换明暗主题" aria-label="切换主题"></button>
@@ -121,13 +131,9 @@
     <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">×</button>
   </div>
 
-  <!-- 工具栏只保留搜索 / 计数 / 刷新：扫描迁到顶栏「重新扫描曲库」，
-       导入、网易云更新、待处理重复统一收进顶栏「来源管理」（角标随未决组数显隐）。 -->
-  <section class="toolbar">
-    <input id="search" type="search" placeholder="搜索曲名 / 艺人 / 专辑" />
-    <span id="track-count" class="track-count">共 0 首</span>
-    <button id="btn-refresh" class="md-btn">刷新</button>
-  </section>
+  <!-- v0.12.3：搜索 / 计数 / 刷新已上移到 .topbar（重新扫描图标右侧），本行整行隐藏。
+       DOM 保留：initStageTitle() / switchTab() 仍写 data-title，窗口拖拽委托仍认 .toolbar。 -->
+  <section class="toolbar"></section>
 
   <div id="hint" class="hint-bar"></div>
 

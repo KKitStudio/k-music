@@ -61,7 +61,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ github.ref_name }}".TrimStart('v')
-          makensis /DPRODUCT_VERSION="$ver" /DDIST_DIR="dist" tools\installer.nsi
+          makensis /DPRODUCT_VERSION="$ver" /DDIST_DIR="dist" .github\scripts\installer.nsi
           $setup = "k-music-setup-$ver-x64.exe"
           echo "SETUP=$setup" | Out-File -FilePath $env:GITHUB_ENV -Append
 

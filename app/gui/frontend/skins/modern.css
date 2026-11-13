@@ -234,11 +234,12 @@ html.skin-modern .topbar-search #search {
   border: 1px solid var(--rail-line);
 }
 html.skin-modern .topbar-search #search::placeholder { color: var(--rail-muted); }
+/* v0.12.4：与 classic 一致，聚焦只改边框 / 底色，位置与尺寸一字不动。 */
 html.skin-modern .topbar-search #search:focus {
-  left: calc(var(--rail-w) + 12px); top: 14px; z-index: 61;
-  width: min(360px, 40vw); max-width: calc(100vw - var(--rail-w) - 24px);
-  height: 38px; background: var(--surface); color: var(--text);
-  border-color: var(--primary); box-shadow: 0 4px 18px rgba(0, 0, 0, .22);
+  outline: none;
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
 }
 /* 计数 / 刷新由 syncToolbarExtras() 搬到列表筛选条，顶栏容器空置不占 gap。 */
 html.skin-modern .topbar-extras { display: none; }

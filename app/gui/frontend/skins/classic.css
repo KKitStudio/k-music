@@ -168,18 +168,15 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   transition: border-color .2s, box-shadow .2s, background-color .2s;
 }
 .topbar-search #search::placeholder { color: rgba(255, 255, 255, .78); }
-/* 路径 A：聚焦即浮出 360px 长框（同一个 input，值天然一致、零新增请求），失焦自动收回。
-   落点对齐内容区左上（侧栏右侧），不遮挡一级 Tab；input 浮走后原容器的放大镜淡出，
-   避免顶栏留下一个孤立图标。两套皮肤共用同一条基础规则。 */
-.topbar-search:focus-within::before { opacity: 0; }
+/* v0.12.4：用户反馈「点击后搜索框挪到界面中间顶部」，故取消聚焦浮层。
+   只给边框 / 底色 / 轻微光晕反馈，绝不改 position / left / top / width / height；
+   放大镜图标常态与聚焦都显示。placeholder 保持原文，窄框截断可接受。 */
 .topbar-search #search:focus {
-  position: fixed; left: calc(var(--sidebar-w, 144px) + 32px); top: 70px; z-index: 61;
-  width: 360px; max-width: calc(100vw - 40px); height: 38px;
-  outline: none; border-color: var(--primary);
-  background: var(--surface); color: var(--text);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, .22);
+  outline: none;
+  border-color: rgba(255, 255, 255, .88);
+  background: rgba(255, 255, 255, .24);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, .16);
 }
-.topbar-search #search:focus::placeholder { color: var(--text-soft); }
 .topbar-extras { display: flex; align-items: center; gap: 8px; flex: none; }
 .topbar-extras .track-count {
   font-size: 12px; color: #fff; white-space: nowrap; opacity: .92;

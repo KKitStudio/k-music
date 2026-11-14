@@ -3045,6 +3045,9 @@ $('tab-albums').addEventListener('click', () => switchTab('albums'));
 $('tab-artists').addEventListener('click', () => switchTab('artists'));
 $('btn-favorites').addEventListener('click', () => switchTab('favorites'));
 $('btn-favorites').addEventListener('dblclick', () => { playAllFavorites(); });
+// v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
+// switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
+$('tab-sources').addEventListener('click', () => switchTab('sources'));
 
 // #30：boot 不调用 switchTab，首屏若已是 modern 皮肤也要有 stage 标题。
 (function initStageTitle() {

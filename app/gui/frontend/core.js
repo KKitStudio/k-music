@@ -1333,11 +1333,22 @@ function windowControl(action) {
     const el = $(id);
     if (el) el.addEventListener('click', () => windowControl(map[id]));
   });
-  // 顶栏空白区拖动窗口；排除全部交互元素，双击的第二下不重复发拖动请求。
+  // v0.12.10：主界面背景空白区也能拖动窗口。判定用 matches 而非 closest —— 只有事件
+  // **直接命中**背景容器才算，否则点内容 / 控件时会因其祖先是背景容器而误拖窗口。
+  // 播放栏（.player 及其子级）按需求不纳入；两套皮肤共用同一份选择器。
+  const BG_DRAG = 'html, body, .layout, .sidebar, .list-pane, .detail-pane, .playlists-pane, .pl-sidebar, .pl-main, .pl-content, .list-scroll, .detail-scroll, .filter-bar, .favorites-bar, .pl-sidebar-head, .pl-main-head, .detail-pane-head';
+  const BG_BLOCK = 'button, input, select, textarea, a, label, [contenteditable], .win-controls, .topbar-search, .topbar-extras, #library-name, tr, td, th, li, img, svg, canvas, video, audio, .track-table, .pl-list, .tab-btn, .pane-resizer, .pane-handle, .col-resizer, .modal-mask, .modal, .now-view, .lyrics-drawer, .queue-drawer, .progress-panel, .progress-pill, .update-bar, .hint-bar, .player, .brand, .status, .actions, .cover, .detail-fields, .lyric-line, .gcard, .group-row, .ctx-menu';
+  // 顶栏空白区（#32 原逻辑，含交互元素排除）与背景空白区共用一条委托；
+  // 双击的第二下不重复发拖动请求。
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.detail > 1) return;
-    if (!e.target.closest('.topbar, .toolbar')) return;
-    if (e.target.closest('button, input, select, textarea, a, label, [contenteditable], .win-controls, #library-name, .topbar-search, .topbar-extras')) return;
+    if (e.target.closest('.topbar, .toolbar')) {
+      if (e.target.closest('button, input, select, textarea, a, label, [contenteditable], .win-controls, #library-name, .topbar-search, .topbar-extras')) return;
+      windowControl('drag');
+      return;
+    }
+    if (!(e.target instanceof Element) || !e.target.matches(BG_DRAG)) return;
+    if (e.target.closest(BG_BLOCK)) return;
     windowControl('drag');
   });
 })();

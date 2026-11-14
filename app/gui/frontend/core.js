@@ -2875,10 +2875,10 @@ async function submitDuplicateDecisions(prefix = 'dup') {
   loadTracks($('search').value);
 }
 
-// v0.12.0：原工具栏「待处理重复」按钮移除，入口统一到顶栏「来源管理」；
-// 有未决组时打开弹窗并直接定位到左侧「待处理重复」项。
+// v0.12.0：原工具栏「待处理重复」按钮移除，入口统一到顶栏「曲源总览」；
+// 有未决组时直接定位到「待处理重复」，否则直接落到曲源总览表格（v0.12.9）。
 $('btn-sources').addEventListener('click', () => openSourcesModal(
-  (state.pendingDuplicates || 0) > 0 ? 'duplicates' : 'source'
+  (state.pendingDuplicates || 0) > 0 ? 'duplicates' : 'overview'
 ));
 $('dup-later').addEventListener('click', () => {
   // W4：稍后处理不提交决策，挂起文件保持留在 .mt/pending-duplicates/。
@@ -3752,7 +3752,15 @@ const settingsNav = document.querySelector('#settings-modal .settings-nav');
 if (settingsNav) settingsNav.setAttribute('role', 'tablist');
 document.querySelectorAll('#settings-modal .settings-tab').forEach((tab) => {
   tab.setAttribute('role', 'tab');
-  tab.addEventListener('click', () => activateSettingsTab(tab.dataset.tab));
+  tab.addEventListener('click', () => {
+    // v0.12.9：设置里「导入」即曲源总览，点分类直接落到总览表格，不再经过跳板页。
+    if (tab.dataset.tab === 'import') {
+      $('settings-modal').hidden = true;
+      openSourcesModal('overview');
+      return;
+    }
+    activateSettingsTab(tab.dataset.tab);
+  });
 });
 document.querySelectorAll('#settings-modal .settings-pane').forEach((pane) => {
   pane.setAttribute('role', 'tabpanel');
@@ -4024,7 +4032,7 @@ function openImportModal() {
 }
 $('set-open-sources').addEventListener('click', () => {
   $('settings-modal').hidden = true;
-  openSourcesModal('source');
+  openSourcesModal('overview');
 });
 
 // 从本地网易云曲库目录增量合并（本地操作，不联网/不登录，单方向只加不删）。
@@ -4125,9 +4133,8 @@ const SOURCES_FIXED_PANES = ['overview', 'manual', 'duplicates', 'ncm'];
 async function openSourcesModal(pane = 'overview') {
   $('sources-modal').hidden = false;
   await loadSources();
+  // v0.12.9：只读检查统一由 activateSourcesPane('overview') 触发，避免打开总览时重复发一次。
   activateSourcesPane(pane);
-  // v0.12.7：打开总览时做一次只读检查（不写库、不复制、不联网）。
-  if (pane === 'overview') checkSourceWatch();
 }
 
 function closeSourcesModal() {

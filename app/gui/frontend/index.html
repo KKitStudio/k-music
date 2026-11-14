@@ -678,8 +678,8 @@
           <div class="settings-pane" data-pane="import">
             <div class="settings-pane-head"><h4>导入</h4><p>解密工具与本地网易云曲库增量合并</p></div>
 
-      <!-- 来源相关配置统一由「来源管理」维护，设置里只留一个跳转入口，避免两处写同一份配置。
-           旧控件以 hidden 容器保留：core.js 的既有事件绑定 / 回填与 demo 断言继续有效，但用户不可见、不可写。 -->
+      <!-- v0.12.9：点左侧「导入」分类已直接打开曲源总览（core.js 的 tab 绑定特判），本分栏不再可达；
+           跳转入口与旧控件保留在 DOM 中，供既有事件绑定 / 回填与 demo 断言继续生效，避免两处写同一份配置。 -->
       <div class="settings-section sources-jump">
         <h4 data-i18n="sources.title">曲库来源管理</h4>
         <p class="modal-hint">更新源目录、导入方式（复制 / 移动）、NCM 工具与 .ncm 积压都在这里统一配置。</p>
@@ -712,12 +712,6 @@
         <button id="set-netease-update" class="md-btn primary" type="button">从本地网易云曲库更新</button>
       </div>
       </div><!-- /legacy-source-config -->
-
-      <div class="settings-section">
-        <h4>同步 / 导入历史</h4>
-        <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
-        <button id="set-dup-clear-history" class="md-btn" type="button">清除同步/导入历史</button>
-      </div>
           </div><!-- /pane: import -->
 
           <div class="settings-pane" data-pane="columns">
@@ -1087,6 +1081,12 @@
                 <button id="src-dup-later" class="md-btn" type="button">稍后处理</button>
                 <button id="src-dup-apply" class="md-btn primary" type="button">应用所选</button>
               </div>
+            </div>
+            <!-- v0.12.9：设置→导入已一步直达曲源总览，原导入页的清除历史入口迁到此处（id 与事件绑定不变） -->
+            <div class="settings-section">
+              <h4>同步 / 导入历史</h4>
+              <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
+              <button id="set-dup-clear-history" class="md-btn" type="button">清除同步/导入历史</button>
             </div>
           </div>
 

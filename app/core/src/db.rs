@@ -206,6 +206,11 @@ fn init_schema(conn: &Connection) -> Result<()> {
 ///
 /// `created_at_ms` = 音频文件的文件系统创建时间（UNIX 毫秒）；`imported_at` 只在**新增**时
 /// 由 SQL 取当前时刻写入，更新元数据时不覆盖 → 始终保留「首次加入曲库」的时间。
+/// 「未指定来源」的持久化标记：历史歌曲 / 扫描 / NCM 回填 / 已删除曲源的孤儿归属。
+/// 复用既有 `source_kind` 列（该列原本就硬编码为此值），避免 `ALTER TABLE` 与
+/// `track_from_row()` 固定列序改动。
+pub const UNSPECIFIED_SOURCE: &str = "local_scan";
+
 pub fn upsert_local_record(
     conn: &Connection,
     file_path: &str,
@@ -222,10 +227,42 @@ pub fn upsert_local_record(
     file_size: i64,
     file_mtime: i64,
     created_at_ms: Option<i64>,
-    // #28：音频标签流派 / 年份。genre 为 None 时落空串（标记「已尝试抽取」），
-    // 使扫描增量门控不再对「文件本身没有流派标签」的记录反复下探。
     genre: Option<&str>,
     year: Option<i64>,
+) -> Result<bool> {
+    upsert_local_record_with_source(
+        conn, file_path, name, artist, album, duration_ms, format, sample_rate, bit_depth,
+        bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year, None,
+    )
+}
+
+/// 与 `upsert_local_record` 相同，但可显式写曲源归属。
+///
+/// `source_id` 语义：
+/// - `None` = 不改动已有归属（扫描 / 重扫 / 标签修正不得抹掉曲源信息）；
+/// - `Some(id)` = 明确设为该曲源；替换决策用 `Some(UNSPECIFIED_SOURCE)` 归「未指定来源」。
+///
+/// 仅在 INSERT 时缺省回落 `UNSPECIFIED_SOURCE`。UPDATE 用 `COALESCE(?, source_kind)`
+/// 一条语句同时满足「不改动」与「修正归属」两种语义，保留 `local_id` 及播放列表引用。
+pub fn upsert_local_record_with_source(
+    conn: &Connection,
+    file_path: &str,
+    name: &str,
+    artist: Option<&str>,
+    album: Option<&str>,
+    duration_ms: Option<i64>,
+    format: Option<&str>,
+    sample_rate: Option<i64>,
+    bit_depth: Option<i64>,
+    bitrate: Option<i64>,
+    channels: Option<i64>,
+    quality_tier: Option<&str>,
+    file_size: i64,
+    file_mtime: i64,
+    created_at_ms: Option<i64>,
+    genre: Option<&str>,
+    year: Option<i64>,
+    source_id: Option<&str>,
 ) -> Result<bool> {
     let existing: Option<i64> = conn
         .query_row(
@@ -240,11 +277,13 @@ pub fn upsert_local_record(
         conn.execute(
             "UPDATE download_records SET name=?1,artist=?2,album=?3,duration_ms=?4,format=?5,
                 sample_rate=?6,bit_depth=?7,bitrate=?8,channels=?9,quality_tier=?10,
-                file_size=?11,file_mtime=?12,created_at=?13,genre=COALESCE(?14,''),year=?15
-             WHERE local_id=?16",
+                file_size=?11,file_mtime=?12,created_at=?13,genre=COALESCE(?14,''),year=?15,
+                source_kind=COALESCE(?16,source_kind)
+             WHERE local_id=?17",
             params![
                 name, artist, album, duration_ms, format, sample_rate, bit_depth, bitrate,
-                channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year, rec_id
+                channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
+                source_id, rec_id
             ],
         )?;
         Ok(false)
@@ -254,11 +293,12 @@ pub fn upsert_local_record(
             "INSERT INTO download_records(song_id,source_kind,status,name,artist,album,duration_ms,
                 file_path,format,sample_rate,bit_depth,bitrate,channels,quality_tier,file_size,
                 file_mtime,imported_at,created_at,downloaded_at,genre,year)
-             VALUES(NULL,'local_scan','downloaded',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,
+             VALUES(NULL,COALESCE(?17,'local_scan'),'downloaded',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,
                     CAST(strftime('%s','now') AS INTEGER)*1000,?14,datetime('now'),COALESCE(?15,''),?16)",
             params![
                 name, artist, album, duration_ms, file_path, format, sample_rate, bit_depth,
-                bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year
+                bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
+                source_id
             ],
         )?;
         Ok(true)
@@ -858,6 +898,70 @@ pub fn get_tracks_by_artist(conn: &Connection, artist: &str) -> Result<Vec<Track
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+// ============================================================
+// 曲源归属（复用既有 source_kind 列，不改 track_from_row 固定列序）
+// ============================================================
+
+/// 按 `source_kind` 统计曲目数。返回原始分组 key，由上层映射成曲源名称并把
+/// 未知 key / 未指定来源合并为「未指定来源」组（零写库，删曲源不批量 UPDATE）。
+pub fn source_counts(conn: &Connection) -> Result<Vec<(String, u32)>> {
+    let mut stmt = conn.prepare(
+        "SELECT COALESCE(dr.source_kind,'local_scan'), COUNT(*)
+         FROM download_records dr
+         WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL
+         GROUP BY COALESCE(dr.source_kind,'local_scan')
+         ORDER BY 1",
+    )?;
+    let rows = stmt.query_map((), |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// 取某曲源导入的曲目（按名称排序）。
+///
+/// `source_id == UNSPECIFIED_SOURCE` 时取「未指定来源」：历史 `'local_scan'` +
+/// 所有不在 `known_ids`（当前仍存在的曲源）里的孤儿归属。曲源删除后无需批量
+/// UPDATE，歌曲自然归入该组。曲目列与 `track_from_row()` 严格一致。
+pub fn get_tracks_by_source(
+    conn: &Connection,
+    source_id: &str,
+    known_ids: &[String],
+) -> Result<Vec<TrackView>> {
+    let select = "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+         FROM download_records dr
+         WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND ";
+    if source_id != UNSPECIFIED_SOURCE {
+        let sql = format!("{select} dr.source_kind=?1 ORDER BY dr.name");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![source_id], track_from_row)?;
+        return Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+    }
+    // 未指定来源：COALESCE 归一的 'local_scan' 或不属于任何现存曲源的 key。
+    let mut sql = format!(
+        "{select} (COALESCE(dr.source_kind,'local_scan')='{UNSPECIFIED_SOURCE}'"
+    );
+    if !known_ids.is_empty() {
+        let placeholders = (1..=known_ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        sql.push_str(&format!(
+            " OR COALESCE(dr.source_kind,'local_scan') NOT IN ({placeholders})"
+        ));
+    }
+    sql.push_str(") ORDER BY dr.name");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = if known_ids.is_empty() {
+        stmt.query_map([], track_from_row)?
+    } else {
+        stmt.query_map(
+            rusqlite::params_from_iter(known_ids.iter().map(|s| s.as_str())),
+            track_from_row,
+        )?
+    };
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 #[cfg(test)]
 mod playlist_tests {
     use super::*;
@@ -1124,6 +1228,127 @@ mod group_tests {
         assert!(list_albums(&c).unwrap().is_empty());
         assert!(list_artists(&c).unwrap().is_empty());
         assert!(get_tracks_by_album(&c, "范特西").unwrap().is_empty());
+    }
+
+    /// 简化调用：`source_id` 之外全部给最小可用值。
+    fn upsert(conn: &Connection, path: &str, name: &str, source_id: Option<&str>) -> bool {
+        upsert_local_record_with_source(
+            conn,
+            path,
+            name,
+            Some("艺人"),
+            None,
+            None,
+            Some("flac"),
+            None,
+            None,
+            None,
+            None,
+            Some("lossless"),
+            1000,
+            0,
+            None,
+            None,
+            None,
+            source_id,
+        )
+        .unwrap()
+    }
+
+    fn kind_of(conn: &Connection, path: &str) -> String {
+        conn.query_row(
+            "SELECT source_kind FROM download_records WHERE file_path=?1",
+            params![path],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn source_attribution_is_written_and_grouped() {
+        let c = test_conn();
+        assert!(upsert(&c, "/lib/a.flac", "曲一", Some("src-a")));
+        assert!(upsert(&c, "/lib/b.flac", "曲二", Some("src-a")));
+        assert!(upsert(&c, "/lib/c.flac", "曲三", Some("src-b")));
+        // 历史 / 扫描记录：None 落「未指定来源」。
+        assert!(upsert(&c, "/lib/d.flac", "曲四", None));
+
+        let counts = source_counts(&c).unwrap();
+        assert_eq!(
+            counts.iter().find(|(k, _)| k == "src-a").map(|x| x.1),
+            Some(2)
+        );
+        assert_eq!(
+            counts.iter().find(|(k, _)| k == "src-b").map(|x| x.1),
+            Some(1)
+        );
+        assert_eq!(
+            counts
+                .iter()
+                .find(|(k, _)| k == UNSPECIFIED_SOURCE)
+                .map(|x| x.1),
+            Some(1)
+        );
+
+        let known = vec!["src-a".to_string(), "src-b".to_string()];
+        assert_eq!(get_tracks_by_source(&c, "src-a", &known).unwrap().len(), 2);
+        assert_eq!(get_tracks_by_source(&c, "src-b", &known).unwrap().len(), 1);
+        assert_eq!(
+            get_tracks_by_source(&c, UNSPECIFIED_SOURCE, &known)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn rescan_does_not_erase_attribution_but_replacement_fixes_it() {
+        let c = test_conn();
+        assert!(upsert(&c, "/lib/a.flac", "曲一", Some("src-a")));
+        let first_id: i64 = c
+            .query_row(
+                "SELECT local_id FROM download_records WHERE file_path='/lib/a.flac'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        // 启动扫描 / 标签重扫传 None：不得抹掉曲源归属，也不得改写首次导入时间。
+        assert!(!upsert(&c, "/lib/a.flac", "曲一(重扫)", None));
+        assert_eq!(kind_of(&c, "/lib/a.flac"), "src-a");
+
+        // 替换决策明确传新曲源：UPDATE 同一行，local_id 与播放列表引用保留。
+        assert!(!upsert(&c, "/lib/a.flac", "曲一(替换)", Some("src-b")));
+        assert_eq!(kind_of(&c, "/lib/a.flac"), "src-b");
+        let after_id: i64 = c
+            .query_row(
+                "SELECT local_id FROM download_records WHERE file_path='/lib/a.flac'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(first_id, after_id, "替换必须复用同一行，不能 DELETE+INSERT");
+
+        // 旧挂起组无来源信息：显式归「未指定来源」。
+        assert!(!upsert(
+            &c,
+            "/lib/a.flac",
+            "曲一(旧组)",
+            Some(UNSPECIFIED_SOURCE)
+        ));
+        assert_eq!(kind_of(&c, "/lib/a.flac"), UNSPECIFIED_SOURCE);
+    }
+
+    #[test]
+    fn deleted_source_orphans_fall_into_unspecified_group() {
+        let c = test_conn();
+        assert!(upsert(&c, "/lib/a.flac", "曲一", Some("src-gone")));
+        assert!(upsert(&c, "/lib/b.flac", "曲二", None));
+        // 曲源已从配置移除，只剩仍存在的曲源列表。
+        let known = vec!["src-live".to_string()];
+        let unknown = get_tracks_by_source(&c, UNSPECIFIED_SOURCE, &known).unwrap();
+        assert_eq!(unknown.len(), 2, "孤儿归属 + 历史歌曲都归入未指定来源");
+        assert!(get_tracks_by_source(&c, "src-gone", &known).unwrap().len() == 1);
     }
 }
 

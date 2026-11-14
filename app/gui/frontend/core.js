@@ -103,10 +103,11 @@ const state = {
   // 分视图选中态：五个页面各自的「曲级选中」互不干扰。
   // value = { track: 列表中的曲目摘要, trx: /api/track 返回的完整详情 } 或 null。
   // 旧实现只有一个全局 state.current，切页后详情栏会残留上一页的数据。
-  viewSelection: { library: null, playlists: null, albums: null, artists: null, favorites: null },
+  // v0.12.7：第 6 个视图「曲源」加入分视图选中态，避免跨页串详情。
+  viewSelection: { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null },
   // 每页当前是否有可展示的详情内容（渲染时更新，供可见性仲裁使用）。
   // 无内容 → 该页的详情区（右侧栏 / 内联条）整体隐藏，不渲染占位内容。
-  detailShown: { library: false, playlists: false, albums: false, artists: false, favorites: false },
+  detailShown: { library: false, playlists: false, albums: false, artists: false, favorites: false, sources: false },
   activeTab: 'library',
   // 播放列表（本地曲库内用户自建，local_id 体系）。
   playlists: [],
@@ -122,6 +123,13 @@ const state = {
   artists: [],
   currentArtist: null,
   artistTracks: [],
+  // v0.12.7 曲源页：二级分组（按 source_kind 归属）、当前选中曲源、三级曲目。
+  // 以 source.id 为 key，改名只影响 name，不影响已导入歌曲归属。
+  sourceGroups: [],
+  currentSource: null,
+  sourceTracks: [],
+  // 曲源总览：每行状态（idle / running / done / error）与串行更新汇总，仅会话内有效。
+  sourceStatus: {},
   dlTimer: null,
   // 散落 .ncm 处理
   ncmOrganizePaths: [],
@@ -208,6 +216,8 @@ const VIEW_BOX = {
   artists: 'ar-content',
   // #32：收藏复用曲库表格，故共用同一个滚动容器（无二级栏）。
   favorites: 'library-scroll',
+  // v0.12.7：曲源页三级歌曲表容器，供选中高亮 / 右键菜单定位。
+  sources: 'sv-content',
 };
 
 // 布局风格的显示文案（1 = 横向：详情在右侧独立栏；2 = 纵向：详情内联到列表上方）。
@@ -225,14 +235,35 @@ const DEFAULT_COL_WIDTHS = {
 };
 
 async function api(path, opts) {
+  // v0.12.7：可选超时（仅轮询类请求传入）。超时只结束前端等待，
+  // 不 abort 后端正在执行的导入；导入请求本身不传 timeoutMs，保持长连接语义。
+  const timeoutMs = opts && opts.timeoutMs ? opts.timeoutMs : 0;
+  const init = Object.assign({}, opts);
+  delete init.timeoutMs;
+  let ctrl = null;
+  let timer = null;
+  if (timeoutMs > 0 && typeof AbortController !== 'undefined') {
+    ctrl = new AbortController();
+    init.signal = ctrl.signal;
+    timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  }
   try {
-    const res = await fetch(path, opts);
+    const res = await fetch(path, init);
     let data = null;
     try { data = await res.json(); } catch (e) { /* 空体 */ }
     return { ok: res.ok, data };
   } catch (e) {
     return { ok: false, data: null };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+}
+
+// v0.12.7：字典取值的统一入口（旧 dist 缺语言文件时退回 fallback，不外抛）。
+// 集中在此处引用 key，便于 check_i18n.py 校验「字典无未使用条目」。
+function t(key, params) {
+  return (window.KQK && typeof window.KQK.t === 'function')
+    ? window.KQK.t(key, params || {}) : ((params && params._fallback) || '');
 }
 
 function fmtTime(ms) {
@@ -288,6 +319,15 @@ const progressState = {
   emptyMode: false,
   // 自动消失定时器（空积压场景用）。
   autoHideTimer: null,
+  // v0.12.7：暂停只停 400ms 界面轮询（后端继续）；停止是协作式取消，不回滚已入库。
+  paused: false,
+  cancelled: false,
+  taskActive: false,
+  // 轮询连续失败次数 + 最近一次快照（面板隐藏时供胶囊读取）。
+  failStreak: 0,
+  lastSnapshot: null,
+  // 胶囊状态：updating / paused / stopped / done / error。
+  pillMode: 'updating',
 };
 
 // 动作 key → 中文文案（与后端 progress.rs 的 ImportAction 对应）。
@@ -311,6 +351,15 @@ function showProgressPanel(title) {
   if (!panel) return;
   clearAutoHideProgressPanel();
   progressState.emptyMode = false;
+  // v0.12.7：新一轮任务重置暂停 / 取消 / 失败计数，收起胶囊。
+  progressState.paused = false;
+  progressState.cancelled = false;
+  progressState.failStreak = 0;
+  progressState.taskActive = true;
+  progressState.lastSnapshot = null;
+  setProgressPillMode('updating');
+  hideProgressPill();
+  syncProgressButtons();
   panel.hidden = false;
   progressState.visible = true;
   progressState.logSeq = 0;
@@ -357,7 +406,7 @@ function scheduleAutoHideProgressPanel(ms) {
   progressState.autoHideTimer = setTimeout(() => {
     progressState.autoHideTimer = null;
     progressState.emptyMode = false;
-    hideProgressPanel();
+    finishProgressPanel();
   }, ms);
 }
 
@@ -371,6 +420,7 @@ function clearAutoHideProgressPanel() {
 // 启动进度轮询（每 400ms 拉一次）。幂等：重复调用不会起多个定时器。
 function startProgressPolling() {
   stopProgressPolling();
+  progressState.taskActive = true;
   progressState.timer = setInterval(pollProgress, 400);
 }
 
@@ -382,15 +432,33 @@ function stopProgressPolling() {
 }
 
 async function pollProgress() {
-  const { data } = await api('/api/import-progress');
-  if (!data) return;
+  // v0.12.7：轮询请求带 3s 超时；连续失败 3 次才降级提示，避免偶发抖动刷屏。
+  const { ok, data } = await api('/api/import-progress', { timeoutMs: 3000 });
+  if (!ok || !data) {
+    progressState.failStreak += 1;
+    if (progressState.failStreak === 3) {
+      setProgressPillMode('error');
+      setHint(t('progress.conn_error', { _fallback: '连接异常，进度刷新暂不可用' }));
+    }
+    return;
+  }
+  progressState.failStreak = 0;
+  if (progressState.pillMode === 'error') setProgressPillMode('updating');
+  progressState.lastSnapshot = data;
+  // 后端已收敛（processed 到达 total）→ 胶囊切「已完成」。
+  if (data.cancelled) setProgressPillMode('stopped');
+  else if (data.total > 0 && data.processed >= data.total && !data.running) setProgressPillMode('done');
   renderProgress(data);
 }
 
 function renderProgress(p) {
   const panel = $('progress-panel');
   if (!panel) return;
-  if (!progressState.visible) return;
+  // v0.12.7：面板收起 / 暂停时只更新胶囊，不触碰面板 DOM。
+  if (!progressState.visible || progressState.paused) {
+    renderProgressPill(p);
+    return;
+  }
   // 空积压单行模式：残留轮询帧不要覆盖「无积压」提示。
   if (progressState.emptyMode) return;
 
@@ -460,28 +528,146 @@ function renderProgress(p) {
     }
   }
 
-  // 底部汇总计数。
+  // 底部汇总计数；取消后切换为「已停止，保留已入库」。
   const sum = $('pp-summary');
   if (sum) {
     const parts = [`入库 ${p.imported}`, `跳过 ${p.skipped}`];
     if (p.pending) parts.push(`待转换 ${p.pending}`);
     if (p.failed) parts.push(`失败 ${p.failed}`);
-    sum.textContent = parts.join(' · ');
+    sum.textContent = p.cancelled
+      ? t('progress.stopped_keep', { _fallback: '已停止，保留已入库' }) + ' · ' + parts.join(' · ')
+      : parts.join(' · ');
+    sum.classList.toggle('is-stopped', !!p.cancelled);
   }
 }
 
-function hideProgressPanel() {
-  stopProgressPolling();
+// ---------- v0.12.7 胶囊 / 暂停 / 停止 ----------
+function progressPillLabel(mode) {
+  if (mode === 'paused') return t('progress.paused', { _fallback: '已暂停' });
+  if (mode === 'stopped') return t('progress.stopped', { _fallback: '已停止' });
+  if (mode === 'done') return t('progress.done', { _fallback: '已完成' });
+  if (mode === 'error') return t('progress.conn_error', { _fallback: '连接异常' });
+  return t('progress.updating', { _fallback: '更新中' });
+}
+
+function setProgressPillMode(mode) {
+  progressState.pillMode = mode;
+  const pill = $('progress-pill');
+  if (pill) pill.className = 'progress-pill st-' + mode;
+  const status = $('pill-status');
+  if (status) status.textContent = progressPillLabel(mode);
+  const dot = $('pill-dot');
+  if (dot) dot.className = 'pill-dot';
+}
+
+function renderProgressPill(p) {
+  const count = $('pill-count');
+  if (count) count.textContent = p && p.total > 0 ? `${p.processed} / ${p.total}` : `${(p && p.processed) || 0}`;
+  if (p && p.cancelled) setProgressPillMode('stopped');
+  showProgressPill();
+}
+
+function showProgressPill() {
+  const pill = $('progress-pill');
+  if (pill) pill.hidden = false;
+}
+
+function hideProgressPill() {
+  const pill = $('progress-pill');
+  if (pill) pill.hidden = true;
+}
+
+/** 按当前状态同步「暂停/继续」与「停止」按钮文案、可用态。 */
+function syncProgressButtons() {
+  const pause = $('pp-pause');
+  if (pause) {
+    pause.textContent = progressState.paused
+      ? t('progress.resume', { _fallback: '继续' })
+      : t('progress.pause', { _fallback: '暂停' });
+    pause.classList.toggle('is-active', progressState.paused);
+  }
+  const stop = $('pp-stop');
+  if (stop) stop.disabled = !!progressState.cancelled;
+}
+
+/** 收起：保留轮询（后台继续）、只显示胶囊；任务结束才真正停轮询。 */
+function collapseProgressPanel() {
+  const panel = $('progress-panel');
+  if (panel) panel.hidden = true;
+  progressState.visible = false;
+  renderProgressPill(progressState.lastSnapshot);
+}
+
+/** 任务结束：停轮询、隐藏面板与胶囊（空积压自动收起用）。 */
+function finishProgressPanel() {
+  finishProgressTask();
   clearAutoHideProgressPanel();
   progressState.emptyMode = false;
   const panel = $('progress-panel');
   if (panel) panel.hidden = true;
   progressState.visible = false;
+  hideProgressPill();
 }
 
-// 面板关闭按钮：用户查看完明细后手动收起（不影响正在进行的导入）。
+/** 导入请求返回：停轮询但保留面板上的最终明细，胶囊切到完成 / 已停止。 */
+function finishProgressTask() {
+  stopProgressPolling();
+  progressState.taskActive = false;
+  progressState.failStreak = 0;
+  setProgressPillMode(progressState.cancelled ? 'stopped' : 'done');
+  if (!progressState.visible) showProgressPill();
+  syncProgressButtons();
+}
+
+/** 面板隐藏后可重新打开；顺带退出暂停态并恢复 400ms 轮询。 */
+function expandProgressPanel() {
+  const panel = $('progress-panel');
+  if (panel) panel.hidden = false;
+  progressState.visible = true;
+  progressState.paused = false;
+  setProgressPillMode(progressState.cancelled ? 'stopped'
+    : (progressState.taskActive ? 'updating' : (progressState.pillMode === 'error' ? 'error' : 'done')));
+  hideProgressPill();
+  syncProgressButtons();
+  if (progressState.taskActive) startProgressPolling();
+  if (progressState.lastSnapshot) renderProgress(progressState.lastSnapshot);
+}
+
+/** 暂停 / 继续：纯前端停界面刷新，后端任务不感知、继续执行。 */
+function toggleProgressPause() {
+  if (!progressState.taskActive) return;
+  progressState.paused = !progressState.paused;
+  if (progressState.paused) {
+    stopProgressPolling();
+    setProgressPillMode('paused');
+    collapseProgressPanel();
+  } else {
+    expandProgressPanel();
+  }
+  syncProgressButtons();
+}
+
+/** 停止：POST 取消标志；剩余候选结算为跳过，已入库保留。 */
+async function stopProgressTask() {
+  if (!progressState.taskActive || progressState.cancelled) return;
+  progressState.cancelled = true;
+  setProgressPillMode('stopped');
+  syncProgressButtons();
+  const { ok } = await api('/api/import-cancel', { method: 'POST', timeoutMs: 3000 });
+  if (!ok) setHint(t('progress.conn_error', { _fallback: '连接异常，进度刷新暂不可用' }));
+  // 保持轮询到后端收敛，胶囊持续显示 N/M 与「已停止」。
+  if (!progressState.timer && progressState.taskActive) startProgressPolling();
+}
+
+// 面板关闭按钮：收起而非终止任务，轮询继续、胶囊常驻，可点胶囊重新展开。
 const ppClose = $('pp-close');
-if (ppClose) ppClose.addEventListener('click', hideProgressPanel);
+if (ppClose) ppClose.addEventListener('click', collapseProgressPanel);
+const ppPause = $('pp-pause');
+if (ppPause) ppPause.addEventListener('click', toggleProgressPause);
+const ppStop = $('pp-stop');
+if (ppStop) ppStop.addEventListener('click', stopProgressTask);
+const progressPill = $('progress-pill');
+if (progressPill) progressPill.addEventListener('click', expandProgressPanel);
 
 // 文件大小格式化（字节 → 易读单位）。
 function fmtSize(bytes) {
@@ -778,6 +964,16 @@ function viewDetail(view) {
       coverId: (state.playlistTracks[0] || {}).local_id || null,
     };
   }
+  // v0.12.7：曲源页选中分组但未选具体歌曲时，右侧详情栏显示曲源名与歌曲数。
+  if (view === 'sources' && state.currentSource) {
+    return {
+      type: 'group',
+      kind: '曲源',
+      title: state.currentSource.name,
+      count: state.currentSource.track_count,
+      coverId: (state.sourceTracks[0] || {}).local_id || null,
+    };
+  }
   return null;
 }
 
@@ -825,6 +1021,9 @@ function detailModelOf(view) {
 // 把某页面的详情写入该页的「内联详情条」（纵向布局时显示在列表上方）。
 // 渲染完成后立即重算显隐：内容为空 → 该页内联条隐藏（不留占位）。
 function renderViewDetail(view) {
+  // v0.12.7：曲源页没有独立内联详情条，只走共用右侧详情栏；
+  // 不可回退写 lib-detail，否则切回曲库会残留曲源选中态。
+  if (view === 'sources') { syncDetailVisibility(); return; }
   // #32：收藏复用曲库的内联详情条（无独立 DOM），其余页面各自一份。
   const c = LAYOUT_VIEWS[view] || LAYOUT_VIEWS.library;
   if (!c) return;
@@ -853,7 +1052,8 @@ function syncDetailVisibility() {
   const view = state.activeTab;
   // #32：收藏没有自己的内联详情条 / 布局配置，复用曲库的那一份；
   // 详情内容仍取 state.detailShown[view]（收藏自己的选中态），保持分视图隔离。
-  const styleView = view === 'favorites' ? 'library' : view;
+  // v0.12.7：曲源页无独立布局配置，复用曲库（横向右侧详情栏）。
+  const styleView = (view === 'favorites' || view === 'sources') ? 'library' : view;
   const inline = (state.layoutStyles[styleView] || 1) === 2;
   // FR-25：纵向布局时右侧详情栏隐藏，列表内图标按钮需贴列表右缘。
   document.body.classList.toggle('detail-inline', inline);
@@ -1458,6 +1658,8 @@ function sourceTracks(view) {
   if (view === 'playlists') return state.playlistTracks || [];
   if (view === 'albums') return state.albumTracks || [];
   if (view === 'artists') return state.artistTracks || [];
+  // v0.12.7：曲源页三级曲目（按 source_kind 归属查询所得），供队列 / 双击播放使用。
+  if (view === 'sources') return state.sourceTracks || [];
   return [];
 }
 
@@ -1530,6 +1732,10 @@ function queueTitle(view, named) {
   }
   if (view === 'artists') {
     return '智能播放列表 · 艺人：' + (state.currentArtist ? state.currentArtist.name : '未知艺人');
+  }
+  // v0.12.7：曲源页按归属形成的分组，队列标题带上曲源名。
+  if (view === 'sources') {
+    return '智能播放列表 · 曲源：' + (state.currentSource ? state.currentSource.name : '未指定来源');
   }
   return named ? '播放列表' : '智能播放列表 · 全部曲库';
 }
@@ -2048,10 +2254,10 @@ function dropFromPlaybackQueue(id) {
 
 // 删除后刷新当前视图与分组计数，并清掉四页内存里残留的该曲，避免详情/队列显示脏数据。
 async function refreshAfterTrackDelete(id, view) {
-  ['tracks', 'playlistTracks', 'albumTracks', 'artistTracks', 'favoriteTracks'].forEach((k) => {
+  ['tracks', 'playlistTracks', 'albumTracks', 'artistTracks', 'favoriteTracks', 'sourceTracks'].forEach((k) => {
     state[k] = (state[k] || []).filter((x) => Number(x.local_id) !== id);
   });
-  ['library', 'playlists', 'albums', 'artists', 'favorites'].forEach((v) => {
+  ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources'].forEach((v) => {
     const sel = state.viewSelection[v];
     if (sel && sel.track && Number(sel.track.local_id) === id) state.viewSelection[v] = null;
   });
@@ -2061,9 +2267,12 @@ async function refreshAfterTrackDelete(id, view) {
   else if (view === 'playlists' && state.currentPlaylist) await loadPlaylistTracks(state.currentPlaylist.id);
   else if (view === 'albums' && state.currentAlbum) await loadAlbumTracks(state.currentAlbum.name);
   else if (view === 'artists' && state.currentArtist) await loadArtistTracks(state.currentArtist.name);
+  else if (view === 'sources' && state.currentSource) await loadSourceTracks(state.currentSource.id);
   await loadPlaylists();
   if (state.activeTab === 'albums') await loadAlbums();
   if (state.activeTab === 'artists') await loadArtists();
+  // v0.12.7：替换归属修正后，曲源分组计数与曲目列表即时重算（从原列表移除、在新列表出现）。
+  if (state.activeTab === 'sources') await loadSourceGroups();
   renderActiveDetail();
   renderViewDetail(state.activeTab);
 }
@@ -2482,8 +2691,8 @@ function updateDupBadge(n) {
   const btn = $('btn-sources');
   if (btn) {
     const label = (window.KQK && typeof window.KQK.t === 'function')
-      ? window.KQK.t('sources.btn', { _fallback: '来源管理' })
-      : '来源管理';
+      ? window.KQK.t('sources.btn', { _fallback: '曲源总览' })
+      : '曲源总览';
     btn.setAttribute('aria-label', label);
     btn.title = count
       ? `${count} 组待处理重复文件，点开「${label}」处理`
@@ -2650,6 +2859,8 @@ async function submitDuplicateDecisions(prefix = 'dup') {
   if (failed.length) setHint(`部分决策未生效：${failed.join('；')}`);
   else setHint(`已处理 ${data.applied} 组重复文件`);
   updateDupBadge(data.pending_duplicates);
+  // v0.12.7：替换决策可能修正归属，曲源分组即时重算（只 UPDATE 同一行，local_id 不变）。
+  if (state.activeTab === 'sources') await loadSourceGroups();
   if ((Number(data.pending_duplicates) || 0) > 0) {
     // 仍有未决组（决策失败 / 别的批次）：保留当前界面并重新拉取。
     if (inSources) await loadSourcesDuplicates();
@@ -2757,7 +2968,7 @@ $('ncm-organize-go').addEventListener('click', async () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths: state.ncmOrganizePaths }),
   });
-  stopProgressPolling();
+  finishProgressTask();
   btn.disabled = false;
   if (!data || !data.ok) {
     setHint((data && data.error) || '处理散落 .ncm 失败');
@@ -2787,18 +2998,19 @@ function switchTab(tab) {
   if (toolbar) {
     toolbar.dataset.title = ({
       library: '全部曲库', playlists: '播放列表', albums: '专辑', artists: '歌手',
-      favorites: '喜爱'
+      favorites: '喜爱', sources: '曲源'
     })[tab] || '全部曲库';
   }
-  ['library', 'playlists', 'albums', 'artists', 'favorites'].forEach((v) => {
+  ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources'].forEach((v) => {
     const btn = $(v === 'favorites' ? 'btn-favorites' : 'tab-' + v);
     if (btn) btn.classList.toggle('active', tab === v);
   });
-  // 收藏与曲库共用同一张表格 DOM；其余三页各自独立 pane。
+  // 收藏与曲库共用同一张表格 DOM；其余页面各自独立 pane。
   $('library-pane').hidden = !(tab === 'library' || tab === 'favorites');
   $('playlists-pane').hidden = (tab !== 'playlists');
   $('albums-pane').hidden = (tab !== 'albums');
   $('artists-pane').hidden = (tab !== 'artists');
+  $('sources-view-pane').hidden = (tab !== 'sources');
   const fb = $('track-filter-bar');
   if (fb) fb.hidden = (tab === 'favorites');
   const bar = $('favorites-bar');
@@ -2816,6 +3028,8 @@ function switchTab(tab) {
   }
   if (tab === 'albums') loadAlbums();
   if (tab === 'artists') loadArtists();
+  // v0.12.7：曲源页复用「二级分组 + 三级曲目」骨架，进入时按归属重新分组。
+  if (tab === 'sources') loadSourceGroups();
   // #33：进入收藏视图先同步按当前缓存重绘，再异步取权威集合。不能只等 loadFavorites()，
   // 否则后端稍慢 / 不可用时表格会残留「全部曲库」的行（用户报告「点进去是全部音乐」）。
   if (tab === 'favorites') {
@@ -3246,8 +3460,9 @@ async function removeFromPlaylist(local_id) {
 // 通用：把曲目渲染为与播放列表内一致的表格（只读浏览，不含「移除」等编辑操作）。
 function renderBrowseTracks(boxId, tracks, emptyMsg) {
   const box = $(boxId);
-  // 右键菜单要知道触发来源：al-content = 专辑页，ar-content = 歌手页。
-  const ctxView = boxId === 'al-content' ? 'albums' : 'artists';
+  // 右键菜单要知道触发来源：al-content = 专辑页，ar-content = 歌手页，sv-content = 曲源页。
+  const ctxView = boxId === 'al-content' ? 'albums'
+    : (boxId === 'sv-content' ? 'sources' : 'artists');
   if (!tracks.length) {
     box.innerHTML = '<div class="placeholder">' + esc(emptyMsg) + '</div>';
     return;
@@ -3827,7 +4042,7 @@ async function runImportNetease() {
   showProgressPanel('本地网易云曲库');
   startProgressPolling();
   const { data } = await api('/api/import-netease', { method: 'POST' });
-  stopProgressPolling();
+  finishProgressTask();
   if (data && data.ok) {
     const parts = [`入库 ${data.imported}`];
     if (data.skipped) parts.push(`跳过 ${data.skipped}`);
@@ -3881,7 +4096,7 @@ $('import-run').addEventListener('click', async () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path, mode }),
   });
-  stopProgressPolling();
+  finishProgressTask();
   setHint(data && data.ok
     ? `导入完成：新增 ${data.imported}，跳过 ${data.skipped}${data.pending ? `，待转换 ${data.pending}` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`
     : (data && data.error) || '导入失败');
@@ -3902,12 +4117,14 @@ state.sourcesCurrentId = '';
 state.sourcesPane = 'source';
 state.sourcesAdding = false;
 state.sourcesProbe = null;
-const SOURCES_FIXED_PANES = ['manual', 'duplicates', 'ncm'];
+const SOURCES_FIXED_PANES = ['overview', 'manual', 'duplicates', 'ncm'];
 
-async function openSourcesModal(pane = 'source') {
+async function openSourcesModal(pane = 'overview') {
   $('sources-modal').hidden = false;
   await loadSources();
   activateSourcesPane(pane);
+  // v0.12.7：打开总览时做一次只读检查（不写库、不复制、不联网）。
+  if (pane === 'overview') checkSourceWatch();
 }
 
 function closeSourcesModal() {
@@ -3955,6 +4172,8 @@ function activateSourcesPane(pane) {
   syncSourcesActive();
   const content = document.querySelector('#sources-modal .settings-content');
   if (content) content.scrollTop = 0;
+  // v0.12.7：切到总览重绘表格并做一次只读检查；弹窗宽高固定，仅内容区内部滚动。
+  if (target === 'overview') { renderSourceOverview(); checkSourceWatch(); }
   if (target === 'duplicates') loadSourcesDuplicates();
   if (target === 'ncm') renderSourcesNcm();
 }
@@ -3968,7 +4187,7 @@ function renderSourcesList() {
     const empty = document.createElement('div');
     empty.className = 'sources-empty';
     empty.style.padding = '12px';
-    empty.textContent = '暂无来源';
+    empty.textContent = '暂无曲源';
     box.appendChild(empty);
   }
   state.sources.forEach((s) => {
@@ -3977,7 +4196,7 @@ function renderSourcesList() {
     btn.className = 'settings-tab' + (s.enabled ? '' : ' is-off');
     btn.dataset.pane = 'source';
     btn.dataset.sourceId = s.id;
-    btn.innerHTML = `<span><strong>${esc(s.name || s.path || '未命名来源')}</strong>` +
+    btn.innerHTML = `<span><strong>${esc(s.name || s.path || '未命名曲源')}</strong>` +
       `<small>${esc(s.path || '未设置目录')}${s.is_netease ? ' · 网易云' : ''}</small></span>`;
     btn.addEventListener('click', () => {
       state.sourcesAdding = false;
@@ -3994,10 +4213,227 @@ function renderSourcesList() {
     btn.type = 'button';
     btn.className = 'settings-tab';
     btn.dataset.new = '1';
-    btn.innerHTML = '<span><strong>＋ 新来源</strong><small>选择一个本地目录</small></span>';
+    btn.innerHTML = '<span><strong>＋ 新曲源</strong><small>选择一个本地目录</small></span>';
     box.appendChild(btn);
   }
   syncSourcesActive();
+}
+
+// ==========================================================================
+// v0.12.7 曲源总览：6 列表格 / 串行更新 / 持续监听 / 逐行操作
+// 所有动态文案集中在此处以字面量 key 调用翻译函数，供 check_i18n.py 校验无未使用条目。
+// ==========================================================================
+state.sourceFoundTotal = 0;
+state.sourceFoundIds = [];
+state.sourceUpdatingAll = false;
+state.sourceSummary = { done: 0, total: 0, imported: 0, skipped: 0 };
+state.unspecifiedSourceId = 'local_scan';
+
+function sourceLabels() {
+  return {
+    importOnce: t('sources.import_once', { _fallback: '立即导入一次' }),
+    watch: t('sources.watch', { _fallback: '持续监听' }),
+    del: t('sources.delete', { _fallback: '删除' }),
+    enabled: t('sources.enabled', { _fallback: '启用' }),
+    disabled: t('sources.disabled', { _fallback: '停用' }),
+    stIdle: t('sources.status_idle', { _fallback: '待更新' }),
+    stRunning: t('sources.status_running', { _fallback: '更新中' }),
+    stDone: t('sources.status_done', { _fallback: '已完成' }),
+    stError: t('sources.status_error', { _fallback: '更新失败' }),
+    modeCopy: t('sources.mode_copy', { _fallback: '复制' }),
+    modeMove: t('sources.mode_move', { _fallback: '移动' }),
+    typeNetease: t('sources.type_netease', { _fallback: '网易云曲源' }),
+    typeLocal: t('sources.type_local', { _fallback: '本地曲源' }),
+    unspecified: t('sources.unspecified', { _fallback: '未指定来源' }),
+    tipReadonly: t('sources.tip_readonly', {
+      _fallback: '曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹。' }),
+    tipRename: t('sources.tip_rename', {
+      _fallback: '仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属。' }),
+  };
+}
+
+function sourceGroupName(g) {
+  if (!g) return '';
+  return g.id === state.unspecifiedSourceId
+    ? t('sources.unspecified', { _fallback: '未指定来源' })
+    : (g.name || g.id);
+}
+
+function renderSourceOverview() {
+  const body = $('ov-tbody');
+  if (!body) return;
+  const L = sourceLabels();
+  const ovTip = $('ov-tip');
+  if (ovTip) ovTip.dataset.tip = L.tipReadonly;
+  const nameTip = $('src-name-tip');
+  if (nameTip) nameTip.dataset.tip = L.tipRename;
+  const list = state.sources || [];
+  const empty = $('ov-empty');
+  if (empty) empty.hidden = list.length > 0;
+  const stLabel = { idle: L.stIdle, running: L.stRunning, done: L.stDone, error: L.stError };
+  body.innerHTML = list.map((s) => {
+    const st = state.sourceStatus[s.id] || 'idle';
+    return `<tr class="ov-row${s.enabled ? '' : ' is-off'}" data-id="${esc(s.id)}">
+      <td><input class="ov-name-input" type="text" data-act="name" data-id="${esc(s.id)}"
+                 value="${esc(s.name || '')}" aria-label="曲源名称" /></td>
+      <td><span class="ov-path" title="${esc(s.path || '')}">${esc(s.path || '')}</span></td>
+      <td>${esc(s.is_netease ? L.typeNetease : L.typeLocal)}</td>
+      <td>${esc(s.mode === 'move' ? L.modeMove : L.modeCopy)}</td>
+      <td>${esc(s.enabled ? L.enabled : L.disabled)}</td>
+      <td><span class="ov-state st-${esc(st)}">${esc(stLabel[st] || L.stIdle)}</span></td>
+      <td><div class="ov-actions">
+        <button class="md-btn" type="button" data-act="import" data-id="${esc(s.id)}">${esc(L.importOnce)}</button>
+        <label class="ov-watch" title="${esc(L.watch)}"><input type="checkbox" data-act="watch"
+               data-id="${esc(s.id)}" ${s.watch ? 'checked' : ''} />${esc(L.watch)}</label>
+        <button class="md-btn" type="button" data-act="delete" data-id="${esc(s.id)}">${esc(L.del)}</button>
+      </div></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderSourceSummary() {
+  const s = state.sourceSummary;
+  const el = $('ov-summary');
+  if (el) {
+    el.textContent = t('sources.summary', {
+      done: s.done, total: s.total, imported: s.imported, skipped: s.skipped,
+      _fallback: `已完成 ${s.done}/${s.total} · 入库 ${s.imported} · 跳过 ${s.skipped}`,
+    });
+  }
+}
+
+/** 持续监听：只读检查，不写库 / 不复制 / 不联网；发现新歌仅提示，导入由用户点按钮触发。 */
+async function checkSourceWatch(opts) {
+  const silent = !!(opts && opts.silent);
+  const { ok, data } = await api('/api/sources/check', { method: 'POST', timeoutMs: 8000 });
+  if (!ok || !data || !data.ok) return;
+  const total = Number(data.total) || 0;
+  const results = data.results || [];
+  state.sourceFoundTotal = total;
+  state.sourceFoundIds = results.filter((r) => (Number(r.added) || 0) > 0).map((r) => r.id);
+  const text = $('ov-found-text');
+  if (text) {
+    text.textContent = t('sources.found', { count: total, _fallback: `发现 ${total} 首新歌` });
+  }
+  const box = $('ov-found');
+  if (box) box.hidden = silent || total <= 0;
+}
+
+/** 依次更新全部启用曲源：严格按列表顺序串行 await（全局只有一份 import_progress，并发会互相覆盖）。 */
+async function updateAllEnabledSources() {
+  if (state.sourceUpdatingAll) return;
+  const enabled = (state.sources || []).filter((s) => s.enabled);
+  state.sourceUpdatingAll = true;
+  state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0 };
+  renderSourceSummary();
+  const btn = $('ov-update-all');
+  if (btn) btn.disabled = true;
+  try {
+    for (const s of enabled) {
+      const r = await importSource(s.id, { silent: true });
+      state.sourceSummary.done += 1;
+      if (r && r.ok) {
+        state.sourceSummary.imported += r.imported || 0;
+        state.sourceSummary.skipped += r.skipped || 0;
+      }
+      renderSourceSummary();
+    }
+  } finally {
+    state.sourceUpdatingAll = false;
+    if (btn) btn.disabled = false;
+    await checkSourceWatch();
+    if (state.activeTab === 'sources') await loadSourceGroups();
+  }
+}
+
+/** 改名：只提交 name 并带上原 path（path 未变不会重新探测，is_netease 与歌曲归属均不变）。 */
+async function renameSourceOverview(id, name) {
+  const s = (state.sources || []).find((x) => x.id === id);
+  if (!s) return;
+  const next = String(name || '').trim();
+  if (!next || next === s.name) return;
+  const { data } = await api(`/api/sources/${encodeURIComponent(id)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: next, path: s.path }),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '曲源改名失败'); renderSourceOverview(); return; }
+  state.sources = data.sources || state.sources;
+  renderSourcesList();
+  renderSourceOverview();
+  renderSourceForm();
+  if (state.activeTab === 'sources') loadSourceGroups();
+  setHint('曲源名称已更新');
+}
+
+async function setSourceWatch(id, watch) {
+  const { data } = await api(`/api/sources/${encodeURIComponent(id)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ watch: !!watch }),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '持续监听设置失败'); renderSourceOverview(); return; }
+  state.sources = data.sources || state.sources;
+  renderSourceOverview();
+  await checkSourceWatch();
+}
+
+async function deleteSourceOverview(id) {
+  const s = (state.sources || []).find((x) => x.id === id);
+  if (!s) return;
+  const L = sourceLabels();
+  const yes = await showDialog({
+    title: L.del,
+    text: t('sources.delete_confirm', {
+      name: s.name || s.path,
+      _fallback: `确定删除「${s.name || s.path}」吗？只移除这条曲源记录，不会删除曲库或原始文件夹里的任何文件。`,
+    }),
+    okText: L.del,
+  });
+  if (!yes) return;
+  const { data } = await api(`/api/sources/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!data || !data.ok) { setHint((data && data.error) || '删除曲源失败'); return; }
+  state.sources = data.sources || [];
+  if (state.sourcesCurrentId === id) state.sourcesCurrentId = '';
+  renderSourcesList();
+  renderSourceForm();
+  renderSourceOverview();
+  if (state.activeTab === 'sources') loadSourceGroups();
+  setHint('曲源已删除');
+}
+
+// ==========================================================================
+// v0.12.7 rail 曲源页：二级按 source.id 分组，三级复用 renderBrowseTracks()
+// ==========================================================================
+async function loadSourceGroups() {
+  const { data } = await api('/api/sources/groups');
+  if (!data || !data.ok) return;
+  state.sourceGroups = data.groups || [];
+  state.unspecifiedSourceId = data.unspecified_id || 'local_scan';
+  const cur = state.currentSource && state.currentSource.id;
+  if (cur && !state.sourceGroups.some((g) => g.id === cur)) state.currentSource = null;
+  renderSourceGroups();
+  if (state.currentSource) await loadSourceTracks(state.currentSource.id);
+}
+
+function renderSourceGroups() {
+  const items = (state.sourceGroups || []).map((g) => ({
+    id: g.id, name: sourceGroupName(g), track_count: g.count || 0,
+  }));
+  renderGroupList('sv-list', items, '暂无曲源', 'id', state.currentSource && state.currentSource.id);
+}
+
+async function loadSourceTracks(id) {
+  const { data } = await api('/api/sources/tracks?id=' + encodeURIComponent(id));
+  state.currentSource = (state.sourceGroups || []).find((g) => g.id === id)
+    || { id: id, name: id, count: 0 };
+  state.sourceTracks = (data && data.tracks) || [];
+  const title = $('sv-title');
+  if (title) title.textContent = sourceGroupName(state.currentSource);
+  const cnt = $('sv-count');
+  if (cnt) cnt.textContent = state.sourceTracks.length + ' 首';
+  renderSourceGroups();
+  renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
+  state.viewSelection.sources = null;
+  renderActiveDetail();
 }
 
 function renderSourcesNcm() {
@@ -4017,14 +4453,14 @@ function renderSourceForm() {
   $('src-form').hidden = !show;
   $('src-empty').hidden = show;
   if (!show) {
-    $('src-detail-title').textContent = '来源详情';
-    $('src-detail-sub').textContent = '选择左侧来源查看与编辑；新增来源请点左下按钮。';
+    $('src-detail-title').textContent = '曲源详情';
+    $('src-detail-sub').textContent = '选择左侧曲源查看与编辑；添加曲源请点左下按钮。';
     return;
   }
-  $('src-detail-title').textContent = adding ? '新增来源' : (s.name || '来源详情');
+  $('src-detail-title').textContent = adding ? '添加曲源' : (s.name || '曲源详情');
   $('src-detail-sub').textContent = adding
     ? '选择一个本地歌曲目录，系统会自动检测它是否是网易云曲库。'
-    : '可修改名称、目录、导入方式，或立即按此来源更新曲库。';
+    : '可修改名称、目录、导入方式，或立即按此曲源更新曲库。';
   $('src-name').value = adding ? '' : (s.name || '');
   $('src-path').value = adding ? '' : (s.path || '');
   $('src-netease').checked = adding ? false : !!s.is_netease;
@@ -4033,8 +4469,8 @@ function renderSourceForm() {
   document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.checked = r.value === mode; });
   $('src-delete').hidden = adding;
   $('src-import').hidden = adding;
-  $('src-save').textContent = adding ? '添加来源' : '保存设置';
-  $('src-probe').textContent = adding ? '选择目录后自动检测来源类型' : '';
+  $('src-save').textContent = adding ? '添加曲源' : '保存设置';
+  $('src-probe').textContent = adding ? '选择目录后自动检测曲源类型' : '';
   syncSourceModeUI();
 }
 
@@ -4132,8 +4568,8 @@ async function deleteSource() {
   const s = state.sources.find((x) => x.id === state.sourcesCurrentId);
   if (!s) return;
   const yes = await showDialog({
-    title: '删除来源',
-    text: `确定删除「${s.name || s.path}」吗？只移除这条来源记录，不会删除曲库或源目录里的任何文件。`,
+    title: '删除曲源',
+    text: `确定删除「${s.name || s.path}」吗？只移除这条曲源记录，不会删除曲库或源目录里的任何文件。`,
     okText: '删除',
   });
   if (!yes) return;
@@ -4149,21 +4585,46 @@ async function deleteSource() {
   activateSourcesPane('source');
 }
 
-/** 按来源导入：网易云来源在后端强制复制（只加不删），普通来源按所选方式。 */
-async function importSource() {
-  const s = state.sources.find((x) => x.id === state.sourcesCurrentId);
-  if (!s) return;
-  if (!s.enabled) { setHint('该来源已停用，请先启用并保存'); return; }
-  showProgressPanel(`来源 · ${s.name || s.path}`);
+/** 按来源导入：网易云来源在后端强制复制（只加不删），普通来源按所选方式。
+ *  v0.12.7：可显式传 id（总览行 / 串行更新复用）；opts.silent 表示由汇总条统一反馈。
+ *  返回 { ok, imported, skipped, pending, held, failed } 供串行更新累计。 */
+async function importSource(id, opts) {
+  const sid = id || state.sourcesCurrentId;
+  const s = state.sources.find((x) => x.id === sid);
+  if (!s) return { ok: false };
+  if (!s.enabled) {
+    if (!opts || !opts.silent) setHint('该曲源已停用，请先启用并保存');
+    return { ok: false };
+  }
+  state.sourceStatus[s.id] = 'running';
+  renderSourceOverview();
+  showProgressPanel(`曲源 · ${s.name || s.path}`);
   startProgressPolling();
   const { data } = await api(`/api/sources/${encodeURIComponent(s.id)}/import`, { method: 'POST' });
-  stopProgressPolling();
-  if (!data || !data.ok) { setHint((data && data.error) || '来源更新失败'); return; }
-  setHint(`来源更新完成：入库 ${data.imported}，跳过 ${data.skipped}` +
-    `${data.pending ? `，待转换 ${data.pending}` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
+  finishProgressTask();
+  state.sourceStatus[s.id] = (data && data.ok) ? 'done' : 'error';
+  renderSourceOverview();
+  if (!data || !data.ok) {
+    if (!opts || !opts.silent) setHint((data && data.error) || '曲源更新失败');
+    return { ok: false };
+  }
+  if (!opts || !opts.silent) {
+    setHint(`曲源更新完成：入库 ${data.imported}，跳过 ${data.skipped}` +
+      `${data.pending ? `，待转换 ${data.pending}` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
+  }
   await refreshDuplicateBadge();
-  if (data.held) activateSourcesPane('duplicates');
+  if (data.held && (!opts || !opts.silent)) activateSourcesPane('duplicates');
   loadTracks($('search').value);
+  // 归属可能已修正（替换 / 新入库），曲源页分组按需重算。
+  if (state.activeTab === 'sources') loadSourceGroups();
+  return {
+    ok: true,
+    imported: Number(data.imported) || 0,
+    skipped: Number(data.skipped) || 0,
+    pending: Number(data.pending) || 0,
+    held: Number(data.held) || 0,
+    failed: Number(data.failed) || 0,
+  };
 }
 
 /** 来源管理内的「待处理重复」页：与原对比弹窗共用渲染 / 决策逻辑。 */
@@ -4194,8 +4655,9 @@ $('sources-add').addEventListener('click', () => {
 });
 document.querySelectorAll('#sources-modal .sources-fixed').forEach((tab) => {
   tab.addEventListener('click', () => {
-    // 「手动导入文件夹」沿用原通用导入弹窗，零行为改动。
-    if (tab.dataset.pane === 'manual') { openImportModal(); return; }
+    // v0.12.7：入口收敛 —— 「添加曲源」直接切到新增态，不再叠开旧导入弹窗。
+    // 旧 #import-modal DOM 保留兼容，仅不再由曲源弹窗打开。
+    if (tab.dataset.pane === 'manual') { $('sources-add').click(); return; }
     activateSourcesPane(tab.dataset.pane);
   });
 });
@@ -4215,7 +4677,60 @@ $('src-path').addEventListener('blur', async () => {
 });
 $('src-save').addEventListener('click', saveSource);
 $('src-delete').addEventListener('click', deleteSource);
-$('src-import').addEventListener('click', importSource);
+$('src-import').addEventListener('click', () => importSource());
+// ---------- v0.12.7 曲源总览 / rail 曲源页事件绑定 ----------
+$('ov-update-all').addEventListener('click', updateAllEnabledSources);
+$('ov-check').addEventListener('click', () => checkSourceWatch());
+$('ov-import-all').addEventListener('click', async () => {
+  // 一键导入只针对检查出新增的曲源，仍串行复用既有 import 端点。
+  state.sourceUpdatingAll = true;
+  const ids = state.sourceFoundIds.slice();
+  state.sourceSummary = { done: 0, total: ids.length, imported: 0, skipped: 0 };
+  renderSourceSummary();
+  try {
+    for (const id of ids) {
+      if (!(state.sources || []).some((s) => s.id === id && s.enabled)) continue;
+      const r = await importSource(id, { silent: true });
+      state.sourceSummary.done += 1;
+      if (r && r.ok) {
+        state.sourceSummary.imported += r.imported || 0;
+        state.sourceSummary.skipped += r.skipped || 0;
+      }
+      renderSourceSummary();
+    }
+  } finally {
+    state.sourceUpdatingAll = false;
+    const box = $('ov-found');
+    if (box) box.hidden = true;
+    await checkSourceWatch();
+  }
+});
+$('ov-tbody').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  if (btn.dataset.act === 'import') await importSource(id);
+  else if (btn.dataset.act === 'delete') await deleteSourceOverview(id);
+});
+$('ov-tbody').addEventListener('change', async (e) => {
+  const input = e.target.closest('input[data-act]');
+  if (!input) return;
+  if (input.dataset.act === 'watch') await setSourceWatch(input.dataset.id, input.checked);
+  else if (input.dataset.act === 'name') await renameSourceOverview(input.dataset.id, input.value);
+});
+$('sv-refresh').addEventListener('click', loadSourceGroups);
+$('sv-list').addEventListener('click', async (e) => {
+  const li = e.target.closest('li[data-id]');
+  if (!li || li.classList.contains('pl-empty')) return;
+  await loadSourceTracks(li.dataset.id);
+});
+$('sv-list').addEventListener('dblclick', (e) => {
+  const li = e.target.closest('li[data-id]');
+  if (!li || li.classList.contains('pl-empty')) return;
+  const first = (state.sourceTracks || []).find((x) => Number(x.local_id) > 0);
+  if (first) startPlayback(first, 'sources', { fullGroup: true });
+  else setHint('该曲源暂无可播放的歌曲');
+});
 $('src-ncm-pick').addEventListener('click', () => pickNcmTool('src-ncm-input'));
 $('src-ncm-apply').addEventListener('click', () => applyNcmTool('src-ncm-input', 'src-ncm-copy'));
 $('src-ncm-organize').addEventListener('click', () => {
@@ -4485,7 +5000,7 @@ async function applyNcmTool(inputId, copyId) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path, copy_to_library: copy }),
   });
-  stopProgressPolling();
+  finishProgressTask();
   if (!data || !data.ok) { setHint((data && data.error) || '应用失败'); return; }
   state.ncm_ready = !!data.tool_ready;
   state.ncm_tool = data.tool_path || '';
@@ -5695,6 +6210,8 @@ window.KQK.boot = function boot() {
     restorePlaystate();
     // FR-30：必须等 [ui] 四键读回后才决定是否联网；异步检测不阻塞首屏。
     startUpdateCheckOnce();
+    // v0.12.7：启动做一次只读曲源检查（silent：不弹提示条），打开总览 / 点「检查」时再显式提示。
+    checkSourceWatch({ silent: true });
   }).catch(() => {});
   // FR-22 P1①：boot scan 在后台静默登记未决组，启动后补拉角标计数（**只更新角标，绝不自动弹窗**）。
   [1500, 5000, 12000].forEach((ms) => setTimeout(refreshDuplicateBadge, ms));

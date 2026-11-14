@@ -19,6 +19,7 @@
 //! 只入了 1 首」这类困惑。
 
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// 导入过程中对单个文件执行的动作。
@@ -113,6 +114,8 @@ pub struct ImportProgress {
     pub latest_seq: u64,
     /// 最近一次错误描述。
     pub last_error: String,
+    /// 用户已请求停止（取消剩余文件、保留已入库）。前端据此显示「已停止」。
+    pub cancelled: bool,
 }
 
 /// 日志保留上限（防止长时间导入导致内存与响应体无限膨胀）。
@@ -124,6 +127,8 @@ pub struct ProgressTracker {
     inner: Arc<Mutex<ImportProgress>>,
     /// 日志序号计数器（与 inner 分开存放，`start` 重置时同步归零）。
     seq: Arc<Mutex<u64>>,
+    /// 停止请求标志（与 DB 锁无关，`finalize` 分桶循环间以 Relaxed 读取）。
+    cancel: Arc<AtomicBool>,
     /// 可选事件回调（CLI 用它逐行打印；GUI 用轮询，故不设）。
     on_event: Option<Arc<dyn Fn(&ImportProgress) + Send + Sync>>,
 }
@@ -140,6 +145,7 @@ impl ProgressTracker {
         ProgressTracker {
             inner: Arc::new(Mutex::new(ImportProgress::default())),
             seq: Arc::new(Mutex::new(0)),
+            cancel: Arc::new(AtomicBool::new(false)),
             on_event: None,
         }
     }
@@ -153,12 +159,14 @@ impl ProgressTracker {
         ProgressTracker {
             inner: Arc::new(Mutex::new(ImportProgress::default())),
             seq: Arc::new(Mutex::new(0)),
+            cancel: Arc::new(AtomicBool::new(false)),
             on_event: Some(Arc::new(f)),
         }
     }
 
-    /// 开始一次导入：重置计数并置 `running=true`。
+    /// 开始一次导入：重置计数并置 `running=true`，同时清掉上一次的停止请求。
     pub fn start(&self, source: &str) {
+        self.cancel.store(false, Ordering::Relaxed);
         {
             let mut g = self.inner.lock().unwrap();
             *g = ImportProgress {
@@ -169,6 +177,21 @@ impl ProgressTracker {
         }
         *self.seq.lock().unwrap() = 0;
         self.emit();
+    }
+
+    /// 请求停止：只置标志，不回滚已入库结果；分桶循环下一轮检查后跳过剩余候选。
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.cancelled = true;
+        }
+        self.emit();
+    }
+
+    /// 是否已请求停止（Relaxed 足够：仅作为协作式取消的提示，无数据依赖）。
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
     }
 
     /// 结束导入：`running=false`。
@@ -388,5 +411,24 @@ mod tests {
         t.start("第二次");
         assert_eq!(t.snapshot().latest_seq, 0);
         assert!(t.entries_after(0).is_empty());
+    }
+
+    #[test]
+    fn cancel_flag_is_reset_by_start_and_exposed_in_snapshot() {
+        let t = ProgressTracker::new();
+        t.start("第一次");
+        assert!(!t.is_cancelled());
+        assert!(!t.snapshot().cancelled);
+        t.request_cancel();
+        assert!(t.is_cancelled(), "停止请求应立即可见");
+        assert!(t.snapshot().cancelled, "快照需带 cancelled 供前端显示");
+        // 已入库的计数不受停止影响（不回滚）。
+        t.end_file(EntryStatus::Imported);
+        assert_eq!(t.snapshot().imported, 1);
+        // 新一轮导入必须清掉上一轮停止请求。
+        t.start("第二次");
+        assert!(!t.is_cancelled());
+        assert!(!t.snapshot().cancelled);
+        assert_eq!(t.snapshot().imported, 0);
     }
 }

@@ -60,6 +60,12 @@ struct NameQuery {
     name: String,
 }
 
+/// `GET /api/sources/tracks?id=...`：按曲源 id 取曲目（缺省 = 未指定来源）。
+#[derive(Deserialize)]
+struct SourceTracksQuery {
+    id: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct LibraryDirectoryRequest {
     path: String,
@@ -401,10 +407,15 @@ fn build_router(
         .route("/api/import", post(import_handler))
         .route("/api/import-netease", post(import_netease_handler))
         .route("/api/import-progress", get(import_progress_handler))
+        .route("/api/import-cancel", post(import_cancel_handler))
         .route("/api/netease/library-dir", post(netease_library_dir_handler))
-        // 曲库来源管理（app 级 [[sources]]）：静态段 /probe 先于动态段 /:id 注册。
+        // 曲源管理（app 级 [[sources]]）：全部静态段必须先于动态段 /:id 注册，
+        // 否则 /check /groups /tracks 会被吞成 :id（axum 路由冲突）。
         .route("/api/sources", get(sources_get_handler).post(sources_create_handler))
         .route("/api/sources/probe", post(sources_probe_handler))
+        .route("/api/sources/check", post(sources_check_handler))
+        .route("/api/sources/groups", get(sources_groups_handler))
+        .route("/api/sources/tracks", get(sources_tracks_handler))
         .route("/api/sources/:id", put(sources_update_handler).delete(sources_delete_handler))
         .route("/api/sources/:id/import", post(sources_import_handler))
         .route("/api/playlists", get(playlists_handler).post(playlist_create_handler))
@@ -2148,6 +2159,14 @@ async fn import_progress_handler(State(st): State<AppState>) -> Response {
     axum::Json(st.import_progress.snapshot()).into_response()
 }
 
+/// `POST /api/import-cancel`：请求停止当前导入。
+/// 只置协作式取消标志，不持 DB 锁、不回滚已入库结果；剩余候选由
+/// `finalize_with_hook` 结算为「已停止 / 跳过」，保证进度收敛到总数。
+async fn import_cancel_handler(State(st): State<AppState>) -> Response {
+    st.import_progress.request_cancel();
+    axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
 // ============================================================
 // 曲库来源管理（app 级 [[sources]]，就地写入，旧字段 / 旧端点全部保留）
 // ============================================================
@@ -2160,7 +2179,8 @@ fn source_json(s: &config::SourceEntry) -> serde_json::Value {
         "path": s.path,
         "is_netease": s.is_netease,
         "mode": s.mode,
-        "enabled": s.enabled
+        "enabled": s.enabled,
+        "watch": s.watch
     })
 }
 
@@ -2296,6 +2316,10 @@ async fn sources_create_handler(
         .unwrap_or(true);
 
     let current = st.cfg.lock().unwrap().sources.clone();
+    let watch = body
+        .get("watch")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mut entry = config::SourceEntry {
         id: new_source_id(&current),
         name,
@@ -2303,6 +2327,7 @@ async fn sources_create_handler(
         is_netease,
         mode,
         enabled,
+        watch,
     };
     config::normalize_source(&mut entry);
     let mut next = current;
@@ -2355,6 +2380,9 @@ async fn sources_update_handler(
     }
     if let Some(v) = body.get("enabled").and_then(|v| v.as_bool()) {
         entry.enabled = v;
+    }
+    if let Some(v) = body.get("watch").and_then(|v| v.as_bool()) {
+        entry.watch = v;
     }
     config::normalize_source(&mut entry);
     let next: Vec<config::SourceEntry> = current
@@ -2422,9 +2450,11 @@ async fn sources_import_handler(
     let t = tracker.clone();
     let path = PathBuf::from(&s.path);
     let is_netease = s.is_netease;
+    // 曲源稳定 id 沿导入链路落到 download_records.source_kind，改名不会让归属失效。
+    let source_id = s.id.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
-        import::import_source_with_progress(&cfg, &c, &path, is_netease, mode, &t)
+        import::import_source_with_progress(&cfg, &c, &path, is_netease, mode, &source_id, &t)
     })
     .await;
     tracker.finish();
@@ -2441,6 +2471,136 @@ async fn sources_import_handler(
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
             .into_response(),
     }
+}
+
+// ---------- 曲源总览 / rail 曲源页（只读）----------
+
+/// `POST /api/sources/check`：只读扫描 `watch=true` 且启用的曲源，返回候选新增数。
+///
+/// 零新增线程、不写库、不复制、不联网；仅提示，导入必须由用户点「立即导入一次」触发。
+/// 「新增数」= 源目录内可导入音频数 − 曲库中归属该曲源的曲目数（下限 0），
+/// 属保守估计：真实去重由导入时的 `finalize_with_hook` 判定。
+async fn sources_check_handler(State(st): State<AppState>) -> Response {
+    let watched: Vec<config::SourceEntry> = st
+        .cfg
+        .lock()
+        .unwrap()
+        .sources
+        .iter()
+        .filter(|s| s.watch && s.enabled)
+        .cloned()
+        .collect();
+    let conn = st.conn.clone();
+    let (results, total) = blocking(move || {
+        let c = conn.lock().unwrap();
+        let counts = db::source_counts(&c).unwrap_or_default();
+        let mut out = Vec::new();
+        let mut total = 0u32;
+        for s in &watched {
+            let found = import::count_source_audio_files(Path::new(&s.path));
+            let in_library = counts
+                .iter()
+                .find(|(k, _)| k == &s.id)
+                .map(|(_, n)| *n)
+                .unwrap_or(0);
+            let added = found.saturating_sub(in_library);
+            total = total.saturating_add(added);
+            out.push(serde_json::json!({
+                "id": s.id,
+                "name": s.name,
+                "found": found,
+                "in_library": in_library,
+                "added": added
+            }));
+        }
+        (out, total)
+    })
+    .await;
+    axum::Json(serde_json::json!({ "ok": true, "results": results, "total": total }))
+        .into_response()
+}
+
+/// `GET /api/sources/groups`：曲源分组（按 `source_kind`，含「未指定来源」）。
+/// 只返回统计，不批量 UPDATE；曲源被删后其歌曲自动落入未指定来源组。
+async fn sources_groups_handler(State(st): State<AppState>) -> Response {
+    let sources: Vec<config::SourceEntry> = st.cfg.lock().unwrap().sources.clone();
+    let conn = st.conn.clone();
+    let counts = blocking(move || {
+        let c = conn.lock().unwrap();
+        db::source_counts(&c).unwrap_or_default()
+    })
+    .await;
+    let known: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+    let mut unspecified = 0u32;
+    for (key, n) in &counts {
+        if key == db::UNSPECIFIED_SOURCE || !known.iter().any(|k| k == key) {
+            unspecified = unspecified.saturating_add(*n);
+        }
+    }
+    let groups: Vec<serde_json::Value> = sources
+        .iter()
+        .map(|s| {
+            let n = counts
+                .iter()
+                .find(|(k, _)| k == &s.id)
+                .map(|(_, n)| *n)
+                .unwrap_or(0);
+            serde_json::json!({
+                "id": s.id,
+                "name": s.name,
+                "count": n,
+                "enabled": s.enabled,
+                "path": s.path,
+                "is_netease": s.is_netease,
+                "mode": s.mode,
+                "watch": s.watch
+            })
+        })
+        .chain(std::iter::once(serde_json::json!({
+            "id": db::UNSPECIFIED_SOURCE,
+            "name": "未指定来源",
+            "count": unspecified,
+            "enabled": true,
+            "path": "",
+            "is_netease": false,
+            "mode": "copy",
+            "watch": false
+        })))
+        .collect();
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "groups": groups,
+        "unspecified_id": db::UNSPECIFIED_SOURCE
+    }))
+    .into_response()
+}
+
+/// `GET /api/sources/tracks?id=...`：取某曲源导入的曲目（缺省为未指定来源）。
+/// 返回结构与 `/api/tracks` 一致，前端可直接复用 `renderBrowseTracks()`。
+async fn sources_tracks_handler(
+    State(st): State<AppState>,
+    Query(q): Query<SourceTracksQuery>,
+) -> Response {
+    let id = q
+        .id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| db::UNSPECIFIED_SOURCE.to_string());
+    let known: Vec<String> = st
+        .cfg
+        .lock()
+        .unwrap()
+        .sources
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    let conn = st.conn.clone();
+    let rows = blocking(move || {
+        let c = conn.lock().unwrap();
+        db::get_tracks_by_source(&c, &id, &known)
+    })
+    .await
+    .unwrap_or_default();
+    axum::Json(serde_json::json!({ "tracks": rows, "count": rows.len() })).into_response()
 }
 
 async fn import_handler(

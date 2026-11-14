@@ -17,6 +17,7 @@ use crate::is_playable_audio;
 use anyhow::anyhow;
 use rusqlite::Connection;
 use serde::Serialize;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,13 +59,9 @@ struct SourceItem {
     kind: SourceKind,
 }
 
+// 只有「没有进入 candidates」的两类源文件需要阶段②单独结算进度；
+// 成功构造成候选的曲目一律由 finalize_with_hook 的钩子逐首结算。
 enum Prepared {
-    Candidate {
-        index: usize,
-        temp: bool,
-        fname: String,
-        action: ImportAction,
-    },
     PendingNcm {
         fname: String,
     },
@@ -96,7 +93,36 @@ pub fn import_folder_with_progress(
     origin: Origin,
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
-    import_batch(cfg, conn, collect_sources(src), mode, origin, tracker)
+    import_batch(cfg, conn, collect_sources(src), mode, origin, None, tracker)
+}
+
+/// 带曲源归属的导入：`source_id` 写入每首候选，最终落到 `download_records.source_kind`。
+/// 手工选择文件夹 / 扫描 / NCM 回补走 `import_folder_with_progress`（传 None）。
+pub fn import_folder_with_progress_from_source(
+    cfg: &Config,
+    conn: &Connection,
+    src: &Path,
+    mode: ImportMode,
+    origin: Origin,
+    source_id: Option<&str>,
+    tracker: &ProgressTracker,
+) -> Result<ImportResult> {
+    import_batch(
+        cfg,
+        conn,
+        collect_sources(src),
+        mode,
+        origin,
+        source_id,
+        tracker,
+    )
+}
+
+/// 「持续监听」只读扫描：统计曲源目录内仍可导入的音频文件数。
+/// 零新增线程、不写库、不复制、不联网；结果仅用于「发现 N 首新歌」提示，
+/// 实际入库仍须用户确认后走既有判重链路。
+pub fn count_source_audio_files(dir: &Path) -> u32 {
+    collect_sources(dir).len() as u32
 }
 
 /// 递归收集源文件夹里的可播放音频与 .ncm。跳过 `.mt` / trash / 挂起目录（避免把曲库
@@ -247,22 +273,32 @@ pub fn import_source_with_progress(
     source_dir: &Path,
     is_netease: bool,
     mode: ImportMode,
+    source_id: &str,
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
     if !source_dir.is_dir() {
         anyhow::bail!("来源目录不存在或不可访问：{}", source_dir.display());
     }
     if is_netease {
-        return import_folder_with_progress(
+        return import_folder_with_progress_from_source(
             cfg,
             conn,
             source_dir,
             ImportMode::Copy,
             Origin::NeteaseSync,
+            Some(source_id),
             tracker,
         );
     }
-    import_folder_with_progress(cfg, conn, source_dir, mode, Origin::Manual, tracker)
+    import_folder_with_progress_from_source(
+        cfg,
+        conn,
+        source_dir,
+        mode,
+        Origin::Manual,
+        Some(source_id),
+        tracker,
+    )
 }
 
 /// 处理 pendingNcm 积压：把此前因「无工具」暂存的 .ncm 逐个按下载逻辑转换入库。
@@ -293,7 +329,15 @@ pub fn process_pending_ncm_with_progress(
         })
         .collect();
     items.sort_by(|a, b| a.path.cmp(&b.path));
-    match import_batch(cfg, conn, items, ImportMode::Move, Origin::NcmBackfill, tracker) {
+    match import_batch(
+        cfg,
+        conn,
+        items,
+        ImportMode::Move,
+        Origin::NcmBackfill,
+        None,
+        tracker,
+    ) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("pendingNcm 回补失败：{e}");
@@ -332,7 +376,7 @@ pub fn import_ncm_with_progress(
         fname: fname_of(src).to_string_lossy().to_string(),
         kind,
     }];
-    let res = import_batch(cfg, conn, items, mode, origin, tracker)?;
+    let res = import_batch(cfg, conn, items, mode, origin, None, tracker)?;
     if res.held > 0 {
         Ok(ImportOutcome::Held)
     } else if res.imported > 0 {
@@ -346,16 +390,86 @@ pub fn import_ncm_with_progress(
     }
 }
 
-/// 两阶段批次的公共实现：收集 → `duplicates::finalize()` → 进度结算。
+/// 与 `candidates` 下标对齐的显示信息，供批次钩子实时上报进度。
+struct CandidateMeta {
+    fname: String,
+    action: ImportAction,
+    temp: bool,
+}
+
+/// 把 `finalize_with_hook` 的逐首回调接到 `ProgressTracker`：
+/// 每首开始归位时刷新「当前文件/动作」，结果落定时立刻写日志并结算计数，
+/// 从而消除「阶段②全部复制完才批量结算」造成的 0/N 假死。
+struct ImportHook<'a> {
+    tracker: &'a ProgressTracker,
+    meta: Vec<CandidateMeta>,
+    res: RefCell<ImportResult>,
+}
+
+impl duplicates::BatchHook for ImportHook<'_> {
+    fn on_begin(&self, index: usize, _c: &Candidate) {
+        let Some(m) = self.meta.get(index) else { return };
+        self.tracker.begin_file(&m.fname);
+        self.tracker.set_action(m.action);
+    }
+
+    fn on_settled(&self, index: usize, c: &Candidate, disposition: &Disposition) {
+        let Some(m) = self.meta.get(index) else { return };
+        let mut res = self.res.borrow_mut();
+        let status = match disposition {
+            Disposition::Imported | Disposition::Updated => {
+                res.imported += 1;
+                self.tracker.log(m.action, &m.fname, EntryStatus::Imported, "");
+                EntryStatus::Imported
+            }
+            Disposition::Skipped => {
+                res.skipped += 1;
+                cleanup_temp(c, m.temp);
+                let msg = if self.tracker.is_cancelled() {
+                    "已停止，未处理"
+                } else {
+                    "曲库中已存在"
+                };
+                self.tracker
+                    .log(ImportAction::Skip, &m.fname, EntryStatus::Skipped, msg);
+                EntryStatus::Skipped
+            }
+            Disposition::Held => {
+                res.held += 1;
+                self.tracker.log(
+                    ImportAction::Stage,
+                    &m.fname,
+                    EntryStatus::Pending,
+                    "重复文件已挂起，等待对比决策",
+                );
+                EntryStatus::Pending
+            }
+            Disposition::Failed(msg) => {
+                res.failed += 1;
+                cleanup_temp(c, m.temp);
+                self.tracker
+                    .log(m.action, &m.fname, EntryStatus::Failed, msg);
+                EntryStatus::Failed
+            }
+        };
+        self.tracker.end_file(status);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.tracker.is_cancelled()
+    }
+}
+
+/// 两阶段批次的公共实现：收集 → `duplicates::finalize_with_hook()`（逐首结算）。
 fn import_batch(
     cfg: &Config,
     conn: &Connection,
     items: Vec<SourceItem>,
     mode: ImportMode,
     origin: Origin,
+    source_id: Option<&str>,
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
-    let mut res = ImportResult::default();
     tracker.set_total(items.len() as u32);
     let default_action = match mode {
         ImportMode::Copy => ImportAction::Copy,
@@ -363,6 +477,7 @@ fn import_batch(
     };
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut prepared: Vec<Prepared> = Vec::new();
+    let mut meta: Vec<CandidateMeta> = Vec::new();
 
     // ===== 阶段①：只收集，不写 DB / 不归位 / 不弹窗 =====
     for item in &items {
@@ -371,14 +486,13 @@ fn import_batch(
             SourceKind::Audio => {
                 tracker.set_action(default_action);
                 match duplicates::candidate_from_audio(cfg, &item.path, mode.into(), origin) {
-                    Ok(c) => {
-                        let index = candidates.len();
+                    Ok(mut c) => {
+                        c.source_id = source_id.map(|s| s.to_string());
                         candidates.push(c);
-                        prepared.push(Prepared::Candidate {
-                            index,
-                            temp: false,
+                        meta.push(CandidateMeta {
                             fname: item.fname.clone(),
                             action: default_action,
+                            temp: false,
                         });
                     }
                     Err(e) => prepared.push(Prepared::Failed {
@@ -416,13 +530,12 @@ fn import_batch(
                                     // 转换产物是临时文件：挂起时必须搬进 pending 目录，
                                     // 否则它会留在 download/ 被下次扫描重新入库。
                                     c.is_temp = true;
-                                    let index = candidates.len();
+                                    c.source_id = source_id.map(|s| s.to_string());
                                     candidates.push(c);
-                                    prepared.push(Prepared::Candidate {
-                                        index,
-                                        temp: true,
+                                    meta.push(CandidateMeta {
                                         fname: out_name,
                                         action: ImportAction::Move,
+                                        temp: true,
                                     });
                                 }
                                 Err(e) => {
@@ -446,47 +559,18 @@ fn import_batch(
         }
     }
 
-    // ===== 阶段②：批次结束统一判定并落地 =====
-    let outcome = duplicates::finalize(cfg, conn, &candidates)?;
+    // ===== 阶段②：逐首归位并实时结算（不再等整批结束才批量回写） =====
+    // 钩子按候选索引恰好结算一次；`prepared` 里只有「无工具暂存的 .ncm」与
+    // 「抽取失败」两类没有候选，需要在此单独结算，避免重复计数。
+    let hook = ImportHook {
+        tracker,
+        meta,
+        res: RefCell::new(ImportResult::default()),
+    };
+    duplicates::finalize_with_hook(cfg, conn, &candidates, Some(&hook))?;
+    let mut res = hook.res.into_inner();
     for p in prepared {
         match p {
-            Prepared::Candidate {
-                index,
-                temp,
-                fname,
-                action,
-            } => {
-                let status = match &outcome.dispositions[index] {
-                    Disposition::Imported | Disposition::Updated => {
-                        res.imported += 1;
-                        tracker.log(action, &fname, EntryStatus::Imported, "");
-                        EntryStatus::Imported
-                    }
-                    Disposition::Skipped => {
-                        res.skipped += 1;
-                        cleanup_temp(&candidates[index], temp);
-                        tracker.log(ImportAction::Skip, &fname, EntryStatus::Skipped, "曲库中已存在");
-                        EntryStatus::Skipped
-                    }
-                    Disposition::Held => {
-                        res.held += 1;
-                        tracker.log(
-                            ImportAction::Stage,
-                            &fname,
-                            EntryStatus::Pending,
-                            "重复文件已挂起，等待对比决策",
-                        );
-                        EntryStatus::Pending
-                    }
-                    Disposition::Failed(msg) => {
-                        res.failed += 1;
-                        cleanup_temp(&candidates[index], temp);
-                        tracker.log(action, &fname, EntryStatus::Failed, msg);
-                        EntryStatus::Failed
-                    }
-                };
-                tracker.end_file(status);
-            }
             Prepared::PendingNcm { fname } => {
                 res.pending += 1;
                 tracker.log(

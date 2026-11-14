@@ -96,6 +96,10 @@ pub struct SourceEntry {
     pub mode: String,
     #[serde(default = "default_source_enabled")]
     pub enabled: bool,
+    /// 「持续监听」开关：仅在应用启动 / 打开曲源总览 / 手动「检查」时只读扫描一次，
+    /// 发现新歌只提示，不自动导入、不建后台线程。`serde(default)` 兼容旧 TOML。
+    #[serde(default)]
+    pub watch: bool,
 }
 
 fn default_source_mode() -> String {
@@ -1728,6 +1732,7 @@ pub fn upsert_sources_section(text: &str, sources: &[SourceEntry]) -> String {
         out.push(format!("is_netease = {}", s.is_netease));
         out.push(format!("mode = {}", toml::Value::String(s.mode.clone())));
         out.push(format!("enabled = {}", s.enabled));
+        out.push(format!("watch = {}", s.watch));
     }
     let mut result = out.join("\n");
     if !result.ends_with('\n') {
@@ -1771,6 +1776,7 @@ pub fn migrate_legacy_netease_source(app: &mut AppSettings, path: &Path) {
         is_netease: true,
         mode: "copy".to_string(),
         enabled: true,
+        watch: false,
     });
     if let Err(e) = save_sources_in_place(path, &app.sources) {
         eprintln!("[config] 迁移本地网易云曲库来源失败：{e}");
@@ -3105,6 +3111,7 @@ my_custom = "keep me"
             is_netease: true,
             mode: "copy".into(),
             enabled: true,
+            watch: true,
         }];
         let out = upsert_sources_section(orig, &sources);
         assert!(out.contains("# 用户自备配置，请勿删除"), "注释应保留");
@@ -3112,10 +3119,19 @@ my_custom = "keep me"
         assert!(out.contains("my_custom = \"keep me\""), "未知键应保留");
         assert!(out.contains("[[sources]]"), "应写出来源段");
         assert!(out.contains("is_netease = true"));
+        assert!(out.contains("watch = true"), "监听开关必须落盘，否则重启丢失");
+        // 旧 TOML（有 [[sources]] 但无 watch 键）必须解析为 false，不报错。
+        let legacy: AppSettings = toml::from_str(
+            "[[sources]]\nid = \"old\"\nname = \"旧\"\npath = \"D:/x\"\nenabled = true\n",
+        )
+        .expect("旧配置应仍可解析");
+        assert_eq!(legacy.sources.len(), 1);
+        assert!(!legacy.sources[0].watch, "缺少 watch 键时默认关闭");
         // [sources_meta] 属未知段，serde 应忽略；结果仍是可解析的合法 TOML。
         let parsed: AppSettings = toml::from_str(&out).expect("应为合法 TOML");
         assert_eq!(parsed.sources.len(), 1);
         assert_eq!(parsed.sources[0].path, "D:/CloudMusic");
+        assert!(parsed.sources[0].watch, "写盘后回读应保留 watch");
         assert_eq!(parsed.netease.library_dir, PathBuf::from("D:/CloudMusic"));
     }
 
@@ -3150,6 +3166,7 @@ enabled = false
             is_netease: true,
             mode: "move".into(),
             enabled: true,
+            watch: false,
         };
         normalize_source(&mut s);
         assert_eq!(s.id, "x");
@@ -3174,6 +3191,7 @@ enabled = false
             is_netease: true,
             mode: "move".into(),
             enabled: false,
+            watch: false,
         }];
         save_sources_in_place(&path, &sources).expect("保存应成功");
         let text = std::fs::read_to_string(&path).expect("应能读回");

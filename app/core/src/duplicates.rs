@@ -166,6 +166,12 @@ pub struct Candidate {
     /// NCM 转换产物是临时文件；挂起时必须搬进 pending 目录，否则会被下次 scan 重新入库。
     #[serde(default)]
     pub is_temp: bool,
+    /// 曲源 id（app 级 `[[sources]]` 的稳定 id）。`None` = 未指定来源（扫描 /
+    /// NCM 回填 / 库内文件）。落库写入 `download_records.source_kind`；替换决策
+    /// 时以新文件的归属覆盖旧行，实现「从原曲源列表移到新曲源列表」。
+    /// `serde(default)` 保证旧 `pending-duplicates.json` 反序列化兼容。
+    #[serde(default)]
+    pub source_id: Option<String>,
 }
 
 impl Candidate {
@@ -485,6 +491,8 @@ pub fn candidate_from_audio(
         mode,
         origin,
         is_temp: false,
+        // 曲源归属由 import.rs 阶段①按入口显式覆盖；扫描 / NCM 回填保持 None。
+        source_id: None,
     })
 }
 
@@ -599,17 +607,44 @@ pub struct BatchOutcome {
 // 阶段②：批次结束统一判定 + 落地
 // ============================================================
 
+/// 批次钩子：让调用方在「每首开始归位 / 每首结果落定」时实时上报进度，
+/// 并在分桶循环之间协作式检查停止请求。
+///
+/// 约束：`finalize_with_hook` 对每个候选索引**恰好**触发一次 `on_begin` +
+/// `on_settled`（含 Hold 桶的多个索引与取消后未处理的剩余索引），否则
+/// `ProgressTracker` 的 `processed` 无法收敛到 `total`。
+pub trait BatchHook {
+    fn on_begin(&self, index: usize, c: &Candidate);
+    fn on_settled(&self, index: usize, c: &Candidate, disposition: &Disposition);
+    fn is_cancelled(&self) -> bool;
+}
+
 /// 把候选按三元组分桶，批次结束统一判定；只在这一步写 DB / 搬文件 / 登记挂起组。
+/// 保留原签名作为薄包装，启动扫描（`library.rs`）与其它调用方零改动。
 pub fn finalize(
     cfg: &Config,
     conn: &Connection,
     candidates: &[Candidate],
+) -> Result<BatchOutcome> {
+    finalize_with_hook(cfg, conn, candidates, None)
+}
+
+/// 带可选钩子的批次实现。`hook=None` 时与原 `finalize` 行为逐字等价。
+///
+/// 停止语义：分桶循环开始前检查取消标志，命中则**跳过剩余桶**，已入库结果不回滚；
+/// 剩余索引在补结算循环里按预填的 `Skipped` 结算，保证进度收敛到总数。
+pub fn finalize_with_hook(
+    cfg: &Config,
+    conn: &Connection,
+    candidates: &[Candidate],
+    hook: Option<&dyn BatchHook>,
 ) -> Result<BatchOutcome> {
     let n = candidates.len();
     let mut out = BatchOutcome {
         dispositions: vec![Disposition::Skipped; n],
         ..Default::default()
     };
+    let mut settled = vec![false; n];
     let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, c) in candidates.iter().enumerate() {
         buckets.entry(c.triple().key()).or_default().push(i);
@@ -618,6 +653,9 @@ pub fn finalize(
     let mut dirty = false;
 
     for (_key, idxs) in buckets {
+        if hook.is_some_and(|h| h.is_cancelled()) {
+            break;
+        }
         let exclude: Vec<String> = idxs.iter().map(|&i| candidates[i].source.clone()).collect();
         let first = &candidates[idxs[0]];
         let existing = existing_for(conn, &first.triple(), &exclude)?;
@@ -635,6 +673,9 @@ pub fn finalize(
         match plan {
             BucketPlan::Import => {
                 let i = idxs[0];
+                if let Some(h) = hook {
+                    h.on_begin(i, &candidates[i]);
+                }
                 match import_candidate(cfg, conn, &candidates[i]) {
                     Ok(inserted) => {
                         out.dispositions[i] = if inserted {
@@ -652,14 +693,30 @@ pub fn finalize(
                         log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
                     }
                 }
+                if let Some(h) = hook {
+                    h.on_settled(i, &candidates[i], &out.dispositions[i]);
+                }
+                settled[i] = true;
             }
             BucketPlan::Skip => {
                 let i = idxs[0];
+                if let Some(h) = hook {
+                    h.on_begin(i, &candidates[i]);
+                }
                 out.skipped += 1;
                 out.dispositions[i] = Disposition::Skipped;
                 log_for_candidate(cfg, "skip", &candidates[i], "ok", Some("同大小，静默跳过"));
+                if let Some(h) = hook {
+                    h.on_settled(i, &candidates[i], &out.dispositions[i]);
+                }
+                settled[i] = true;
             }
             BucketPlan::Hold => {
+                for &i in &idxs {
+                    if let Some(h) = hook {
+                        h.on_begin(i, &candidates[i]);
+                    }
+                }
                 match register_group(cfg, &candidates, &idxs, existing, &mut store) {
                     Ok(_) => {
                         for &i in &idxs {
@@ -677,7 +734,23 @@ pub fn finalize(
                         }
                     }
                 }
+                for &i in &idxs {
+                    if let Some(h) = hook {
+                        h.on_settled(i, &candidates[i], &out.dispositions[i]);
+                    }
+                    settled[i] = true;
+                }
             }
+        }
+    }
+    // 补结算：取消跳过的桶 / 任何未被上面覆盖的索引，按预填的 Skipped 收敛。
+    for i in 0..n {
+        if settled[i] {
+            continue;
+        }
+        if let Some(h) = hook {
+            h.on_begin(i, &candidates[i]);
+            h.on_settled(i, &candidates[i], &out.dispositions[i]);
         }
     }
     if dirty {
@@ -793,7 +866,7 @@ fn import_candidate(_cfg: &Config, conn: &Connection, c: &Candidate) -> Result<b
         }
     }
     let md = std::fs::metadata(&target)?;
-    let inserted = db::upsert_local_record(
+    let inserted = db::upsert_local_record_with_source(
         conn,
         &target.to_string_lossy(),
         &c.name,
@@ -811,6 +884,7 @@ fn import_candidate(_cfg: &Config, conn: &Connection, c: &Candidate) -> Result<b
         file_created_ms(&target),
         c.genre.as_deref(),
         c.year,
+        c.source_id.as_deref(),
     )?;
     Ok(inserted)
 }
@@ -953,7 +1027,14 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
         }
     }
     let md = std::fs::metadata(&target)?;
-    db::upsert_local_record(
+    // C3①：复用旧 file_path 走 UPDATE，保留 local_id 与播放列表引用；同时把归属
+    // 改成新文件的曲源，前端重新分组即「从原列表删除、在新列表添加」。
+    // 旧 pending JSON 无来源信息时显式归「未指定来源」（不能传 None，那会保留旧归属）。
+    let source_id = chosen
+        .source_id
+        .as_deref()
+        .unwrap_or(db::UNSPECIFIED_SOURCE);
+    db::upsert_local_record_with_source(
         conn,
         &target.to_string_lossy(),
         &chosen.name,
@@ -971,6 +1052,7 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
         file_created_ms(&target),
         chosen.genre.as_deref(),
         chosen.year,
+        Some(source_id),
     )?;
     Ok(())
 }
@@ -1163,7 +1245,7 @@ mod tests {
                     size: 100, mtime: 0, sample_rate: None, bit_depth: None, bitrate: None,
                     channels: None, duration_ms: None, quality_tier: "lossless".into(),
                     genre: None, year: None,
-                    mode: FileMode::Copy, origin: Origin::Manual, is_temp: false,
+                    mode: FileMode::Copy, origin: Origin::Manual, is_temp: false, source_id: None,
                 },
                 Candidate {
                     id: "cand-3".into(), source: "y".into(), source_lrc: None, target: "t".into(),
@@ -1171,7 +1253,7 @@ mod tests {
                     size: 200, mtime: 0, sample_rate: None, bit_depth: None, bitrate: None,
                     channels: None, duration_ms: None, quality_tier: "lossless".into(),
                     genre: None, year: None,
-                    mode: FileMode::Copy, origin: Origin::Manual, is_temp: false,
+                    mode: FileMode::Copy, origin: Origin::Manual, is_temp: false, source_id: None,
                 },
             ],
             suggested: None,
@@ -1189,6 +1271,136 @@ mod tests {
 
         clear_history(&cfg).unwrap();
         assert!(last_decision(&cfg, "k").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 造一个不落磁盘的候选：Manual + Copy，`stage_on_hold()` 为 false，
+    /// 因此 Hold 桶只登记 pending 组，不会搬文件，适合纯逻辑单测。
+    fn hook_candidate(name: &str, source: &str) -> Candidate {
+        Candidate {
+            id: format!("cand-{source}"),
+            source: source.into(),
+            source_lrc: None,
+            target: format!("/lib/{name}.flac"),
+            name: name.into(),
+            artist: "A".into(),
+            album: None,
+            format: "flac".into(),
+            size: 100,
+            mtime: 0,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate: None,
+            channels: None,
+            duration_ms: None,
+            quality_tier: "lossless".into(),
+            genre: None,
+            year: None,
+            mode: FileMode::Copy,
+            origin: Origin::Manual,
+            is_temp: false,
+            source_id: Some("src-a".into()),
+        }
+    }
+
+    struct RecordingHook {
+        /// 第几次 `is_cancelled()` 起返回 true；`None` = 永不取消。
+        cancel_at: Option<usize>,
+        checks: std::cell::Cell<usize>,
+        begun: std::cell::RefCell<Vec<usize>>,
+        settled: std::cell::RefCell<Vec<usize>>,
+    }
+
+    impl RecordingHook {
+        fn new(cancel_at: Option<usize>) -> Self {
+            RecordingHook {
+                cancel_at,
+                checks: std::cell::Cell::new(0),
+                begun: std::cell::RefCell::new(Vec::new()),
+                settled: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl BatchHook for RecordingHook {
+        fn on_begin(&self, index: usize, _c: &Candidate) {
+            self.begun.borrow_mut().push(index);
+        }
+        fn on_settled(&self, index: usize, _c: &Candidate, _d: &Disposition) {
+            self.settled.borrow_mut().push(index);
+        }
+        fn is_cancelled(&self) -> bool {
+            let n = self.checks.get() + 1;
+            self.checks.set(n);
+            self.cancel_at.is_some_and(|k| n >= k)
+        }
+    }
+
+    #[test]
+    fn finalize_hook_settles_every_index_once_when_cancelled_upfront() {
+        use crate::db;
+        let dir = std::env::temp_dir().join(format!("kqk-hook-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".mt")).unwrap();
+        let cfg = crate::config::build_library_config(&dir, "artist_album", "");
+        let conn = db::open(&cfg).unwrap();
+        let candidates: Vec<Candidate> = (0..5)
+            .map(|i| hook_candidate(&format!("T{i}"), &format!("/src/{i}.flac")))
+            .collect();
+        let hook = RecordingHook::new(Some(1));
+        let out = finalize_with_hook(&cfg, &conn, &candidates, Some(&hook)).unwrap();
+
+        // 分桶循环立即 break，5 个索引全部走补结算：一个不漏、一个不重。
+        let mut settled = hook.settled.borrow().clone();
+        settled.sort_unstable();
+        assert_eq!(settled, vec![0, 1, 2, 3, 4]);
+        let mut begun = hook.begun.borrow().clone();
+        begun.sort_unstable();
+        assert_eq!(begun, vec![0, 1, 2, 3, 4]);
+        assert_eq!(out.dispositions.len(), 5);
+        assert!(out
+            .dispositions
+            .iter()
+            .all(|d| *d == Disposition::Skipped));
+        assert_eq!(out.imported, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finalize_hook_hold_bucket_settles_all_members_and_cancel_keeps_done() {
+        use crate::db;
+        let dir = std::env::temp_dir().join(format!("kqk-hook-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".mt")).unwrap();
+        let cfg = crate::config::build_library_config(&dir, "artist_album", "");
+        let conn = db::open(&cfg).unwrap();
+        // 两个三元组不同的桶，各 2 个候选 → 都判 Hold；第二次检查时请求停止。
+        let candidates = vec![
+            hook_candidate("T1", "/src/1.flac"),
+            hook_candidate("T1", "/src/2.flac"),
+            hook_candidate("T2", "/src/3.flac"),
+            hook_candidate("T2", "/src/4.flac"),
+        ];
+        let hook = RecordingHook::new(Some(2));
+        let out = finalize_with_hook(&cfg, &conn, &candidates, Some(&hook)).unwrap();
+
+        let mut settled = hook.settled.borrow().clone();
+        settled.sort_unstable();
+        assert_eq!(settled, vec![0, 1, 2, 3], "Hold 桶的每个成员都要结算");
+        // 第一个桶已登记（held=2）不回滚；第二个桶跳过，仍结算为 Skipped。
+        assert_eq!(out.held, 2);
+        assert_eq!(out.dispositions.len(), 4);
+        assert_eq!(
+            out.dispositions.iter().filter(|d| **d == Disposition::Held).count(),
+            2
+        );
+        assert_eq!(
+            out.dispositions
+                .iter()
+                .filter(|d| **d == Disposition::Skipped)
+                .count(),
+            2
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

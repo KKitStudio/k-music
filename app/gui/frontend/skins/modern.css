@@ -399,6 +399,18 @@ html.skin-modern body.skin-active .toolbar { border-color: var(--divider); }
 html.skin-modern .pane-handle,
 html.skin-modern .pane-resizer { display: none; }
 
+/* ---------- v0.12.7：第 6 个 Tab「曲源」的 rail 让位 ----------
+   新增一枚 38px Tab 后，中段导航整体下移；仅扩大底部预留，避免与曲库状态块 / 设置块重叠。
+   不覆盖 classic：全部规则带 html.skin-modern 前缀，且沿用 @import classic.css 的基础样式。 */
+html.skin-modern .sidebar { padding-bottom: 176px; }
+html.skin-modern #tab-sources.active { box-shadow: inset 3px 0 0 var(--primary); }
+html.skin-modern .progress-pill,
+html.skin-modern .progress-panel { background: var(--surface-2); }
+html.skin-modern .src-tip::after { background: var(--rail); color: var(--rail-text); }
+@media (max-width: 860px) {
+  html.skin-modern .sidebar { padding-bottom: 160px; }
+}
+
 /* ------------------------------------------------------------
    v0.12.2 曲库来源管理图标化：两枚维护图标收进「当前曲库」卡片右侧，
    与 #btn-switch-library 同排，不再单独占一行（原 top:112px 与卡片底边重叠）。

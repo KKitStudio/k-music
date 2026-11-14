@@ -1735,7 +1735,8 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 
 /* 弹窗与设置面板同构：现有 .settings-* 规则以 #settings-modal 限定，故显式对齐一份。 */
 #sources-modal .settings-modal {
-  width: min(880px, calc(100vw - 32px)); max-height: min(86vh, 780px);
+  /* v0.12.7：固定宽高，切分页只换右侧内容；内容过长由 .settings-content 内部滚动 */
+  width: min(880px, calc(100vw - 32px)); height: min(86vh, 780px); max-height: min(86vh, 780px);
   padding: 0; overflow: hidden; display: flex; flex-direction: column; text-align: left;
 }
 #sources-modal .settings-head {
@@ -1796,4 +1797,120 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #sources-modal #src-dup-groups { max-height: 40vh; overflow-y: auto; }
 #sources-modal .settings-value { margin-bottom: 10px; }
+
+/* ---------- v0.12.7 曲源总览 / 进度控制 / rail 曲源页（只追加，不改既有规则） ---------- */
+
+/* 进度面板头部：暂停 / 停止小按钮（停止用危险色描边，避免误点） */
+.pp-btn {
+  flex: none; height: 24px; padding: 0 9px; font-size: 12px; cursor: pointer;
+  border: 1px solid var(--divider); border-radius: 6px;
+  background: var(--surface-2); color: var(--text-soft);
+  transition: background .15s, color .15s, border-color .15s;
+}
+.pp-btn:hover { background: var(--chip-bg); color: var(--text); }
+.pp-btn.is-active { color: var(--primary); border-color: var(--primary); }
+.pp-btn-danger { color: #DC2626; border-color: #DC2626; background: transparent; }
+.pp-btn-danger:hover { color: #fff; background: #DC2626; }
+.pp-btn:disabled { opacity: .45; cursor: default; }
+.pp-summary.is-stopped { color: #DC2626; font-weight: 600; }
+
+/* 右下角胶囊：面板收起 / 暂停 / 停止 / 完成后出现，点击整枚展开 */
+.progress-pill {
+  position: fixed; right: 18px; bottom: 18px; z-index: 61;
+  display: flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 14px 0 11px; cursor: pointer;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--divider); border-left: 3px solid var(--primary);
+  border-radius: 999px; box-shadow: var(--shadow-lg);
+  font-size: 12px; transition: transform .15s, box-shadow .15s;
+}
+.progress-pill[hidden] { display: none; }
+.progress-pill:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0, 0, 0, .18); }
+.pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex: none; }
+.progress-pill.st-paused .pill-dot { background: #D97706; }
+.progress-pill.st-stopped .pill-dot { background: #DC2626; }
+.progress-pill.st-done .pill-dot { background: #16A34A; }
+.progress-pill.st-error .pill-dot { background: #64748B; }
+.pill-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+.pill-status { color: var(--text-soft); }
+@media (prefers-reduced-motion: reduce) { .progress-pill { transition: none; } }
+
+/* 曲源总览：工具栏 / 发现提示 / 6 列表格，全部在 .settings-content 内部滚动 */
+.ov-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.ov-summary { font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.ov-found {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, #D97706 40%, var(--divider));
+  border-radius: var(--radius); background: color-mix(in srgb, #D97706 10%, var(--surface));
+  color: #D97706; font-size: 13px;
+}
+.ov-found[hidden] { display: none; }
+.ov-found-mark {
+  flex: none; width: 18px; height: 18px; line-height: 18px; text-align: center;
+  border-radius: 50%; background: #D97706; color: #fff; font-size: 12px; font-weight: 700;
+}
+.ov-found #ov-found-text { flex: 1; min-width: 0; }
+.ov-table-wrap { overflow-x: auto; }
+.ov-table { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
+.ov-table th, .ov-table td {
+  padding: 9px 8px; text-align: left; vertical-align: middle;
+  border-bottom: 1px solid var(--divider); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ov-table th { font-size: 11.5px; font-weight: 600; color: var(--text-soft); background: var(--surface-2); }
+.ov-table tbody tr:hover { background: var(--chip-bg); }
+.ov-table th:nth-child(1), .ov-table td:nth-child(1) { width: 17%; }
+.ov-table th:nth-child(2), .ov-table td:nth-child(2) { width: 22%; }
+.ov-table th:nth-child(3), .ov-table td:nth-child(3) { width: 10%; }
+.ov-table th:nth-child(4), .ov-table td:nth-child(4) { width: 10%; }
+.ov-table th:nth-child(5), .ov-table td:nth-child(5) { width: 8%; }
+.ov-table th:nth-child(6), .ov-table td:nth-child(6) { width: 11%; }
+.ov-table th:nth-child(7), .ov-table td:nth-child(7) { width: 22%; }
+.ov-name-input {
+  width: 100%; height: 26px; padding: 0 7px; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); font-size: 12.5px;
+}
+.ov-name-input:hover, .ov-name-input:focus { border-color: var(--divider); background: var(--surface); outline: none; }
+.ov-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
+.ov-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.ov-actions .md-btn { height: 25px; padding: 0 8px; font-size: 11.5px; flex: none; }
+.ov-watch { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--text-soft); white-space: nowrap; }
+.ov-watch input { margin: 0; }
+.ov-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; }
+.ov-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #64748B; flex: none; }
+.ov-state.st-running::before { background: var(--primary); }
+.ov-state.st-done::before { background: #16A34A; }
+.ov-state.st-error::before { background: #DC2626; }
+.ov-row.is-off { opacity: .55; }
+
+/* 纯 tooltip：仅两处「?」，不加任何常驻说明文字 */
+.src-tip {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; margin-left: 5px; border-radius: 50%;
+  border: 1px solid var(--divider); color: var(--text-soft);
+  font-size: 10px; font-weight: 600; cursor: help; position: relative; vertical-align: middle;
+}
+.src-tip:hover, .src-tip:focus { color: var(--primary); border-color: var(--primary); outline: none; }
+.src-tip::after {
+  content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%); width: max-content; max-width: 260px;
+  padding: 8px 10px; border-radius: 8px; background: var(--text); color: var(--surface);
+  font-size: 11.5px; font-weight: 400; line-height: 1.5; white-space: normal; text-align: left;
+  box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 90;
+}
+.src-tip:hover::after, .src-tip:focus::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .src-tip::after { transition: none; } }
+
+/* rail 曲源页：复用 .playlists-pane / .pl-sidebar / .pl-main 骨架，仅补头部与计数 */
+.sources-view-pane .pl-sidebar-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--divider);
+}
+.sources-view-pane .pl-sidebar-head .md-btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.sources-view-pane .pl-main-head {
+  display: flex; align-items: baseline; gap: 8px; padding: 10px 14px;
+  font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--divider);
+}
+.sources-view-pane .sv-count { font-size: 12px; font-weight: 400; color: var(--text-soft); }
+.sources-view-pane .pl-content { overflow: auto; }
+.sources-view-pane .placeholder { padding: 32px 16px; text-align: center; color: var(--text-soft); font-size: 13px; }
 

@@ -438,6 +438,7 @@ html.skin-modern .lib-btn:hover {
   background: var(--rail-hover); color: var(--rail-text); opacity: 1; filter: none;
 }
 html.skin-modern .lib-btn svg { width: 17px; height: 17px; display: block; }
-html.skin-modern .sources-modal { border-radius: var(--radius); }
+/* v0.12.11：曲源总览改为设置子页，#sources-modal 只剩「添加曲源」独立窗口。 */
+html.skin-modern .source-add-modal { border-radius: var(--radius); }
 html.skin-modern #sources-modal .settings-head,
-html.skin-modern #sources-modal .settings-nav { background: var(--surface-2); }
+html.skin-modern #sources-modal .source-add-actions { background: var(--surface-2); }

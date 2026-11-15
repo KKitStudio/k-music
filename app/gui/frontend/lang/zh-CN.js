@@ -13,11 +13,13 @@
     'settings.playback.auto_count': '当前：{count} 首',
     // v0.12.2：顶栏入口改纯图标后，此键仍供 title / aria-label 悬浮提示使用。
     // v0.12.7：术语统一为「曲源」，旧词「曲库来源」「导入文件夹」退役。
+    // v0.12.11：曲源总览改为设置子页；「检查 / 一键导入 / 持续监听」只读检查链下线，
+    //           对应词条一并移除（check_i18n 要求字典与引用严格对齐）。
     'sources.btn': '曲源总览',
     'sources.title': '曲源总览',
     'sources.subtitle': '管理外部上游目录，按需更新本地曲库',
-    'sources.open': '打开曲源总览',
-    'sources.add': '＋ 添加曲源',
+    'sources.add': '添加曲源',
+    'sources.add_title': '添加曲源',
     'sources.duplicates': '待处理重复',
     'sources.ncm': 'NCM 工具',
     // v0.12.7：曲源总览分页 / rail 曲源页 / 进度面板
@@ -25,19 +27,8 @@
     'sources.overview': '曲源总览',
     'sources.refresh': '刷新',
     'sources.tracks_title': '曲源歌曲',
-    'sources.update_all': '依次更新全部启用曲源',
-    'sources.check': '检查',
-    'sources.import_all': '一键导入',
-    'sources.col_name': '名称',
-    'sources.col_path': '路径',
-    'sources.col_type': '类型',
-    'sources.col_mode': '导入方式',
-    'sources.col_enabled': '启用',
-    'sources.col_status': '更新状态',
-    'sources.col_actions': '操作',
+    'sources.update_all': '更新全部曲源',
     'sources.import_once': '立即导入一次',
-    'sources.watch': '持续监听',
-    'sources.found': '发现 {count} 首新歌',
     'sources.unspecified': '未指定来源',
     'sources.tip_readonly': '曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹。',
     'sources.tip_rename': '仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属。',

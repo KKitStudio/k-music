@@ -1798,6 +1798,56 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #sources-modal #src-dup-groups { max-height: 40vh; overflow-y: auto; }
 #sources-modal .settings-value { margin-bottom: 10px; }
 
+/* ---------- v0.12.11 曲源总览子页 / 添加曲源独立窗口（只追加，不改既有规则） ----------
+   设置→曲源总览是普通子页：四块单栏纵向堆叠；第 2 块内部左列表 + 右详情（可编辑）。
+   添加曲源独立窗口沿用 #sources-modal 的 .settings-* 同构样式，仅收窄宽高。 */
+#sources-modal .source-add-modal { width: min(560px, calc(100vw - 32px)); height: auto; max-height: min(86vh, 720px); }
+#sources-modal .source-add-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 4px; }
+#sources-modal .source-add-actions {
+  flex: none; justify-content: flex-end; gap: 8px;
+  padding: 14px 22px; border-top: 1px solid var(--divider); background: var(--surface-2);
+}
+#sources-modal #add-src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
+
+/* 设置子页内的四块：沿用 .settings-section 卡片，纵向堆叠 */
+#settings-modal .src-pane .src-pane-block { margin-bottom: 14px; }
+#settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--text-soft); }
+#settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
+#settings-modal .src-pane .src-split {
+  display: grid; grid-template-columns: minmax(180px, 34%) minmax(0, 1fr);
+  gap: 14px; align-items: start;
+}
+#settings-modal .src-pane .sources-list { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
+#settings-modal .src-pane .settings-tab.src-item { padding: 9px 11px; }
+#settings-modal .src-pane .settings-tab.src-item small {
+  white-space: normal; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+  -webkit-line-clamp: 1; -webkit-box-orient: vertical; word-break: break-all;
+}
+#settings-modal .src-pane .src-item-meta { margin-top: 2px; font-size: 10.5px; opacity: .8; }
+#settings-modal .src-pane .src-state { display: inline-flex; align-items: center; gap: 4px; }
+#settings-modal .src-pane .src-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #64748B; flex: none; }
+#settings-modal .src-pane .src-state.st-running::before { background: var(--primary); }
+#settings-modal .src-pane .src-state.st-done::before { background: #16A34A; }
+#settings-modal .src-pane .src-state.st-error::before { background: #DC2626; }
+#settings-modal .src-pane .src-detail { min-width: 0; }
+#settings-modal .src-pane .src-detail h5 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
+#settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
+#settings-modal .src-pane #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
+#settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
+#settings-modal .src-pane .sources-empty {
+  padding: 28px 16px; border: 1px dashed var(--divider); border-radius: var(--radius);
+  text-align: center; color: var(--text-soft); font-size: 13px; background: var(--surface-2);
+}
+#settings-modal .src-pane #src-dup-groups { max-height: 40vh; overflow-y: auto; }
+#settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--divider); }
+#settings-modal .src-pane .src-history h5 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+#settings-modal .src-pane[hidden] { display: none; }
+/* 设置面板本身只有约 604px 内容宽，窄屏把左右分栏改为上下堆叠 */
+@media (max-width: 1000px) {
+  #settings-modal .src-pane .src-split { grid-template-columns: minmax(0, 1fr); }
+  #settings-modal .src-pane .sources-list { max-height: 24vh; }
+}
+
 /* ---------- v0.12.7 曲源总览 / 进度控制 / rail 曲源页（只追加，不改既有规则） ---------- */
 
 /* 进度面板头部：暂停 / 停止小按钮（停止用危险色描边，避免误点） */

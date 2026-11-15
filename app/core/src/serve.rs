@@ -2350,6 +2350,10 @@ async fn sources_update_handler(
     AxumPath(id): AxumPath<String>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    // v0.12.12：内置「本地曲库」不是配置里的 [[sources]]，禁止被伪造的 PUT 写入。
+    if id == db::UNSPECIFIED_SOURCE {
+        return err_json("本地曲库是内置曲源，不能修改");
+    }
     let current = st.cfg.lock().unwrap().sources.clone();
     let Some(mut entry) = current.iter().find(|s| s.id == id).cloned() else {
         return err_json("来源不存在");
@@ -2408,6 +2412,10 @@ async fn sources_delete_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    // v0.12.12：内置「本地曲库」不可删除（前端已隐藏删除入口，这里再加一道 API 防线）。
+    if id == db::UNSPECIFIED_SOURCE {
+        return err_json("本地曲库是内置曲源，不能删除");
+    }
     let current = st.cfg.lock().unwrap().sources.clone();
     if !current.iter().any(|s| s.id == id) {
         return err_json("来源不存在");
@@ -2429,6 +2437,10 @@ async fn sources_import_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    // v0.12.12：内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
+    if id == db::UNSPECIFIED_SOURCE {
+        return err_json("本地曲库是内置曲源，不能按曲源导入");
+    }
     let (cfg, source) = {
         let g = st.cfg.lock().unwrap();
         (g.clone(), g.sources.iter().find(|s| s.id == id).cloned())
@@ -2520,8 +2532,8 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
         .into_response()
 }
 
-/// `GET /api/sources/groups`：曲源分组（按 `source_kind`，含「未指定来源」）。
-/// 只返回统计，不批量 UPDATE；曲源被删后其歌曲自动落入未指定来源组。
+/// `GET /api/sources/groups`：曲源分组（按 `source_kind`，含内置「本地曲库」）。
+/// 只返回统计，不批量 UPDATE；曲源被删后其歌曲自动落入内置组。
 async fn sources_groups_handler(State(st): State<AppState>) -> Response {
     let sources: Vec<config::SourceEntry> = st.cfg.lock().unwrap().sources.clone();
     let conn = st.conn.clone();
@@ -2558,7 +2570,7 @@ async fn sources_groups_handler(State(st): State<AppState>) -> Response {
         })
         .chain(std::iter::once(serde_json::json!({
             "id": db::UNSPECIFIED_SOURCE,
-            "name": "未指定来源",
+            "name": "本地曲库",
             "count": unspecified,
             "enabled": true,
             "path": "",

@@ -1746,7 +1746,8 @@ function queueTitle(view, named) {
   }
   // v0.12.7：曲源页按归属形成的分组，队列标题带上曲源名。
   if (view === 'sources') {
-    return '智能播放列表 · 曲源：' + (state.currentSource ? state.currentSource.name : '未指定来源');
+    return '智能播放列表 · 曲源：' + (state.currentSource ? state.currentSource.name
+      : t('sources.local_library', { _fallback: '本地曲库' }));
   }
   return named ? '播放列表' : '智能播放列表 · 全部曲库';
 }
@@ -4130,6 +4131,10 @@ $('import-run').addEventListener('click', async () => {
 // ==========================================================================
 state.sources = [];
 state.sourcesCurrentId = '';
+// v0.12.12：内置特殊曲源「本地曲库」的 id，与后端 db::UNSPECIFIED_SOURCE / groups 的
+// unspecified_id 一致。它只存在于前端列表（绝不写 [[sources]] 配置），因此天然不参与
+// 曲源 CRUD 与「更新全部曲源」；曲库文件夹内由扫描登记的歌曲归到这个分组。
+const LOCAL_LIBRARY_ID = 'local_scan';
 
 /** 打开设置并落到「曲源总览」子页；四块常显内容一次性刷新，无新增定时器。 */
 async function openSourcesPage() {
@@ -4177,7 +4182,9 @@ async function loadSources() {
   state.sources = data.sources || [];
   if (typeof data.pending_duplicates === 'number') updateDupBadge(data.pending_duplicates);
   if (typeof data.ncm_ready === 'boolean') state.ncm_ready = data.ncm_ready;
-  if (state.sourcesCurrentId && !state.sources.some((s) => s.id === state.sourcesCurrentId)) {
+  // 内置「本地曲库」不在 /api/sources 返回的真实列表里，选中态不能被这段清理掉。
+  if (state.sourcesCurrentId && state.sourcesCurrentId !== LOCAL_LIBRARY_ID
+      && !state.sources.some((s) => s.id === state.sourcesCurrentId)) {
     state.sourcesCurrentId = '';
   }
   renderSourcesList();
@@ -4185,7 +4192,7 @@ async function loadSources() {
   renderSourcesNcm();
 }
 
-/** 曲源信息列表：来源项（停用灰显）+ 概要信息，点选后右侧详情联动。 */
+/** 曲源信息列表：真实来源项（停用灰显）+ 常显的内置「本地曲库」特殊项；点选后右侧详情联动。 */
 function renderSourcesList() {
   const box = $('sources-list');
   if (!box) return;
@@ -4195,7 +4202,7 @@ function renderSourcesList() {
     const empty = document.createElement('div');
     empty.className = 'sources-empty';
     empty.style.padding = '12px';
-    empty.textContent = '暂无曲源';
+    empty.textContent = '暂无外部曲源';
     box.appendChild(empty);
   }
   state.sources.forEach((s) => {
@@ -4218,6 +4225,23 @@ function renderSourcesList() {
     });
     box.appendChild(btn);
   });
+  // v0.12.12：内置特殊曲源，永远排在最后（与后端 groups 的 chain(once(...)) 顺序一致）。
+  // 不写配置、不占 id、不参与更新；点它只展示只读详情，删除 / 改名 / 导入入口全部不可用。
+  const builtin = document.createElement('button');
+  builtin.type = 'button';
+  builtin.className = 'settings-tab src-item is-builtin'
+    + (state.sourcesCurrentId === LOCAL_LIBRARY_ID ? ' active' : '');
+  builtin.dataset.sourceId = LOCAL_LIBRARY_ID;
+  builtin.dataset.builtin = '1';
+  builtin.innerHTML = `<span><strong>${esc(L.localLibrary)}</strong>` +
+    `<small>${esc(state.library_dir || '（未设置曲库目录）')}</small>` +
+    `<small class="src-item-meta">${esc(L.typeLibrary)} · ${esc(L.builtinMeta)}</small></span>`;
+  builtin.addEventListener('click', () => {
+    state.sourcesCurrentId = LOCAL_LIBRARY_ID;
+    renderSourcesList();
+    renderSourceForm();
+  });
+  box.appendChild(builtin);
 }
 
 // ==========================================================================
@@ -4226,7 +4250,7 @@ function renderSourcesList() {
 // ==========================================================================
 state.sourceUpdatingAll = false;
 state.sourceSummary = { done: 0, total: 0, imported: 0, skipped: 0 };
-state.unspecifiedSourceId = 'local_scan';
+state.unspecifiedSourceId = LOCAL_LIBRARY_ID;
 
 function sourceLabels() {
   return {
@@ -4242,7 +4266,11 @@ function sourceLabels() {
     modeMove: t('sources.mode_move', { _fallback: '移动' }),
     typeNetease: t('sources.type_netease', { _fallback: '网易云曲源' }),
     typeLocal: t('sources.type_local', { _fallback: '本地曲源' }),
-    unspecified: t('sources.unspecified', { _fallback: '未指定来源' }),
+    localLibrary: t('sources.local_library', { _fallback: '本地曲库' }),
+    typeLibrary: t('sources.type_library', { _fallback: '内置曲源' }),
+    builtinMeta: t('sources.builtin_meta', { _fallback: '内置 · 不可删除' }),
+    builtinTip: t('sources.builtin_tip', {
+      _fallback: '曲库文件夹内由扫描登记的歌曲自动归入此曲源。它是内置项，不能改名、不能删除，也不参与「更新全部曲源」。' }),
     tipReadonly: t('sources.tip_readonly', {
       _fallback: '曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹。' }),
     tipRename: t('sources.tip_rename', {
@@ -4253,7 +4281,7 @@ function sourceLabels() {
 function sourceGroupName(g) {
   if (!g) return '';
   return g.id === state.unspecifiedSourceId
-    ? t('sources.unspecified', { _fallback: '未指定来源' })
+    ? t('sources.local_library', { _fallback: '本地曲库' })
     : (g.name || g.id);
 }
 
@@ -4339,21 +4367,39 @@ function renderSourcesNcm() {
   if ($('src-ncm-input') && !$('src-ncm-input').value) $('src-ncm-input').value = state.ncm_tool || '';
 }
 
-/** 右侧详情：只编辑当前选中的曲源（新增走独立窗口的 add-src-* 表单）。 */
+/** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把动作栏整体隐藏）。 */
+function setSourceFormReadonly(ro) {
+  $('src-form').classList.toggle('is-builtin', ro);
+  ['src-name', 'src-path', 'src-netease', 'src-enabled', 'src-browse',
+    'src-save', 'src-import', 'src-delete'].forEach((id) => {
+    const el = $(id);
+    if (el) el.disabled = ro;
+  });
+  document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.disabled = ro; });
+}
+
+/** 右侧详情：真实曲源可编辑；内置「本地曲库」只展示只读信息，不提供任何写操作。 */
 function renderSourceForm() {
-  const s = state.sources.find((x) => x.id === state.sourcesCurrentId);
-  $('src-form').hidden = !s;
-  $('src-empty').hidden = !!s;
-  if (!s) return;
-  $('src-detail-title').textContent = s.name || '曲源详情';
-  $('src-name').value = s.name || '';
-  $('src-path').value = s.path || '';
-  $('src-netease').checked = !!s.is_netease;
-  $('src-enabled').checked = !!s.enabled;
+  const builtin = state.sourcesCurrentId === LOCAL_LIBRARY_ID;
+  const s = builtin ? null : state.sources.find((x) => x.id === state.sourcesCurrentId);
+  const L = sourceLabels();
+  $('src-form').hidden = !s && !builtin;
+  $('src-empty').hidden = !!s || builtin;
+  // 每次都先复位，保证从内置项切回真实曲源时表单完全恢复可编辑。
+  setSourceFormReadonly(false);
+  if (!s && !builtin) return;
+  $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
+  $('src-detail-sub').textContent = builtin ? L.builtinTip
+    : '可修改名称、目录、导入方式，或立即按此曲源更新曲库。';
+  $('src-name').value = builtin ? L.localLibrary : (s.name || '');
+  $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
+  $('src-netease').checked = builtin ? false : !!s.is_netease;
+  $('src-enabled').checked = builtin ? true : !!s.enabled;
   document.querySelectorAll('input[name="src-mode"]').forEach((r) => {
-    r.checked = r.value === (s.mode || 'copy');
+    r.checked = builtin ? r.value === 'copy' : r.value === (s.mode || 'copy');
   });
   $('src-probe').textContent = '';
+  if (builtin) { setSourceFormReadonly(true); return; }
   syncSourceModeUI('src');
 }
 
@@ -4441,7 +4487,8 @@ async function sourcePayload(prefix) {
 
 /** 右侧详情「保存设置」：只 PUT 当前曲源。 */
 async function saveSource() {
-  if (!state.sourcesCurrentId) return;
+  // 内置「本地曲库」没有可写的配置记录，禁止走 sourcePayload / PUT。
+  if (!state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
   const payload = await sourcePayload('src');
   if (!payload) return;
   const { data } = await api(`/api/sources/${encodeURIComponent(state.sourcesCurrentId)}`, {
@@ -4474,6 +4521,8 @@ async function saveAddSource() {
 }
 
 async function deleteSource() {
+  // 内置「本地曲库」不可删除：按 id 先拦一道，find 不到真实记录再兜底。
+  if (state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
   const s = state.sources.find((x) => x.id === state.sourcesCurrentId);
   if (!s) return;
   const L = sourceLabels();
@@ -4501,6 +4550,8 @@ async function deleteSource() {
  *  返回 { ok, imported, skipped, pending, held, failed } 供串行更新累计。 */
 async function importSource(id, opts) {
   const sid = id || state.sourcesCurrentId;
+  // 内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
+  if (sid === LOCAL_LIBRARY_ID) return { ok: false };
   const s = state.sources.find((x) => x.id === sid);
   if (!s) return { ok: false };
   if (!s.enabled) {

@@ -1842,6 +1842,13 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--divider); }
 #settings-modal .src-pane .src-history h5 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
 #settings-modal .src-pane[hidden] { display: none; }
+/* v0.12.12：内置「本地曲库」特殊曲源只读态 —— 隐藏全部操作按钮、禁用字段，杜绝误删 / 误改。
+   modern.css 经 @import 继承本规则；用 box-shadow 做左侧标记，不改变盒模型与列表布局。 */
+#settings-modal .src-pane #src-form.is-builtin .src-actions,
+#settings-modal .src-pane #src-form.is-builtin .directory-picker > .md-btn { display: none; }
+#settings-modal .src-pane .settings-tab.src-item.is-builtin {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
 /* 设置面板本身只有约 604px 内容宽，窄屏把左右分栏改为上下堆叠 */
 @media (max-width: 1000px) {
   #settings-modal .src-pane .src-split { grid-template-columns: minmax(0, 1fr); }

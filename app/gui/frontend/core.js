@@ -1338,6 +1338,31 @@ function windowControl(action) {
   // 播放栏（.player 及其子级）按需求不纳入；两套皮肤共用同一份选择器。
   const BG_DRAG = 'html, body, .layout, .sidebar, .list-pane, .detail-pane, .playlists-pane, .pl-sidebar, .pl-main, .pl-content, .list-scroll, .detail-scroll, .filter-bar, .favorites-bar, .pl-sidebar-head, .pl-main-head, .detail-pane-head';
   const BG_BLOCK = 'button, input, select, textarea, a, label, [contenteditable], .win-controls, .topbar-search, .topbar-extras, #library-name, tr, td, th, li, img, svg, canvas, video, audio, .track-table, .pl-list, .tab-btn, .pane-resizer, .pane-handle, .col-resizer, .modal-mask, .modal, .now-view, .lyrics-drawer, .queue-drawer, .progress-panel, .progress-pill, .update-bar, .hint-bar, .player, .brand, .status, .actions, .cover, .detail-fields, .lyric-line, .gcard, .group-row, .ctx-menu';
+  // v0.12.13：原生滚动条（::-webkit-scrollbar）是伪元素，拖它时 mousedown 的
+  // e.target 就是滚动容器本身；若该容器也在 BG_DRAG 里，会把「拖滚动条」误判成
+  // 「拖背景」并发 drag，start_dragging() 抢走鼠标后滚动条就拖不动了。
+  // 按几何位置把垂直 / 水平滚动条带排除：带宽 = offset - client（含边框），
+  // 只有确实可滚动且指针落在右 / 下带内才算命中；事件目标链与 elementFromPoint
+  // 命中链都查，兼容 WebView2 把目标给到祖先或子元素的情况。
+  const dragOnScrollbar = (x, y, target) => {
+    const seen = new Set();
+    const roots = [target, document.elementFromPoint(x, y)];
+    for (const root of roots) {
+      let node = root instanceof Element ? root : null;
+      while (node && !seen.has(node)) {
+        seen.add(node);
+        const v = node.offsetWidth - node.clientWidth;
+        const h = node.offsetHeight - node.clientHeight;
+        if (v > 0 || h > 0) {
+          const r = node.getBoundingClientRect();
+          if ((v > 0 && node.scrollHeight > node.clientHeight + 1 && x >= r.right - v) ||
+              (h > 0 && node.scrollWidth > node.clientWidth + 1 && y >= r.bottom - h)) return true;
+        }
+        node = node.parentElement;
+      }
+    }
+    return false;
+  };
   // 顶栏空白区（#32 原逻辑，含交互元素排除）与背景空白区共用一条委托；
   // 双击的第二下不重复发拖动请求。
   document.addEventListener('mousedown', (e) => {
@@ -1349,6 +1374,7 @@ function windowControl(action) {
     }
     if (!(e.target instanceof Element) || !e.target.matches(BG_DRAG)) return;
     if (e.target.closest(BG_BLOCK)) return;
+    if (dragOnScrollbar(e.clientX, e.clientY, e.target)) return;
     windowControl('drag');
   });
 })();

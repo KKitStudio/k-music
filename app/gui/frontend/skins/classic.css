@@ -646,7 +646,8 @@ body.col-resizing * { cursor: col-resize !important; }
 /* 中列：播放键组在上、进度条在下；右列：工具组 + 音量。 */
 .controls { display: grid; gap: 2px; justify-items: center; min-width: 0; }
 .cbtns { display: flex; align-items: center; justify-content: center; gap: 4px; }
-.seek { display: flex; align-items: center; gap: 9px; width: 100%; max-width: 520px; }
+/* v0.12.16：上限 520 → 420，避免进度条居中后左端贴住左侧曲目区（1080 宽约留白 128px）。 */
+.seek { display: flex; align-items: center; gap: 9px; width: 100%; max-width: 420px; }
 .seek .time { font-size: 10.5px; color: var(--text-soft); width: 34px; flex: none; text-align: center; }
 .player .cbtns .md-btn {
   width: 30px; height: 30px; min-width: 30px; padding: 0;

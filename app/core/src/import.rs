@@ -408,6 +408,8 @@ struct ImportHook<'a> {
 
 impl duplicates::BatchHook for ImportHook<'_> {
     fn on_begin(&self, index: usize, _c: &Candidate) {
+        // 每首归位前检查暂停：阶段②复制大文件同样可耗时，需能被暂停挂起。
+        self.tracker.wait_if_paused();
         let Some(m) = self.meta.get(index) else { return };
         self.tracker.begin_file(&m.fname);
         self.tracker.set_action(m.action);
@@ -480,7 +482,10 @@ fn import_batch(
     let mut meta: Vec<CandidateMeta> = Vec::new();
 
     // ===== 阶段①：只收集，不写 DB / 不归位 / 不弹窗 =====
+    // 进度分子在本阶段推进（耗时最长：逐个 .ncm 走外部工具转换），
+    // 避免整段收集期 UI 一直显示 0/N；每个源文件恰好 advance 一次。
     for item in &items {
+        tracker.wait_if_paused();
         tracker.begin_file(&item.fname);
         match item.kind {
             SourceKind::Audio => {
@@ -557,6 +562,8 @@ fn import_batch(
                 }
             }
         }
+        // 一个源文件收集/转换完毕 → 进度分子 +1（与阶段②的 end_file 结果计数分离，不重复）。
+        tracker.advance();
     }
 
     // ===== 阶段②：逐首归位并实时结算（不再等整批结束才批量回写） =====

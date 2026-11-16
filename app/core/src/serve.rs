@@ -408,6 +408,8 @@ fn build_router(
         .route("/api/import-netease", post(import_netease_handler))
         .route("/api/import-progress", get(import_progress_handler))
         .route("/api/import-cancel", post(import_cancel_handler))
+        .route("/api/import-pause", post(import_pause_handler))
+        .route("/api/import-resume", post(import_resume_handler))
         .route("/api/netease/library-dir", post(netease_library_dir_handler))
         // 曲源管理（app 级 [[sources]]）：全部静态段必须先于动态段 /:id 注册，
         // 否则 /check /groups /tracks 会被吞成 :id（axum 路由冲突）。
@@ -2164,6 +2166,18 @@ async fn import_progress_handler(State(st): State<AppState>) -> Response {
 /// `finalize_with_hook` 结算为「已停止 / 跳过」，保证进度收敛到总数。
 async fn import_cancel_handler(State(st): State<AppState>) -> Response {
     st.import_progress.request_cancel();
+    axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+/// `POST /api/import-pause`：请求暂停当前导入（协作式，导入线程到下一个检查点挂起）。
+async fn import_pause_handler(State(st): State<AppState>) -> Response {
+    st.import_progress.request_pause();
+    axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+/// `POST /api/import-resume`：恢复被暂停的导入。
+async fn import_resume_handler(State(st): State<AppState>) -> Response {
+    st.import_progress.request_resume();
     axum::Json(serde_json::json!({ "ok": true })).into_response()
 }
 

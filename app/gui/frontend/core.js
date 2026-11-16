@@ -319,7 +319,7 @@ const progressState = {
   emptyMode: false,
   // 自动消失定时器（空积压场景用）。
   autoHideTimer: null,
-  // v0.12.7：暂停只停 400ms 界面轮询（后端继续）；停止是协作式取消，不回滚已入库。
+  // v0.12.18：暂停=POST 后端真实挂起导入线程；停止是协作式取消，不回滚已入库。
   paused: false,
   cancelled: false,
   taskActive: false,
@@ -446,25 +446,38 @@ async function pollProgress() {
   if (progressState.pillMode === 'error') setProgressPillMode('updating');
   progressState.lastSnapshot = data;
   // 后端已收敛（processed 到达 total）→ 胶囊切「已完成」。
+  // v0.12.18：以快照的 paused 为真值同步前端暂停态（后端才是暂停的唯一事实源）。
+  progressState.paused = !!data.paused;
   if (data.cancelled) setProgressPillMode('stopped');
+  else if (data.paused) setProgressPillMode('paused');
   else if (data.total > 0 && data.processed >= data.total && !data.running) setProgressPillMode('done');
+  else if (progressState.pillMode === 'paused') setProgressPillMode('updating');
   renderProgress(data);
+  syncProgressButtons();
 }
 
 function renderProgress(p) {
   const panel = $('progress-panel');
   if (!panel) return;
-  // v0.12.7：面板收起 / 暂停时只更新胶囊，不触碰面板 DOM。
-  if (!progressState.visible || progressState.paused) {
+  // v0.12.18：暂停时面板保持展开并继续显示真实进度（不再只在胶囊显示）；
+  // 仅「面板收起」时才跳过面板 DOM，仅更新胶囊。
+  if (!progressState.visible) {
     renderProgressPill(p);
     return;
   }
   // 空积压单行模式：残留轮询帧不要覆盖「无积压」提示。
   if (progressState.emptyMode) return;
 
-  // 标题：后端给出本次任务来源（如「本地网易云曲库」）。
+  // 标题：本次任务来源 + 真实状态（v0.12.18 修「暂停/停止仍写死更新中」）。
   const title = $('pp-title');
-  if (title && p.source) title.textContent = p.source + ' · 更新中';
+  if (title && p.source) {
+    const phase = p.cancelled
+      ? t('progress.stopped', { _fallback: '已停止' })
+      : p.paused
+        ? t('progress.paused', { _fallback: '已暂停' })
+        : t('progress.updating', { _fallback: '更新中' });
+    title.textContent = p.source + ' · ' + phase;
+  }
 
   // 计数：已处理 / 总数。
   const count = $('pp-count');
@@ -613,38 +626,50 @@ function finishProgressPanel() {
 function finishProgressTask() {
   stopProgressPolling();
   progressState.taskActive = false;
+  progressState.paused = false;
   progressState.failStreak = 0;
   setProgressPillMode(progressState.cancelled ? 'stopped' : 'done');
   if (!progressState.visible) showProgressPill();
   syncProgressButtons();
 }
 
-/** 面板隐藏后可重新打开；顺带退出暂停态并恢复 400ms 轮询。 */
+/** 面板隐藏后重新展开：恢复轮询；暂停态以后端快照为准，不在此擅自清除。 */
 function expandProgressPanel() {
   const panel = $('progress-panel');
   if (panel) panel.hidden = false;
   progressState.visible = true;
-  progressState.paused = false;
   setProgressPillMode(progressState.cancelled ? 'stopped'
-    : (progressState.taskActive ? 'updating' : (progressState.pillMode === 'error' ? 'error' : 'done')));
+    : (progressState.paused ? 'paused'
+      : (progressState.taskActive ? 'updating' : (progressState.pillMode === 'error' ? 'error' : 'done'))));
   hideProgressPill();
   syncProgressButtons();
   if (progressState.taskActive) startProgressPolling();
   if (progressState.lastSnapshot) renderProgress(progressState.lastSnapshot);
 }
 
-/** 暂停 / 继续：纯前端停界面刷新，后端任务不感知、继续执行。 */
-function toggleProgressPause() {
+/** 暂停 / 继续：POST 后端真实挂起/恢复导入；暂停时面板保持展开并继续轮询，进度自然停在最新帧。 */
+async function toggleProgressPause() {
   if (!progressState.taskActive) return;
-  progressState.paused = !progressState.paused;
-  if (progressState.paused) {
-    stopProgressPolling();
-    setProgressPillMode('paused');
-    collapseProgressPanel();
-  } else {
-    expandProgressPanel();
+  const toPaused = !progressState.paused;
+  const endpoint = toPaused ? '/api/import-pause' : '/api/import-resume';
+  const { ok } = await api(endpoint, { method: 'POST', timeoutMs: 3000 });
+  if (!ok) {
+    setHint(t('progress.conn_error', { _fallback: '连接异常，暂停请求未生效' }));
+    return;
   }
+  progressState.paused = toPaused;
+  progressState.visible = true;
+  const panel = $('progress-panel');
+  if (panel) panel.hidden = false;
+  hideProgressPill();
+  setProgressPillMode(toPaused ? 'paused' : 'updating');
   syncProgressButtons();
+  // 暂停后不停止轮询：后端挂起进度自然不动；继续后立即恢复真实刷新。
+  if (!progressState.timer && progressState.taskActive) startProgressPolling();
+  // 用刚请求的暂停态覆盖快照再渲染，让标题/状态即时反映，不等下一次轮询帧。
+  if (progressState.lastSnapshot) {
+    renderProgress(Object.assign({}, progressState.lastSnapshot, { paused: toPaused }));
+  }
 }
 
 /** 停止：POST 取消标志；剩余候选结算为跳过，已入库保留。 */

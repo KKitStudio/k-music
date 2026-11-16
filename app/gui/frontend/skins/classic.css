@@ -627,16 +627,18 @@ body.col-resizing * { cursor: col-resize !important; }
 /* ---------- 播放栏 ----------
    v0.12.15：按重设计稿迁移为三列（当前曲目 / 播放键+进度 / 工具组），
    仅调整容器分组与视觉，DOM id、事件绑定与播放状态机一字未改。
-   #35 的不变式仍要守住：文字区 176px、与中列间隙 <=14px（T3/T5），
-   #volume flex:none，1280×720 下不得挤出内容区（R8/T1/T2/T4）。
+   #35 的不变式仍要守住：与中列间隙 <=14px（T3/T5）、#volume flex:none，
+   1280×720 下不得挤出内容区（R8/T1/T2/T4）。
+   v0.12.17：进度条收窄后按用户要求把左列 176px → 260px（左宽中窄），
+   窄屏断点同步 140 → 180（仍比默认窄，不倒挂）。
    现代皮肤经 @import 继承本段，只覆盖 height / padding。 */
 .player {
-  display: grid; grid-template-columns: 176px minmax(0, 1fr) auto;
+  display: grid; grid-template-columns: 260px minmax(0, 1fr) auto;
   gap: 12px; align-items: center;
   height: 70px; padding: 0 22px; background: var(--surface);
   border-top: 1px solid var(--divider); box-shadow: 0 -4px 18px rgba(20, 30, 60, 0.08);
 }
-.player-info { width: 176px; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.player-info { width: 260px; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .now-playing { min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queue-title { min-width: 0; font-size: 11px; color: var(--text-soft); opacity: .78;
@@ -1674,11 +1676,12 @@ body.detail-collapsed .inline-detail::before { display: none; }
 /* 音量条：滑块与静音键均为 flex:none，#seek 保住 min-width:60px 不被挤破 */
 .volume-mute-btn { width: 32px; height: 32px; padding: 0; font-size: 14px; flex: none; }
 #volume { width: 92px; flex: none; accent-color: var(--primary); height: 6px; cursor: pointer; }
-/* #35：断点值必须比默认 176px 更窄，否则窄屏反而比默认态更宽（倒挂）。
-   v0.12.15：三列布局下列宽必须与文字区同步收窄，否则留白会把 T3 的 <=14px 间隙撑破。 */
+/* #35：断点值必须比默认 260px 更窄，否则窄屏反而比默认态更宽（倒挂）。
+   v0.12.15：三列布局下列宽必须与文字区同步收窄，否则留白会把 T3 的 <=14px 间隙撑破。
+   v0.12.17：默认左列 176 → 260，此处同步 140 → 180。 */
 @media (max-width: 1000px) {
-  .player { grid-template-columns: 140px minmax(0, 1fr) auto; }
-  .player-info { width: 140px; }
+  .player { grid-template-columns: 180px minmax(0, 1fr) auto; }
+  .player-info { width: 180px; }
   .controls { gap: 4px; }
   #volume { width: 64px; }
 }

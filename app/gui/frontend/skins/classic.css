@@ -1855,6 +1855,52 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   #settings-modal .src-pane .sources-list { max-height: 24vh; }
 }
 
+/* ---------- v0.12.14：曲源信息列表 A1 简约紧凑行（与 .track-table 同口径，只追加覆盖） ----------
+   原先复用设置左侧导航的 .settings-tab 卡片（10px 圆角 / 11px 图标留白 / 三行文字块 / 实心高亮 / gap 4px），
+   视觉过重。这里用更高优先级把列表项压成连续单行：无圆角无间隙、1px 半透明下分隔线、
+   名称单行 ellipsis、右端状态圆点、hover 9% / 选中 18% 主色透明叠加 + 3px 竖条。
+   modern.css 经 @import 继承本段；选择器限定在 #settings-modal .src-pane .sources-list 内，
+   不影响设置左侧分类导航，也不改任何既有规则。 */
+#settings-modal .src-pane .sources-list {
+  gap: 0;
+  border: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
+  border-radius: 0;
+}
+#settings-modal .src-pane .sources-list .settings-tab.src-item {
+  gap: 8px; padding: 7px 10px; min-height: 30px;
+  border: 0; border-radius: 0; background: transparent; color: var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
+  box-shadow: none; text-align: left; line-height: 1.35;
+  transition: background .12s, color .12s;
+}
+#settings-modal .src-pane .sources-list .settings-tab.src-item:last-child { border-bottom: 0; }
+#settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row {
+  display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; width: 100%;
+}
+#settings-modal .src-pane .sources-list .settings-tab.src-item strong {
+  flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: inherit;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#settings-modal .src-pane .sources-list .settings-tab.src-item .src-state {
+  flex: none; margin: 0; font-size: 0;
+}
+#settings-modal .src-pane .sources-list .settings-tab.src-item .src-state::before { font-size: 0; }
+#settings-modal .src-pane .sources-list .settings-tab.src-item.is-off { opacity: .55; }
+/* 内置项不再常驻竖条，只在选中时显示，避免与 active 竖条叠加成两条 */
+#settings-modal .src-pane .sources-list .settings-tab.src-item.is-builtin { box-shadow: none; }
+#settings-modal .src-pane .sources-list .src-state.st-builtin::before { background: var(--primary); }
+#settings-modal .src-pane .sources-list .settings-tab.src-item:hover {
+  background: color-mix(in srgb, var(--primary) 9%, transparent); color: var(--text);
+}
+#settings-modal .src-pane .sources-list .settings-tab.src-item.active {
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary); box-shadow: inset 3px 0 0 var(--primary);
+}
+/* 窄屏下设置导航会隐藏 small，此处列表已无 small，仅需保证单行仍撑满 */
+@media (max-width: 780px) {
+  #settings-modal .src-pane .sources-list .settings-tab.src-item { width: 100%; }
+}
+
 /* ---------- v0.12.7 曲源总览 / 进度控制 / rail 曲源页（只追加，不改既有规则） ---------- */
 
 /* 进度面板头部：暂停 / 停止小按钮（停止用危险色描边，避免误点） */

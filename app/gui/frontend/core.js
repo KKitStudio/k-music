@@ -4218,7 +4218,9 @@ async function loadSources() {
   renderSourcesNcm();
 }
 
-/** 曲源信息列表：真实来源项（停用灰显）+ 常显的内置「本地曲库」特殊项；点选后右侧详情联动。 */
+/** 曲源信息列表（v0.12.14 A1）：与歌曲表同口径的简约紧凑单行 —— 名称 + 状态圆点。
+ *  路径 / 类型 / 导入方式 / 启用 / 状态文案不再常显，统一放进 title 悬停提示；
+ *  右侧详情表单仍是完整信息源。class / data-source-id / .src-state / .is-off / .is-builtin 保持不变。 */
 function renderSourcesList() {
   const box = $('sources-list');
   if (!box) return;
@@ -4237,13 +4239,14 @@ function renderSourcesList() {
     btn.className = 'settings-tab src-item' + (s.enabled ? '' : ' is-off')
       + (s.id === state.sourcesCurrentId ? ' active' : '');
     btn.dataset.sourceId = s.id;
+    const name = s.name || s.path || '未命名曲源';
+    const path = s.path || '未设置目录';
     const st = state.sourceStatus[s.id] || 'idle';
     const stLabel = { idle: L.stIdle, running: L.stRunning, done: L.stDone, error: L.stError }[st] || L.stIdle;
-    btn.innerHTML = `<span><strong>${esc(s.name || s.path || '未命名曲源')}</strong>` +
-      `<small>${esc(s.path || '未设置目录')}</small>` +
-      `<small class="src-item-meta">${esc(s.is_netease ? L.typeNetease : L.typeLocal)} · ` +
-      `${esc(s.mode === 'move' ? L.modeMove : L.modeCopy)} · ${esc(s.enabled ? L.enabled : L.disabled)} · ` +
-      `<span class="src-state st-${esc(st)}">${esc(stLabel)}</span></small></span>`;
+    btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal} · `
+      + `${s.mode === 'move' ? L.modeMove : L.modeCopy} · ${s.enabled ? L.enabled : L.disabled} · ${stLabel}`;
+    btn.innerHTML = `<span class="src-row"><strong>${esc(name)}</strong>` +
+      `<span class="src-state st-${esc(st)}" title="${esc(stLabel)}"></span></span>`;
     btn.addEventListener('click', () => {
       state.sourcesCurrentId = s.id;
       renderSourcesList();
@@ -4259,9 +4262,10 @@ function renderSourcesList() {
     + (state.sourcesCurrentId === LOCAL_LIBRARY_ID ? ' active' : '');
   builtin.dataset.sourceId = LOCAL_LIBRARY_ID;
   builtin.dataset.builtin = '1';
-  builtin.innerHTML = `<span><strong>${esc(L.localLibrary)}</strong>` +
-    `<small>${esc(state.library_dir || '（未设置曲库目录）')}</small>` +
-    `<small class="src-item-meta">${esc(L.typeLibrary)} · ${esc(L.builtinMeta)}</small></span>`;
+  builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
+    + `${L.typeLibrary} · ${L.builtinMeta}`;
+  builtin.innerHTML = `<span class="src-row"><strong>${esc(L.localLibrary)}</strong>` +
+    `<span class="src-state st-builtin" title="${esc(L.typeLibrary)} · ${esc(L.builtinMeta)}"></span></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = LOCAL_LIBRARY_ID;
     renderSourcesList();

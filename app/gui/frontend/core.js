@@ -2554,6 +2554,8 @@ $('btn-play').addEventListener('click', () => {
 audio.addEventListener('timeupdate', () => {
   if (audio.duration) {
     $('seek').value = Math.floor((audio.currentTime / audio.duration) * 1000);
+    // v0.12.15：顺带把进度百分比写成 CSS 变量，供渐变轨道着色（不改播放逻辑）。
+    $('seek').style.setProperty('--p', ((audio.currentTime / audio.duration) * 100).toFixed(2) + '%');
     $('cur-time').textContent = fmtTime(audio.currentTime * 1000);
   }
   syncLyrics();

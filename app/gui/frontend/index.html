@@ -369,24 +369,32 @@
     </aside>
   </main>
 
+  <!-- v0.12.15：按重设计稿把播放栏分为三列（当前曲目 / 播放键+进度 / 工具组）。
+       只调整容器分组与顺序，全部 id、class、事件绑定与播放状态机一字不改。 -->
   <footer class="player">
     <div class="player-info">
       <div class="now-playing" id="now-playing">未在播放</div>
       <div class="queue-title" id="queue-title"></div>
     </div>
     <div class="controls">
-      <button id="btn-prev" class="md-btn round sm" type="button" title="上一首" aria-label="上一首">⏮</button>
-      <button id="btn-play" class="md-btn round">▶</button>
-      <button id="btn-next" class="md-btn round sm" type="button" title="下一首" aria-label="下一首">⏭</button>
-      <button id="btn-shuffle" class="md-btn sm" type="button" title="随机播放当前队列" aria-label="随机播放">🔀</button>
-      <button id="btn-repeat" class="md-btn sm" type="button" title="列表循环" aria-label="列表循环">🔁</button>
+      <div class="cbtns">
+        <button id="btn-shuffle" class="md-btn sm" type="button" title="随机播放当前队列" aria-label="随机播放">🔀</button>
+        <button id="btn-prev" class="md-btn round sm" type="button" title="上一首" aria-label="上一首">⏮</button>
+        <button id="btn-play" class="md-btn round">▶</button>
+        <button id="btn-next" class="md-btn round sm" type="button" title="下一首" aria-label="下一首">⏭</button>
+        <button id="btn-repeat" class="md-btn sm" type="button" title="列表循环" aria-label="列表循环">🔁</button>
+      </div>
+      <div class="seek">
+        <span id="cur-time" class="time">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0" />
+        <span id="dur-time" class="time">0:00</span>
+      </div>
+    </div>
+    <div class="player-extras">
       <button id="btn-queue" class="md-btn sm" type="button" title="查看当前播放队列">队列</button>
       <button id="btn-lyrics" class="md-btn sm" type="button" title="显示歌词">词</button>
       <!-- #29：全屏「正在播放 / 歌词」覆盖层入口；抽屉「词」按钮保持原行为不变。 -->
       <button id="btn-now-view" class="md-btn sm" type="button" title="全屏歌词" aria-label="全屏歌词">⛶</button>
-      <span id="cur-time" class="time">0:00</span>
-      <input id="seek" type="range" min="0" max="1000" value="0" />
-      <span id="dur-time" class="time">0:00</span>
       <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" title="静音 / 恢复" aria-label="静音 / 恢复">🔊</button>
       <input id="volume" type="range" min="0" max="100" value="100" title="音量" aria-label="音量" />
     </div>

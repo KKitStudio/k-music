@@ -266,11 +266,14 @@ html.skin-modern .track-row:hover,
 html.skin-modern .group-row:hover { background: var(--primary-soft); }
 html.skin-modern .md-select { border-radius: 10px; }
 
-/* ---------- stage 底栏：80px 播放器 / 覆盖层偏移 ---------- */
+/* ---------- stage 底栏：80px 播放器 / 覆盖层偏移 ----------
+   v0.12.15：三列网格、圆形播放键、渐变进度条均由 classic.css 继承，本段只覆盖
+   height / padding；236px rail 下 1280×720 无横向溢出（T4 / R8 守护）。 */
 html.skin-modern .player {
   height: var(--player-h); padding: 0 24px;
   background: var(--surface); border-top: 1px solid var(--divider);
 }
+html.skin-modern .controls { gap: 4px; }
 html.skin-modern .now-view { left: var(--rail-w); bottom: var(--player-h); }
 html.skin-modern .lyrics-drawer { bottom: calc(var(--player-h) + 16px); }
 

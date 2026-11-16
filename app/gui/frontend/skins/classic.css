@@ -625,11 +625,14 @@ body.col-resizing * { cursor: col-resize !important; }
 #artists-pane .pl-main { min-width: 0; }
 
 /* ---------- 播放栏 ----------
-   #35：两套皮肤统一把控件组整体左移。现代皮肤左侧 rail 占 236px，1280×720 下
-   .player 可用宽度不足以容纳 13 个固定宽度控件，最右 #volume 会被 body overflow:hidden 裁掉。
-   收窄文字区 + 两处 gap 共回收约 94px（控件左移 68px），进度条 #seek 吸收剩余空间。 */
+   v0.12.15：按重设计稿迁移为三列（当前曲目 / 播放键+进度 / 工具组），
+   仅调整容器分组与视觉，DOM id、事件绑定与播放状态机一字未改。
+   #35 的不变式仍要守住：文字区 176px、与中列间隙 <=14px（T3/T5），
+   #volume flex:none，1280×720 下不得挤出内容区（R8/T1/T2/T4）。
+   现代皮肤经 @import 继承本段，只覆盖 height / padding。 */
 .player {
-  display: flex; align-items: center; gap: 12px;
+  display: grid; grid-template-columns: 176px minmax(0, 1fr) auto;
+  gap: 12px; align-items: center;
   height: 70px; padding: 0 22px; background: var(--surface);
   border-top: 1px solid var(--divider); box-shadow: 0 -4px 18px rgba(20, 30, 60, 0.08);
 }
@@ -638,11 +641,48 @@ body.col-resizing * { cursor: col-resize !important; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queue-title { min-width: 0; font-size: 11px; color: var(--text-soft); opacity: .78;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.controls { flex: 1; display: flex; align-items: center; gap: 8px; }
-.controls .time { font-size: 12px; color: var(--text-soft); width: 42px; text-align: center; }
-#seek { flex: 1; accent-color: var(--primary); height: 6px; cursor: pointer; min-width: 60px; }
 .md-btn.round.sm { width: 32px; height: 32px; font-size: 13px; }
 .md-btn.is-active { background: var(--primary); color: #fff; border-color: var(--primary); }
+/* 中列：播放键组在上、进度条在下；右列：工具组 + 音量。 */
+.controls { display: grid; gap: 2px; justify-items: center; min-width: 0; }
+.cbtns { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.seek { display: flex; align-items: center; gap: 9px; width: 100%; max-width: 520px; }
+.seek .time { font-size: 10.5px; color: var(--text-soft); width: 34px; flex: none; text-align: center; }
+.player .cbtns .md-btn {
+  width: 30px; height: 30px; min-width: 30px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; box-shadow: none;
+  color: var(--text-soft); font-size: 13px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.player .cbtns .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
+.player .cbtns #btn-play {
+  width: 34px; height: 34px; min-width: 34px; margin: 0 3px;
+  background: var(--primary); color: var(--on-primary, #fff);
+}
+.player .cbtns #btn-play:hover { background: var(--primary-dark, var(--primary)); color: var(--on-primary, #fff); }
+.player .cbtns .md-btn.is-active { background: transparent; color: var(--primary); border-color: transparent; }
+/* 进度条：3px 渐变轨道 + hover/focus 才显形的圆点；--p 由 timeupdate 顺带写入。 */
+#seek {
+  flex: 1; min-width: 60px; height: 16px;
+  -webkit-appearance: none; appearance: none;
+  padding: 0; border: 0; background: transparent;
+  cursor: pointer; accent-color: var(--primary);
+}
+#seek::-webkit-slider-runnable-track {
+  height: 3px; border-radius: 2px;
+  background: linear-gradient(to right, var(--primary) 0 var(--p, 0%), var(--divider) var(--p, 0%) 100%);
+}
+#seek::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 11px; height: 11px; border-radius: 50%;
+  background: var(--primary); margin-top: -4px;
+  box-shadow: 0 0 0 3px var(--surface); opacity: 0; transition: opacity .15s;
+}
+#seek:hover::-webkit-slider-thumb, #seek:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.player-extras { display: flex; align-items: center; gap: 6px; flex: none; }
+.player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
+.player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
+.player-extras .md-btn.is-active { background: transparent; color: var(--primary); }
+.player-extras .volume-mute-btn { width: 30px; height: 30px; padding: 0; font-size: 14px; flex: none; }
 
 /* ---------- 播放队列面板 ---------- */
 .queue-drawer {
@@ -1633,10 +1673,12 @@ body.detail-collapsed .inline-detail::before { display: none; }
 /* 音量条：滑块与静音键均为 flex:none，#seek 保住 min-width:60px 不被挤破 */
 .volume-mute-btn { width: 32px; height: 32px; padding: 0; font-size: 14px; flex: none; }
 #volume { width: 92px; flex: none; accent-color: var(--primary); height: 6px; cursor: pointer; }
-/* #35：断点值必须比默认 176px 更窄，否则窄屏反而比默认态更宽（倒挂）。 */
+/* #35：断点值必须比默认 176px 更窄，否则窄屏反而比默认态更宽（倒挂）。
+   v0.12.15：三列布局下列宽必须与文字区同步收窄，否则留白会把 T3 的 <=14px 间隙撑破。 */
 @media (max-width: 1000px) {
+  .player { grid-template-columns: 140px minmax(0, 1fr) auto; }
   .player-info { width: 140px; }
-  .controls { gap: 6px; }
+  .controls { gap: 4px; }
   #volume { width: 64px; }
 }
 @media (max-height: 620px) {

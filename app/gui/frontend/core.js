@@ -476,7 +476,7 @@ function renderProgress(p) {
       : p.paused
         ? t('progress.paused', { _fallback: '已暂停' })
         : t('progress.updating', { _fallback: '更新中' });
-    title.textContent = p.source + ' · ' + phase;
+    title.textContent = p.source + '：' + phase;
   }
 
   // 计数：已处理 / 总数。
@@ -548,8 +548,8 @@ function renderProgress(p) {
     if (p.pending) parts.push(`待转换 ${p.pending}`);
     if (p.failed) parts.push(`失败 ${p.failed}`);
     sum.textContent = p.cancelled
-      ? t('progress.stopped_keep', { _fallback: '已停止，保留已入库' }) + ' · ' + parts.join(' · ')
-      : parts.join(' · ');
+      ? t('progress.stopped_keep', { _fallback: '已停止，保留已入库' }) + '，' + parts.join('，')
+      : parts.join('，');
     sum.classList.toggle('is-stopped', !!p.cancelled);
   }
 }
@@ -1783,24 +1783,24 @@ function buildQueue(view, clickedId, named) {
 
 function queueTitle(view, named) {
   // #32：收藏是第 5 个一级视图，队列标题与曲库区分。
-  if (view === 'favorites') return '智能播放列表 · 喜爱';
-  // FR-23：智能三视图（全部曲库 / 专辑 / 歌手）统一「智能播放列表 · …」前缀；
+  if (view === 'favorites') return '喜爱';
+  // FR-23：智能三视图（全部曲库 / 专辑 / 歌手）标题直接用维度名；
   // 有名播放列表仍属手工维护列表，标题不变。
   if (view === 'playlists' && state.currentPlaylist) {
-    return '播放列表 · ' + state.currentPlaylist.name;
+    return '播放列表：' + state.currentPlaylist.name;
   }
   if (view === 'albums') {
-    return '智能播放列表 · 专辑：' + (state.currentAlbum ? state.currentAlbum.name : '未知专辑');
+    return '专辑：' + (state.currentAlbum ? state.currentAlbum.name : '未知专辑');
   }
   if (view === 'artists') {
-    return '智能播放列表 · 艺人：' + (state.currentArtist ? state.currentArtist.name : '未知艺人');
+    return '艺人：' + (state.currentArtist ? state.currentArtist.name : '未知艺人');
   }
   // v0.12.7：曲源页按归属形成的分组，队列标题带上曲源名。
   if (view === 'sources') {
-    return '智能播放列表 · 曲源：' + (state.currentSource ? state.currentSource.name
+    return '曲源：' + (state.currentSource ? state.currentSource.name
       : t('sources.local_library', { _fallback: '本地曲库' }));
   }
-  return named ? '播放列表' : '智能播放列表 · 全部曲库';
+  return named ? '播放列表' : '全部曲库';
 }
 
 // 洗牌一次并固定顺序（S2）：整个队列 Fisher-Yates，随后把当前曲重新定位。
@@ -2002,7 +2002,7 @@ function clearQueue() {
 function renderQueueUI() {
   const pb = state.playback;
   const total = pb.queue.length;
-  $('queue-title').textContent = total ? (pb.title + ' · ' + total + ' 首') : '';
+  $('queue-title').textContent = total ? (pb.title + '（' + total + ' 首）') : '';
   $('queue-drawer-title').textContent = pb.title || '播放队列';
   $('queue-count').textContent = total ? ((pb.index + 1) + '/' + total) : '';
   $('btn-shuffle').classList.toggle('is-active', pb.shuffle);
@@ -2079,7 +2079,7 @@ async function restorePlaystate() {
   state.playback = pb;
   const id = pb.queue[pb.index];
   const m = pb.meta[id] || {};
-  $('now-playing').textContent = (m.name || ('#' + id)) + '（已暂停 · 点播放继续）';
+  $('now-playing').textContent = (m.name || ('#' + id)) + '（已暂停，点击播放继续）';
   renderQueueUI();
 }
 
@@ -2244,7 +2244,7 @@ async function runTrackContextAction(act, btn) {
   }
 
   if (act === 'copy') {
-    const text = (t.name || '未命名') + (t.artist ? ' — ' + t.artist : '') + (t.album ? ' · ' + t.album : '');
+    const text = (t.name || '未命名') + (t.artist ? ' — ' + t.artist : '') + (t.album ? '，' + t.album : '');
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
@@ -2274,8 +2274,8 @@ async function confirmDeleteTrack(id, t, view) {
     title: '删除歌曲',
     text: `「${t.name || '未命名'}」将从曲库中删除。\n` +
       (path ? `文件：${path}\n` : '') +
-      '\n音频文件会移入曲库回收站 .mt/trash/（可手动取回），' +
-      '索引以及所有播放列表中的引用会一并清除。此操作不会放入系统回收站。',
+      '\n文件移入曲库回收站 .mt/trash/（可手动取回），' +
+      '索引与播放列表引用一并清除，不进入系统回收站。',
     okText: '移入回收站',
   });
   if (!ok) return;
@@ -2523,7 +2523,7 @@ function syncNowViewMeta() {
   }
   const t = nowViewTrack(id);
   titleEl.textContent = m.name || ('#' + id);
-  if (metaEl) metaEl.textContent = [m.artist, t && t.album, t && t.format].filter(Boolean).join(' · ');
+  if (metaEl) metaEl.textContent = [m.artist, t && t.album, t && t.format].filter(Boolean).join('，');
   // fallback 常驻、被 img 盖住；/api/cover 返回 204/404 时只隐藏 img、不删节点（同 #27）。
   coverEl.innerHTML = `<img src="/api/cover/${Number(id)}" alt="" />` +
     '<span class="nv-fallback" aria-hidden="true">♫</span>';
@@ -2827,7 +2827,7 @@ function renderDuplicateGroups(list, box = $('dup-groups')) {
     (g.candidates || []).forEach((c, ci) => {
       const label = (c.source || '').split(/[\\/]/).pop() || `新文件 ${ci + 1}`;
       options.push(dupOptionHtml(
-        g, c.id, `新文件 ${ci + 1} · ${label}`, c,
+        g, c.id, `新文件 ${ci + 1}：${label}`, c,
         `/api/duplicates/preview/${encodeURIComponent(c.id)}`, selected === c.id
       ));
     });
@@ -2835,8 +2835,8 @@ function renderDuplicateGroups(list, box = $('dup-groups')) {
     div.className = 'dup-group';
     div.innerHTML =
       `<div class="dup-group-title">${gi + 1}. ${esc(g.title || '未知曲目')}</div>` +
-      `<div class="dup-group-meta">${esc(g.artist || '')} · ${esc((g.format || '').toUpperCase())} · ${options.length} 个版本 · ${esc(DUP_ORIGIN_LABELS[g.origin] || g.origin || '')}</div>` +
-      (g.last_choice ? `<div class="dup-last">${esc(g.last_choice)}（已为你预选，可改）</div>` : '') +
+      `<div class="dup-group-meta">${esc(g.artist || '')}，${esc((g.format || '').toUpperCase())}，${options.length} 个版本，${esc(DUP_ORIGIN_LABELS[g.origin] || g.origin || '')}</div>` +
+      (g.last_choice ? `<div class="dup-last">${esc(g.last_choice)}（已预选，可调整）</div>` : '') +
       (!g.existing ? '<div class="dup-last">该组均为新文件，默认选中第一份</div>' : '') +
       `<div class="dup-options">${options.join('')}</div>`;
     box.appendChild(div);
@@ -2888,7 +2888,7 @@ async function openDuplicatesDialog() {
   }
   $('dup-count').textContent = `共 ${list.length} 组待处理（全部未决组一次展示）`;
   $('dup-path').textContent = state.duplicatesDir
-    ? `挂起文件：${state.duplicatesDir}（稍后处理不会移动文件；换曲库时随曲库保留）` : '';
+    ? `挂起文件：${state.duplicatesDir}（暂不处理不会移动文件；换曲库时随曲库保留）` : '';
   renderDuplicateGroups(list);
   $('duplicates-modal').hidden = false;
 }
@@ -2946,7 +2946,7 @@ $('dup-later').addEventListener('click', () => {
   // W4：稍后处理不提交决策，挂起文件保持留在 .mt/pending-duplicates/。
   closeDuplicatesDialog();
   setHint(state.pendingDuplicates
-    ? `已保留 ${state.pendingDuplicates} 组待处理重复文件，可随时点顶栏「来源管理」继续` : '已关闭对比窗口');
+    ? `已保留 ${state.pendingDuplicates} 组待处理重复文件，可随时点顶栏「曲源总览」继续` : '已关闭对比窗口');
 });
 $('dup-apply').addEventListener('click', () => submitDuplicateDecisions('dup'));
 $('src-dup-later').addEventListener('click', () => {
@@ -2989,7 +2989,7 @@ document.addEventListener('keydown', (e) => {
 $('set-dup-clear-history').addEventListener('click', async () => {
   const yes = await showDialog({
     title: '清除同步/导入历史',
-    text: '将清空本曲库 .mt/sync-import.jsonl 的同步与导入流水，重复对比窗口不再给出「上次你选择了…」预选。挂起中的重复组不受影响。',
+    text: '清空同步与导入流水，重复对比不再提供上次选择的预选；挂起的重复组不受影响。',
     okText: '清除',
   });
   if (!yes) return;
@@ -3175,7 +3175,7 @@ function groupTagLine(g) {
   if (genre) parts.push(genre);
   const yr = groupYearLabel(g);
   if (yr) parts.push(yr);
-  return parts.length ? parts.join(' · ') : null;
+  return parts.length ? parts.join('，') : null;
 }
 
 // #28：歌手页二级列表 —— 在既有「名字 + 曲目数」行上追加「流派 · 年份范围」副信息。
@@ -3188,7 +3188,7 @@ function renderArtistList() {
   const items = state.artists || [];
   ul.innerHTML = '';
   if (!items.length) {
-    ul.innerHTML = '<li class="pl-empty">暂无智能播放列表 · 歌手</li>';
+    ul.innerHTML = '<li class="pl-empty">暂无歌手</li>';
     return;
   }
   const selected = state.currentArtist ? state.currentArtist.name : null;
@@ -3239,7 +3239,7 @@ function renderGroupCards(listId, items, emptyText, selectedKey) {
     li.innerHTML =
       `<div class="gcard-art">${cover}<span class="gcard-fallback" aria-hidden="true">♫</span></div>` +
       (name !== null ? `<span class="gcard-name">${esc(name)}</span>` : '') +
-      (metaParts.length ? `<span class="gcard-count">${esc(metaParts.join(' · '))}</span>` : '');
+      (metaParts.length ? `<span class="gcard-count">${esc(metaParts.join('，'))}</span>` : '');
     if (selectedKey !== null && selectedKey !== undefined && it.name === selectedKey) {
       li.classList.add('selected');
     }
@@ -3320,7 +3320,7 @@ function renderPlaylistTracks() {
   const box = $('pl-content');
   if (!state.currentPlaylist) {
     box.innerHTML =
-      '<div class="placeholder">选择一个播放列表以查看内容，或点击「新建」创建播放列表。</div>';
+      '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
     return;
   }
   if (!state.playlistTracks.length) {
@@ -3505,7 +3505,7 @@ $('pl-delete').addEventListener('click', async () => {
   renderViewDetail('playlists');
   if (state.activeTab === 'playlists') renderActiveDetail();
   $('pl-content').innerHTML =
-    '<div class="placeholder">选择一个播放列表以查看内容，或点击「新建」创建播放列表。</div>';
+    '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
   setHint('已删除播放列表');
 });
 
@@ -3574,11 +3574,11 @@ function renderAlbums() {
   const selected = state.currentAlbum ? state.currentAlbum.name : null;
   if (state.albumView === 'grid') {
     if (list) list.classList.add('grid-view');
-    renderGroupCards('al-list', state.albums, '暂无智能播放列表 · 专辑', selected);
+    renderGroupCards('al-list', state.albums, '暂无专辑', selected);
   } else {
     // 默认「列表视图」= 原有行为，renderGroupList 一字不改，保证既有回归断言全绿。
     if (list) list.classList.remove('grid-view');
-    renderGroupList('al-list', state.albums, '暂无智能播放列表 · 专辑', 'name', selected);
+    renderGroupList('al-list', state.albums, '暂无专辑', 'name', selected);
   }
 }
 
@@ -3681,7 +3681,7 @@ async function loadAlbumTracks(name) {
   const { data } = await api('/api/albums/tracks?name=' + encodeURIComponent(name));
   if (seq !== albumReq) return;
   state.albumTracks = (data && data.tracks) || [];
-  renderBrowseTracks('al-content', state.albumTracks, '该智能播放列表暂无歌曲。');
+  renderBrowseTracks('al-content', state.albumTracks, '暂无歌曲。');
 }
 
 // ---------- 歌手 ----------
@@ -3725,7 +3725,7 @@ async function loadArtistTracks(name) {
   const { data } = await api('/api/artists/tracks?name=' + encodeURIComponent(name));
   if (seq !== artistReq) return;
   state.artistTracks = (data && data.tracks) || [];
-  renderBrowseTracks('ar-content', state.artistTracks, '该智能播放列表暂无歌曲。');
+  renderBrowseTracks('ar-content', state.artistTracks, '暂无歌曲。');
 }
 
 $('btn-settings').addEventListener('click', openSettings);
@@ -4229,7 +4229,7 @@ function closeSourceAddModal() {
 async function loadSources() {
   const { data } = await api('/api/sources');
   if (!data || !data.ok) {
-    setHint((data && data.error) || '读取曲库来源失败');
+    setHint((data && data.error) || '读取曲源失败');
     return;
   }
   state.sources = data.sources || [];
@@ -4270,8 +4270,8 @@ function renderSourcesList() {
     const path = s.path || '未设置目录';
     const st = state.sourceStatus[s.id] || 'idle';
     const stLabel = { idle: L.stIdle, running: L.stRunning, done: L.stDone, error: L.stError }[st] || L.stIdle;
-    btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal} · `
-      + `${s.mode === 'move' ? L.modeMove : L.modeCopy} · ${s.enabled ? L.enabled : L.disabled} · ${stLabel}`;
+    btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal}，`
+      + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}，${stLabel}`;
     btn.innerHTML = `<span class="src-row"><strong>${esc(name)}</strong>` +
       `<span class="src-state st-${esc(st)}" title="${esc(stLabel)}"></span></span>`;
     btn.addEventListener('click', () => {
@@ -4290,9 +4290,9 @@ function renderSourcesList() {
   builtin.dataset.sourceId = LOCAL_LIBRARY_ID;
   builtin.dataset.builtin = '1';
   builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
-    + `${L.typeLibrary} · ${L.builtinMeta}`;
+    + `${L.typeLibrary}，${L.builtinMeta}`;
   builtin.innerHTML = `<span class="src-row"><strong>${esc(L.localLibrary)}</strong>` +
-    `<span class="src-state st-builtin" title="${esc(L.typeLibrary)} · ${esc(L.builtinMeta)}"></span></span>`;
+    `<span class="src-state st-builtin" title="${esc(L.typeLibrary)}，${esc(L.builtinMeta)}"></span></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = LOCAL_LIBRARY_ID;
     renderSourcesList();
@@ -4325,7 +4325,7 @@ function sourceLabels() {
     typeLocal: t('sources.type_local', { _fallback: '本地曲源' }),
     localLibrary: t('sources.local_library', { _fallback: '本地曲库' }),
     typeLibrary: t('sources.type_library', { _fallback: '内置曲源' }),
-    builtinMeta: t('sources.builtin_meta', { _fallback: '内置 · 不可删除' }),
+    builtinMeta: t('sources.builtin_meta', { _fallback: '内置，不可删除' }),
     builtinTip: t('sources.builtin_tip', {
       _fallback: '曲库文件夹内由扫描登记的歌曲自动归入此曲源。它是内置项，不能改名、不能删除，也不参与「更新全部曲源」。' }),
     tipReadonly: t('sources.tip_readonly', {
@@ -4348,7 +4348,7 @@ function renderSourceSummary() {
   if (el) {
     el.textContent = t('sources.summary', {
       done: s.done, total: s.total, imported: s.imported, skipped: s.skipped,
-      _fallback: `已完成 ${s.done}/${s.total} · 入库 ${s.imported} · 跳过 ${s.skipped}`,
+      _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}`,
     });
   }
 }
@@ -4617,7 +4617,7 @@ async function importSource(id, opts) {
   }
   state.sourceStatus[s.id] = 'running';
   renderSourcesList();
-  showProgressPanel(`曲源 · ${s.name || s.path}`);
+  showProgressPanel(`曲源：${s.name || s.path}`);
   startProgressPolling();
   const { data } = await api(`/api/sources/${encodeURIComponent(s.id)}/import`, { method: 'POST' });
   finishProgressTask();
@@ -4663,7 +4663,7 @@ async function loadSourcesDuplicates() {
   $('src-dup-count').textContent = list.length
     ? `共 ${list.length} 组待处理（全部未决组一次展示）` : '暂无待处理的重复组';
   $('src-dup-path').textContent = state.duplicatesDir
-    ? `挂起文件：${state.duplicatesDir}（稍后处理不会移动文件）` : '';
+    ? `挂起文件：${state.duplicatesDir}（暂不处理不会移动文件）` : '';
   renderDuplicateGroups(list, $('src-dup-groups'));
 }
 
@@ -4950,7 +4950,7 @@ async function finishInit() {
         if (ne.data && ne.data.ok) state.netease_library_dir = ne.data.library_dir || sourcePath;
       }
     } else {
-      setHint((created.data && created.data.error) || '来源目录写入失败，可稍后在「来源管理」里添加');
+      setHint((created.data && created.data.error) || '来源目录写入失败，可稍后在「曲源总览」里添加');
     }
   }
   $('init-wizard').hidden = true;
@@ -5042,26 +5042,33 @@ function clampSkinBlur(v) {
   return isFinite(n) ? Math.min(SKIN_BLUR_MAX, Math.max(SKIN_BLUR_MIN, Math.round(n))) : SKIN_BLUR_DEFAULT;
 }
 
-// #37：主题色预设（8 色）。名字只描述颜色，不与布局「经典 / 现代」混淆。
-// 品牌蓝改为更亮品牌蓝 #4F7CFF（v0.11.4 起，浅色/深色都醒目），与出厂深海背景皮肤自动强调色一致。
+// v0.13.0：主题色预设改用 Radix UI Colors 3.0.0 官方 9 阶（实心色）。
+// 选中任一色系后由 radixAccent() 套用该色系明/暗各 12 阶全套令牌。
 const ACCENT_PRESETS = [
-  { name: '品牌蓝', hex: '#4F7CFF' },
-  { name: '青绿', hex: '#00897b' },
-  { name: '靛蓝', hex: '#3949ab' },
-  { name: '紫', hex: '#7e57c2' },
-  { name: '品红', hex: '#e91e63' },
-  { name: '橙', hex: '#fb8c00' },
-  { name: '红', hex: '#e53935' },
-  { name: '青蓝', hex: '#00acc1' },
+  { name: '暖棕', hex: '#e54d2e', scale: 'tomato' },
+  { name: '紫', hex: '#6e56cf', scale: 'violet' },
+  { name: '蓝', hex: '#0090ff', scale: 'blue' },
+  { name: '青', hex: '#00a2c7', scale: 'cyan' },
+  { name: '绿', hex: '#30a46c', scale: 'green' },
 ];
 
-// 预设皮肤：CSS 渐变（无需图片文件），并预置匹配的主题色（#37 恢复自动取色链路）。
+// Radix 色阶与映射统一来自 radix.js（index.html 首屏脚本与 core.js 共用，禁止各自复制色表）。
+const RADIX = window.Radix || null;
+if (!RADIX) console.error('radix.js 未加载：主题色无法套用 Radix 色阶');
+function mapToRadixScale(hex, theme) { return RADIX ? RADIX.map(hex, theme) : null; }
+function radixAccent(hex, theme) {
+  if (RADIX) return RADIX.accent(hex, theme);
+  return { scale: 'tomato', shade: 9, vars: { '--primary': '#e54d2e', '--primary-dark': '#dd4425' },
+    primary: '#e54d2e', dark: '#dd4425' };
+}
+
+// 预设皮肤：CSS 渐变（无需图片文件），并预置匹配的主题色（Radix 9 阶）。
 const SKIN_PRESETS = [
-  { id: 'aurora', name: '极光', gradient: 'linear-gradient(135deg,#0f2027,#203a43,#2c5364)', accent: '#38bdf8' },
-  { id: 'sakura', name: '樱粉', gradient: 'linear-gradient(135deg,#ffecd2,#fcb69f)', accent: '#fb8c00' },
-  { id: 'mint', name: '薄荷', gradient: 'linear-gradient(135deg,#a1ffce,#faffd1)', accent: '#00897b' },
-  { id: 'purple', name: '紫霞', gradient: 'linear-gradient(135deg,#667eea,#764ba2)', accent: '#7e57c2' },
-  { id: 'ocean', name: '深海', gradient: 'linear-gradient(135deg,#2193b0,#6dd5ed)', accent: '#4F7CFF' },
+  { id: 'aurora', name: '极光', gradient: 'linear-gradient(135deg,#0f2027,#203a43,#2c5364)', accent: '#00a2c7' },
+  { id: 'sakura', name: '樱粉', gradient: 'linear-gradient(135deg,#ffecd2,#fcb69f)', accent: '#e54d2e' },
+  { id: 'mint', name: '薄荷', gradient: 'linear-gradient(135deg,#a1ffce,#faffd1)', accent: '#30a46c' },
+  { id: 'purple', name: '紫霞', gradient: 'linear-gradient(135deg,#667eea,#764ba2)', accent: '#6e56cf' },
+  { id: 'ocean', name: '深海', gradient: 'linear-gradient(135deg,#2193b0,#6dd5ed)', accent: '#0090ff' },
 ];
 
 // 顶栏主题切换图标（SVG，避免依赖图片资源）。
@@ -5080,11 +5087,11 @@ function resolveTheme(mode) {
 }
 
 function defaultAppearance() {
-  // 默认浅色主题（v0.11.4 起，用户要求首屏浅色）；accent 取更亮品牌蓝 #4F7CFF（浅色/深色都醒目），
-  // 与出厂深海背景皮肤自动强调色一致，未设背景皮肤时作为回退强调色。
+  // v0.13.0：默认不注入行内强调色，让两套皮肤各自的 CSS 默认色生效（classic 1:1 保持品牌蓝，
+  // modern 走 Radix tomato 暖棕），避免改动出厂外观。accent 仍可由色板 / 取色器 / 皮肤取色写入。
   return {
     theme: 'light',
-    accent: '#4F7CFF',
+    accent: '',
     lyricsOpacity: LYRICS_OPACITY_DEFAULT,
     skinBlur: SKIN_BLUR_DEFAULT,
     skin: { enabled: false, type: null, src: null, gradient: null, name: null, accent: null },
@@ -5237,7 +5244,7 @@ function hslToRgb(h, s, l) {
   }
   return [r * 255, g * 255, b * 255];
 }
-/** 从图片取稳定主色：保留色相，规范化饱和度/明度（随明暗主题调亮度）。选图时一次性执行。 */
+/** 从图片取稳定主色：保留色相，规范化饱和度/明度，再近似映射到最近 Radix 色阶（选图时一次性执行）。 */
 function extractDominantColor(img, theme) {
   const c = document.createElement('canvas');
   const w = (c.width = 64), h = (c.height = 64);
@@ -5251,11 +5258,15 @@ function extractDominantColor(img, theme) {
   }
   if (!count) return null;
   let [hue, sat] = rgbToHsl(Math.round(r / count), Math.round(g / count), Math.round(b / count));
-  if (sat < 0.12) return theme === 'dark' ? '#6e92ff' : '#4F7CFF'; // 近灰阶回退
+  if (sat < 0.12) { // 近灰阶回退到 Radix blue 9 阶
+    const m = mapToRadixScale('#0090ff', theme);
+    return m ? m.hex : '#0090ff';
+  }
   sat = 0.58;
   const lig = theme === 'dark' ? 0.62 : 0.48;
   const [nr, ng, nb] = hslToRgb(hue, sat, lig);
-  return rgbToHex(nr, ng, nb);
+  const mapped = mapToRadixScale(rgbToHex(nr, ng, nb), theme);
+  return mapped ? mapped.hex : rgbToHex(nr, ng, nb);
 }
 /** 只接受 #RRGGBB（与后端 is_hex_color 同口径），避免脏数据写进 CSS 变量。 */
 function isAccentHex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }
@@ -5302,20 +5313,29 @@ function applyAppearance() {
   root.setAttribute('data-theme', eff);
   root.setAttribute('data-theme-mode', a.theme); // 保留设置值，便于诊断与后续样式扩展
 
-  // #37：决定强调色 —— 皮肤激活时优先用皮肤提取色，否则用手动主题色；两者都空则
-  // 清掉行内覆盖，让 classic（品牌蓝）/ modern（棕）各自的 CSS 默认色生效。
+  // v0.13.0：强调色经 Radix 映射后成套写入。皮肤激活时优先用皮肤提取色，否则用手动主题色；
+  // 两者都空则清掉行内覆盖，让 classic（品牌蓝）/ modern（Radix tomato 暖棕）各自的 CSS 默认色生效。
   const accent = (a.skin && a.skin.enabled && a.skin.accent)
     ? a.skin.accent
     : (a.accent || '');
+  const radixTokens = ['--primary', '--primary-dark', '--primary-text', '--primary-strong-text',
+    '--primary-subtle', '--primary-border', '--primary-glow'];
+  for (let i = 1; i <= 12; i++) radixTokens.push('--radix-' + i);
   if (isAccentHex(accent)) {
-    const [pr, pg, pb] = hexToRgb(accent);
-    const darkMix = eff === 'dark' ? 0.72 : 0.78; // 派生更深的悬停色
-    root.style.setProperty('--primary', accent);
-    root.style.setProperty('--primary-dark', rgbToHex(pr * darkMix, pg * darkMix, pb * darkMix));
+    const radix = radixAccent(accent, eff);
+    Object.keys(radix.vars).forEach((k) => root.style.setProperty(k, radix.vars[k]));
+    root.style.setProperty('--primary', radix.primary);
+    root.style.setProperty('--primary-dark', radix.dark);
+    root.style.setProperty('--primary-text', radix.text);
+    root.style.setProperty('--primary-strong-text', radix.strongText);
+    root.style.setProperty('--primary-subtle', radix.subtle);
+    root.style.setProperty('--primary-border', radix.border);
+    root.style.setProperty('--primary-glow', radix.glow);
+    root.setAttribute('data-radix-scale', radix.scale);
     root.classList.add('has-accent'); // rail / 侧栏染色 + 派生令牌开关（首屏脚本同步预设）
   } else {
-    root.style.removeProperty('--primary');
-    root.style.removeProperty('--primary-dark');
+    radixTokens.forEach((k) => root.style.removeProperty(k));
+    root.removeAttribute('data-radix-scale');
     root.classList.remove('has-accent');
   }
 
@@ -5343,8 +5363,7 @@ function applyAppearance() {
   }
 
   // 标题栏与顶栏同色：读当前计算出的 --primary（含各皮肤默认色），避免写死品牌蓝。
-  const titleColor = getComputedStyle(root).getPropertyValue('--primary').trim()
-    || (eff === 'dark' ? '#6e92ff' : '#4F7CFF');
+  const titleColor = getComputedStyle(root).getPropertyValue('--primary').trim() || '#e54d2e';
   syncNativeTitlebar(titleColor, eff);
 }
 
@@ -5412,7 +5431,7 @@ function renderAppearanceUI() {
       !!curAccent && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
   });
   const cc = $('ap-accent-custom');
-  if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#4F7CFF';
+  if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#e54d2e';
 
   // 皮肤缩略图（仅首次构建）
   const sk = $('ap-skins');
@@ -5598,7 +5617,7 @@ function initAppearanceEvents() {
       const img = new Image();
       img.onload = () => {
         const eff = resolveTheme(loadAppearance().theme);
-        const accent = extractDominantColor(img, eff) || (eff === 'dark' ? '#6e92ff' : '#4F7CFF');
+        const accent = extractDominantColor(img, eff) || '#e54d2e';
         setSkin({ type: 'custom', src: dataUrl, accent, name: '自定义' });
         setHint('已应用自定义皮肤，主题色已根据图片自动调整');
       };
@@ -5958,7 +5977,7 @@ async function checkForUpdate(opts) {
     return { ok: true, tag: tag, cmp: cmp, reason: 'ok' };
   } catch (e) {
     // 自动检测失败一律静默（不弹错、不写日志）；仅「立即检查」在此处反馈原因。
-    if (o.manual) setNetHint('检查未成功：网络不可达或暂时限流，稍后可重试（不影响使用）');
+    if (o.manual) setNetHint('检查未成功：网络不可达或暂时限流，可稍后重试');
     return { ok: false, reason: 'failed' };
   } finally {
     clearTimeout(timer);

@@ -17,7 +17,6 @@
     //           对应词条一并移除（check_i18n 要求字典与引用严格对齐）。
     'sources.btn': '曲源总览',
     'sources.title': '曲源总览',
-    'sources.subtitle': '管理外部上游目录，按需更新本地曲库',
     'sources.add': '添加曲源',
     'sources.add_title': '添加曲源',
     'sources.duplicates': '待处理重复',
@@ -33,7 +32,7 @@
     // 并在曲源总览常显为内置特殊曲源（不可改名 / 不可删除 / 不参与更新）。内部 id 仍为 local_scan。
     'sources.local_library': '本地曲库',
     'sources.type_library': '内置曲源',
-    'sources.builtin_meta': '内置 · 不可删除',
+    'sources.builtin_meta': '内置，不可删除',
     'sources.builtin_tip': '曲库文件夹内由扫描登记的歌曲自动归入此曲源。它是内置项，不能改名、不能删除，也不参与「更新全部曲源」。',
     'sources.tip_readonly': '曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹。',
     'sources.tip_rename': '仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属。',
@@ -49,7 +48,7 @@
     'sources.type_netease': '网易云曲源',
     'sources.type_local': '本地曲源',
     'sources.delete': '删除',
-    'sources.summary': '已完成 {done}/{total} · 入库 {imported} · 跳过 {skipped}',
+    'sources.summary': '已完成 {done}/{total}，入库 {imported}，跳过 {skipped}',
     'progress.pause': '暂停',
     'progress.resume': '继续',
     'progress.stop': '停止',

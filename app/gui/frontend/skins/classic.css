@@ -73,7 +73,7 @@
 
 html, body {
   margin: 0; height: 100%;
-  font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   color: var(--text);
   background: var(--bg-grad);
@@ -1049,7 +1049,7 @@ input[type="radio"], input[type="checkbox"] {
   margin: 10px 0 0; padding: 9px 11px; border-radius: 8px; font-size: 13px;
   color: var(--warn-text); background: var(--warn-bg);
 }
-.config-conflict code { font-family: Consolas, monospace; }
+.config-conflict code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
 .ncm-status { font-size: 13px; color: var(--text-soft); margin-bottom: 8px; }
 .modal-hint.warn { color: var(--warn-text); background: var(--warn-bg); padding: 9px 11px; border-radius: 8px; }
 

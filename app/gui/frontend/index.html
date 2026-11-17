@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>K music</title>
   <!--KQK_BOOT_APPEARANCE-->
+  <script src="radix.js"></script>
   <script>
   // 首屏外观预置：styles.css 的 :root 是浅色，若等 body 末尾的 app.js 或异步 /api/status
   // 才应用外观，浏览器会先画出一帧默认浅色再切换（可见闪烁）。
@@ -37,17 +38,15 @@
     if (!isFinite(blur) || blur < 0 || blur > 40) blur = 18;
     root.style.setProperty('--skin-blur', Math.round(blur) + 'px');
 
-    // #37：主题色（配置注入用下划线键名；皮肤激活时 skin_accent 优先于手动 accent）。
-    // 只接受 #RRGGBB，与后端 UiConfig::sanitize() 的 is_hex_color 同口径。
+    // v0.13.0：主题色（配置注入用下划线键名；皮肤激活时 skin_accent 优先于手动 accent）。
+    // 与 core.js::applyAppearance() 共用 radix.js，把色值映射到最近的 Radix 色阶并成套预设，
+    // 避免首屏先画一帧旧色再跳变（防闪烁链路：后端注入 → 本脚本 → applyAppearance()）。
     var hex = (src.skin_type && src.skin_accent) ? src.skin_accent : (src.accent || '');
     if (!hex && local && local.skin && local.skin.enabled && local.skin.accent) hex = local.skin.accent;
-    if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
-      root.style.setProperty('--primary', hex);
-      var num = parseInt(hex.slice(1), 16);
-      var dm = dark ? 0.72 : 0.78;
-      var hx = function (x) { return ('0' + Math.round(Math.max(0, Math.min(255, x))).toString(16)).slice(-2); };
-      root.style.setProperty('--primary-dark', '#' + hx(((num >> 16) & 255) * dm) +
-        hx(((num >> 8) & 255) * dm) + hx((num & 255) * dm));
+    if (window.Radix && window.Radix.isHex(hex)) {
+      var radix = window.Radix.accent(hex, dark ? 'dark' : 'light');
+      Object.keys(radix.vars).forEach(function (k) { root.style.setProperty(k, radix.vars[k]); });
+      root.setAttribute('data-radix-scale', radix.scale);
       root.classList.add('has-accent'); // rail / 侧栏染色与派生色令牌的开关
     }
 
@@ -272,7 +271,7 @@
           </div>
         </div>
         <ul id="al-list" class="pl-list">
-          <li class="pl-empty">暂无智能播放列表 · 专辑</li>
+          <li class="pl-empty">暂无专辑</li>
         </ul>
         <button class="pane-handle group-handle" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表">‹</button>
         <div class="pane-mini-icon" aria-hidden="true">◉</div>
@@ -290,7 +289,7 @@
           <div class="inline-fields" id="al-detail-fields" hidden></div>
         </div>
         <div id="al-content" class="pl-content">
-          <div class="placeholder">智能播放列表 · 请从左侧选择一个专辑</div>
+          <div class="placeholder">请从左侧选择一个专辑</div>
         </div>
       </div>
     </div>
@@ -302,7 +301,7 @@
           <span>歌手</span>
         </div>
         <ul id="ar-list" class="pl-list">
-          <li class="pl-empty">暂无智能播放列表 · 歌手</li>
+          <li class="pl-empty">暂无歌手</li>
         </ul>
         <button class="pane-handle group-handle" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表">‹</button>
         <div class="pane-mini-icon" aria-hidden="true">♫</div>
@@ -322,7 +321,7 @@
           <div class="inline-fields ar-detail-fields" id="ar-detail-fields" hidden></div>
         </div>
         <div id="ar-content" class="pl-content">
-          <div class="placeholder">智能播放列表 · 请从左侧选择一个歌手</div>
+          <div class="placeholder">请从左侧选择一个歌手</div>
         </div>
       </div>
     </div>
@@ -521,7 +520,6 @@
       <div class="settings-head">
         <div class="settings-head-text">
           <h3>设置</h3>
-          <p>管理曲库、界面与导入选项</p>
         </div>
         <button id="settings-close" class="md-btn primary" type="button">关闭</button>
       </div>
@@ -530,19 +528,19 @@
         <nav class="settings-nav" aria-label="设置分类">
           <button class="settings-tab active" type="button" data-tab="appearance">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
-            <span><strong>界面</strong><small>主题 · 换肤 · 歌词</small></span>
+            <span><strong>界面</strong><small>主题 换肤 歌词</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="library">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
-            <span><strong>曲库</strong><small>位置 · 名称 · 文件结构</small></span>
+            <span><strong>曲库</strong><small>位置 名称 文件结构</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="import">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            <span><strong data-i18n="sources.title">曲源总览</strong><small>曲源 · 重复 · NCM 工具</small></span>
+            <span><strong data-i18n="sources.title">曲源总览</strong><small>曲源 重复 NCM 工具</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="columns">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
-            <span><strong>列表</strong><small>布局风格 · 显示列与宽度</small></span>
+            <span><strong>列表</strong><small>布局风格 显示列与宽度</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="playback">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
@@ -550,11 +548,11 @@
           </button>
           <button class="settings-tab has-dot" type="button" data-tab="network">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z" /></svg>
-            <span><strong>联网</strong><small>默认关闭 · 版本检测</small></span>
+            <span><strong>联网</strong><small>默认关闭 版本检测</small></span>
           </button>
           <button class="settings-tab has-dot" type="button" data-tab="about">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
-            <span><strong>关于</strong><small>版本 · 配置文件</small></span>
+            <span><strong>关于</strong><small>版本 配置文件</small></span>
             <!-- FR-30：关于红点常驻（有更新且未升级就一直在），点开页面不熄灭。 -->
             <i id="update-dot-about" class="update-dot" hidden></i>
           </button>
@@ -562,7 +560,7 @@
 
         <div class="settings-content">
           <div class="settings-pane active" data-pane="appearance">
-            <div class="settings-pane-head"><h4>界面</h4><p>主题模式、皮肤背景与歌词面板</p></div>
+            <div class="settings-pane-head"><h4>界面</h4></div>
 
             <div class="settings-section">
         <h4>界面（主题 / 换肤 / 歌词）</h4>
@@ -652,7 +650,7 @@
           </div><!-- /pane: appearance -->
 
           <div class="settings-pane" data-pane="library">
-            <div class="settings-pane-head"><h4>曲库</h4><p>曲库位置、名称与文件组织方式</p></div>
+            <div class="settings-pane-head"><h4>曲库</h4></div>
 
       <div class="settings-section">
         <h4>曲库位置</h4>
@@ -689,7 +687,6 @@
               <h4><span data-i18n="sources.overview">曲源总览</span>
                 <span class="src-tip" id="ov-tip" data-tip="曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹" tabindex="0" aria-label="说明">?</span>
               </h4>
-              <p data-i18n="sources.subtitle">管理外部上游目录，按需更新本地曲库</p>
             </div>
 
             <!-- 1. 按钮栏：更新全部曲源 / 添加曲源（并列） -->
@@ -697,7 +694,7 @@
               <div class="ov-toolbar">
                 <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">更新全部曲源</button>
                 <button id="sources-add" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
-                <span id="ov-summary" class="ov-summary">已完成 0/0 · 入库 0 · 跳过 0</span>
+                <span id="ov-summary" class="ov-summary">已完成 0/0，入库 0，跳过 0</span>
               </div>
             </div>
 
@@ -807,7 +804,7 @@
           </div><!-- /pane: import -->
 
           <div class="settings-pane" data-pane="columns">
-            <div class="settings-pane-head"><h4>列表</h4><p>歌曲列表显示哪些列、按什么顺序，以及各页面的布局风格</p></div>
+            <div class="settings-pane-head"><h4>列表</h4></div>
 
       <div class="settings-section">
         <h4>布局风格</h4>
@@ -837,7 +834,7 @@
           </div><!-- /pane: columns -->
 
           <div class="settings-pane" data-pane="playback">
-            <div class="settings-pane-head"><h4>播放</h4><p>自动（无名）播放列表的生成规则</p></div>
+            <div class="settings-pane-head"><h4>播放</h4></div>
 
       <div class="settings-section">
         <h4>自动播放列表歌曲数上限</h4>
@@ -861,7 +858,7 @@
 
           <!-- FR-30：联网设置页。默认全部关闭；总闸关闭时子项只灰显禁用、值保留不清零。 -->
           <div class="settings-pane" data-pane="network">
-            <div class="settings-pane-head"><h4>联网</h4><p>默认关闭；开启后仅进行只读版本查询</p></div>
+            <div class="settings-pane-head"><h4>联网</h4></div>
 
             <div class="settings-section">
               <h4>联网总闸</h4>
@@ -918,7 +915,7 @@
           </div><!-- /pane: network -->
 
           <div class="settings-pane" data-pane="about">
-            <div class="settings-pane-head"><h4>关于与配置</h4><p>应用信息与配置文件兼容状态</p></div>
+            <div class="settings-pane-head"><h4>关于与配置</h4></div>
 
       <div class="settings-section" id="about-section">
         <h4>关于</h4>

@@ -1910,6 +1910,10 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   border: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
   border-radius: 0;
 }
+/* v0.14.4：空态时列表内只有 .sources-empty 圆角虚线框，去掉外层容器的直角边框，
+   避免「圆角外面还有个直角」双层边框；非空（含内置项）时保留直角边框包裹连续行。
+   modern.css 经 @import 继承；只针对直接子元素是空态提示的情况，不误伤右侧详情 #src-empty。 */
+#settings-modal .src-pane .sources-list:has(> .sources-empty) { border: 0; }
 #settings-modal .src-pane .sources-list .settings-tab.src-item {
   gap: 8px; padding: 7px 10px; min-height: 30px;
   border: 0; border-radius: 0; background: transparent; color: var(--text);

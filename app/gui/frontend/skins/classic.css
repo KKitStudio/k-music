@@ -238,6 +238,8 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   background: transparent; color: var(--text-soft); font-size: 18px;
 }
 .pp-close:hover { background: var(--chip-bg); color: var(--text); }
+/* v0.14.5：最小化按钮（关闭按钮左侧），复用 .pp-close 几何，仅微调减号字形。 */
+.pp-minimize { font-size: 20px; line-height: 0.9; }
 
 /* 旋转指示器 */
 .pp-spinner {

@@ -61,6 +61,8 @@ pub enum EntryStatus {
     Skipped,
     /// 待转换（无 NCM 工具，暂存 pendingNcm）。
     Pending,
+    /// 重复文件已挂起，等待批量对比决策。
+    Held,
     /// 处理失败。
     Failed,
 }
@@ -106,6 +108,8 @@ pub struct ImportProgress {
     pub skipped: u32,
     /// 结果计数：待转换。
     pub pending: u32,
+    /// 结果计数：重复挂起（等待对比决策）。
+    pub held: u32,
     /// 结果计数：失败。
     pub failed: u32,
     /// 最近的动作日志（新的在前，最多保留 100 条）。
@@ -339,6 +343,7 @@ impl ProgressTracker {
                 EntryStatus::Imported => g.imported += 1,
                 EntryStatus::Skipped => g.skipped += 1,
                 EntryStatus::Pending => g.pending += 1,
+                EntryStatus::Held => g.held += 1,
                 EntryStatus::Failed => g.failed += 1,
             }
         }

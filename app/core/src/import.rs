@@ -461,10 +461,10 @@ impl duplicates::BatchHook for ImportHook<'_> {
                 self.tracker.log(
                     ImportAction::Stage,
                     &m.fname,
-                    EntryStatus::Pending,
+                    EntryStatus::Held,
                     "重复文件已挂起，等待对比决策",
                 );
-                EntryStatus::Pending
+                EntryStatus::Held
             }
             Disposition::Failed(msg) => {
                 res.failed += 1;

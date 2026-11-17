@@ -319,8 +319,12 @@ const progressState = {
   visible: false,
   // 空积压单行模式：renderProgress 直接 return，避免残留轮询帧覆盖「无积压」提示。
   emptyMode: false,
-  // 自动消失定时器（空积压场景用）。
+  // 自动消失定时器（空积压 + 正常完成场景共用）。
   autoHideTimer: null,
+  // v0.14.5：任务是否已结算完成（决定完成态收口：标题/按钮/spinner/自动消失）。
+  finished: false,
+  // v0.14.5：用户是否已点「×」彻底关闭（此类不再自动弹面板/胶囊，但后台任务继续）。
+  dismissed: false,
   // v0.12.18：暂停=POST 后端真实挂起导入线程；停止是协作式取消，不回滚已入库。
   paused: false,
   cancelled: false,
@@ -344,6 +348,7 @@ const STATUS_LABELS = {
   imported: '已入库',
   skipped: '已跳过',
   pending: '待转换',
+  held: '重复挂起',
   failed: '失败',
 };
 
@@ -353,6 +358,9 @@ function showProgressPanel(title) {
   if (!panel) return;
   clearAutoHideProgressPanel();
   progressState.emptyMode = false;
+  // v0.14.5：新一轮任务重置完成态 / 关闭态。
+  progressState.finished = false;
+  progressState.dismissed = false;
   // v0.12.7：新一轮任务重置暂停 / 取消 / 失败计数，收起胶囊。
   progressState.paused = false;
   progressState.cancelled = false;
@@ -464,20 +472,27 @@ function renderProgress(p) {
   // v0.12.18：暂停时面板保持展开并继续显示真实进度（不再只在胶囊显示）；
   // 仅「面板收起」时才跳过面板 DOM，仅更新胶囊。
   if (!progressState.visible) {
-    renderProgressPill(p);
+    // v0.14.5：用户点「×」彻底关闭后，后台轮询更新也不再弹胶囊。
+    if (!progressState.dismissed) renderProgressPill(p);
     return;
   }
   // 空积压单行模式：残留轮询帧不要覆盖「无积压」提示。
   if (progressState.emptyMode) return;
 
-  // 标题：本次任务来源 + 真实状态（v0.12.18 修「暂停/停止仍写死更新中」）。
+  // 标题：本次任务来源 + 真实状态。
+  // v0.14.5：完成态用「已完成」收口（不再停在「导入中」）；v0.12.18 的暂停/停止态保留。
   const title = $('pp-title');
   if (title && p.source) {
+    // 后端已收敛（running=false 且 processed 达 total）也视为完成，避免异步快照稍慢时
+    // 面板停在「导入中」——这是「看起来已完成却还显示更新中」的直接修复。
+    const backendDone = !p.running && p.total > 0 && p.processed >= p.total;
     const phase = p.cancelled
       ? t('progress.stopped', { _fallback: '已停止' })
-      : p.paused
-        ? t('progress.paused', { _fallback: '已暂停' })
-        : t('progress.updating', { _fallback: '更新中' });
+      : (progressState.finished || backendDone)
+        ? t('progress.done', { _fallback: '已完成' })
+        : p.paused
+          ? t('progress.paused', { _fallback: '已暂停' })
+          : t('progress.updating', { _fallback: '导入中' });
     title.textContent = p.source + '：' + phase;
   }
 
@@ -544,10 +559,12 @@ function renderProgress(p) {
   }
 
   // 底部汇总计数；取消后切换为「已停止，保留已入库」。
+  // v0.14.5：补「重复挂起」精确计数，使 imported+skipped+pending+held+failed == processed。
   const sum = $('pp-summary');
   if (sum) {
     const parts = [`入库 ${p.imported}`, `跳过 ${p.skipped}`];
     if (p.pending) parts.push(`待转换 ${p.pending}`);
+    if (p.held) parts.push(`重复挂起 ${p.held}`);
     if (p.failed) parts.push(`失败 ${p.failed}`);
     sum.textContent = p.cancelled
       ? t('progress.stopped_keep', { _fallback: '已停止，保留已入库' }) + '，' + parts.join('，')
@@ -562,7 +579,7 @@ function progressPillLabel(mode) {
   if (mode === 'stopped') return t('progress.stopped', { _fallback: '已停止' });
   if (mode === 'done') return t('progress.done', { _fallback: '已完成' });
   if (mode === 'error') return t('progress.conn_error', { _fallback: '连接异常' });
-  return t('progress.updating', { _fallback: '更新中' });
+  return t('progress.updating', { _fallback: '导入中' });
 }
 
 function setProgressPillMode(mode) {
@@ -592,17 +609,20 @@ function hideProgressPill() {
   if (pill) pill.hidden = true;
 }
 
-/** 按当前状态同步「暂停/继续」与「停止」按钮文案、可用态。 */
+/** 按当前状态同步「暂停/继续」「停止」「最小化/关闭」按钮文案、可用态。 */
 function syncProgressButtons() {
+  // v0.14.5：完成/取消/未激活后禁用暂停与停止（消除「点了没反应」的误导）。
+  const dead = progressState.finished || progressState.cancelled || !progressState.taskActive;
   const pause = $('pp-pause');
   if (pause) {
     pause.textContent = progressState.paused
       ? t('progress.resume', { _fallback: '继续' })
       : t('progress.pause', { _fallback: '暂停' });
     pause.classList.toggle('is-active', progressState.paused);
+    pause.disabled = dead;
   }
   const stop = $('pp-stop');
-  if (stop) stop.disabled = !!progressState.cancelled;
+  if (stop) stop.disabled = dead || !!progressState.cancelled;
 }
 
 /** 收起：保留轮询（后台继续）、只显示胶囊；任务结束才真正停轮询。 */
@@ -613,9 +633,39 @@ function collapseProgressPanel() {
   renderProgressPill(progressState.lastSnapshot);
 }
 
-/** 任务结束：停轮询、隐藏面板与胶囊（空积压自动收起用）。 */
+/** 「×」彻底关闭：隐藏面板与胶囊且不再弹出；后台导入继续，不碰轮询/taskActive。 */
+function dismissProgressPanel() {
+  const panel = $('progress-panel');
+  if (panel) panel.hidden = true;
+  progressState.visible = false;
+  progressState.dismissed = true;
+  clearAutoHideProgressPanel();
+  hideProgressPill();
+}
+
+/** 完成态收口（v0.14.5）：渲染最终帧、标题「已完成」、按钮禁用、停 spinner、胶囊 done，
+ *  并安排约 2.5s 后自动消失。幂等：重复调用不再叠加定时器。 */
+function settleProgressDone() {
+  if (progressState.finished) return;
+  progressState.finished = true;
+  progressState.paused = false;
+  const final = progressState.lastSnapshot;
+  // 面板可见且非空积压：用最终快照刷新（标题走「已完成」、计数补上重复挂起）。
+  if (final && progressState.visible && !progressState.emptyMode) renderProgress(final);
+  setProgressPillMode(progressState.cancelled ? 'stopped' : 'done');
+  if (!progressState.visible && !progressState.dismissed) showProgressPill();
+  syncProgressButtons();
+  const panel = $('progress-panel');
+  const spin = panel && panel.querySelector('.pp-spinner');
+  if (spin) spin.hidden = true;
+  // 完成 / 停止后自动消失；空积压场景由 showProgressEmpty 的 schedule 覆盖为 3s。
+  if (!progressState.dismissed) scheduleAutoHideProgressPanel(2500);
+}
+
+/** 任务结束：停轮询、隐藏面板与胶囊（自动消失定时器用）。 */
 function finishProgressPanel() {
-  finishProgressTask();
+  stopProgressPolling();
+  progressState.taskActive = false;
   clearAutoHideProgressPanel();
   progressState.emptyMode = false;
   const panel = $('progress-panel');
@@ -624,15 +674,19 @@ function finishProgressPanel() {
   hideProgressPill();
 }
 
-/** 导入请求返回：停轮询但保留面板上的最终明细，胶囊切到完成 / 已停止。 */
+/** 导入请求返回：主动拉一次最终快照（此刻后端 running=false、计数已结算），
+ *  解决「面板停在倒数第二帧（入库 20 vs 主界面 23）」，随后完成态收口 + 自动消失。 */
 function finishProgressTask() {
   stopProgressPolling();
   progressState.taskActive = false;
-  progressState.paused = false;
   progressState.failStreak = 0;
-  setProgressPillMode(progressState.cancelled ? 'stopped' : 'done');
-  if (!progressState.visible) showProgressPill();
-  syncProgressButtons();
+  api('/api/import-progress', { timeoutMs: 3000 }).then(({ ok, data }) => {
+    if (ok && data) {
+      progressState.lastSnapshot = data;
+      progressState.cancelled = !!data.cancelled;
+    }
+    settleProgressDone();
+  }).catch(() => settleProgressDone());
 }
 
 /** 面板隐藏后重新展开：恢复轮询；暂停态以后端快照为准，不在此擅自清除。 */
@@ -640,6 +694,8 @@ function expandProgressPanel() {
   const panel = $('progress-panel');
   if (panel) panel.hidden = false;
   progressState.visible = true;
+  progressState.dismissed = false;
+  clearAutoHideProgressPanel();
   setProgressPillMode(progressState.cancelled ? 'stopped'
     : (progressState.paused ? 'paused'
       : (progressState.taskActive ? 'updating' : (progressState.pillMode === 'error' ? 'error' : 'done'))));
@@ -686,9 +742,11 @@ async function stopProgressTask() {
   if (!progressState.timer && progressState.taskActive) startProgressPolling();
 }
 
-// 面板关闭按钮：收起而非终止任务，轮询继续、胶囊常驻，可点胶囊重新展开。
+// v0.14.5：最小化=收起为胶囊（可点胶囊恢复）；×=彻底关闭（不再弹，后台继续）。
+const ppMinimize = $('pp-minimize');
+if (ppMinimize) ppMinimize.addEventListener('click', collapseProgressPanel);
 const ppClose = $('pp-close');
-if (ppClose) ppClose.addEventListener('click', collapseProgressPanel);
+if (ppClose) ppClose.addEventListener('click', dismissProgressPanel);
 const ppPause = $('pp-pause');
 if (ppPause) ppPause.addEventListener('click', toggleProgressPause);
 const ppStop = $('pp-stop');
@@ -4232,14 +4290,14 @@ state.unspecifiedSourceId = LOCAL_LIBRARY_ID;
 
 function sourceLabels() {
   return {
-    importOnce: t('sources.import_once', { _fallback: '更新此曲源' }),
+    importOnce: t('sources.import_once', { _fallback: '导入此曲源' }),
     del: t('sources.delete', { _fallback: '删除' }),
     enabled: t('sources.enabled', { _fallback: '启用' }),
     disabled: t('sources.disabled', { _fallback: '停用' }),
-    stIdle: t('sources.status_idle', { _fallback: '待更新' }),
-    stRunning: t('sources.status_running', { _fallback: '更新中' }),
+    stIdle: t('sources.status_idle', { _fallback: '待导入' }),
+    stRunning: t('sources.status_running', { _fallback: '导入中' }),
     stDone: t('sources.status_done', { _fallback: '已完成' }),
-    stError: t('sources.status_error', { _fallback: '更新失败' }),
+    stError: t('sources.status_error', { _fallback: '导入失败' }),
     modeCopy: t('sources.mode_copy', { _fallback: '复制' }),
     modeMove: t('sources.mode_move', { _fallback: '移动' }),
     typeNetease: t('sources.type_netease', { _fallback: '网易云曲源' }),
@@ -4248,7 +4306,7 @@ function sourceLabels() {
     typeLibrary: t('sources.type_library', { _fallback: '内置曲源' }),
     builtinMeta: t('sources.builtin_meta', { _fallback: '内置，不可删除' }),
     builtinTip: t('sources.builtin_tip', {
-      _fallback: '曲库文件夹内由扫描登记的歌曲自动归入此曲源。它是内置项，不能改名、不能删除，也不参与「更新全部曲源」。' }),
+      _fallback: '曲库文件夹内由扫描登记的歌曲自动归入此曲源。它是内置项，不能改名、不能删除，也不参与「导入全部曲源」。' }),
     tipReadonly: t('sources.tip_readonly', {
       _fallback: '曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹。' }),
     tipRename: t('sources.tip_rename', {
@@ -4368,7 +4426,7 @@ function renderSourceForm() {
   if (!s && !builtin) return;
   $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
   $('src-detail-sub').textContent = builtin ? L.builtinTip
-    : '可修改名称、目录、导入方式，或立即按此曲源更新曲库。';
+    : '可修改名称、目录、导入方式，或立即按此曲源导入曲库。';
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
   $('src-netease').checked = builtin ? false : !!s.is_netease;
@@ -4437,7 +4495,7 @@ async function maybeGuideNcmTool(data) {
   const choice = await showDialog({
     title: t('sources.ncm_guide_title', { _fallback: '检测到网易云加密歌曲' }),
     text: t('sources.ncm_guide_text', {
-      _fallback: '该目录包含 .ncm 加密文件。未配置 NCM 工具时会跳过并留在源目录，只导入普通音频；配置后更新曲源即可处理。',
+      _fallback: '该目录包含 .ncm 加密文件。未配置 NCM 工具时会跳过并留在源目录，只导入普通音频；配置后导入曲源即可处理。',
     }),
     okText: t('sources.ncm_setup_now', { _fallback: '现在设置' }),
     cancelText: t('sources.ncm_setup_later', { _fallback: '暂不设置' }),
@@ -4576,11 +4634,11 @@ async function importSource(id, opts) {
   state.sourceStatus[s.id] = (data && data.ok) ? 'done' : 'error';
   renderSourcesList();
   if (!data || !data.ok) {
-    if (!opts || !opts.silent) setHint((data && data.error) || '曲源更新失败');
+    if (!opts || !opts.silent) setHint((data && data.error) || '曲源导入失败');
     return { ok: false };
   }
   if (!opts || !opts.silent) {
-    setHint(`曲源更新完成：入库 ${data.imported}，跳过 ${data.skipped}` +
+    setHint(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}` +
       `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
   }
   await refreshDuplicateBadge();
@@ -4822,7 +4880,7 @@ async function wizProbeForNcm() {
   wizNeedNcm = hit;
   if (sourcePath && sourceProbe) {
     $('wiz-netease-status').textContent = sourceProbe.is_netease
-      ? '检测为网易云曲库：按只加不删逻辑更新，并强制使用复制方式'
+      ? '检测为网易云曲库：按只加不删逻辑导入，并强制使用复制方式'
       : (sourceProbe.ncm_found ? '发现 .ncm 文件，下一步可指定解密工具' : '普通本地目录：可选复制或移动');
   } else if (sourcePath) {
     $('wiz-netease-status').textContent = '已选择：' + sourcePath;

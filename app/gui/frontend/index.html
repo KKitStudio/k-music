@@ -152,10 +152,13 @@
       <span class="pp-title" id="pp-title">正在导入…</span>
       <span class="pp-count" id="pp-count"></span>
       <button class="pp-btn" id="pp-pause" type="button" data-i18n="progress.pause"
-              aria-label="暂停界面刷新">暂停</button>
+              aria-label="暂停导入">暂停</button>
       <button class="pp-btn pp-btn-danger" id="pp-stop" type="button" data-i18n="progress.stop"
               aria-label="停止导入，保留已入库">停止</button>
-      <button class="pp-close" id="pp-close" type="button" aria-label="收起进度面板">×</button>
+      <button class="pp-close pp-minimize" id="pp-minimize" type="button" title="最小化到浮动图标"
+              aria-label="最小化到浮动图标">−</button>
+      <button class="pp-close" id="pp-close" type="button" title="关闭进度面板"
+              aria-label="关闭进度面板">×</button>
     </div>
     <div class="pp-bar"><div class="pp-bar-fill" id="pp-bar-fill"></div></div>
     <div class="pp-current" id="pp-current"></div>
@@ -167,7 +170,7 @@
   <button id="progress-pill" class="progress-pill" type="button" hidden aria-live="polite">
     <span class="pill-dot" id="pill-dot" aria-hidden="true"></span>
     <span class="pill-count" id="pill-count">0 / 0</span>
-    <span class="pill-status" id="pill-status" data-i18n="progress.updating">更新中</span>
+    <span class="pill-status" id="pill-status" data-i18n="progress.updating">导入中</span>
   </button>
 
   <main class="layout">
@@ -482,7 +485,7 @@
       <!-- 通用来源目录（可选）：不再是专门「导入网易云曲库」的界面，选完由后端自动检测类型 -->
       <div class="wizard-step" data-step="3" hidden>
         <h4>来源目录（可选）</h4>
-        <p class="modal-hint">可指定一个本地歌曲目录作为更新源；选定后自动检测它是否为网易云曲库、是否含 .ncm 文件（没有会跳过）。</p>
+        <p class="modal-hint">可指定一个本地歌曲目录作为导入源；选定后自动检测它是否为网易云曲库、是否含 .ncm 文件（没有会跳过）。</p>
         <div class="directory-picker">
           <input id="wiz-netease-input" type="text" autocomplete="off" placeholder="来源目录（可选）" />
           <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
@@ -691,7 +694,7 @@
             <!-- 1. 按钮栏：更新全部曲源 / 添加曲源（并列） -->
             <div class="settings-section src-pane-block">
               <div class="ov-toolbar">
-                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">更新全部曲源</button>
+                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">导入全部曲源</button>
                 <button id="sources-add" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
                 <span id="ov-summary" class="ov-summary">已完成 0/0，入库 0，跳过 0</span>
               </div>
@@ -706,7 +709,7 @@
                   <div id="src-empty" class="sources-empty">选择左侧曲源查看与编辑；添加曲源请点上方按钮。</div>
                   <div id="src-form" hidden>
                     <h5 id="src-detail-title">曲源详情</h5>
-                    <p class="modal-hint" id="src-detail-sub">可修改名称、目录、导入方式，或立即按此曲源更新曲库。</p>
+                    <p class="modal-hint" id="src-detail-sub">可修改名称、目录、导入方式，或立即按此曲源导入曲库。</p>
                     <label class="src-label" for="src-name">名称
                       <span class="src-tip" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-label="说明">?</span>
                     </label>
@@ -731,7 +734,7 @@
                     <label class="copy-opt"><input type="checkbox" id="src-enabled" checked /> 启用此曲源</label>
                     <div class="modal-actions src-actions">
                       <button id="src-save" class="md-btn primary" type="button">保存设置</button>
-                      <button id="src-import" class="md-btn primary" type="button" data-i18n="sources.import_once">更新此曲源</button>
+                      <button id="src-import" class="md-btn primary" type="button" data-i18n="sources.import_once">导入此曲源</button>
                       <button id="src-delete" class="md-btn" type="button">删除曲源</button>
                     </div>
                   </div>

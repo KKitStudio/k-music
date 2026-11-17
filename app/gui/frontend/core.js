@@ -84,6 +84,8 @@ const state = {
   file_scheme: 'artist_album',
   ncm_ready: false,
   ncm_tool: '',
+  // v0.14.0：添加曲源探测到网易云时的 NCM 引导，会话内只弹一次。
+  ncmGuideShown: false,
   pending_ncm: 0,
   // FR-22：未决重复组数（W15 只统计当前曲库、按组数）与挂起目录 / 独立日志路径。
   pendingDuplicates: 0,
@@ -2085,9 +2087,11 @@ async function restorePlaystate() {
 
 // ---------- 播放列表通用对话框（替代 prompt / confirm，避免原生对话框抢焦点）----------
 let dialogResolve = null;
+let dialogCancelValue = null;
 function showDialog(opts) {
   return new Promise((resolve) => {
     dialogResolve = resolve;
+    dialogCancelValue = Object.prototype.hasOwnProperty.call(opts, 'cancelValue') ? opts.cancelValue : null;
     $('pl-dialog-title').textContent = opts.title || '';
     $('pl-dialog-text').textContent = opts.text || '';
     const inp = $('pl-dialog-input');
@@ -2098,6 +2102,7 @@ function showDialog(opts) {
     rep.hidden = !report.length;
     rep.innerHTML = report.map((x) => `<li>${esc(x)}</li>`).join('');
     $('pl-dialog-ok').textContent = opts.okText || '确定';
+    $('pl-dialog-cancel').textContent = opts.cancelText || '取消';
     $('pl-dialog-cancel').hidden = !!report.length && !opts.input;
     $('pl-dialog-modal').hidden = false;
     if (opts.input) setTimeout(() => { inp.focus(); inp.select(); }, 0);
@@ -2112,10 +2117,10 @@ function closeDialog(val) {
 $('pl-dialog-ok').addEventListener('click', () => {
   closeDialog($('pl-dialog-input').hidden ? true : $('pl-dialog-input').value);
 });
-$('pl-dialog-cancel').addEventListener('click', () => closeDialog(null));
+$('pl-dialog-cancel').addEventListener('click', () => closeDialog(dialogCancelValue));
 $('pl-dialog-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') closeDialog(e.target.value);
-  if (e.key === 'Escape') closeDialog(null);
+  if (e.key === 'Escape') closeDialog(dialogCancelValue);
 });
 
 // ==========================================================================
@@ -2784,11 +2789,13 @@ function dupAttrsHtml(m) {
     ['位深', m.bit_depth ? m.bit_depth + ' bit' : ''],
     ['码率', m.bitrate ? Math.round(Number(m.bitrate) / 1000) + ' kbps' : ''],
     ['大小', (m.file_size || m.size) ? fmtSize(m.file_size || m.size) : ''],
+    // v0.14.0：不同质量版本需展示「位置 + 名称 + 大小」供用户选留哪个。
+    ['位置', m.file_path || m.source || ''],
     ['来源', m.origin ? (DUP_ORIGIN_LABELS[m.origin] || m.origin) : ''],
   ].filter(([, v]) => v !== '' && v != null);
   if (!rows.length) return '';
   return '<div class="dup-option-attrs">' +
-    rows.map(([k, v]) => `<span>${k}</span><b>${esc(v)}</b>`).join('') + '</div>';
+    rows.map(([k, v]) => `<span>${k}</span><b title="${esc(v)}">${esc(v)}</b>`).join('') + '</div>';
 }
 
 function dupOptionHtml(g, choice, name, meta, previewUrl, checked) {
@@ -3851,7 +3858,7 @@ function openSettings() {
   syncSchemeOptionState();
   $('set-ncm-status').textContent = state.ncm_ready
     ? ('已启用：' + state.ncm_tool)
-    : '未配置（无 NCM 工具时，.ncm 文件会进入 download/pendingNcm 暂存）';
+    : t('sources.ncm_not_ready', { _fallback: '未配置（.ncm 加密文件会跳过并留在源目录）' });
   $('set-netease-dir').textContent = state.netease_library_dir || '（未设置）';
   $('set-netease-input').value = state.netease_library_dir || '';
   renderColConfig();
@@ -4115,8 +4122,7 @@ async function runImportNetease() {
   finishProgressTask();
   if (data && data.ok) {
     const parts = [`入库 ${data.imported}`];
-    if (data.skipped) parts.push(`跳过 ${data.skipped}`);
-    if (data.pending) parts.push(`待转换 ${data.pending}`);
+    if (data.skipped) parts.push(`跳过 ${data.skipped}${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}`);
     if (data.failed) parts.push(`失败 ${data.failed}`);
     if (data.held) parts.push(`重复挂起 ${data.held}`);
     setHint(`从本地网易云曲库更新完成：${parts.join('，')}`);
@@ -4168,7 +4174,7 @@ $('import-run').addEventListener('click', async () => {
   });
   finishProgressTask();
   setHint(data && data.ok
-    ? `导入完成：新增 ${data.imported}，跳过 ${data.skipped}${data.pending ? `，待转换 ${data.pending}` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`
+    ? `导入完成：新增 ${data.imported}，跳过 ${data.skipped}${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`
     : (data && data.error) || '导入失败');
   // FR-22 P4：批量结束后一起弹对比选择窗（全部未决组一次展示）。
   await refreshDuplicateBadge();
@@ -4420,7 +4426,7 @@ function renderSourcesNcm() {
   if (!el) return;
   el.textContent = state.ncm_ready
     ? ('已启用：' + (state.ncm_tool || ''))
-    : '未配置（无 NCM 工具时，.ncm 文件会进入 download/pendingNcm 暂存）';
+    : t('sources.ncm_not_ready', { _fallback: '未配置（.ncm 加密文件会跳过并留在源目录）' });
   if ($('src-ncm-input') && !$('src-ncm-input').value) $('src-ncm-input').value = state.ncm_tool || '';
 }
 
@@ -4482,8 +4488,9 @@ function syncSourceOptionState(p) {
   });
 }
 
-/** 只读探测：选目录 / 手填路径后自动得出「是否网易云曲库 / 是否有 .ncm」。 */
-async function probeSourceDir(path, quiet, p) {
+/** 只读探测：选目录 / 手填路径后自动得出「是否网易云曲库 / 是否有 .ncm」。
+ *  guide=true 时，添加曲源场景探测到网易云且无工具会引导配置 NCM 工具。 */
+async function probeSourceDir(path, quiet, p, guide) {
   if (!path) return null;
   const prefix = p || 'src';
   const { data } = await api('/api/sources/probe', {
@@ -4498,10 +4505,40 @@ async function probeSourceDir(path, quiet, p) {
   if (!data.exists) bits.push('目录当前不可访问');
   else bits.push(data.is_netease
     ? '检测为网易云曲库：只加不删，强制复制' : '普通本地目录：可选复制或移动');
-  if (data.ncm_found) bits.push('发现 .ncm 文件，可在下方「NCM 工具」配置解密工具');
+  if (data.ncm_found) bits.push(state.ncm_ready
+    ? t('sources.ncm_found_ready', { _fallback: '发现 .ncm 加密文件，导入时会转换' })
+    : t('sources.ncm_found_pending', { _fallback: '发现 .ncm 加密文件，未配置工具时会跳过并留在源目录' }));
   const el = $(prefix + '-probe');
   if (el) el.textContent = bits.join('；');
+  if (guide && prefix === 'add-src') await maybeGuideNcmTool(data);
   return Object.assign({ path }, data);
+}
+
+/** 添加曲源探测到网易云且无 NCM 工具时引导配置；会话内只提示一次。 */
+async function maybeGuideNcmTool(data) {
+  if (state.ncm_ready || state.ncmGuideShown) return;
+  if (!data.is_netease || !data.ncm_found) return;
+  state.ncmGuideShown = true;
+  const choice = await showDialog({
+    title: t('sources.ncm_guide_title', { _fallback: '检测到网易云加密歌曲' }),
+    text: t('sources.ncm_guide_text', {
+      _fallback: '该目录包含 .ncm 加密文件。未配置 NCM 工具时会跳过并留在源目录，只导入普通音频；配置后更新曲源即可处理。',
+    }),
+    okText: t('sources.ncm_setup_now', { _fallback: '现在设置' }),
+    cancelText: t('sources.ncm_setup_later', { _fallback: '暂不设置' }),
+    cancelValue: 'later',
+  });
+  if (choice === 'later') return;
+  closeSourceAddModal();
+  await openSourcesPage();
+  const input = $('src-ncm-input');
+  if (!input) return;
+  const block = input.closest('.settings-section');
+  const content = document.querySelector('#settings-modal .settings-content');
+  if (block && content) {
+    content.scrollTop += block.getBoundingClientRect().top - content.getBoundingClientRect().top - 8;
+  }
+  input.focus();
 }
 
 async function pickSourceDir(p) {
@@ -4509,7 +4546,7 @@ async function pickSourceDir(p) {
   const { data } = await api('/api/pick-folder', { method: 'POST' });
   if (data && data.ok && !data.canceled && data.path) {
     $(prefix + '-path').value = data.path;
-    const probe = await probeSourceDir(data.path, false, prefix);
+    const probe = await probeSourceDir(data.path, false, prefix, true);
     if (probe) {
       if (!$((prefix + '-name')).value.trim()) $(prefix + '-name').value = probe.suggested_name || '';
       if (prefix === 'add-src') $(prefix + '-netease').checked = !!probe.is_netease;
@@ -4629,7 +4666,7 @@ async function importSource(id, opts) {
   }
   if (!opts || !opts.silent) {
     setHint(`曲源更新完成：入库 ${data.imported}，跳过 ${data.skipped}` +
-      `${data.pending ? `，待转换 ${data.pending}` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
+      `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
   }
   await refreshDuplicateBadge();
   if (data.held && (!opts || !opts.silent)) {

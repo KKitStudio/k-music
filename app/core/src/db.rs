@@ -101,7 +101,9 @@ fn init_schema(conn: &Connection) -> Result<()> {
             imported_at   INTEGER,                -- 首次入库时刻（UNIX 毫秒）；UPDATE 不覆盖
             created_at    INTEGER,                -- 音频文件创建时间（UNIX 毫秒）；文件系统 birth time
             fail_reason   TEXT,
-            downloaded_at TEXT
+            downloaded_at TEXT,
+            ncm_origin_id TEXT,                  -- v0.14.0：NCM 转换产物的来源曲源 id（转换短路键的一部分）
+            ncm_original_name TEXT               -- v0.14.0：NCM 转换产物的原始 .ncm 文件名（不含路径）
         );
         CREATE TABLE IF NOT EXISTS playlists (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -198,6 +200,28 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ))?;
         }
     }
+    // v0.14.0：NCM 转换来源两列，无破坏迁移。旧记录保持 NULL（非转换产物）。
+    for (col, decl) in [("ncm_origin_id", "TEXT"), ("ncm_original_name", "TEXT")] {
+        let has_col: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('download_records') WHERE name=?1",
+                params![col],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|c| c > 0)
+            .unwrap_or(false);
+        if !has_col {
+            conn.execute_batch(&format!(
+                "ALTER TABLE download_records ADD COLUMN {col} {decl};"
+            ))?;
+        }
+    }
+    // v0.14.0：索引必须在补列迁移之后创建——旧库在建表批次时尚无这两列，
+    // 提前建索引会报错并跳过整个迁移（由 legacy_schema_migrates_idempotently 守护）。
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_dr_ncm_origin
+             ON download_records(ncm_origin_id, ncm_original_name);",
+    )?;
     Ok(())
 }
 
@@ -233,6 +257,7 @@ pub fn upsert_local_record(
     upsert_local_record_with_source(
         conn, file_path, name, artist, album, duration_ms, format, sample_rate, bit_depth,
         bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year, None,
+        None,
     )
 }
 
@@ -244,6 +269,10 @@ pub fn upsert_local_record(
 ///
 /// 仅在 INSERT 时缺省回落 `UNSPECIFIED_SOURCE`。UPDATE 用 `COALESCE(?, source_kind)`
 /// 一条语句同时满足「不改动」与「修正归属」两种语义，保留 `local_id` 及播放列表引用。
+///
+/// `ncm_origin`：v0.14.0 NCM 转换产物的来源信息 `(曲源 id, 原始 .ncm 文件名)`。
+/// - `Some((id, name))` = 明确写入转换来源（转换短路键），INSERT/UPDATE 均写；
+/// - `None` = 普通音频，不改动已有值（UPDATE 用 COALESCE 保留原值）。
 pub fn upsert_local_record_with_source(
     conn: &Connection,
     file_path: &str,
@@ -263,7 +292,12 @@ pub fn upsert_local_record_with_source(
     genre: Option<&str>,
     year: Option<i64>,
     source_id: Option<&str>,
+    ncm_origin: Option<(&str, &str)>,
 ) -> Result<bool> {
+    let (ncm_id, ncm_name) = match ncm_origin {
+        Some((id, name)) => (Some(id), Some(name)),
+        None => (None, None),
+    };
     let existing: Option<i64> = conn
         .query_row(
             "SELECT local_id FROM download_records WHERE file_path=?1 AND status='downloaded'",
@@ -278,12 +312,13 @@ pub fn upsert_local_record_with_source(
             "UPDATE download_records SET name=?1,artist=?2,album=?3,duration_ms=?4,format=?5,
                 sample_rate=?6,bit_depth=?7,bitrate=?8,channels=?9,quality_tier=?10,
                 file_size=?11,file_mtime=?12,created_at=?13,genre=COALESCE(?14,''),year=?15,
-                source_kind=COALESCE(?16,source_kind)
+                source_kind=COALESCE(?16,source_kind),
+                ncm_origin_id=COALESCE(?18,ncm_origin_id),ncm_original_name=COALESCE(?19,ncm_original_name)
              WHERE local_id=?17",
             params![
                 name, artist, album, duration_ms, format, sample_rate, bit_depth, bitrate,
                 channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
-                source_id, rec_id
+                source_id, rec_id, ncm_id, ncm_name
             ],
         )?;
         Ok(false)
@@ -292,17 +327,38 @@ pub fn upsert_local_record_with_source(
         conn.execute(
             "INSERT INTO download_records(song_id,source_kind,status,name,artist,album,duration_ms,
                 file_path,format,sample_rate,bit_depth,bitrate,channels,quality_tier,file_size,
-                file_mtime,imported_at,created_at,downloaded_at,genre,year)
+                file_mtime,imported_at,created_at,downloaded_at,genre,year,ncm_origin_id,ncm_original_name)
              VALUES(NULL,COALESCE(?17,'local_scan'),'downloaded',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,
-                    CAST(strftime('%s','now') AS INTEGER)*1000,?14,datetime('now'),COALESCE(?15,''),?16)",
+                    CAST(strftime('%s','now') AS INTEGER)*1000,?14,datetime('now'),COALESCE(?15,''),?16,?18,?19)",
             params![
                 name, artist, album, duration_ms, file_path, format, sample_rate, bit_depth,
                 bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
-                source_id
+                source_id, ncm_id, ncm_name
             ],
         )?;
         Ok(true)
     }
+}
+
+/// v0.14.0：NCM 转换前短路查询。判断该 (来源曲源 id, 原始 .ncm 文件名)
+/// 是否已有转换产物入库；命中则跳过外部工具解码。
+/// 查询走 idx_dr_ncm_origin 联合索引；查询失败由调用方降级为「不跳过」（宁可多转不丢歌）。
+pub fn ncm_conversion_exists(
+    conn: &Connection,
+    source_id: &str,
+    original_name: &str,
+) -> Result<bool> {
+    let found = conn
+        .query_row(
+            "SELECT 1 FROM download_records
+             WHERE status='downloaded'
+               AND ncm_origin_id=?1 AND ncm_original_name=?2
+             LIMIT 1",
+            params![source_id, original_name],
+            |_| Ok(true),
+        )
+        .optional()?;
+    Ok(found.is_some())
 }
 
 /// 只在该值与库中不同（或库中为空）时刷新文件创建时间。
@@ -1251,6 +1307,7 @@ mod group_tests {
             None,
             None,
             source_id,
+            None,
         )
         .unwrap()
     }
@@ -1349,6 +1406,78 @@ mod group_tests {
         let unknown = get_tracks_by_source(&c, UNSPECIFIED_SOURCE, &known).unwrap();
         assert_eq!(unknown.len(), 2, "孤儿归属 + 历史歌曲都归入未指定来源");
         assert!(get_tracks_by_source(&c, "src-gone", &known).unwrap().len() == 1);
+    }
+}
+
+// ============================================================
+// v0.14.0：NCM 转换来源两列 + 短路判重
+// ============================================================
+#[cfg(test)]
+mod ncm_tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn columns(conn: &Connection) -> Vec<String> {
+        conn.prepare("PRAGMA table_info(download_records)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn fresh_schema_has_ncm_origin_columns_and_index() {
+        let c = Connection::open_in_memory().unwrap();
+        init_schema(&c).unwrap();
+        let cols = columns(&c);
+        assert!(cols.iter().any(|x| x == "ncm_origin_id"));
+        assert!(cols.iter().any(|x| x == "ncm_original_name"));
+        let idx: String = c
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_dr_ncm_origin'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, "idx_dr_ncm_origin");
+    }
+
+    #[test]
+    fn legacy_schema_migrates_idempotently() {
+        let c = Connection::open_in_memory().unwrap();
+        // 模拟旧库：无 genre/year 与 NCM 两列，init_schema 应无破坏补列。
+        c.execute_batch(
+            "CREATE TABLE download_records(local_id INTEGER PRIMARY KEY, song_id INTEGER,
+             source_kind TEXT NOT NULL, status TEXT NOT NULL, file_path TEXT, name TEXT,
+             artist TEXT, album TEXT, duration_ms INTEGER, format TEXT, sample_rate INTEGER,
+             bit_depth INTEGER, bitrate INTEGER, channels INTEGER, quality_tier TEXT,
+             file_size INTEGER, file_mtime INTEGER, imported_at INTEGER, created_at INTEGER,
+             fail_reason TEXT, downloaded_at TEXT);",
+        )
+        .unwrap();
+        init_schema(&c).unwrap();
+        init_schema(&c).unwrap(); // 重复初始化必须幂等
+        let cols = columns(&c);
+        assert!(cols.iter().any(|x| x == "genre"));
+        assert!(cols.iter().any(|x| x == "ncm_origin_id"));
+        assert!(cols.iter().any(|x| x == "ncm_original_name"));
+    }
+
+    #[test]
+    fn ncm_conversion_exists_matches_exact_source_and_name() {
+        let c = Connection::open_in_memory().unwrap();
+        init_schema(&c).unwrap();
+        c.execute(
+            "INSERT INTO download_records(local_id,source_kind,status,file_path,name,
+             ncm_origin_id,ncm_original_name)
+             VALUES (1,'src-1','downloaded','/lib/a.flac','A','src-1','song.ncm')",
+            [],
+        )
+        .unwrap();
+        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm").unwrap());
+        assert!(!ncm_conversion_exists(&c, "src-2", "song.ncm").unwrap());
+        assert!(!ncm_conversion_exists(&c, "src-1", "other.ncm").unwrap());
     }
 }
 

@@ -1,13 +1,14 @@
 //! 歌曲导入：从指定文件夹复制 / 移动到曲库，自动按 `config.library.file_scheme` 组织并入库。
 //! - 普通音频：抽取标签 → 按 file_scheme 归位 → 登记（song_id=NULL，与扫描一致）。
-//! - ncm 文件（有工具）：转换后按本地文件入库；原始 .ncm 归档 `download/ncm/`。
-//! - ncm 文件（无工具）：暂存 `download/pendingNcm/`，不入库（待配置工具后转换）。
+//! - ncm 文件（有工具）：转换前按 `(曲源 id, 原始 .ncm 文件名)` 短路判重，转换后按本地文件入库。
+//! - ncm 文件（无工具）：v0.14.0 起直接跳过、留在源目录（不复制不暂存），下次更新曲源重扫再处理。
 //!
 //! FR-22：一次导入任务 = 一个**两阶段批次**（W3-A′）。阶段① 只收集候选（不写 DB、不归位、
 //! 不弹窗），阶段② 由 `duplicates::finalize()` 统一判定「入库 / 静默跳过 / 挂起成重复组」。
 //! `origin` 必须沿调用链**显式传递**：网易云同步与手工导入共用同一个 `import_folder_with_progress()`，
 //! 仅靠 ImportMode 或源目录无法区分来源（P2 按来源分流的实施硬约束）。
 use crate::config::Config;
+use crate::db;
 use crate::duplicates::{self, Candidate, Disposition, FileMode, Origin};
 use crate::library::convert_ncm;
 use crate::lyrics;
@@ -30,7 +31,9 @@ pub enum ImportMode {
 pub struct ImportResult {
     pub imported: u32,
     pub skipped: u32,
-    /// 导入遇到 .ncm 但本地无 ncm 工具，已暂存到 download/pendingNcm/ 的数量（未入库）。
+    /// v0.14.0：skipped 中因未配置 NCM 工具而跳过的加密文件数（留在源目录，不复制不暂存）。
+    pub ncm_skipped: u32,
+    /// 历史遗留：导入遇到 .ncm 且无工具时暂存到 download/pendingNcm/ 的数量（新链路不再产生）。
     pub pending: u32,
     pub failed: u32,
     /// FR-22：登记为「重复待决策」的文件数（挂起进 `.mt/pending-duplicates*`，等 GUI 批量对比）。
@@ -64,6 +67,13 @@ struct SourceItem {
 enum Prepared {
     PendingNcm {
         fname: String,
+    },
+    /// v0.14.0：源文件未进入候选而直接跳过（无 NCM 工具 / 已转换过）。
+    /// 需要在阶段②单独结算 skipped 并 end_file，否则进度分子不收敛（v0.12.18 修复口径）。
+    Skipped {
+        fname: String,
+        action: ImportAction,
+        reason: String,
     },
     Failed {
         fname: String,
@@ -121,8 +131,18 @@ pub fn import_folder_with_progress_from_source(
 /// 「持续监听」只读扫描：统计曲源目录内仍可导入的音频文件数。
 /// 零新增线程、不写库、不复制、不联网；结果仅用于「发现 N 首新歌」提示，
 /// 实际入库仍须用户确认后走既有判重链路。
+/// v0.14.0：`.ncm` 不计入 found（无工具时只提示配置工具，不进入「新增歌曲」口径）。
 pub fn count_source_audio_files(dir: &Path) -> u32 {
-    collect_sources(dir).len() as u32
+    count_source_audio_and_ncm(dir).0
+}
+
+/// 同一次只读扫描分别返回（可导入音频数, `.ncm` 文件数）。
+/// `.ncm` 单列供前端提示「待配置 NCM 工具」，永不并入音频数、也不计入 check 的 total。
+pub fn count_source_audio_and_ncm(dir: &Path) -> (u32, u32) {
+    let items = collect_sources(dir);
+    let audio = items.iter().filter(|i| matches!(i.kind, SourceKind::Audio)).count() as u32;
+    let ncm = items.iter().filter(|i| matches!(i.kind, SourceKind::Ncm)).count() as u32;
+    (audio, ncm)
 }
 
 /// 递归收集源文件夹里的可播放音频与 .ncm。跳过 `.mt` / trash / 挂起目录（避免把曲库
@@ -509,55 +529,73 @@ fn import_batch(
             }
             SourceKind::Ncm => {
                 if !cfg.ncm.tool_ready() {
-                    tracker.set_action(ImportAction::Stage);
-                    match stage_pending_ncm(cfg, &item.path, mode, &item.fname) {
-                        Ok(()) => prepared.push(Prepared::PendingNcm {
-                            fname: item.fname.clone(),
-                        }),
-                        Err(e) => prepared.push(Prepared::Failed {
-                            fname: item.fname.clone(),
-                            message: e.to_string(),
-                            action: ImportAction::Stage,
-                        }),
-                    }
+                    // v0.14.0：无 NCM 工具 → 直接跳过，留在源目录、不复制不暂存；
+                    // 下次更新曲源时重扫源目录会再次看到它，配了工具后正常转换。
+                    tracker.set_action(ImportAction::Skip);
+                    prepared.push(Prepared::Skipped {
+                        fname: item.fname.clone(),
+                        action: ImportAction::Skip,
+                        reason: "未配置 NCM 工具，跳过加密文件（留在源目录）".to_string(),
+                    });
                 } else {
                     tracker.set_action(ImportAction::Convert);
-                    match stage_ncm_audio(cfg, &item.path, mode, tracker, &item.fname) {
-                        Ok(audio_out) => {
-                            let out_name = fname_of(&audio_out).to_string_lossy().to_string();
-                            match duplicates::candidate_from_audio(
-                                cfg,
-                                &audio_out,
-                                FileMode::Move,
-                                origin,
-                            ) {
-                                Ok(mut c) => {
-                                    // 转换产物是临时文件：挂起时必须搬进 pending 目录，
-                                    // 否则它会留在 download/ 被下次扫描重新入库。
-                                    c.is_temp = true;
-                                    c.source_id = source_id.map(|s| s.to_string());
-                                    candidates.push(c);
-                                    meta.push(CandidateMeta {
-                                        fname: out_name,
-                                        action: ImportAction::Move,
-                                        temp: true,
-                                    });
-                                }
-                                Err(e) => {
-                                    let _ = std::fs::remove_file(&audio_out);
-                                    prepared.push(Prepared::Failed {
-                                        fname: item.fname.clone(),
-                                        message: e.to_string(),
-                                        action: ImportAction::Convert,
-                                    });
-                                }
+                    // v0.14.0：转换前按 (曲源 id, 原始 ncm 文件名) 查库短路；
+                    // 已转换过则跳过解码（省外部工具 + 临时文件 I/O）。
+                    let already = source_id.and_then(|sid| {
+                        match db::ncm_conversion_exists(conn, sid, &item.fname) {
+                            Ok(v) => Some(v),
+                            Err(e) => {
+                                eprintln!("NCM 转换判重查询失败（降级为不跳过）：{e}");
+                                Some(false)
                             }
                         }
-                        Err(e) => prepared.push(Prepared::Failed {
+                    }).unwrap_or(false);
+                    if already {
+                        prepared.push(Prepared::Skipped {
                             fname: item.fname.clone(),
-                            message: e.to_string(),
-                            action: ImportAction::Convert,
-                        }),
+                            action: ImportAction::Skip,
+                            reason: "该 .ncm 已转换入库，跳过".to_string(),
+                        });
+                    } else {
+                        match stage_ncm_audio(cfg, &item.path, mode, tracker, &item.fname) {
+                            Ok(audio_out) => {
+                                let out_name = fname_of(&audio_out).to_string_lossy().to_string();
+                                match duplicates::candidate_from_audio(
+                                    cfg,
+                                    &audio_out,
+                                    FileMode::Move,
+                                    origin,
+                                ) {
+                                    Ok(mut c) => {
+                                        // 转换产物是临时文件：挂起时必须搬进 pending 目录，
+                                        // 否则它会留在 download/ 被下次扫描重新入库。
+                                        c.is_temp = true;
+                                        c.source_id = source_id.map(|s| s.to_string());
+                                        // v0.14.0：记录 NCM 来源，落库后供转换前短路判重。
+                                        c.ncm_origin = source_id.map(|sid| (sid.to_string(), item.fname.clone()));
+                                        candidates.push(c);
+                                        meta.push(CandidateMeta {
+                                            fname: out_name,
+                                            action: ImportAction::Move,
+                                            temp: true,
+                                        });
+                                    }
+                                    Err(e) => {
+                                        let _ = std::fs::remove_file(&audio_out);
+                                        prepared.push(Prepared::Failed {
+                                            fname: item.fname.clone(),
+                                            message: e.to_string(),
+                                            action: ImportAction::Convert,
+                                        });
+                                    }
+                                }
+                            }
+                            Err(e) => prepared.push(Prepared::Failed {
+                                fname: item.fname.clone(),
+                                message: e.to_string(),
+                                action: ImportAction::Convert,
+                            }),
+                        }
                     }
                 }
             }
@@ -587,6 +625,18 @@ fn import_batch(
                     "无 NCM 工具，暂存待转换",
                 );
                 tracker.end_file(EntryStatus::Pending);
+            }
+            Prepared::Skipped {
+                fname,
+                action,
+                reason,
+            } => {
+                res.skipped += 1;
+                if reason.starts_with("未配置 NCM 工具") {
+                    res.ncm_skipped += 1;
+                }
+                tracker.log(action, &fname, EntryStatus::Skipped, &reason);
+                tracker.end_file(EntryStatus::Skipped);
             }
             Prepared::Failed {
                 fname,
@@ -764,7 +814,7 @@ mod import_ncm_tests {
     }
 
     #[test]
-    fn import_ncm_no_tool_branches_to_pending() {
+    fn import_ncm_no_tool_skips_and_leaves_in_source() {
         let root = std::env::temp_dir().join(format!("mt_imp_{}_a", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -784,21 +834,23 @@ mod import_ncm_tests {
 
         let res = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(res.imported, 1, "普通音频应入库 1");
-        assert_eq!(res.pending, 1, "ncm 无工具应暂存 1");
+        assert_eq!(res.pending, 0, "无工具不应再暂存 .ncm");
+        assert_eq!(res.skipped, 1, "无工具的 .ncm 应计为跳过");
+        assert_eq!(res.ncm_skipped, 1, "应精确统计跳过的加密文件");
         assert_eq!(res.failed, 0);
         // 曲库正式位置有 1 个音频（普通 wav 已归位）。
         assert_eq!(count_library_audio(&root), 1, "曲库应有 1 个音频");
-        // ncm 应进入 download/pendingNcm/，原文件仍在 src（Copy 模式）。
+        // .ncm 留在源目录，既不暂存到 pendingNcm 也不归档到 download/ncm。
+        assert!(ncm.is_file(), "无工具的 .ncm 应留在源目录");
         let pending = cfg.paths.pending_ncm_dir().join("trackB.ncm");
-        assert!(pending.is_file(), "ncm 应暂存到 pendingNcm");
-        assert!(ncm.is_file(), "Copy 模式原 ncm 应保留");
-        // download/ncm 不应有归档（无工具不转换）。
+        assert!(!pending.is_file(), "无工具不应写入 pendingNcm");
         assert_eq!(
             std::fs::read_dir(cfg.paths.ncm_raw_dir).unwrap().count(),
             0,
             "无工具不应归档 ncm"
         );
 
+        let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -855,6 +907,69 @@ mod import_ncm_tests {
             .any(|e| e.file_name().to_string_lossy().contains("trackC"));
         assert!(!left_in_dl, "download/ 不应残留 trackC 文件");
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn count_source_audio_excludes_ncm_from_found() {
+        let src = std::env::temp_dir().join(format!("mt_imp_src_{}_count", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src).unwrap();
+        write_valid_wav(&src.join("a.wav"));
+        std::fs::write(src.join("b.ncm"), b"FAKE_NCM_BYTES").unwrap();
+
+        let (found, ncm) = count_source_audio_and_ncm(&src);
+        assert_eq!(found, 1, ".ncm 不得计入可导入音频");
+        assert_eq!(ncm, 1, ".ncm 应单列计数");
+        assert_eq!(count_source_audio_files(&src), 1);
+        let _ = std::fs::remove_dir_all(&src);
+    }
+
+    #[test]
+    fn converted_ncm_is_short_circuited_on_next_source_update() {
+        let root = std::env::temp_dir().join(format!("mt_imp_{}_dedup", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+
+        let sample = std::env::temp_dir().join(format!("mt_imp_smp_{}_dedup.wav", std::process::id()));
+        write_valid_wav(&sample);
+        let tool_path = cfg.paths.tools_dir.join("fake_ncmdump.cmd");
+        std::fs::write(
+            &tool_path,
+            format!("@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n", sample.display()),
+        )
+        .unwrap();
+        cfg.ncm.tool_path = tool_path;
+        cfg.ncm.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+
+        let src = std::env::temp_dir().join(format!("mt_imp_src_{}_dedup", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("trackD.ncm"), b"FAKE_NCM_BYTES_D").unwrap();
+
+        // 网易云来源强制 Copy：源 .ncm 保留，转换产物入库并记 ncm_origin。
+        let first = import_source_with_progress(
+            &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(first.imported, 1);
+        assert!(src.join("trackD.ncm").is_file(), "Copy 模式源 ncm 应保留");
+        assert!(db::ncm_conversion_exists(&conn, "src-dedup", "trackD.ncm").unwrap());
+
+        // 第二次更新同一曲源：命中短路，不再调外部工具解码。
+        let second = import_source_with_progress(
+            &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(second.imported, 0, "已转换 ncm 不应重复入库");
+        assert_eq!(second.skipped, 1);
+        assert_eq!(second.ncm_skipped, 0, "已转换短路不是未配置工具跳过");
+
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_file(&sample);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

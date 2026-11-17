@@ -1556,6 +1556,7 @@ async fn ncm_organize_handler(
         "ok": true,
         "imported": res.imported,
         "skipped": res.skipped,
+        "ncm_skipped": res.ncm_skipped,
         "pending": res.pending,
         "failed": res.failed,
         "held": res.held
@@ -2146,6 +2147,7 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "ok": true,
             "imported": r.imported,
             "skipped": r.skipped,
+            "ncm_skipped": r.ncm_skipped,
             "pending": r.pending,
             "failed": r.failed,
             "held": r.held
@@ -2489,6 +2491,7 @@ async fn sources_import_handler(
             "ok": true,
             "imported": r.imported,
             "skipped": r.skipped,
+            "ncm_skipped": r.ncm_skipped,
             "pending": r.pending,
             "failed": r.failed,
             "held": r.held
@@ -2504,8 +2507,9 @@ async fn sources_import_handler(
 /// `POST /api/sources/check`：只读扫描 `watch=true` 且启用的曲源，返回候选新增数。
 ///
 /// 零新增线程、不写库、不复制、不联网；仅提示，导入必须由用户点「立即导入一次」触发。
-/// 「新增数」= 源目录内可导入音频数 − 曲库中归属该曲源的曲目数（下限 0），
+/// 「新增数」= 源目录内可导入音频数（不含 `.ncm`）− 曲库中归属该曲源的曲目数（下限 0），
 /// 属保守估计：真实去重由导入时的 `finalize_with_hook` 判定。
+/// `.ncm` 另以 `ncm_pending_tool` 单列返回，永不并入 found / added / total。
 async fn sources_check_handler(State(st): State<AppState>) -> Response {
     let watched: Vec<config::SourceEntry> = st
         .cfg
@@ -2523,7 +2527,8 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
         let mut out = Vec::new();
         let mut total = 0u32;
         for s in &watched {
-            let found = import::count_source_audio_files(Path::new(&s.path));
+            let (found, ncm_pending_tool) =
+                import::count_source_audio_and_ncm(Path::new(&s.path));
             let in_library = counts
                 .iter()
                 .find(|(k, _)| k == &s.id)
@@ -2535,6 +2540,7 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
                 "id": s.id,
                 "name": s.name,
                 "found": found,
+                "ncm_pending_tool": ncm_pending_tool,
                 "in_library": in_library,
                 "added": added
             }));

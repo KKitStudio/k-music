@@ -371,10 +371,9 @@ html.skin-modern #track-filter-bar .track-count {
   margin-left: auto; background: transparent; padding: 0 4px;
   font-size: 10px; color: var(--text-soft);
 }
-/* #33：音质 chip 与「共 N 首 / 刷新」同处筛选条，尺寸略收以免把计数挤出右侧。 */
+/* #33：音质 chip 与「共 N 首」同处筛选条，尺寸略收以免把计数挤出右侧。 */
 html.skin-modern #track-filter-bar .filter-chips { flex: 0 1 auto; }
 html.skin-modern #track-filter-bar .filter-chip { height: 26px; padding: 0 9px; font-size: 10px; }
-html.skin-modern #track-filter-bar #btn-refresh { height: 28px; font-size: 10px; }
 
 /* ---------- #32：rail 内第 5 个同级 Tab 与收藏视图条 ---------- */
 html.skin-modern #btn-favorites .fav-entry-count {

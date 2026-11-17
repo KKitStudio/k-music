@@ -113,7 +113,6 @@
     </div>
     <div class="topbar-extras" id="topbar-extras">
       <span id="track-count" class="track-count">共 0 首</span>
-      <button id="btn-refresh" class="md-btn">刷新</button>
     </div>
     <div class="status" id="status">加载中…</div>
     <div class="actions">
@@ -483,7 +482,7 @@
       <!-- 通用来源目录（可选）：不再是专门「导入网易云曲库」的界面，选完由后端自动检测类型 -->
       <div class="wizard-step" data-step="3" hidden>
         <h4>来源目录（可选）</h4>
-        <p class="modal-hint">可指定一个本地歌曲目录作为更新源；选定后自动检测它是否为网易云曲库、是否含 .ncm 文件。没有可跳过。</p>
+        <p class="modal-hint">可指定一个本地歌曲目录作为更新源；选定后自动检测它是否为网易云曲库、是否含 .ncm 文件（没有会跳过）。</p>
         <div class="directory-picker">
           <input id="wiz-netease-input" type="text" autocomplete="off" placeholder="来源目录（可选）" />
           <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
@@ -718,7 +717,7 @@
                       <button id="src-browse" class="md-btn" type="button">浏览…</button>
                     </div>
                     <div id="src-probe" class="ncm-status"></div>
-                    <label class="copy-opt"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
+                    <label class="copy-opt" id="src-netease-row"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
                     <div class="scheme-options imp-options" id="src-mode-options">
                       <label class="imp-option">
                         <input type="radio" name="src-mode" value="copy" checked />
@@ -732,7 +731,7 @@
                     <label class="copy-opt"><input type="checkbox" id="src-enabled" checked /> 启用此曲源</label>
                     <div class="modal-actions src-actions">
                       <button id="src-save" class="md-btn primary" type="button">保存设置</button>
-                      <button id="src-import" class="md-btn primary" type="button">立即导入一次</button>
+                      <button id="src-import" class="md-btn primary" type="button" data-i18n="sources.import_once">更新此曲源</button>
                       <button id="src-delete" class="md-btn" type="button">删除曲源</button>
                     </div>
                   </div>
@@ -775,32 +774,6 @@
               </div>
             </div>
 
-      <div hidden class="legacy-source-config">
-      <div class="settings-section">
-        <h4>NCM 解密工具</h4>
-        <p class="modal-hint">请注意，转换加密音乐文件的行为本身可能涉及版权问题。请确保你转换的音乐是已购买或拥有合法使用权限的，仅供自己方便使用，不要用于传播。</p>
-        <div id="set-ncm-status" class="settings-value"></div>
-        <div class="directory-picker">
-          <input id="set-ncm-input" type="text" autocomplete="off" placeholder="ncmdump.exe 路径（可选）" />
-          <button id="set-ncm-pick" class="md-btn" type="button">选择文件…</button>
-        </div>
-        <label class="copy-opt"><input type="checkbox" id="set-ncm-copy" checked /> 复制到本曲库 .mt/tools</label>
-        <button id="set-ncm-apply" class="md-btn primary" type="button">应用 NCM 工具</button>
-      </div>
-
-      <div class="settings-section">
-        <h4>本地网易云音乐曲库</h4>
-        <p class="modal-hint">指定你在网易云 App 内维护的本地曲库目录（导入源）；点「从本地网易云曲库更新」即可增量合并新歌（只加不删）。</p>
-        <div id="set-netease-dir" class="settings-value"></div>
-        <div class="directory-picker">
-          <input id="set-netease-input" type="text" autocomplete="off" placeholder="本地网易云音乐曲库目录（可选）" />
-          <button id="set-netease-browse" class="md-btn" type="button">浏览…</button>
-        </div>
-        <span id="set-netease-status" class="modal-hint"></span>
-        <button id="set-netease-apply" class="md-btn primary" type="button">保存目录</button>
-        <button id="set-netease-update" class="md-btn primary" type="button">从本地网易云曲库更新</button>
-      </div>
-      </div><!-- /legacy-source-config -->
           </div><!-- /pane: import -->
 
           <div class="settings-pane" data-pane="columns">

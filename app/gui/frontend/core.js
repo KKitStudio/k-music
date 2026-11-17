@@ -3056,7 +3056,6 @@ $('ncm-organize-go').addEventListener('click', async () => {
   await refreshStatus();
   loadTracks($('search').value);
 });
-$('btn-refresh').addEventListener('click', () => loadTracks($('search').value));
 $('search').addEventListener('input', (e) => loadTracks(e.target.value));
 
 // ---------- 左侧 tab 选择栏（全部曲库 / 播放列表 / 专辑 / 歌手 / 喜爱）----------
@@ -3111,6 +3110,9 @@ function switchTab(tab) {
   }
   // #32：从收藏切回曲库必须重绘表格，否则会停留在收藏集合（空收藏时表现为空白）。
   if (tab === 'library' && prevTab === 'favorites') renderTracks();
+  // 删除「刷新」按钮后，切回曲库即重载列表（与切 playlists/albums 等异步 load 同构），
+  // 保证列表数据始终为权威；先 renderTracks 防空表闪烁，再 loadTracks 拉取最新。
+  if (tab === 'library') loadTracks($('search').value);
 }
 $('tab-library').addEventListener('click', () => switchTab('library'));
 $('tab-playlists').addEventListener('click', () => switchTab('playlists'));
@@ -3764,45 +3766,6 @@ $('set-name-apply').addEventListener('click', async () => {
   updateLibraryName();
   await refreshStatus();
 });
-// 本地网易云曲库目录：浏览 / 保存 / 一键更新
-$('set-netease-browse').addEventListener('click', async () => {
-  const { data } = await api('/api/pick-folder', { method: 'POST' });
-  if (data && data.ok && !data.canceled && data.path) {
-    $('set-netease-input').value = data.path;
-    $('set-netease-status').textContent = '已选择：' + data.path;
-  } else if (!data || !data.ok) {
-    setHint((data && data.error) || '打开文件夹选择失败');
-  }
-});
-// 保存「本地网易云音乐曲库目录」（app 级配置 → kqk-app.toml）。成功返回 true。
-async function saveNeteaseDir(path) {
-  const p = (path || '').trim();
-  if (!p) { setHint('请先选择或输入本地网易云曲库目录'); return false; }
-  const { data } = await api('/api/netease/library-dir', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: p }),
-  });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存失败'); return false; }
-  state.netease_library_dir = data.library_dir || p;
-  return true;
-}
-$('set-netease-apply').addEventListener('click', async () => {
-  setHint('保存目录中…');
-  if (await saveNeteaseDir($('set-netease-input').value.trim())) {
-    setHint('本地网易云曲库目录已保存');
-    await refreshStatus();
-  }
-});
-// 设置面板的「更新」：输入框已填路径则先保存，再执行更新；否则走「未设置 → 弹选择框」流程。
-$('set-netease-update').addEventListener('click', async () => {
-  const typed = $('set-netease-input').value.trim();
-  if (typed && typed !== state.netease_library_dir) {
-    if (!await saveNeteaseDir(typed)) return;
-  }
-  await runImportNetease();
-});
-$('set-ncm-pick').addEventListener('click', pickNcmTool.bind(null, 'set-ncm-input'));
-$('set-ncm-apply').addEventListener('click', applyNcmTool.bind(null, 'set-ncm-input', 'set-ncm-copy'));
 $('set-apply-scheme').addEventListener('click', applyScheme);
 
 // ---------- 设置面板：左侧标签导航 ↔ 右侧分栏内容 ----------
@@ -3856,11 +3819,6 @@ function openSettings() {
     r.checked = (r.value === state.file_scheme);
   });
   syncSchemeOptionState();
-  $('set-ncm-status').textContent = state.ncm_ready
-    ? ('已启用：' + state.ncm_tool)
-    : t('sources.ncm_not_ready', { _fallback: '未配置（.ncm 加密文件会跳过并留在源目录）' });
-  $('set-netease-dir').textContent = state.netease_library_dir || '（未设置）';
-  $('set-netease-input').value = state.netease_library_dir || '';
   renderColConfig();
   renderLayoutStyleUI();
   renderColWidthUI();
@@ -4092,49 +4050,6 @@ async function saveLibraryDirectory() {
   await refreshStatus();
 }
 
-// v0.12.0：工具栏「导入」「从本地网易云曲库更新」按钮已移除。
-// 手动导入由来源管理左侧「手动导入文件夹」项触发；网易云更新由来源的「立即更新」触发。
-// runImportNetease() 保留供设置里隐藏的旧控件调用（旧端点行为不变）。
-function openImportModal() {
-  $('import-input').value = '';
-  $('import-modal').hidden = false;
-}
-// v0.12.11：设置→曲源总览已是普通子页，旧跳板按钮与事件绑定一并移除。
-
-// 从本地网易云曲库目录增量合并（本地操作，不联网/不登录，单方向只加不删）。
-// 未设置「本地网易云音乐曲库目录」时：先弹出目录选择框，指定成功后立即执行更新。
-async function runImportNetease() {
-  if (!state.netease_library_dir) {
-    setHint('尚未设置「本地网易云音乐曲库目录」，请选择该目录…');
-    const picked = await api('/api/pick-folder', { method: 'POST' });
-    const pd = picked && picked.data;
-    if (!pd || !pd.ok) { setHint((pd && pd.error) || '打开文件夹选择失败'); return; }
-    if (pd.canceled || !pd.path) { setHint('已取消指定本地网易云音乐曲库目录，未执行更新'); return; }
-    if (!await saveNeteaseDir(pd.path)) return;
-    setHint('已指定本地网易云音乐曲库目录，正在更新（只加不删）…');
-  } else {
-    setHint('从本地网易云曲库更新中（只加不删）…');
-  }
-  // 打开进度面板并开始轮询，让用户看到逐首的处理明细。
-  showProgressPanel('本地网易云曲库');
-  startProgressPolling();
-  const { data } = await api('/api/import-netease', { method: 'POST' });
-  finishProgressTask();
-  if (data && data.ok) {
-    const parts = [`入库 ${data.imported}`];
-    if (data.skipped) parts.push(`跳过 ${data.skipped}${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}`);
-    if (data.failed) parts.push(`失败 ${data.failed}`);
-    if (data.held) parts.push(`重复挂起 ${data.held}`);
-    setHint(`从本地网易云曲库更新完成：${parts.join('，')}`);
-    await refreshDuplicateBadge();
-    if (data.held) await openDuplicatesDialog();
-    loadTracks($('search').value);
-  } else {
-    setHint((data && data.error) || '从本地网易云曲库更新失败');
-  }
-  // 面板保留在屏上供用户查看明细，由「×」手动关闭。
-}
-
 // ---------- 导入文件夹（通用：复制/移动到曲库）----------
 // 卡片式单选选中态：:has() 为主，.is-checked 兼容旧版 WebView（切换时同步）。
 function syncImportOptionState() {
@@ -4317,7 +4232,7 @@ state.unspecifiedSourceId = LOCAL_LIBRARY_ID;
 
 function sourceLabels() {
   return {
-    importOnce: t('sources.import_once', { _fallback: '立即导入一次' }),
+    importOnce: t('sources.import_once', { _fallback: '更新此曲源' }),
     del: t('sources.delete', { _fallback: '删除' }),
     enabled: t('sources.enabled', { _fallback: '启用' }),
     disabled: t('sources.disabled', { _fallback: '停用' }),
@@ -5525,16 +5440,16 @@ let layoutSkin = 'modern';
 // #30：modern 会强制专辑进入封面墙；切回 classic 必须还原用户先前的视图，
 // 否则 classic 的专辑页会残留 grid（破坏 classic 1:1）。
 let albumViewBeforeModern = 'list';
-// #32：modern 按重设计稿把「共 N 首 / 刷新」放在列表筛选条右侧；
+// #32：modern 按重设计稿把「共 N 首」放在列表筛选条右侧；
 // v0.12.3：classic 改挂顶栏的 #topbar-extras（原 .toolbar 整行已隐藏）。
+// 「刷新」按钮已移除，此处只挂载计数，勿再依赖其存在导致计数错位。
 function syncToolbarExtras(skin) {
   const count = $('track-count');
-  const refresh = $('btn-refresh');
   const bar = $('track-filter-bar');
   const extras = $('topbar-extras');
-  if (!count || !refresh || !bar || !extras) return;
+  if (!count || !bar || !extras) return;
   const target = skin === 'modern' ? bar : extras;
-  [count, refresh].forEach((el) => { if (el.parentNode !== target) target.appendChild(el); });
+  if (count.parentNode !== target) target.appendChild(count);
 }
 
 function applyLayoutSkin(name, persist) {

@@ -35,7 +35,7 @@
     'sources.refresh': '刷新',
     'sources.tracks_title': '曲源歌曲',
     'sources.update_all': '更新全部曲源',
-    'sources.import_once': '立即导入一次',
+    'sources.import_once': '更新此曲源',
     // v0.12.12：曲库文件夹内由扫描登记的歌曲来源明确，显示名由「未指定来源」改为「本地曲库」；
     // 并在曲源总览常显为内置特殊曲源（不可改名 / 不可删除 / 不参与更新）。内部 id 仍为 local_scan。
     'sources.local_library': '本地曲库',

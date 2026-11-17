@@ -183,11 +183,6 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   font-size: 12px; color: #fff; white-space: nowrap; opacity: .92;
   background: rgba(255, 255, 255, .16); border-radius: 999px; padding: 4px 10px;
 }
-.topbar-extras #btn-refresh {
-  height: 28px; padding: 0 10px; font-size: 12.5px;
-  background: rgba(255, 255, 255, .18); color: #fff;
-}
-.topbar-extras #btn-refresh:hover { background: rgba(255, 255, 255, .30); filter: none; }
 
 /* ---------- 按钮（Material 风，增强） ---------- */
 .md-btn {
@@ -1778,7 +1773,6 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   pointer-events: none;
 }
 #sources-badge[hidden], #sources-nav-badge[hidden] { display: none; }
-.legacy-source-config[hidden] { display: none !important; }
 
 /* 弹窗与设置面板同构：现有 .settings-* 规则以 #settings-modal 限定，故显式对齐一份。 */
 #sources-modal .settings-modal {
@@ -1893,6 +1887,9 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
    modern.css 经 @import 继承本规则；用 box-shadow 做左侧标记，不改变盒模型与列表布局。 */
 #settings-modal .src-pane #src-form.is-builtin .src-actions,
 #settings-modal .src-pane #src-form.is-builtin .directory-picker > .md-btn { display: none; }
+/* 内置「本地曲库」不是上游目录：隐藏「是否网易云」勾选与复制 / 移动选项（只读态不展示）。 */
+#settings-modal .src-pane #src-form.is-builtin #src-netease-row,
+#settings-modal .src-pane #src-form.is-builtin #src-mode-options { display: none; }
 #settings-modal .src-pane .settings-tab.src-item.is-builtin {
   box-shadow: inset 3px 0 0 var(--primary);
 }
@@ -1946,6 +1943,22 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* 窄屏下设置导航会隐藏 small，此处列表已无 small，仅需保证单行仍撑满 */
 @media (max-width: 780px) {
   #settings-modal .src-pane .sources-list .settings-tab.src-item { width: 100%; }
+}
+
+/* ---------- 曲源总览整页紧凑化：只压本页四块，作用域限于 #settings-modal .src-pane ----------
+   目标一屏尽量看完：收紧卡片 padding / 块间距 / 标题留白、分栏 gap、列表高度与表单行距。
+   modern.css 经 @import 继承本段；不触碰设置弹窗全局尺寸与其它子页。 */
+#settings-modal .src-pane .settings-section.src-pane-block { padding: 10px 14px; margin-bottom: 8px; }
+#settings-modal .src-pane .settings-section.src-pane-block:last-child { margin-bottom: 0; }
+#settings-modal .src-pane .settings-section.src-pane-block h4 { margin-bottom: 8px; }
+#settings-modal .src-pane .src-split { gap: 10px; }
+#settings-modal .src-pane .sources-list { max-height: 32vh; }
+#settings-modal .src-pane .src-label { margin: 6px 0 4px; }
+#settings-modal .src-pane #src-probe { margin-top: 6px; }
+#settings-modal .src-pane .sources-empty { padding: 14px 12px; }
+#settings-modal .src-pane .src-history { margin-top: 10px; padding-top: 9px; }
+@media (max-width: 1000px) {
+  #settings-modal .src-pane .sources-list { max-height: 20vh; }
 }
 
 /* ---------- v0.12.7 曲源总览 / 进度控制 / rail 曲源页（只追加，不改既有规则） ---------- */

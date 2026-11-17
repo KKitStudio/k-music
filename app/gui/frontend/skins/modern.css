@@ -129,21 +129,22 @@ html.skin-modern .topbar {
   border-right: 0.5px solid var(--rail-line); box-shadow: none;
 }
 html.skin-modern .brand {
-  display: grid; grid-template-columns: 30px minmax(0, 1fr); grid-template-rows: auto auto;
+  display: grid; grid-template-columns: 50px minmax(0, 1fr); grid-template-rows: auto auto;
   column-gap: 10px; align-items: center; flex: none;
   font-family: var(--font-brand);
   font-size: 14px; font-weight: 650; letter-spacing: .02em;
-  white-space: nowrap; padding: 2px 8px 10px;
+  white-space: nowrap; padding: 2px 8px 7px;
 }
-/* v0.13.2：K 方块改 30×30 圆角正方形，上沿对齐「K music」文字顶；不再跨两行 stretch。
-   内嵌 K 仍为装饰字（不纳入文本四档字号），保留品牌手写体。
+/* v0.13.3：K 方块放大为 50×50 圆角 8px 正方形，上沿对齐「K music」文字顶；
+   内嵌 K 随方块放大为 40px 装饰字（不纳入文本四档字号），保留品牌手写体。
+   第一列随宽度同步 30→50px（见 .brand grid-template-columns）；
    height 需显式覆盖 classic.css 的 .brand::before{height:22px}。 */
 html.skin-modern .brand::before {
   content: "K"; grid-column: 1; grid-row: 1 / 3;
-  align-self: start; width: 30px; height: 30px; border-radius: 8px;
+  align-self: start; width: 50px; height: 50px; border-radius: 8px;
   background: var(--primary); color: var(--on-primary, #fff);
   -webkit-mask: none; mask: none;
-  display: grid; place-items: center; font: 700 26px/1 var(--font-brand);
+  display: grid; place-items: center; font: 700 40px/1 var(--font-brand);
 }
 /* #34：品牌区第二行改为编译期版本号（core.js 由 /api/status 的 app_version 写入），
    删除原来的英文副标题；经典皮肤下 .brand-version 隐藏。 */

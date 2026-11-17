@@ -133,14 +133,14 @@ html.skin-modern .brand {
   column-gap: 10px; align-items: center; flex: none;
   font-family: var(--font-brand);
   font-size: 14px; font-weight: 650; letter-spacing: .02em;
-  white-space: nowrap; padding: 2px 8px 7px;
+  white-space: nowrap; padding: 2px 8px 10px;
 }
-/* v0.13.0：K 方块沿品牌两行 stretch —— 上沿对齐「K music」文字顶、下沿对齐版本号底，
-   宽仍 30px；内嵌 K 为装饰字（不纳入文本四档字号），随品牌手写体一起放大。
-   height:auto 必须显式覆盖 classic.css 的 .brand::before{height:22px}，否则 stretch 失效。 */
+/* v0.13.2：K 方块改 30×30 圆角正方形，上沿对齐「K music」文字顶；不再跨两行 stretch。
+   内嵌 K 仍为装饰字（不纳入文本四档字号），保留品牌手写体。
+   height 需显式覆盖 classic.css 的 .brand::before{height:22px}。 */
 html.skin-modern .brand::before {
   content: "K"; grid-column: 1; grid-row: 1 / 3;
-  align-self: stretch; width: 30px; height: auto; border-radius: 8px;
+  align-self: start; width: 30px; height: 30px; border-radius: 8px;
   background: var(--primary); color: var(--on-primary, #fff);
   -webkit-mask: none; mask: none;
   display: grid; place-items: center; font: 700 26px/1 var(--font-brand);
@@ -150,7 +150,7 @@ html.skin-modern .brand::before {
 html.skin-modern .brand-version {
   display: block; /* 覆盖 classic.css 的 .brand-version{display:none}，否则第二行不渲染 */
   grid-column: 2; grid-row: 2; align-self: start;
-  font-family: var(--font-brand);
+  font-family: var(--font-text);
   font-size: 10px; font-weight: 400; letter-spacing: .14em;
   color: var(--rail-muted); white-space: nowrap;
 }

@@ -8,6 +8,7 @@
 
 /* ---------- 浅色主题（默认） ---------- */
 :root {
+  --font-text: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --bg: #f6f7f9;
   --bg-grad: linear-gradient(180deg, #fbfcfd 0%, #eef1f6 100%);
   --surface: #ffffff;
@@ -73,7 +74,7 @@
 
 html, body {
   margin: 0; height: 100%;
-  font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--font-text);
   font-variant-numeric: tabular-nums;
   color: var(--text);
   background: var(--bg-grad);

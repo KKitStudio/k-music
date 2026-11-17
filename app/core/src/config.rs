@@ -1064,7 +1064,11 @@ pub struct AppSettings {
     #[serde(default)]
     pub ui: UiConfig,
     /// 曲库来源数组（`[[sources]]`）。缺失时回退空数组，兼容旧配置。
-    #[serde(default)]
+    ///
+    /// 空数组时**不写出**该键：`toml::to_string_pretty` 对空 Vec 会生成顶层
+    /// `sources = []`，若之后又经 `save_sources_in_place` 追加 `[[sources]]`，
+    /// 同一键出现两次会让整份 TOML 解析失败（历史 bug：重启后误回首跑向导）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceEntry>,
 }
 
@@ -1688,6 +1692,24 @@ fn has_sources_section(text: &str) -> bool {
     })
 }
 
+/// 是否为顶层的 inline 数组赋值 `sources = [...]`（含空数组 `sources = []`）。
+///
+/// toml crate 把空 `Vec<SourceEntry>` 序列化为该形态；它与后续写入的 `[[sources]]`
+/// 表数组是同一键的两种 TOML 表示，共存即非法。判断依据：无前导空白的行，
+/// 以 `sources` 开头紧跟 `=`（排除 `sources_meta` 等），值以 `[` 起，且不在表头内。
+fn is_top_level_inline_sources(trimmed_line: &str) -> bool {
+    if trimmed_line.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let Some(rest) = trimmed_line.strip_prefix("sources") else {
+        return false;
+    };
+    let Some(value) = rest.trim_start().strip_prefix('=') else {
+        return false;
+    };
+    value.trim_start().starts_with('[')
+}
+
 /// 就地更新 app 配置文件中的来源数组。
 ///
 /// 只重写 `[[sources]]` 与 `[sources_meta]` 两段，其余段、注释、未知键与键序原样保留
@@ -1709,6 +1731,13 @@ pub fn upsert_sources_section(text: &str, sources: &[SourceEntry]) -> String {
                     out.push(l.to_string());
                 }
             }
+            continue;
+        }
+        // 顶层 inline 空数组 `sources = []`（toml 对空 Vec 的序列化形态，或用户手改遗留）。
+        // 若与下面追加的 `[[sources]]` 共存，同一键既是内联数组又是表数组 → TOML 解析失败，
+        // 下次启动判为冲突并重建为 guest（表现为「又提示设置曲库」）。必须一并剥离。
+        // 仅匹配无缩进的顶层键，避免误伤子表内的同名键 / 注释。
+        if is_top_level_inline_sources(trimmed) {
             continue;
         }
         out.push(line.to_string());
@@ -1806,33 +1835,93 @@ pub fn backup_conflict(path: &Path) -> Option<PathBuf> {
 /// 避免「每次构建都要重新指定」的困扰。语义可能变化的复杂结构则不抢救。
 fn salvage_app_settings(text: &str) -> AppSettings {
     let mut app = default_app_settings();
-    let Ok(v) = text.parse::<toml::Value>() else {
-        return app;
-    };
-    if let Some(p) = v.get("last_library_dir").and_then(|x| x.as_str()) {
-        if !p.is_empty() {
-            app.last_library_dir = Some(PathBuf::from(p));
+    match text.parse::<toml::Value>() {
+        Ok(v) => {
+            if let Some(p) = v.get("last_library_dir").and_then(|x| x.as_str()) {
+                if !p.is_empty() {
+                    app.last_library_dir = Some(PathBuf::from(p));
+                }
+            }
+            if let Some(p) = v
+                .get("netease")
+                .and_then(|n| n.get("library_dir"))
+                .and_then(|x| x.as_str())
+            {
+                if !p.is_empty() {
+                    app.netease.library_dir = PathBuf::from(p);
+                }
+            }
+            if let Some(p) = v
+                .get("ncm")
+                .and_then(|n| n.get("tool_path"))
+                .and_then(|x| x.as_str())
+            {
+                if !p.is_empty() {
+                    app.ncm.tool_path = PathBuf::from(p);
+                }
+            }
         }
-    }
-    if let Some(p) = v
-        .get("netease")
-        .and_then(|n| n.get("library_dir"))
-        .and_then(|x| x.as_str())
-    {
-        if !p.is_empty() {
-            app.netease.library_dir = PathBuf::from(p);
-        }
-    }
-    if let Some(p) = v
-        .get("ncm")
-        .and_then(|n| n.get("tool_path"))
-        .and_then(|x| x.as_str())
-    {
-        if !p.is_empty() {
-            app.ncm.tool_path = PathBuf::from(p);
+        Err(_) => {
+            // 整份 TOML 解析失败（如 `sources = []` 与 `[[sources]]` 重复键）时，
+            // toml::Value 同样救不回任何字段。逐行文本兜底抢救路径类标量，
+            // 避免退化成全默认配置 → 被当成新用户、又进入曲库向导。
+            if let Some(p) = salvage_text_scalar(text, None, "last_library_dir") {
+                if !p.is_empty() {
+                    app.last_library_dir = Some(PathBuf::from(p));
+                }
+            }
+            if let Some(p) = salvage_text_scalar(text, Some("netease"), "library_dir") {
+                if !p.is_empty() {
+                    app.netease.library_dir = PathBuf::from(p);
+                }
+            }
+            if let Some(p) = salvage_text_scalar(text, Some("ncm"), "tool_path") {
+                if !p.is_empty() {
+                    app.ncm.tool_path = PathBuf::from(p);
+                }
+            }
         }
     }
     app
+}
+
+/// 从 TOML 文本中按 `[section]` + key 逐行提取字符串标量，作为整份解析失败时的兜底。
+/// `section=None` 表示顶层（第一个表头之前）。只认无缩进的直属键；取 `=` 右侧值，
+/// 支持单引号 / 双引号字面量与行内注释。
+fn salvage_text_scalar(text: &str, section: Option<&str>, key: &str) -> Option<String> {
+    let wanted = section.unwrap_or("");
+    let mut current = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        if t.starts_with('[') && t.ends_with(']') && !t.starts_with("[[") {
+            current = t[1..t.len() - 1].trim().to_string();
+            continue;
+        }
+        if current != wanted || t.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else {
+            continue;
+        };
+        if k.trim() != key {
+            continue;
+        }
+        let raw = v.trim();
+        let value = if raw.starts_with('\'') || raw.starts_with('"') {
+            let quote = raw.as_bytes()[0] as char;
+            raw[1..]
+                .find(quote)
+                .map(|i| &raw[1..1 + i])
+                .unwrap_or(raw)
+        } else {
+            raw.split('#').next().unwrap_or(raw).trim()
+        };
+        return Some(value.to_string());
+    }
+    None
 }
 
 /// 读取 app 级配置 + 兼容判定。返回 `(配置, 判定, 文件是否原本存在)`。
@@ -3202,5 +3291,79 @@ enabled = false
         assert_eq!(back.sources[0].mode, "copy", "网易云来源落盘时强制复制");
         assert!(!back.sources[0].enabled);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_sources_section_removes_top_level_inline_empty_sources() {
+        // 复现历史 bug：save_app() 写出顶层 `sources = []`，再加曲源追加 [[sources]]，
+        // 两种表示共存使整份 TOML 解析失败 → 下次启动冲突重建 → 又进曲库向导。
+        let orig = r#"sources = []
+last_library_dir = 'D:\music\lib'
+
+[meta]
+config_version = "0.14.1"
+min_compatible_version = "0.2.0"
+
+[netease]
+library_dir = "D:/CloudMusic"
+"#;
+        let sources = vec![SourceEntry {
+            id: "src-a".into(),
+            name: "来源 A".into(),
+            path: "D:/A".into(),
+            is_netease: false,
+            mode: "copy".into(),
+            enabled: true,
+            watch: false,
+        }];
+        let out = upsert_sources_section(orig, &sources);
+        let inline_count = out
+            .lines()
+            .filter(|l| is_top_level_inline_sources(l.trim()))
+            .count();
+        assert_eq!(inline_count, 0, "顶层 inline sources = [] 必须被剥离");
+        assert!(out.contains("last_library_dir = 'D:\\music\\lib'"), "曲库路径应保留");
+        let parsed: AppSettings = toml::from_str(&out).expect("修复后必须能被完整解析");
+        assert_eq!(parsed.sources.len(), 1);
+        assert_eq!(parsed.last_library_dir, Some(PathBuf::from("D:\\music\\lib")));
+    }
+
+    #[test]
+    fn save_app_omits_empty_sources_key() {
+        // 空 sources 时 skip_serializing_if 生效：整份写出不得含顶层 `sources = []`，
+        // 从源头消除与 [[sources]] 的重复键冲突。
+        let mut app = default_app_settings();
+        app.sources.clear();
+        let text = toml::to_string_pretty(&app).expect("序列化应成功");
+        assert!(
+            !text.lines().any(|l| is_top_level_inline_sources(l.trim())),
+            "空来源不应写出 sources = []（实得：\n{text}）"
+        );
+    }
+
+    #[test]
+    fn salvage_app_settings_recovers_paths_from_broken_toml_text() {
+        // 整份 TOML 因重复键无法解析时，toml::Value 也失败；文本兜底必须救回曲库路径，
+        // 否则会被当成新用户回到向导。
+        let broken = r#"sources = []
+last_library_dir = 'D:\temp\testMusicLab'
+[netease]
+library_dir = "D:/CloudMusic"
+[ncm]
+tool_path = "C:/tools/ncmdump.exe"
+[[sources]]
+id = "src-1"
+name = "Penny"
+path = "E:/Music/Penny"
+"#;
+        assert!(broken.parse::<toml::Value>().is_err(), "该文本本应非法");
+        let saved = salvage_app_settings(broken);
+        assert_eq!(
+            saved.last_library_dir,
+            Some(PathBuf::from("D:\\temp\\testMusicLab")),
+            "坏配置也必须救回当前曲库路径"
+        );
+        assert_eq!(saved.netease.library_dir, PathBuf::from("D:/CloudMusic"));
+        assert_eq!(saved.ncm.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
     }
 }

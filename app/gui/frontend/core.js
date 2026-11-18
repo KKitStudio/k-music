@@ -3100,7 +3100,29 @@ $('set-dup-clear-history').addEventListener('click', async () => {
   if (!yes) return;
   const { data } = await api('/api/duplicates/history/clear', { method: 'POST' });
   setHint(data && data.ok ? '同步/导入历史已清除' : ((data && data.error) || '清除历史失败'));
+  if (data && data.ok) {
+    state.dupHistoryCleared = true;
+    updateHistorySummary();
+  }
 });
+
+/** v0.14.11：同步/导入历史摘要（默认折叠）。无后端条数 API，按清除状态给出诚实文案。 */
+function updateHistorySummary() {
+  const el = $('src-history-summary-text');
+  if (!el) return;
+  el.textContent = state.dupHistoryCleared
+    ? '暂无历史记录（上次选择已清除）'
+    : '重复对比的上次选择记录（本地 .mt/sync-import.jsonl）';
+}
+$('src-history-toggle').addEventListener('click', () => {
+  const btn = $('src-history-toggle');
+  const body = $('src-history-body');
+  const open = btn.getAttribute('aria-expanded') !== 'true';
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  body.hidden = !open;
+  syncSrcBlockLayout();
+});
+updateHistorySummary();
 
 // ---------- 散落 .ncm 处理（扫描发现 → 询问 → 移入 download 按下载逻辑处理）----------
 function maybeShowNcmOrganize(paths, force) {

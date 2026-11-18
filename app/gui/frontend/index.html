@@ -690,22 +690,13 @@
               </h4>
             </div>
 
-            <!-- 1. 四块统一「左内容 / 右按钮列」骨架；JS 量左栏高度 >= 按钮竖排高度才加 .side-actions 竖排 -->
-            <div class="settings-section src-pane-block src-block" id="src-overview-block">
-              <div class="src-block-main">
-                <span id="ov-summary" class="ov-summary">已完成 0/0，入库 0，跳过 0</span>
-              </div>
-              <div class="src-block-actions ov-toolbar">
-                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">导入全部曲源</button>
-                <button id="sources-add" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
-              </div>
-            </div>
-
-            <!-- 2. 曲源信息：左栏点曲源向下树形展开详情字段；右栏放「复制/移动 + 浏览 + 保存/导入/删除」。
-                 .src-split 类名保留作既有断言锚点；src-* id 一律不变。 -->
+            <!-- 1. 曲源信息：并入原「汇总」块（已完成字样 + 导入全部/添加曲源）。
+                 左栏：summary + 曲源列表 + 点选树形展开详情；右栏：全局按钮 + 复制/移动 + 浏览 + 保存/导入/删除。
+                 .src-split 类名保留作既有断言锚点；src-*/ov-* id 一律不变。 -->
             <div class="settings-section src-pane-block src-block src-split" id="src-info-block">
               <div class="src-block-main">
                 <h4>曲源信息 <small class="src-block-hint">点左侧曲源，向下展开详情</small></h4>
+                <span id="ov-summary" class="ov-summary">已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
                 <div id="src-empty" class="sources-empty">选择左侧曲源查看与编辑；添加曲源请点右侧按钮。</div>
                 <div id="src-form" hidden>
@@ -725,6 +716,11 @@
                 </div>
               </div>
               <div class="src-block-actions">
+                <!-- 全局按钮：始终可见，不受 no-selection / is-builtin 隐藏（那两态只隐藏下面的曲源相关动作） -->
+                <div class="ov-toolbar src-global-actions">
+                  <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">导入全部曲源</button>
+                  <button id="sources-add" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
+                </div>
                 <div class="scheme-options imp-options" id="src-mode-options">
                   <label class="imp-option">
                     <input type="radio" name="src-mode" value="copy" checked />
@@ -744,31 +740,41 @@
               </div>
             </div>
 
-            <!-- 3. 待处理重复：左栏说明+重复组+历史；右栏三个动作按钮竖排 -->
+            <!-- 2. 导入状态：待处理重复 + 同步/导入历史（历史默认折叠成摘要）；清除历史按钮与历史标题同行右对齐 -->
             <div class="settings-section src-pane-block src-block" id="src-dup-section">
               <div class="src-block-main">
-                <h4><span data-i18n="sources.duplicates">待处理重复</span>
+                <h4><span>导入状态</span>
                   <i id="sources-nav-badge" class="dup-badge" hidden>0</i></h4>
+                <h5 class="dup-sub-title" data-i18n="sources.duplicates">待处理重复</h5>
                 <p class="modal-hint" id="sources-dup-sub">逐组选择要保留的版本；「稍后处理」不改动任何文件。</p>
                 <div class="dup-count" id="src-dup-count"></div>
                 <div class="dup-path" id="src-dup-path"></div>
                 <div id="src-dup-groups" class="dup-groups"></div>
                 <div class="src-history">
-                  <h5>同步 / 导入历史</h5>
-                  <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
+                  <div class="src-history-head">
+                    <h5>同步 / 导入历史</h5>
+                    <button id="set-dup-clear-history" class="md-btn" type="button">清除同步/导入历史</button>
+                  </div>
+                  <button id="src-history-toggle" class="src-history-summary" type="button" aria-expanded="false">
+                    <span id="src-history-summary-text">暂无历史记录</span>
+                    <span class="src-history-chevron" aria-hidden="true">▸</span>
+                  </button>
+                  <div id="src-history-body" class="src-history-body" hidden>
+                    <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
+                  </div>
                 </div>
               </div>
               <div class="src-block-actions">
                 <button id="src-dup-later" class="md-btn" type="button">稍后处理</button>
                 <button id="src-dup-apply" class="md-btn primary" type="button">应用所选</button>
-                <button id="set-dup-clear-history" class="md-btn" type="button">清除同步/导入历史</button>
               </div>
             </div>
 
-            <!-- 4. NCM 工具：左栏状态文字+勾选；路径输入框未配置时 hidden（DOM 保留供 JS 取值）；右栏三按钮竖排 -->
+            <!-- 3. 转换工具（NCM）：左栏状态文字+勾选；路径输入框未配置时 hidden（DOM 保留供 JS 取值）；右栏三按钮 -->
             <div class="settings-section src-pane-block src-block" id="src-ncm-block">
               <div class="src-block-main">
-                <h4 data-i18n="sources.ncm">NCM 工具</h4>
+                <h4>转换工具</h4>
+                <h5 class="dup-sub-title" data-i18n="sources.ncm">NCM 工具</h5>
                 <p class="modal-hint">请确保转换的是已购买或拥有合法使用权限的音乐，仅供自己方便使用，不要传播。</p>
                 <div id="src-ncm-status" class="settings-value"></div>
                 <input id="src-ncm-input" type="text" autocomplete="off" placeholder="ncmdump.exe 路径（可选）" hidden />

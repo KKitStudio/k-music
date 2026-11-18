@@ -1866,11 +1866,16 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
 #settings-modal .src-pane .src-block .src-block-actions {
-  display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px;
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
 }
 #settings-modal .src-pane .src-block .src-block-actions .modal-actions { margin-top: 0; }
+/* v0.14.11：竖排时按钮保持原生宽度、整体右对齐（不再 stretch 拉满 240px） */
 #settings-modal .src-pane .src-block.side-actions .src-block-actions {
-  flex-direction: column; align-items: stretch;
+  flex-direction: column; align-items: flex-end;
+}
+#settings-modal .src-pane .src-block.side-actions .src-block-actions .src-actions,
+#settings-modal .src-pane .src-block.side-actions .src-block-actions .ov-toolbar {
+  display: flex; flex-direction: column; align-items: flex-end; width: auto;
 }
 /* .src-split 类名在块②保留作既有断言锚点；分栏统一由 .src-block 承担，两条规则同形避免优先级冲突 */
 #settings-modal .src-pane .src-block.src-split,
@@ -1903,8 +1908,24 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   text-align: left; color: var(--text-muted); font-size: 12px; background: transparent;
 }
 #settings-modal .src-pane #src-dup-groups { max-height: 40vh; overflow-y: auto; }
-#settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--divider); }
-#settings-modal .src-pane .src-history h5 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+#settings-modal .src-pane .dup-sub-title { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-soft); }
+/* v0.14.11：「导入状态」块内历史区默认折叠成摘要；清除历史按钮与标题同一行右对齐 */
+#settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--divider); }
+#settings-modal .src-pane .src-history-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#settings-modal .src-pane .src-history h5 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+#settings-modal .src-pane .src-history-head .md-btn { height: 28px; padding: 0 10px; font-size: 11.5px; }
+#settings-modal .src-pane .src-history-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; background: var(--surface-2);
+  color: var(--text-soft); font-size: 12px; text-align: left; cursor: pointer;
+}
+#settings-modal .src-pane .src-history-summary:hover { background: color-mix(in srgb, var(--primary) 8%, var(--surface-2)); }
+#settings-modal .src-pane .src-history-summary .src-history-chevron {
+  flex: none; font-size: 10px; transition: transform .15s ease-out; color: var(--text-muted);
+}
+#settings-modal .src-pane .src-history-summary[aria-expanded="true"] .src-history-chevron { transform: rotate(90deg); color: var(--primary); }
+#settings-modal .src-pane .src-history-body { margin-top: 6px; }
+#settings-modal .src-pane .src-history-body[hidden] { display: none; }
 #settings-modal .src-pane[hidden] { display: none; }
 /* NCM 路径输入框：未配置时 hidden（DOM 保留供 JS 取值）；选中工具后 JS 解除 hidden。 */
 #settings-modal .src-pane #src-ncm-input[hidden] { display: none; }
@@ -1915,8 +1936,10 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
 #settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
 #settings-modal .src-pane #src-form.is-builtin #src-netease-row { display: none; }
-/* v0.14.9：曲源树收起（未选中）时右栏动作整体隐藏，避免无目标的按钮 */
-#settings-modal .src-pane #src-info-block.no-selection .src-block-actions { display: none; }
+/* v0.14.11：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（导入全部/添加曲源）始终可见 */
+#settings-modal .src-pane #src-info-block.no-selection #src-mode-options,
+#settings-modal .src-pane #src-info-block.no-selection #src-browse,
+#settings-modal .src-pane #src-info-block.no-selection .src-actions { display: none; }
 #settings-modal .src-pane .settings-tab.src-item.is-builtin {
   box-shadow: inset 3px 0 0 var(--primary);
 }

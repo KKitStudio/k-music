@@ -5,6 +5,8 @@
 (function (global) {
   'use strict';
 
+  /* 中性灰三系：gray 走 NEUTRAL（下方），slate / sand 与彩色系同为 @radix-ui/colors@3.0.0 官方 12 阶。
+     slate（冷银灰）/ sand（暖白）不参与彩色色相近似，仅由预设 9 阶实心色精确命中（见 map()）。 */
   var SCALES = {
     tomato: {
       light: ['#fffcfc','#fff8f7','#feebe7','#ffdcd3','#ffcdc2','#fdbdaf','#f5a898','#ec8e7b','#e54d2e','#dd4425','#d13415','#5c271f'],
@@ -25,6 +27,14 @@
     green: {
       light: ['#fbfefc','#f4fbf6','#e6f6eb','#d6f1df','#c4e8d1','#adddc0','#8eceaa','#5bb98b','#30a46c','#2b9a66','#218358','#193b2d'],
       dark:  ['#0e1512','#121b17','#132d21','#113b29','#174933','#20573e','#28684a','#2f7c57','#30a46c','#33b074','#3dd68c','#b1f1cb']
+    },
+    slate: {
+      light: ['#fcfcfd','#f9f9fb','#f0f0f3','#e8e8ec','#e0e1e6','#d9d9e0','#cdced6','#b9bbc6','#8b8d98','#80838d','#60646c','#1c2024'],
+      dark:  ['#111113','#18191b','#212225','#272a2d','#2e3135','#363a3f','#43484e','#5a6169','#696e77','#777b84','#b0b4ba','#edeef0']
+    },
+    sand: {
+      light: ['#fdfdfc','#f9f9f8','#f1f0ef','#e9e8e6','#e2e1de','#dad9d6','#cfceca','#bcbbb5','#8d8d86','#82827c','#63635e','#21201c'],
+      dark:  ['#111110','#191918','#222221','#2a2a28','#31312e','#3b3a37','#494844','#62605b','#6f6d66','#7c7b74','#b5b3ad','#eeeeec']
     }
   };
   var NEUTRAL = {
@@ -56,10 +66,30 @@
   }
   function isHex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }
 
+  /** hex 精确命中任一色系任一步（明/暗 12 阶）则锁定该色系。
+      近灰预设（gray/slate/sand 9 阶）饱和度极低，若走近似会被一律归到 gray，故先做精确匹配。 */
+  function exactScale(hex) {
+    if (!isHex(hex)) return null;
+    var h = hex.toLowerCase(), names = ['gray'], k;
+    for (k in SCALES) if (Object.prototype.hasOwnProperty.call(SCALES, k)) names.push(k);
+    for (var n = 0; n < names.length; n++) {
+      var tbl = names[n] === 'gray' ? NEUTRAL : SCALES[names[n]];
+      for (var m = 0; m < 2; m++) {
+        var steps = m === 0 ? tbl.light : tbl.dark;
+        for (var i = 0; i < 12; i++) if (steps[i].toLowerCase() === h) return names[n];
+      }
+    }
+    return null;
+  }
+
   /** 按色相把任意 #RRGGBB 近似映射到最近的 Radix 色系；近灰阶映射到 gray 对应明度阶。 */
   function map(hex, theme) {
     if (!isHex(hex)) return null;
     var mode = theme === 'dark' ? 'dark' : 'light';
+    var exact = exactScale(hex);
+    if (exact) {
+      return { scale: exact, shade: 9, hex: (exact === 'gray' ? NEUTRAL : SCALES[exact])[mode][8] };
+    }
     var c = hexToRgb(hex), hsl = rgbToHsl(c[0], c[1], c[2]);
     var hue = hsl[0], sat = hsl[1], lig = hsl[2];
     if (sat < 0.12) {
@@ -88,8 +118,8 @@
   function accent(hex, theme) {
     var mapped = map(hex, theme) || { scale: 'tomato', shade: 9 };
     var mode = theme === 'dark' ? 'dark' : 'light';
-    var table = mapped.scale === 'gray' ? NEUTRAL : SCALES;
-    var steps = table[mapped.scale][mode];
+    // gray 的表是 NEUTRAL 本身（无 'gray' 子键），彩色/中性灰新系在 SCALES 下按 scale 索引。
+    var steps = mapped.scale === 'gray' ? NEUTRAL[mode] : SCALES[mapped.scale][mode];
     var vars = {};
     for (var i = 0; i < 12; i++) vars['--radix-' + (i + 1)] = steps[i];
     vars['--primary'] = steps[8];

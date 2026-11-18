@@ -96,6 +96,19 @@ html.skin-modern.has-accent[data-theme="dark"] {
   --primary-soft: color-mix(in srgb, var(--primary) 16%, transparent);
   --chip-bg: color-mix(in srgb, var(--primary) 12%, transparent);
 }
+/* v0.15.4：中性灰三系（gray / slate 银灰 / sand 暖白）选为主色时，rail 不再用 26% 主色混深底，
+   改用该系自身 3 阶为底、11/12 阶为字：浅色主题得到真正的浅灰白侧栏（解决「侧栏太深」），
+   深色主题自动切到该系深阶；rail 全部文字/描边/hover 均走令牌，故一处改写整体生效。
+   彩色 5 系不命中本规则，仍走上方 26% 混深底，出厂观感不变。 */
+html.skin-modern.has-accent[data-radix-scale="gray"],
+html.skin-modern.has-accent[data-radix-scale="slate"],
+html.skin-modern.has-accent[data-radix-scale="sand"] {
+  --rail: var(--radix-3);
+  --rail-text: var(--radix-12);
+  --rail-muted: var(--radix-11);
+  --rail-line: color-mix(in srgb, var(--radix-8) 55%, transparent);
+  --rail-hover: color-mix(in srgb, var(--radix-9) 14%, transparent);
+}
 
 /* ============================================================
    #30 Phase B2：rail + stage 布局重排（同一 DOM、同一 core.js 引擎）

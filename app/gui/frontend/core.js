@@ -5293,12 +5293,17 @@ function radixAccent(hex, theme) {
 // v0.13.0：主题色预设改用 Radix UI Colors 3.0.0 官方 9 阶（实心色）。
 // 选中任一色系后由 radixAccent() 套用该色系明/暗各 12 阶全套令牌。
 // UI STYLE：hex 不再硬编码复制，统一取自 radix.js 色表 9 阶（单一事实源）。
+// v0.15.4：新增 3 组 Radix 官方中性灰——gray 用 NEUTRAL， silver(slate) / warm(sand) 用 SCALES；
+// radix.js::map() 对精确 hex 命中色系，低饱和灰预设不会被近似规则误判为 gray。
 const ACCENT_PRESETS = [
   { name: '暖棕', hex: RADIX.SCALES.tomato.light[8], scale: 'tomato' },
   { name: '紫', hex: RADIX.SCALES.violet.light[8], scale: 'violet' },
   { name: '蓝', hex: RADIX.SCALES.blue.light[8], scale: 'blue' },
   { name: '青', hex: RADIX.SCALES.cyan.light[8], scale: 'cyan' },
   { name: '绿', hex: RADIX.SCALES.green.light[8], scale: 'green' },
+  { name: '灰', hex: RADIX.NEUTRAL.light[8], scale: 'gray' },
+  { name: '银灰', hex: RADIX.SCALES.slate.light[8], scale: 'slate' },
+  { name: '暖白', hex: RADIX.SCALES.sand.light[8], scale: 'sand' },
 ];
 
 // 预设皮肤：CSS 渐变（背景素材，非控件色，保留视觉）；预置主题色取自 Radix 色表 9 阶。

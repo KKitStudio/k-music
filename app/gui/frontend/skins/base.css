@@ -34,6 +34,10 @@
   --shadow-lg: 0 16px 48px rgba(20, 30, 60, 0.22);
   --radius: 12px;
   --radius-sm: 8px;
+  /* v0.15.2：.md-btn 高频体系高度三档（全局 border-box，含 padding）*/
+  --btn-h-md: 38px;  /* 标准 */
+  --btn-h-sm: 28px;  /* 紧凑 */
+  --btn-h-xs: 24px;  /* 迷你 */
   --glass-blur: 20px;
   --th-bg: #f3f5fa;
   /* FR-29：两个可调外观数值。JS 会把配置值写到 :root 行内覆盖这两个默认值；
@@ -186,7 +190,7 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
 
 /* ---------- 按钮（Material 风，增强） ---------- */
 .md-btn {
-  height: 38px; padding: 0 16px; border: none; border-radius: 8px;
+  height: var(--btn-h-md); padding: 0 16px; border: none; border-radius: 8px;
   background: var(--chip-bg); color: var(--text); font-size: 14px; cursor: pointer;
   font-family: inherit;
   white-space: nowrap; transition: background .15s, box-shadow .15s, transform .05s;
@@ -351,7 +355,7 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 16px; border-bottom: 1px solid var(--divider); font-size: 14px; font-weight: 600;
 }
-.pl-sidebar-head .md-btn { height: 30px; padding: 0 10px; font-size: 13px; }
+.pl-sidebar-head .md-btn { height: var(--btn-h-sm); padding: 0 10px; font-size: 13px; }
 .pl-list { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1; }
 .pl-list li:not(.pl-empty) {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -425,19 +429,19 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   border-bottom: 1px solid var(--divider); background: var(--surface-2);
 }
 .pl-head-actions { display: flex; gap: 8px; flex: none; }
-.pl-head-actions .md-btn { height: 30px; padding: 0 12px; font-size: 13px; }
+.pl-head-actions .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 13px; }
 /* FR-25 第五轮·表头真机反馈：去掉顶部内边距，让 sticky 表头直接顶到详情条 / 标题栏下沿，
    滚动时歌曲行不会从表头上方的留白区露出；空态占位文字单独补回上边距。 */
 .pl-content { flex: 1; overflow: auto; padding: 0 16px 16px; }
 .pl-content > .placeholder { padding: 16px 0; }
 
-.md-btn.sm { height: 28px; padding: 0 10px; font-size: 13px; }
+.md-btn.sm { height: var(--btn-h-sm); padding: 0 10px; font-size: 13px; }
 /* 列表内已移除 ▶ 播放按钮列（用户要求），故不再保留 th:nth-child(2) 的 46px 规则：
    表格现在只有 # 序号列 + 业务列（+ 播放列表页的移除列），若留着该规则会把曲名列压成 46px。 */
 /* 移除列是固定宽度列（不参与列宽比例调整）：th 也要给宽度，
    否则 table-layout:fixed 下首行（thead）宽度不定，列宽分配会失准。 */
 .pl-table th.pl-remove-col, .pl-table td.pl-remove { width: 72px; text-align: center; padding-left: 4px; padding-right: 4px; }
-.pl-table td.pl-remove .md-btn { height: 28px; padding: 0 8px; font-size: 12px; }
+.pl-table td.pl-remove .md-btn { height: var(--btn-h-sm); padding: 0 8px; font-size: 12px; }
 
 /* ---------- 歌曲表格 ---------- */
 .track-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; table-layout: fixed; }
@@ -903,7 +907,7 @@ body.col-resizing * { cursor: col-resize !important; }
   outline: none; border-color: var(--primary);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
 }
-.directory-picker > .md-btn { flex: none; height: 40px; }
+.directory-picker > .md-btn { flex: none; height: var(--btn-h-md); }
 /* 动作栏允许换行 + 按钮限宽：任意窗口尺寸下按钮都不会被挤出弹框边界 */
 .modal-actions {
   display: flex; justify-content: flex-end; align-items: center;
@@ -1002,7 +1006,7 @@ body.col-resizing * { cursor: col-resize !important; }
   border-top: 1px solid var(--divider); background: var(--surface-2);
   border-radius: 0 0 16px 16px;
 }
-.import-modal .imp-actions .md-btn { height: 38px; padding: 0 18px; font-size: 13px; }
+.import-modal .imp-actions .md-btn { height: var(--btn-h-md); padding: 0 16px; font-size: 13px; }
 /* 换肤玻璃态下，导入弹窗内部区块保持可读 */
 body.skin-active .import-modal .imp-head,
 body.skin-active .import-modal .imp-actions { background: color-mix(in srgb, var(--surface-glass) 92%, var(--primary) 8%); }
@@ -1293,7 +1297,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .settings-head-text { flex: 1; min-width: 0; }
 #settings-modal .settings-head h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; }
 #settings-modal .settings-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
-#settings-modal .settings-head .md-btn { height: 34px; padding: 0 16px; font-size: 13px; }
+#settings-modal .settings-head .md-btn { height: var(--btn-h-sm); padding: 0 16px; font-size: 13px; }
 
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
@@ -1356,9 +1360,22 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 }
 /* 控件统一：按钮成行、输入框高度/圆角一致、单选卡片化 */
 #settings-modal .settings-section > .md-btn { margin: 10px 8px 0 0; }
+/* v0.15.2：设置子界面「专属功能按钮」宽度统一 120px（与曲源总览右栏 AK11 对齐）。
+   仅下列 ID 命中；关闭 / 确认 / 取消 / 稍后处理等全局通用按钮、清除历史（AK9 紧凑同行）、
+   .src-history-summary 专用折叠控件均不在此列，保持自适应。 */
+#settings-modal #ap-skin-pick, #settings-modal #ap-skin-clear,
+#settings-modal #set-change-library, #settings-modal #set-name-apply, #settings-modal #set-apply-scheme,
+#settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
+#settings-modal #set-apply-playback, #settings-modal #set-update-check-now,
+#settings-modal #ov-update-all, #settings-modal #sources-add,
+#settings-modal #src-browse, #settings-modal #src-save, #settings-modal #src-import,
+#settings-modal #src-delete, #settings-modal #src-dup-apply,
+#settings-modal #src-ncm-pick, #settings-modal #src-ncm-apply, #settings-modal #src-ncm-organize {
+  width: 120px; text-align: center; padding: 0 10px;
+}
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
 #settings-modal .directory-picker input { height: 38px; font-size: 13px; }
-#settings-modal .directory-picker .md-btn { height: 38px; font-size: 13px; }
+#settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
 #settings-modal .copy-opt {
   display: flex; align-items: center; gap: 8px; margin: 12px 0 0;
   font-size: 13px; color: var(--text-soft); cursor: pointer;
@@ -1810,7 +1827,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #sources-modal .settings-head-text { flex: 1; min-width: 0; }
 #sources-modal .settings-head h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; }
 #sources-modal .settings-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
-#sources-modal .settings-head .md-btn { height: 34px; padding: 0 16px; font-size: 13px; }
+#sources-modal .settings-head .md-btn { height: var(--btn-h-sm); padding: 0 16px; font-size: 13px; }
 #sources-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #sources-modal .settings-nav {
   flex: none; width: 216px; padding: 14px 10px; border-right: 1px solid var(--divider);
@@ -1935,7 +1952,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--divider); }
 #settings-modal .src-pane .src-history-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #settings-modal .src-pane .src-history h5 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
-#settings-modal .src-pane .src-history-head .md-btn { height: 28px; padding: 0 10px; font-size: 11.5px; }
+#settings-modal .src-pane .src-history-head .md-btn { height: var(--btn-h-sm); padding: 0 10px; font-size: 11.5px; }
 #settings-modal .src-pane .src-history-summary {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
   margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; background: var(--surface-2);
@@ -2125,7 +2142,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 .ov-name-input:hover, .ov-name-input:focus { border-color: var(--divider); background: var(--surface); outline: none; }
 .ov-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
 .ov-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-.ov-actions .md-btn { height: 25px; padding: 0 8px; font-size: 11.5px; flex: none; }
+.ov-actions .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; flex: none; }
 .ov-watch { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--text-soft); white-space: nowrap; }
 .ov-watch input { margin: 0; }
 .ov-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; }
@@ -2158,7 +2175,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 12px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--divider);
 }
-.sources-view-pane .pl-sidebar-head .md-btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.sources-view-pane .pl-sidebar-head .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; }
 .sources-view-pane .pl-main-head {
   display: flex; align-items: baseline; gap: 8px; padding: 10px 14px;
   font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--divider);

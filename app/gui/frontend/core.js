@@ -2152,7 +2152,15 @@ async function restorePlaystate() {
   state.playback = pb;
   const id = pb.queue[pb.index];
   const m = pb.meta[id] || {};
-  $('now-playing').textContent = (m.name || ('#' + id)) + '（已暂停，点击播放继续）';
+  // v0.14.9：状态文案与歌名拆成两行，避免整串被单行省略号截成「点击播放继…」。
+  // 用 textContent / createTextNode 写入，不拼 HTML，曲目名含特殊字符也不会被解析。
+  const np = $('now-playing');
+  np.textContent = '';
+  np.appendChild(document.createTextNode(m.name || ('#' + id)));
+  const npStatus = document.createElement('span');
+  npStatus.className = 'np-status';
+  npStatus.textContent = '（已暂停，点击播放继续）';
+  np.appendChild(npStatus);
   renderQueueUI();
 }
 
@@ -4199,8 +4207,8 @@ async function refreshSourcesPage() {
   syncSrcBlockLayout();
 }
 
-/** v0.14.8：四块左右分栏的按钮竖排/横排仲裁。左栏内容自然高度 >= 按钮列竖排高度才竖排，
- *  否则按钮横排留在块底（避免把本来很矮的块撑高）。只在曲源子页可见时测；resize 防抖重测。 */
+/** v0.14.9：四块左右分栏仲裁。按钮始终在右栏（网格两栏固定），右栏内默认横排；
+ *  仅当左栏自然高 >= 按钮竖排高时加 .side-actions 改竖排。收起态（右栏隐藏）跳过。resize 防抖重测。 */
 let srcLayoutTimer = null;
 function syncSrcBlockLayout() {
   const pane = document.querySelector('#settings-modal .src-pane[data-pane="import"]');
@@ -4209,7 +4217,8 @@ function syncSrcBlockLayout() {
     const main = block.querySelector('.src-block-main');
     const actions = block.querySelector('.src-block-actions');
     if (!main || !actions) return;
-    // 先解除竖排态测按钮横排基线高度与左栏自然高度，再临时竖排读动作列真实占用高度。
+    if (block.classList.contains('no-selection')) { block.classList.remove('side-actions'); return; }
+    // 横排态读左栏自然高度，再临时竖排读按钮列占用高度，左栏 >= 按钮列才保持竖排。
     block.classList.remove('side-actions');
     const mainH = main.getBoundingClientRect().height;
     block.classList.add('side-actions');
@@ -4290,7 +4299,8 @@ function renderSourcesList() {
     btn.innerHTML = `<span class="src-row"><strong>${esc(name)}</strong>` +
       `<span class="src-state st-${esc(st)}" title="${esc(stLabel)}"></span></span>`;
     btn.addEventListener('click', () => {
-      state.sourcesCurrentId = s.id;
+      // v0.14.9：点已展开的曲源再点一次 = 收起（chevron ▾→▸）；点别的 = 展开该项。
+      state.sourcesCurrentId = state.sourcesCurrentId === s.id ? '' : s.id;
       renderSourcesList();
       renderSourceForm();
     });
@@ -4309,7 +4319,7 @@ function renderSourcesList() {
   builtin.innerHTML = `<span class="src-row"><strong>${esc(L.localLibrary)}</strong>` +
     `<span class="src-state st-builtin" title="${esc(L.typeLibrary)}，${esc(L.builtinMeta)}"></span></span>`;
   builtin.addEventListener('click', () => {
-    state.sourcesCurrentId = LOCAL_LIBRARY_ID;
+    state.sourcesCurrentId = state.sourcesCurrentId === LOCAL_LIBRARY_ID ? '' : LOCAL_LIBRARY_ID;
     renderSourcesList();
     renderSourceForm();
   });
@@ -4463,9 +4473,12 @@ function renderSourceForm() {
   const L = sourceLabels();
   $('src-form').hidden = !s && !builtin;
   $('src-empty').hidden = !!s || builtin;
+  // v0.14.9：收起（未选中任何曲源）时右栏动作一并隐藏，避免留下无目标的按钮。
+  const infoBlock = $('src-info-block');
+  if (infoBlock) infoBlock.classList.toggle('no-selection', !s && !builtin);
   // 每次都先复位，保证从内置项切回真实曲源时表单完全恢复可编辑。
   setSourceFormReadonly(false);
-  if (!s && !builtin) return;
+  if (!s && !builtin) { syncSrcBlockLayout(); return; }
   $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
   $('src-detail-sub').textContent = builtin ? L.builtinTip
     : '可修改名称、目录、导入方式，或立即按此曲源导入曲库。';

@@ -639,6 +639,8 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-info { width: 260px; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .now-playing { min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* v0.14.9：启动恢复态的暂停提示落到第二行，与歌名分开，两套皮肤经 @import 同效。 */
+.now-playing .np-status { display: block; font-size: 11px; opacity: .72; }
 /* v0.14.6：左下角不再显示「全部曲库（N 首）」——计数已在队列抽屉与列表右上角呈现，
    删除 .queue-title 死样式，player-info 只保留当前曲名一行。 */
 .md-btn.round.sm { width: 32px; height: 32px; font-size: 13px; }
@@ -1854,26 +1856,27 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #sources-modal #add-src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 
-/* v0.14.8：四块统一「左内容 / 右按钮列」。默认单栏（按钮横排块底）；
-   JS 量得左栏高 >= 按钮竖排高时加 .side-actions → grid 两栏（右栏固定 200px，按钮竖排）。 */
+/* v0.14.9：四块统一「左内容 / 右按钮列」——永远 grid 两栏（右栏固定 240px，四块左边界对齐）。
+   按钮始终在右栏；右栏内默认横排（flex row wrap）；仅当左栏自然高 >= 按钮竖排高时加 .side-actions → 右栏内改竖排（column）。 */
 #settings-modal .src-pane .src-pane-block { margin-bottom: 12px; }
 #settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--text-soft); }
 #settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
-#settings-modal .src-pane .src-block { display: block; }
+#settings-modal .src-pane .src-block {
+  display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; align-items: start;
+}
 #settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
 #settings-modal .src-pane .src-block .src-block-actions {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+  display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px;
 }
 #settings-modal .src-pane .src-block .src-block-actions .modal-actions { margin-top: 0; }
-#settings-modal .src-pane .src-block.side-actions {
-  display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 14px; align-items: start;
-}
 #settings-modal .src-pane .src-block.side-actions .src-block-actions {
-  flex-direction: column; align-items: stretch; gap: 8px; margin-top: 0;
+  flex-direction: column; align-items: stretch;
 }
-/* .src-split 类名在块②保留作既有断言锚点；实际分栏统一由 .src-block 控制 */
-#settings-modal .src-pane .src-block.src-split { display: block; }
-#settings-modal .src-pane .src-block.src-split.side-actions { display: grid; }
+/* .src-split 类名在块②保留作既有断言锚点；分栏统一由 .src-block 承担，两条规则同形避免优先级冲突 */
+#settings-modal .src-pane .src-block.src-split,
+#settings-modal .src-pane .src-block.src-split.side-actions {
+  display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; align-items: start;
+}
 /* 块②左栏：曲源列表 + 点选后向下树形展开的详情（左侧竖线 + 缩进） */
 #settings-modal .src-pane #src-form {
   margin: 8px 0 0 10px; padding: 0 0 0 12px; border-left: 2px solid var(--divider);
@@ -1912,12 +1915,18 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
 #settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
 #settings-modal .src-pane #src-form.is-builtin #src-netease-row { display: none; }
+/* v0.14.9：曲源树收起（未选中）时右栏动作整体隐藏，避免无目标的按钮 */
+#settings-modal .src-pane #src-info-block.no-selection .src-block-actions { display: none; }
 #settings-modal .src-pane .settings-tab.src-item.is-builtin {
   box-shadow: inset 3px 0 0 var(--primary);
 }
-/* 窄屏：右栏竖排退回上下堆叠，按钮横排块底 */
+/* 窄屏：四块退回单栏、按钮横排块底（宽屏才保持右栏 240px） */
 @media (max-width: 1000px) {
-  #settings-modal .src-pane .src-block.side-actions { grid-template-columns: minmax(0, 1fr); }
+  #settings-modal .src-pane .src-block,
+  #settings-modal .src-pane .src-block.src-split,
+  #settings-modal .src-pane .src-block.src-split.side-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
   #settings-modal .src-pane .src-block.side-actions .src-block-actions { flex-direction: row; align-items: center; }
   #settings-modal .src-pane .sources-list { max-height: 24vh; }
 }
@@ -1947,6 +1956,16 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .sources-list .settings-tab.src-item:last-child { border-bottom: 0; }
 #settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row {
   display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; width: 100%;
+}
+/* v0.14.9：树形展开/收缩 chevron —— 纯 ::before（不增 DOM、不动 .src-row > strong + .src-state 结构）。
+   未展开 ▸、展开（.active）旋转 90° 成 ▾ 并染主色，150ms ease-out。 */
+#settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row::before {
+  content: '▸'; flex: none; width: 10px; text-align: center; font-size: 10px; line-height: 1;
+  color: var(--text-muted); transform: rotate(0deg);
+  transition: transform .15s ease-out, color .15s ease-out;
+}
+#settings-modal .src-pane .sources-list .settings-tab.src-item.active > .src-row::before {
+  transform: rotate(90deg); color: var(--primary);
 }
 #settings-modal .src-pane .sources-list .settings-tab.src-item strong {
   flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: inherit;

@@ -639,8 +639,8 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-info { width: 260px; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .now-playing { min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* v0.14.9：启动恢复态的暂停提示落到第二行，与歌名分开，两套皮肤经 @import 同效。 */
-.now-playing .np-status { display: block; font-size: 11px; opacity: .72; }
+/* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。 */
+.now-playing .np-lyric { display: block; font-size: 11px; opacity: .72; }
 /* v0.14.6：左下角不再显示「全部曲库（N 首）」——计数已在队列抽屉与列表右上角呈现，
    删除 .queue-title 死样式，player-info 只保留当前曲名一行。 */
 .md-btn.round.sm { width: 32px; height: 32px; font-size: 13px; }

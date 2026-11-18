@@ -1941,6 +1941,19 @@ function playTrack(t, view) {
   startPlayback(t, view || state.activeTab);
 }
 
+// v0.14.10：播放栏左列统一渲染——第一行曲名（播放时含艺人），第二行当前歌词行。
+// 抽成函数供 playCurrent / clearQueue / restorePlaystate 复用，避免各处 textContent 覆盖
+// 把第二行歌词节点一起抹掉；第二行文本由 syncLyrics() 随进度维护。
+function setNowPlayingTitle(text) {
+  const np = $('now-playing');
+  np.textContent = '';
+  np.appendChild(document.createTextNode(text || '未在播放'));
+  const sub = document.createElement('span');
+  sub.className = 'np-lyric';
+  sub.textContent = '';
+  np.appendChild(sub);
+}
+
 function playCurrent() {
   const pb = state.playback;
   const id = pb.queue[pb.index];
@@ -1948,7 +1961,7 @@ function playCurrent() {
   const m = pb.meta[id] || {};
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
-  $('now-playing').textContent = (m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : '');
+  setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
   $('btn-play').textContent = '⏸';
   loadLyrics(id);
   // #29：全屏层打开时切曲，左栏标题/封面/副信息同步更新（零新增请求）。
@@ -2061,7 +2074,7 @@ function clearQueue() {
   state.playback = freshPlayback();
   state.playback.shuffle = shuffle;
   state.playback.repeat = repeat;
-  $('now-playing').textContent = '未在播放';
+  setNowPlayingTitle('未在播放');
   $('btn-play').textContent = '▶';
   renderQueueUI();
   api('/api/playstate', {
@@ -2152,15 +2165,11 @@ async function restorePlaystate() {
   state.playback = pb;
   const id = pb.queue[pb.index];
   const m = pb.meta[id] || {};
-  // v0.14.9：状态文案与歌名拆成两行，避免整串被单行省略号截成「点击播放继…」。
+  // v0.14.10：恢复态第二行由「已暂停提示」改为当前歌词行（标题用统一渲染，保留歌词节点）。
   // 用 textContent / createTextNode 写入，不拼 HTML，曲目名含特殊字符也不会被解析。
-  const np = $('now-playing');
-  np.textContent = '';
-  np.appendChild(document.createTextNode(m.name || ('#' + id)));
-  const npStatus = document.createElement('span');
-  npStatus.className = 'np-status';
-  npStatus.textContent = '（已暂停，点击播放继续）';
-  np.appendChild(npStatus);
+  setNowPlayingTitle(m.name || ('#' + id));
+  // v0.14.10(a)：恢复队列即拉一次歌词，无需等用户点播放 / 打开歌词抽屉。
+  if (id) loadLyrics(id);
   renderQueueUI();
 }
 
@@ -2484,6 +2493,9 @@ async function loadLyrics(localId) {
   state.lyricsIndex = -1;
   state.lyricsSource = '';
   state.lyricsLocalId = localId || null;
+  // v0.14.10：切曲即清空播放栏第二行（新曲歌词到达前不残留上一首的歌词）。
+  const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric');
+  if (npSub0) npSub0.textContent = '';
   const srcEl = $('lyrics-source');
   const nvSrc = $('nv-src');
   if (srcEl) srcEl.textContent = '';
@@ -2539,7 +2551,12 @@ document.addEventListener('click', (e) => {
 // 按播放进度同步高亮行并居中滚动（抽屉 + 全屏层同步）。
 function syncLyrics() {
   const L = state.lyrics;
-  if (!L || !L.timed || !L.lines.length) return;
+  // v0.14.10：无歌词 / 纯文本歌词时，播放栏第二行清空（面板保持原有占位逻辑）。
+  const npSub = $('now-playing') && $('now-playing').querySelector('.np-lyric');
+  if (!L || !L.timed || !L.lines.length) {
+    if (npSub) npSub.textContent = '';
+    return;
+  }
   const now = audio.currentTime;
   let idx = -1;
   for (let i = 0; i < L.lines.length; i++) {
@@ -2548,6 +2565,8 @@ function syncLyrics() {
   }
   if (idx === state.lyricsIndex) return;
   state.lyricsIndex = idx;
+  // v0.14.10：当前这句歌词同步到播放栏第二行（textContent 写入，歌词文本不做 HTML 解析）。
+  if (npSub) npSub.textContent = idx < 0 ? '' : (L.lines[idx].text || '');
   LYRICS_BODIES.forEach((id) => {
     const body = $(id);
     if (!body) return;

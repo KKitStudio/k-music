@@ -35,9 +35,7 @@ pub struct TrackView {
     /// #28：曲级流派 / 发行年份（音频标签）。空串视为无流派，前端按「空字段不渲染」处理。
     pub genre: Option<String>,
     pub year: Option<i64>,
-    /// #31：歌曲列表「有歌词」标记——同名 `.lrc` 侧车文件存在（导入时随音频复制歌词的约定）。
-    /// 仅做文件存在性检查，不读取音频内嵌歌词，保证列表批量渲染不产生昂贵探测。
-    /// 内嵌歌词（无同名 .lrc）的曲目不显示标记，仍可通过详情页全屏歌词入口访问。
+    /// 歌曲列表「有歌词」标记——与 `lyrics::get_lyrics` 同源：同名 `.lrc` 侧车或音频内嵌歌词命中即为 true。
     pub has_lyrics: bool,
 }
 
@@ -388,11 +386,12 @@ pub fn update_file_path(conn: &Connection, local_id: i64, file_path: &str) -> Re
     Ok(())
 }
 
-/// 判断曲目是否「有歌词」：以同名 `.lrc` 侧车文件存在为判定（导入时随音频复制歌词的约定）。
-// 仅做目录存在性检查，不读取音频内嵌歌词，保证列表批量渲染不产生昂贵探测。
-// 内嵌歌词（无同名 .lrc）的曲目不显示标记，仍可通过详情页全屏歌词入口正常访问。
+/// 判断曲目是否「有歌词」：复用 `lyrics::get_lyrics`，与详情页 / 全屏歌词完全同源。
+// 同名 `.lrc` 侧车存在即命中（仅目录存在性检查，廉价）；否则读取音频内嵌歌词
+// （ID3v2 USLT / Vorbis Comment），保证内嵌歌词的曲目也能在列表显示标记。
+// 判定结果列表加载时逐曲计算一次，不产生额外网络请求。
 fn track_has_lyrics(file_path: &str) -> bool {
-    crate::lyrics::find_sidecar(std::path::Path::new(file_path)).is_some()
+    crate::lyrics::get_lyrics(std::path::Path::new(file_path)).is_some()
 }
 
 // 行 → TrackView 映射（多个查询复用，保证列序一致，避免各查询各自维护字段顺序）。
@@ -662,7 +661,7 @@ pub struct PlaylistItemView {
     /// #28：曲级流派 / 发行年份（与 TrackView 同源）。
     pub genre: Option<String>,
     pub year: Option<i64>,
-    /// #31：歌曲列表「有歌词」标记——同名 `.lrc` 侧车存在（与 `TrackView` 同源判定）。
+    /// 歌曲列表「有歌词」标记——与 `TrackView` 同源判定（`.lrc` 侧车或内嵌歌词）。
     pub has_lyrics: bool,
 }
 

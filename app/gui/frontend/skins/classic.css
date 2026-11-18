@@ -1854,14 +1854,31 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #sources-modal #add-src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 
-/* 设置子页内的四块：沿用 .settings-section 卡片，纵向堆叠 */
-#settings-modal .src-pane .src-pane-block { margin-bottom: 14px; }
+/* v0.14.8：四块统一「左内容 / 右按钮列」。默认单栏（按钮横排块底）；
+   JS 量得左栏高 >= 按钮竖排高时加 .side-actions → grid 两栏（右栏固定 200px，按钮竖排）。 */
+#settings-modal .src-pane .src-pane-block { margin-bottom: 12px; }
 #settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--text-soft); }
 #settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
-#settings-modal .src-pane .src-split {
-  display: grid; grid-template-columns: minmax(180px, 34%) minmax(0, 1fr);
-  gap: 14px; align-items: start;
+#settings-modal .src-pane .src-block { display: block; }
+#settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
+#settings-modal .src-pane .src-block .src-block-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;
 }
+#settings-modal .src-pane .src-block .src-block-actions .modal-actions { margin-top: 0; }
+#settings-modal .src-pane .src-block.side-actions {
+  display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 14px; align-items: start;
+}
+#settings-modal .src-pane .src-block.side-actions .src-block-actions {
+  flex-direction: column; align-items: stretch; gap: 8px; margin-top: 0;
+}
+/* .src-split 类名在块②保留作既有断言锚点；实际分栏统一由 .src-block 控制 */
+#settings-modal .src-pane .src-block.src-split { display: block; }
+#settings-modal .src-pane .src-block.src-split.side-actions { display: grid; }
+/* 块②左栏：曲源列表 + 点选后向下树形展开的详情（左侧竖线 + 缩进） */
+#settings-modal .src-pane #src-form {
+  margin: 8px 0 0 10px; padding: 0 0 0 12px; border-left: 2px solid var(--divider);
+}
+#settings-modal .src-pane #src-detail-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
 #settings-modal .src-pane .sources-list { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
 #settings-modal .src-pane .settings-tab.src-item { padding: 9px 11px; }
 #settings-modal .src-pane .settings-tab.src-item small {
@@ -1874,13 +1891,10 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-state.st-running::before { background: var(--primary); }
 #settings-modal .src-pane .src-state.st-done::before { background: #16A34A; }
 #settings-modal .src-pane .src-state.st-error::before { background: #DC2626; }
-#settings-modal .src-pane .src-detail { min-width: 0; }
-#settings-modal .src-pane .src-detail h5 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
 #settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .src-pane #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 #settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
-/* v0.14.6：空态提示改为紧凑纯文字（无背景、无边框、左对齐），不再占大块空间。
-   modern.css 经 @import 继承；只作用于设置面板曲源子页，不影响独立曲源弹窗。 */
+/* v0.14.6：空态提示紧凑纯文字（无背景、无边框、左对齐）；v0.14.8 起也用于块②未选中时的占位。 */
 #settings-modal .src-pane .sources-empty {
   padding: 0; border: 0; border-radius: 0;
   text-align: left; color: var(--text-muted); font-size: 12px; background: transparent;
@@ -1889,19 +1903,22 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--divider); }
 #settings-modal .src-pane .src-history h5 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
 #settings-modal .src-pane[hidden] { display: none; }
-/* v0.12.12：内置「本地曲库」特殊曲源只读态 —— 隐藏全部操作按钮、禁用字段，杜绝误删 / 误改。
-   modern.css 经 @import 继承本规则；用 box-shadow 做左侧标记，不改变盒模型与列表布局。 */
-#settings-modal .src-pane #src-form.is-builtin .src-actions,
-#settings-modal .src-pane #src-form.is-builtin .directory-picker > .md-btn { display: none; }
-/* 内置「本地曲库」不是上游目录：隐藏「是否网易云」勾选与复制 / 移动选项（只读态不展示）。 */
-#settings-modal .src-pane #src-form.is-builtin #src-netease-row,
-#settings-modal .src-pane #src-form.is-builtin #src-mode-options { display: none; }
+/* NCM 路径输入框：未配置时 hidden（DOM 保留供 JS 取值）；选中工具后 JS 解除 hidden。 */
+#settings-modal .src-pane #src-ncm-input[hidden] { display: none; }
+#settings-modal .src-pane #src-ncm-input { width: 100%; }
+/* v0.12.12：内置「本地曲库」只读态 —— 隐藏操作按钮、禁用字段。动作按钮已移到右栏，
+   故隐藏作用域从 #src-form 改为块② .is-builtin；左栏字段仍按 #src-form.is-builtin。 */
+#settings-modal .src-pane #src-info-block.is-builtin .src-actions,
+#settings-modal .src-pane #src-info-block.is-builtin #src-browse,
+#settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
+#settings-modal .src-pane #src-form.is-builtin #src-netease-row { display: none; }
 #settings-modal .src-pane .settings-tab.src-item.is-builtin {
   box-shadow: inset 3px 0 0 var(--primary);
 }
-/* 设置面板本身只有约 604px 内容宽，窄屏把左右分栏改为上下堆叠 */
+/* 窄屏：右栏竖排退回上下堆叠，按钮横排块底 */
 @media (max-width: 1000px) {
-  #settings-modal .src-pane .src-split { grid-template-columns: minmax(0, 1fr); }
+  #settings-modal .src-pane .src-block.side-actions { grid-template-columns: minmax(0, 1fr); }
+  #settings-modal .src-pane .src-block.side-actions .src-block-actions { flex-direction: row; align-items: center; }
   #settings-modal .src-pane .sources-list { max-height: 24vh; }
 }
 

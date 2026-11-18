@@ -4196,7 +4196,31 @@ async function refreshSourcesPage() {
   if (tip) tip.dataset.tip = sourceLabels().tipReadonly;
   const nameTip = $('src-name-tip');
   if (nameTip) nameTip.dataset.tip = sourceLabels().tipRename;
+  syncSrcBlockLayout();
 }
+
+/** v0.14.8：四块左右分栏的按钮竖排/横排仲裁。左栏内容自然高度 >= 按钮列竖排高度才竖排，
+ *  否则按钮横排留在块底（避免把本来很矮的块撑高）。只在曲源子页可见时测；resize 防抖重测。 */
+let srcLayoutTimer = null;
+function syncSrcBlockLayout() {
+  const pane = document.querySelector('#settings-modal .src-pane[data-pane="import"]');
+  if (!pane || !pane.classList.contains('active') || pane.hidden) return;
+  pane.querySelectorAll('.src-pane-block').forEach((block) => {
+    const main = block.querySelector('.src-block-main');
+    const actions = block.querySelector('.src-block-actions');
+    if (!main || !actions) return;
+    // 先解除竖排态测按钮横排基线高度与左栏自然高度，再临时竖排读动作列真实占用高度。
+    block.classList.remove('side-actions');
+    const mainH = main.getBoundingClientRect().height;
+    block.classList.add('side-actions');
+    const actionsH = actions.getBoundingClientRect().height;
+    block.classList.toggle('side-actions', mainH >= actionsH);
+  });
+}
+window.addEventListener('resize', () => {
+  if (srcLayoutTimer) clearTimeout(srcLayoutTimer);
+  srcLayoutTimer = setTimeout(syncSrcBlockLayout, 120);
+});
 
 /** 添加曲源独立窗口：重置表单后显示，焦点落在名称输入。 */
 function openSourceAddModal() {
@@ -4412,12 +4436,18 @@ function renderSourcesNcm() {
   el.textContent = state.ncm_ready
     ? ('已启用：' + (state.ncm_tool || ''))
     : t('sources.ncm_not_ready', { _fallback: '未配置（.ncm 加密文件会跳过并留在源目录）' });
-  if ($('src-ncm-input') && !$('src-ncm-input').value) $('src-ncm-input').value = state.ncm_tool || '';
+  const input = $('src-ncm-input');
+  if (!input) return;
+  if (!input.value) input.value = state.ncm_tool || '';
+  // v0.14.8：未配置且不显示路径时隐藏空输入框；已配置或有用户选择值则显示（DOM 始终保留供 JS 取值）。
+  input.hidden = !state.ncm_ready && !input.value;
 }
 
-/** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把动作栏整体隐藏）。 */
+/** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把右栏动作整体隐藏）。 */
 function setSourceFormReadonly(ro) {
   $('src-form').classList.toggle('is-builtin', ro);
+  const block = $('src-info-block');
+  if (block) block.classList.toggle('is-builtin', ro);
   ['src-name', 'src-path', 'src-netease', 'src-enabled', 'src-browse',
     'src-save', 'src-import', 'src-delete'].forEach((id) => {
     const el = $(id);
@@ -4447,8 +4477,9 @@ function renderSourceForm() {
     r.checked = builtin ? r.value === 'copy' : r.value === (s.mode || 'copy');
   });
   $('src-probe').textContent = '';
-  if (builtin) { setSourceFormReadonly(true); return; }
+  if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); return; }
   syncSourceModeUI('src');
+  syncSrcBlockLayout();
 }
 
 /** 复制 / 移动卡片状态：网易云来源强制复制并禁用「移动」。p = 'src'（详情）/ 'add-src'（添加窗口）。 */
@@ -4518,6 +4549,8 @@ async function maybeGuideNcmTool(data) {
   await openSourcesPage();
   const input = $('src-ncm-input');
   if (!input) return;
+  // v0.14.8：引导「现在设置」时输入框默认 hidden，先解除才能 focus / 让用户看到。
+  input.hidden = false;
   const block = input.closest('.settings-section');
   const content = document.querySelector('#settings-modal .settings-content');
   if (block && content) {
@@ -4989,8 +5022,12 @@ async function finishInit() {
 // ---------- NCM 工具指定 ----------
 async function pickNcmTool(inputId) {
   const { data } = await api('/api/pick-ncm-tool', { method: 'POST' });
-  if (data && data.ok && !data.canceled && data.path) $(inputId).value = data.path;
-  else if (!data || !data.ok) setHint((data && data.error) || '打开文件选择失败');
+  if (data && data.ok && !data.canceled && data.path) {
+    const input = $(inputId);
+    input.value = data.path;
+    // v0.14.8：选中文件后解除隐藏，让用户看到所选路径；DOM 始终在，applyNcmTool 照常取值。
+    if (inputId === 'src-ncm-input') input.hidden = false;
+  } else if (!data || !data.ok) setHint((data && data.error) || '打开文件选择失败');
 }
 async function applyNcmTool(inputId, copyId) {
   const path = $(inputId).value.trim();

@@ -690,87 +690,92 @@
               </h4>
             </div>
 
-            <!-- 1. 按钮栏：更新全部曲源 / 添加曲源（并列） -->
-            <div class="settings-section src-pane-block">
-              <div class="ov-toolbar">
+            <!-- 1. 四块统一「左内容 / 右按钮列」骨架；JS 量左栏高度 >= 按钮竖排高度才加 .side-actions 竖排 -->
+            <div class="settings-section src-pane-block src-block" id="src-overview-block">
+              <div class="src-block-main">
+                <span id="ov-summary" class="ov-summary">已完成 0/0，入库 0，跳过 0</span>
+              </div>
+              <div class="src-block-actions ov-toolbar">
                 <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">导入全部曲源</button>
                 <button id="sources-add" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
-                <span id="ov-summary" class="ov-summary">已完成 0/0，入库 0，跳过 0</span>
               </div>
             </div>
 
-            <!-- 2. 曲源信息列表（左）+ 点选后该曲源的相关信息（右，字段同添加曲源，可直接编辑） -->
-            <div class="settings-section src-pane-block">
-              <h4>曲源信息 <small class="src-block-hint">点左侧曲源，右侧可直接编辑</small></h4>
-              <div class="src-split">
+            <!-- 2. 曲源信息：左栏点曲源向下树形展开详情字段；右栏放「复制/移动 + 浏览 + 保存/导入/删除」。
+                 .src-split 类名保留作既有断言锚点；src-* id 一律不变。 -->
+            <div class="settings-section src-pane-block src-block src-split" id="src-info-block">
+              <div class="src-block-main">
+                <h4>曲源信息 <small class="src-block-hint">点左侧曲源，向下展开详情</small></h4>
                 <div id="sources-list" class="sources-list"></div>
-                <div class="src-detail">
-                  <div id="src-empty" class="sources-empty">选择左侧曲源查看与编辑；添加曲源请点上方按钮。</div>
-                  <div id="src-form" hidden>
-                    <h5 id="src-detail-title">曲源详情</h5>
-                    <p class="modal-hint" id="src-detail-sub">可修改名称、目录、导入方式，或立即按此曲源导入曲库。</p>
-                    <label class="src-label" for="src-name">名称
-                      <span class="src-tip" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-label="说明">?</span>
-                    </label>
-                    <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
-                    <label class="src-label" for="src-path">曲源目录</label>
-                    <div class="directory-picker">
-                      <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
-                      <button id="src-browse" class="md-btn" type="button">浏览…</button>
-                    </div>
-                    <div id="src-probe" class="ncm-status"></div>
-                    <label class="copy-opt" id="src-netease-row"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
-                    <div class="scheme-options imp-options" id="src-mode-options">
-                      <label class="imp-option">
-                        <input type="radio" name="src-mode" value="copy" checked />
-                        <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span><span class="imp-option-desc">保留源文件，把副本加入曲库</span></span>
-                      </label>
-                      <label class="imp-option">
-                        <input type="radio" name="src-mode" value="move" />
-                        <span class="imp-option-body"><span class="imp-option-title">移动</span><span class="imp-option-desc">源文件移入曲库，原位置不再保留</span></span>
-                      </label>
-                    </div>
-                    <label class="copy-opt"><input type="checkbox" id="src-enabled" checked /> 启用此曲源</label>
-                    <div class="modal-actions src-actions">
-                      <button id="src-save" class="md-btn primary" type="button">保存设置</button>
-                      <button id="src-import" class="md-btn primary" type="button" data-i18n="sources.import_once">导入此曲源</button>
-                      <button id="src-delete" class="md-btn" type="button">删除曲源</button>
-                    </div>
+                <div id="src-empty" class="sources-empty">选择左侧曲源查看与编辑；添加曲源请点右侧按钮。</div>
+                <div id="src-form" hidden>
+                  <h5 id="src-detail-title">曲源详情</h5>
+                  <p class="modal-hint" id="src-detail-sub">可修改名称、目录、导入方式，或立即按此曲源导入曲库。</p>
+                  <label class="src-label" for="src-name">名称
+                    <span class="src-tip" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-label="说明">?</span>
+                  </label>
+                  <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
+                  <label class="src-label" for="src-path">曲源目录</label>
+                  <div class="directory-picker">
+                    <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
                   </div>
+                  <div id="src-probe" class="ncm-status"></div>
+                  <label class="copy-opt" id="src-netease-row"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
+                  <label class="copy-opt"><input type="checkbox" id="src-enabled" checked /> 启用此曲源</label>
+                </div>
+              </div>
+              <div class="src-block-actions">
+                <div class="scheme-options imp-options" id="src-mode-options">
+                  <label class="imp-option">
+                    <input type="radio" name="src-mode" value="copy" checked />
+                    <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span><span class="imp-option-desc">保留源文件，把副本加入曲库</span></span>
+                  </label>
+                  <label class="imp-option">
+                    <input type="radio" name="src-mode" value="move" />
+                    <span class="imp-option-body"><span class="imp-option-title">移动</span><span class="imp-option-desc">源文件移入曲库，原位置不再保留</span></span>
+                  </label>
+                </div>
+                <button id="src-browse" class="md-btn" type="button">浏览…</button>
+                <div class="modal-actions src-actions">
+                  <button id="src-save" class="md-btn primary" type="button">保存设置</button>
+                  <button id="src-import" class="md-btn primary" type="button" data-i18n="sources.import_once">导入此曲源</button>
+                  <button id="src-delete" class="md-btn" type="button">删除曲源</button>
                 </div>
               </div>
             </div>
 
-            <!-- 3. 待处理重复（与原对比弹窗共用渲染 / 决策逻辑） -->
-            <div class="settings-section src-pane-block" id="src-dup-section">
-              <h4><span data-i18n="sources.duplicates">待处理重复</span>
-                <i id="sources-nav-badge" class="dup-badge" hidden>0</i></h4>
-              <p class="modal-hint" id="sources-dup-sub">逐组选择要保留的版本；「稍后处理」不改动任何文件。</p>
-              <div class="dup-count" id="src-dup-count"></div>
-              <div class="dup-path" id="src-dup-path"></div>
-              <div id="src-dup-groups" class="dup-groups"></div>
-              <div class="modal-actions dup-actions">
+            <!-- 3. 待处理重复：左栏说明+重复组+历史；右栏三个动作按钮竖排 -->
+            <div class="settings-section src-pane-block src-block" id="src-dup-section">
+              <div class="src-block-main">
+                <h4><span data-i18n="sources.duplicates">待处理重复</span>
+                  <i id="sources-nav-badge" class="dup-badge" hidden>0</i></h4>
+                <p class="modal-hint" id="sources-dup-sub">逐组选择要保留的版本；「稍后处理」不改动任何文件。</p>
+                <div class="dup-count" id="src-dup-count"></div>
+                <div class="dup-path" id="src-dup-path"></div>
+                <div id="src-dup-groups" class="dup-groups"></div>
+                <div class="src-history">
+                  <h5>同步 / 导入历史</h5>
+                  <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
+                </div>
+              </div>
+              <div class="src-block-actions">
                 <button id="src-dup-later" class="md-btn" type="button">稍后处理</button>
                 <button id="src-dup-apply" class="md-btn primary" type="button">应用所选</button>
-              </div>
-              <div class="src-history">
-                <h5>同步 / 导入历史</h5>
-                <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
                 <button id="set-dup-clear-history" class="md-btn" type="button">清除同步/导入历史</button>
               </div>
             </div>
 
-            <!-- 4. NCM 工具 -->
-            <div class="settings-section src-pane-block">
-              <h4 data-i18n="sources.ncm">NCM 工具</h4>
-              <p class="modal-hint">请确保转换的是已购买或拥有合法使用权限的音乐，仅供自己方便使用，不要传播。</p>
-              <div id="src-ncm-status" class="settings-value"></div>
-              <div class="directory-picker">
-                <input id="src-ncm-input" type="text" autocomplete="off" placeholder="ncmdump.exe 路径（可选）" />
-                <button id="src-ncm-pick" class="md-btn" type="button">选择文件…</button>
+            <!-- 4. NCM 工具：左栏状态文字+勾选；路径输入框未配置时 hidden（DOM 保留供 JS 取值）；右栏三按钮竖排 -->
+            <div class="settings-section src-pane-block src-block" id="src-ncm-block">
+              <div class="src-block-main">
+                <h4 data-i18n="sources.ncm">NCM 工具</h4>
+                <p class="modal-hint">请确保转换的是已购买或拥有合法使用权限的音乐，仅供自己方便使用，不要传播。</p>
+                <div id="src-ncm-status" class="settings-value"></div>
+                <input id="src-ncm-input" type="text" autocomplete="off" placeholder="ncmdump.exe 路径（可选）" hidden />
+                <label class="copy-opt"><input type="checkbox" id="src-ncm-copy" checked /> 复制到本曲库 .mt/tools</label>
               </div>
-              <label class="copy-opt"><input type="checkbox" id="src-ncm-copy" checked /> 复制到本曲库 .mt/tools</label>
-              <div class="modal-actions src-actions">
+              <div class="src-block-actions">
+                <button id="src-ncm-pick" class="md-btn" type="button">选择文件…</button>
                 <button id="src-ncm-apply" class="md-btn primary" type="button">应用 NCM 工具</button>
                 <button id="src-ncm-organize" class="md-btn" type="button">转换积压 .ncm</button>
               </div>

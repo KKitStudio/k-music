@@ -309,7 +309,7 @@ fn default_lyrics_opacity() -> u32 { LYRICS_OPACITY_DEFAULT }
 fn default_skin_blur() -> u32 { SKIN_BLUR_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
 fn default_update_interval() -> String { UPDATE_INTERVAL_DEFAULT.to_string() }
-/// 布局皮肤（界面整体风格）：classic(经典) / modern(现代)。默认 modern（v0.6 起，配合图标蓝强调色 + 深海背景皮肤）。
+/// 布局皮肤：v0.15.0 起唯一 modern。字段保留仅为兼容旧配置（classic 等值读时自动回退 modern）。
 /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「布局风格」，后者换「背景图」。
 fn default_layout_skin() -> String { "modern".to_string() }
 /// 列表密度：comfortable(舒适) / compact(紧凑)。默认 comfortable。
@@ -524,7 +524,7 @@ pub struct UiConfig {
     /// 默认 #4F7CFF（更亮品牌蓝，与出厂强调色一致，深海背景的自动强调色）。
     #[serde(default = "default_skin_accent")]
     pub skin_accent: String,
-    /// 布局皮肤（界面整体风格）：classic(经典) / modern(现代)。默认 modern（v0.6 起）。
+    /// 布局皮肤：v0.15.0 起唯一 modern；字段保留兼容旧配置，读时归一。
     /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「布局风格」，后者换「背景图」。
     #[serde(default = "default_layout_skin")]
     pub layout_skin: String,
@@ -816,8 +816,8 @@ impl UiConfig {
         if self.skin_type.is_empty() {
             self.skin_accent.clear();
         }
-        // 布局皮肤：只认 classic / modern，其余回退默认 modern。
-        if !matches!(self.layout_skin.as_str(), "classic" | "modern") {
+        // 布局皮肤：v0.15.0 起唯一 modern；旧配置里的 classic 与任何非法值一律回退默认 modern。
+        if self.layout_skin != "modern" {
             self.layout_skin = default_layout_skin();
         }
         // 列表密度：只认 comfortable / compact，其余回退默认 comfortable。

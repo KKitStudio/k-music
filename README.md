@@ -34,7 +34,7 @@
 - **本地服务**：GUI 在本地启动一个 axum HTTP 服务（手写 `Range`/`206` 分段响应）承载前端与音频流，前端与后端同源，端口由系统动态分配。
 - **数据存储**：曲库索引使用 SQLite（`rusqlite` bundled，无需外部数据库）；配置采用双文件 TOML（`kqk-app.toml` app 级 + 曲库目录 `.mt/config.toml` 曲库级），就地增量更新、保留注释与未知键。
 - **元数据**：用 `lofty` 读取采样率 / 位深 / 码率 / 声道与内嵌歌词（FLAC/OGG Vorbis Comment、MP3 ID3v2 `USLT` 等）。
-- **前端**：原生 HTML / CSS / JavaScript，无 npm、无 TypeScript、无前端打包构建；双皮肤 `classic`（经典）/ `modern`（现代）可切换；前端源在 `app/gui/frontend/`，由 `build.rs` 在 `cargo build` 编译期自动同步到 `dist/frontend/`，不嵌入 exe。
+- **前端**：原生 HTML / CSS / JavaScript，无 npm、无 TypeScript、无前端打包构建；单一现代皮肤（配色由 Radix 色系 + 明暗主题驱动），样式由基础层 `base.css` + 覆盖层 `modern.css` 组成；前端源在 `app/gui/frontend/`，由 `build.rs` 在 `cargo build` 编译期自动同步到 `dist/frontend/`，不嵌入 exe。
 - **构建优化**：release profile 采用 `opt-level="z"` + `lto="thin"` + `panic="abort"` + `strip=true` 做体积优先的瘦身。
 - **合规**：不内置任何音频解密；NCM 加密文件仅通过可配置路径调用**你自备**的外部转换工具处理，项目不随包分发任何解密程序。
 
@@ -42,6 +42,7 @@
 
 | 版本 | 新增的主要需求 / 功能 |
 |------|----------------------|
+| v0.15.0 | **b 级开工：界面收敛为单一现代皮肤 + 侧栏 Radix 调色 + UI STYLE 颜色合规**。移除 classic 经典皮肤、`classic.css` 更名为基础样式层 `base.css`（视觉零变化）；侧栏 rail 改用 Radix gray dark 阶（浅色主题 `#222222`、深色主题 `#191919`）；按 UI STYLE 规范清理 modern.css 与 core.js 中非 Radix 的自调色 / 渐变 / 取色回退。 |
 | v0.14.13 | **c 级修订：最大化按钮图标随窗口状态切换**。点击「最大化」后图标即时由 □ 变 ❐（还原态），再次点击变回 □；启动恢复上次最大化状态、以及用双击标题栏 / 贴靠等外部方式最大化时，图标也会经后端权威状态校准为 ❐。 |
 | v0.14.12 | **c 级修订：右栏按钮统一大小**。曲源总览右栏按钮统一固定 120px、文字居中、右对齐（解决大小不一）；曲源信息块按钮固定竖排。 |
 | v0.14.11 | **c 级修订：曲源总览重构为三块**。①曲源信息（并入「已完成」字样与导入全部/添加曲源按钮）②导入状态（待处理重复 + 同步导入历史，历史默认折叠成摘要，清除按钮与标题同行）③转换工具。按钮保持正常大小、右对齐不拉伸。 |

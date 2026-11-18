@@ -5199,16 +5199,6 @@ function clampSkinBlur(v) {
   return isFinite(n) ? Math.min(SKIN_BLUR_MAX, Math.max(SKIN_BLUR_MIN, Math.round(n))) : SKIN_BLUR_DEFAULT;
 }
 
-// v0.13.0：主题色预设改用 Radix UI Colors 3.0.0 官方 9 阶（实心色）。
-// 选中任一色系后由 radixAccent() 套用该色系明/暗各 12 阶全套令牌。
-const ACCENT_PRESETS = [
-  { name: '暖棕', hex: '#e54d2e', scale: 'tomato' },
-  { name: '紫', hex: '#6e56cf', scale: 'violet' },
-  { name: '蓝', hex: '#0090ff', scale: 'blue' },
-  { name: '青', hex: '#00a2c7', scale: 'cyan' },
-  { name: '绿', hex: '#30a46c', scale: 'green' },
-];
-
 // Radix 色阶与映射统一来自 radix.js（index.html 首屏脚本与 core.js 共用，禁止各自复制色表）。
 const RADIX = window.Radix || null;
 if (!RADIX) console.error('radix.js 未加载：主题色无法套用 Radix 色阶');
@@ -5219,13 +5209,24 @@ function radixAccent(hex, theme) {
     primary: '#e54d2e', dark: '#dd4425' };
 }
 
-// 预设皮肤：CSS 渐变（无需图片文件），并预置匹配的主题色（Radix 9 阶）。
+// v0.13.0：主题色预设改用 Radix UI Colors 3.0.0 官方 9 阶（实心色）。
+// 选中任一色系后由 radixAccent() 套用该色系明/暗各 12 阶全套令牌。
+// UI STYLE：hex 不再硬编码复制，统一取自 radix.js 色表 9 阶（单一事实源）。
+const ACCENT_PRESETS = [
+  { name: '暖棕', hex: RADIX.SCALES.tomato.light[8], scale: 'tomato' },
+  { name: '紫', hex: RADIX.SCALES.violet.light[8], scale: 'violet' },
+  { name: '蓝', hex: RADIX.SCALES.blue.light[8], scale: 'blue' },
+  { name: '青', hex: RADIX.SCALES.cyan.light[8], scale: 'cyan' },
+  { name: '绿', hex: RADIX.SCALES.green.light[8], scale: 'green' },
+];
+
+// 预设皮肤：CSS 渐变（背景素材，非控件色，保留视觉）；预置主题色取自 Radix 色表 9 阶。
 const SKIN_PRESETS = [
-  { id: 'aurora', name: '极光', gradient: 'linear-gradient(135deg,#0f2027,#203a43,#2c5364)', accent: '#00a2c7' },
-  { id: 'sakura', name: '樱粉', gradient: 'linear-gradient(135deg,#ffecd2,#fcb69f)', accent: '#e54d2e' },
-  { id: 'mint', name: '薄荷', gradient: 'linear-gradient(135deg,#a1ffce,#faffd1)', accent: '#30a46c' },
-  { id: 'purple', name: '紫霞', gradient: 'linear-gradient(135deg,#667eea,#764ba2)', accent: '#6e56cf' },
-  { id: 'ocean', name: '深海', gradient: 'linear-gradient(135deg,#2193b0,#6dd5ed)', accent: '#0090ff' },
+  { id: 'aurora', name: '极光', gradient: 'linear-gradient(135deg,#0f2027,#203a43,#2c5364)', accent: RADIX.SCALES.cyan.light[8] },
+  { id: 'sakura', name: '樱粉', gradient: 'linear-gradient(135deg,#ffecd2,#fcb69f)', accent: RADIX.SCALES.tomato.light[8] },
+  { id: 'mint', name: '薄荷', gradient: 'linear-gradient(135deg,#a1ffce,#faffd1)', accent: RADIX.SCALES.green.light[8] },
+  { id: 'purple', name: '紫霞', gradient: 'linear-gradient(135deg,#667eea,#764ba2)', accent: RADIX.SCALES.violet.light[8] },
+  { id: 'ocean', name: '深海', gradient: 'linear-gradient(135deg,#2193b0,#6dd5ed)', accent: RADIX.SCALES.blue.light[8] },
 ];
 
 // 顶栏主题切换图标（SVG，避免依赖图片资源）。
@@ -5414,16 +5415,27 @@ function extractDominantColor(img, theme) {
     r += data[i]; g += data[i + 1]; b += data[i + 2]; count++;
   }
   if (!count) return null;
-  let [hue, sat] = rgbToHsl(Math.round(r / count), Math.round(g / count), Math.round(b / count));
-  if (sat < 0.12) { // 近灰阶回退到 Radix blue 9 阶
-    const m = mapToRadixScale('#0090ff', theme);
-    return m ? m.hex : '#0090ff';
+  const avgR = Math.round(r / count), avgG = Math.round(g / count), avgB = Math.round(b / count);
+  let [hue, sat] = rgbToHsl(avgR, avgG, avgB);
+  if (sat < 0.12) {
+    // UI STYLE：近灰阶按 Radix 规范映射到 gray 对应明度阶（非 blue）；map() 内部已按 sat 判定。
+    const mapped = mapToRadixScale(rgbToHex(avgR, avgG, avgB), theme);
+    if (mapped) return mapped.hex;
+    const steps = RADIX.NEUTRAL[theme === 'dark' ? 'dark' : 'light'];
+    const lig = rgbToHsl(avgR, avgG, avgB)[2];
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < steps.length; i++) {
+      const d = Math.abs(rgbToHsl.apply(null, RADIX.hexToRgb(steps[i]))[2] - lig);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return steps[best];
   }
   sat = 0.58;
   const lig = theme === 'dark' ? 0.62 : 0.48;
   const [nr, ng, nb] = hslToRgb(hue, sat, lig);
   const mapped = mapToRadixScale(rgbToHex(nr, ng, nb), theme);
-  return mapped ? mapped.hex : rgbToHex(nr, ng, nb);
+  // 映射不可用时回退到该主题 Radix tomato 9 阶出厂色，不吐自调 hex。
+  return mapped ? mapped.hex : RADIX.SCALES.tomato[theme === 'dark' ? 'dark' : 'light'][8];
 }
 /** 只接受 #RRGGBB（与后端 is_hex_color 同口径），避免脏数据写进 CSS 变量。 */
 function isAccentHex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }
@@ -5638,52 +5650,35 @@ function renderAppearanceUI() {
   if (mtt) mtt.checked = !!state.minimizeToTray;
 }
 
-// ---------- 布局切换（classic / modern）----------
-// 共享 core.js 引擎，仅换 CSS：boot 时已按 layout_skin 预设 <link> 与 html.skin-modern 类，
-// 这里提供运行时切换 + 持久化。皮肤是「整体配色 / 视觉」层，与底层背景皮肤（skin_type）正交。
+// ---------- 布局皮肤（v0.15.0 起唯一 modern）----------
+// 首屏已固定加载 modern.css 并给 <html> 加 skin-modern；这里只保留状态对齐与持久化入口。
+// 旧配置 layout_skin=classic 一律归一到 modern，皮肤层与底层背景皮肤（skin_type）正交。
 let layoutSkin = 'modern';
-// #30：modern 会强制专辑进入封面墙；切回 classic 必须还原用户先前的视图，
-// 否则 classic 的专辑页会残留 grid（破坏 classic 1:1）。
-let albumViewBeforeModern = 'list';
-// #32：modern 按重设计稿把「共 N 首」放在列表筛选条右侧；
-// v0.12.3：classic 改挂顶栏的 #topbar-extras（原 .toolbar 整行已隐藏）。
-// 「刷新」按钮已移除，此处只挂载计数，勿再依赖其存在导致计数错位。
-function syncToolbarExtras(skin) {
+// 「共 N 首」固定在列表筛选条右侧；刷新图标已移除，只挂载计数，勿依赖其存在导致计数错位。
+function syncToolbarExtras() {
   const count = $('track-count');
   const bar = $('track-filter-bar');
-  const extras = $('topbar-extras');
-  if (!count || !bar || !extras) return;
-  const target = skin === 'modern' ? bar : extras;
-  if (count.parentNode !== target) target.appendChild(count);
+  if (!count || !bar) return;
+  if (count.parentNode !== bar) bar.appendChild(count);
 }
 
 function applyLayoutSkin(name, persist) {
-  if (name !== 'modern' && name !== 'classic') name = 'classic';
-  const wasModern = document.documentElement.classList.contains('skin-modern');
-  layoutSkin = name;
-  const link = document.getElementById('skin-css');
-  if (link) link.href = 'skins/' + name + '.css';
-  document.documentElement.classList.toggle('skin-modern', name === 'modern');
-  document.body.dataset.skin = name;
-  syncToolbarExtras(name);
-  // #30：modern 默认「整页封面墙」；切回 classic 复位视图与两个 class（1:1 不受影响）。
-  if (name === 'modern') {
-    if (!wasModern) albumViewBeforeModern = state.albumView;
-    setAlbumView('grid');
-  } else if (wasModern) {
-    setAlbumView(albumViewBeforeModern);
-  } else {
-    syncAlbumWall();
-  }
-  syncSegGroup('ap-layout-skin', 'skin', name);
-  // #37：布局切换后立即按新布局重算三栏收起态与详情区显隐（modern 恒展开）。
+  // 单皮肤：忽略传入值，恒为 modern（兼容旧配置里残留的 classic）。
+  // skin-modern 类由 index.html 首屏脚本固定加上，这里不再 add —— 否则会覆盖 demo 预览
+  // 为测基础层收起条交互而临时移除的 class（base.css 保留原规则）。
+  layoutSkin = 'modern';
+  document.body.dataset.skin = 'modern';
+  syncToolbarExtras();
+  // 仅 modern（有 skin-modern 类）强制整页封面墙；demo 预览移除该类时不干预默认视图。
+  if (document.documentElement.classList.contains('skin-modern')) setAlbumView('grid');
+  syncSegGroup('ap-layout-skin', 'skin', 'modern');
   applyPaneLayout();
   if ($('detail-pane')) syncDetailVisibility();
   if (persist) {
     fetch('/api/ui-prefs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ layout_skin: name }),
+      body: JSON.stringify({ layout_skin: 'modern' }),
     }).catch(() => {});
   }
 }
@@ -5845,9 +5840,9 @@ function updatePaneHandleArrows() {
   }
 }
 // 统一把内存状态投射到 DOM：宽度用 CSS 变量（body class 决定收起态），按钮常驻可展开。
-// #37：现代布局隐藏了全部伸缩条，若沿用经典下保存的收起态会出现「0 宽且无展开入口」。
-// 这里在渲染层把 modern 视为恒展开；state / 持久化配置完全不动，切回经典原样恢复。
-// 用 <html> 的 skin-modern 类判断，避免依赖后面才声明的 layoutSkin 变量（无 TDZ 风险）。
+// v0.15.0：唯一 modern 布局隐藏全部伸缩条，恒展开（state / 持久化字段保留不动，仅为兼容旧配置）。
+// 按 <html> 的 skin-modern 类判断：产品单皮肤下恒有该类 → 恒展开；demo 预览移除该类可回归
+// 基础样式层的收起条交互（base.css 保留原规则，仅供历史几何断言测试）。
 function paneCollapsed(which) {
   if (document.documentElement.classList.contains('skin-modern')) return false;
   if (which === 'sidebar') return !!state.sidebarCollapsed;

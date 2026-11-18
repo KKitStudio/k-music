@@ -650,32 +650,45 @@
           <div class="settings-pane" data-pane="library">
             <div class="settings-pane-head"><h4>曲库</h4></div>
 
-      <div class="settings-section">
-        <h4>曲库位置</h4>
-        <div id="set-library-path" class="settings-value"></div>
-        <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
+      <!-- v0.15.6：三块按曲源总览风格改为左右两栏（左内容 / 右竖排按钮），id/data-* 与事件绑定不变。 -->
+      <div class="settings-section lib-block">
+        <div class="lib-block-main">
+          <h4>曲库位置</h4>
+          <div id="set-library-path" class="settings-value"></div>
+        </div>
+        <div class="lib-block-actions">
+          <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
+        </div>
       </div>
 
-      <div class="settings-section">
-        <h4>曲库名称</h4>
-        <p class="modal-hint">用于标识本曲库，便于在多曲库 / 多用户场景下区分。修改后写入本曲库的 .mt/config.toml。</p>
-        <div id="set-library-name" class="settings-value"></div>
-        <div class="directory-picker">
-          <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
+      <div class="settings-section lib-block">
+        <div class="lib-block-main">
+          <h4>曲库名称</h4>
+          <p class="modal-hint">用于标识本曲库，便于在多曲库 / 多用户场景下区分。修改后写入本曲库的 .mt/config.toml。</p>
+          <div id="set-library-name" class="settings-value"></div>
+          <div class="directory-picker">
+            <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
+          </div>
         </div>
-        <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
+        <div class="lib-block-actions">
+          <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
+        </div>
       </div>
 
-      <div class="settings-section">
-        <h4>曲库文件结构方案</h4>
-        <div class="scheme-options" id="set-scheme-options">
-          <label><input type="radio" name="set-scheme" value="artist_album" /> 艺人 / 专辑 / 曲目</label>
-          <label><input type="radio" name="set-scheme" value="album" /> 专辑 / 曲目</label>
-          <label><input type="radio" name="set-scheme" value="artist" /> 艺人 / 曲目</label>
-          <label><input type="radio" name="set-scheme" value="flat" /> 平铺（曲名 - 艺人）</label>
+      <div class="settings-section lib-block">
+        <div class="lib-block-main">
+          <h4>曲库文件结构方案</h4>
+          <div class="scheme-options" id="set-scheme-options">
+            <label><input type="radio" name="set-scheme" value="artist_album" /> 艺人 / 专辑 / 曲目</label>
+            <label><input type="radio" name="set-scheme" value="album" /> 专辑 / 曲目</label>
+            <label><input type="radio" name="set-scheme" value="artist" /> 艺人 / 曲目</label>
+            <label><input type="radio" name="set-scheme" value="flat" /> 平铺（曲名 - 艺人）</label>
+          </div>
+          <p class="modal-hint warn">切换方案会按新结构整体移动 / 重命名文件，目录结构将大幅变化；建议先确认媒体播放器已退出本曲库。重组中可暂停或结束，结束会整体回滚到原结构。</p>
         </div>
-        <button id="set-apply-scheme" class="md-btn primary" type="button">应用并重排</button>
-        <p class="modal-hint warn">切换方案会按新结构整体移动 / 重命名文件，目录结构将大幅变化；建议先确认媒体播放器已退出本曲库。重组中可暂停或结束，结束会整体回滚到原结构。</p>
+        <div class="lib-block-actions">
+          <button id="set-apply-scheme" class="md-btn primary" type="button">应用并重排</button>
+        </div>
       </div>
           </div><!-- /pane: library -->
 

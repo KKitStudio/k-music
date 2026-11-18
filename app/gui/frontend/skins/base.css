@@ -2068,6 +2068,30 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   #settings-modal .src-pane .sources-list { max-height: 20vh; }
 }
 
+/* ---------- v0.15.6 设置→曲库子页按曲源总览风格改左右两栏 + 右栏竖排按钮（只追加） ----------
+   作用域严格限于设置弹窗的 library 子页 .lib-block，不动曲源总览、其它子页与主界面。
+   modern.css 经 @import 继承本段；每块各 1 个按钮，故固定竖排、无需 JS 高度仲裁。 */
+#settings-modal .settings-pane[data-pane="library"] .lib-block {
+  display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; align-items: start;
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-main { min-width: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start;
+  gap: 8px;
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
+  width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;
+}
+/* 窄屏退回单栏、按钮横排块底（宽屏保持右栏 240px） */
+@media (max-width: 1000px) {
+  #settings-modal .settings-pane[data-pane="library"] .lib-block {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
+    flex-direction: row; align-items: center; justify-content: flex-end; margin-top: 10px;
+  }
+}
+
 /* ---------- v0.12.7 曲源总览 / 进度控制 / rail 曲源页（只追加，不改既有规则） ---------- */
 
 /* 进度面板头部：暂停 / 停止小按钮（停止用危险色描边，避免误点） */

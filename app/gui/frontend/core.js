@@ -4258,8 +4258,10 @@ function syncSrcBlockLayout() {
     const main = block.querySelector('.src-block-main');
     const actions = block.querySelector('.src-block-actions');
     if (!main || !actions) return;
+    // v0.14.12：曲源信息块（列表+详情）空间恒定足够，按钮列固定竖排，不参与动态仲裁。
+    if (block.id === 'src-info-block') { block.classList.add('side-actions'); return; }
     if (block.classList.contains('no-selection')) { block.classList.remove('side-actions'); return; }
-    // 横排态读左栏自然高度，再临时竖排读按钮列占用高度，左栏 >= 按钮列才保持竖排。
+    // 其余块：横排态读左栏自然高度，再临时竖排读按钮列占用高度，左栏 >= 按钮列才保持竖排。
     block.classList.remove('side-actions');
     const mainH = main.getBoundingClientRect().height;
     block.classList.add('side-actions');

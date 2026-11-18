@@ -1869,6 +1869,11 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   display: flex; flex-direction: row; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
 }
 #settings-modal .src-pane .src-block .src-block-actions .modal-actions { margin-top: 0; }
+/* v0.14.12：右栏按钮统一固定 120px、文字居中（原 v0.14.11 的 width:auto 按文字长短撑宽导致大小不一）。
+   作用域仅曲源总览三块的 .src-block-actions 内按钮，不动历史标题行的紧凑清除按钮、不动其它弹窗。 */
+#settings-modal .src-pane .src-block .src-block-actions .md-btn {
+  width: 120px; flex: none; text-align: center; padding: 0 10px;
+}
 /* v0.14.11：竖排时按钮保持原生宽度、整体右对齐（不再 stretch 拉满 240px） */
 #settings-modal .src-pane .src-block.side-actions .src-block-actions {
   flex-direction: column; align-items: flex-end;

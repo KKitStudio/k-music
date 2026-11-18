@@ -1597,6 +1597,13 @@ function startColResize(e, table, cols, idx) {
   const startA = cols[idx].getBoundingClientRect().width;
   const startB = next.getBoundingClientRect().width;
   const totalPx = Math.round(startA + startB); // 两列宽度之和保持不变
+  // 自适应像素下限：显示「导入时间」时可见列变多，窄列（音质/时长/文件大小）会被
+  // 归一化压到 48px 以下，此时若两列都硬钳到 MIN_COL_PX=48，两列总额 < 96px 会让
+  // 下面两条 clamp 互相覆盖、无论往哪拖都被钉死成固定值。下限取「不超过列对总宽
+  // 一半再留 12px 余量」，保证这对列有可拖动空间；24px 是单元格左右内边距之和
+  // （border-box 下不可再压缩），低于它浏览器会强制撑宽、把表格顶破，故以此为硬底。
+  // 列对足够宽时下限仍等于 48px，原行为不变（见 demo B 组「艺人列 ≥48px」断言）。
+  const pairMin = Math.min(MIN_COL_PX, Math.max(24, Math.floor(totalPx / 2) - 12));
   const startX = e.clientX;
   const handle = e.currentTarget;
   handle.classList.add('active');
@@ -1608,9 +1615,9 @@ function startColResize(e, table, cols, idx) {
     if (!cols[idx].isConnected) return;
     let aPx = Math.round(startA + (ev.clientX - startX));
     let bPx = totalPx - aPx;
-    // 任一列不得窄于像素下限（受单元格内边距限制）；差额回推给对方。
-    if (bPx < MIN_COL_PX) { bPx = MIN_COL_PX; aPx = totalPx - bPx; }
-    if (aPx < MIN_COL_PX) { aPx = MIN_COL_PX; bPx = totalPx - aPx; }
+    // 任一列不得窄于自适应下限（受单元格内边距限制）；差额回推给对方。
+    if (bPx < pairMin) { bPx = pairMin; aPx = totalPx - bPx; }
+    if (aPx < pairMin) { aPx = pairMin; bPx = totalPx - aPx; }
     cols[idx].style.width = aPx + 'px';
     next.style.width = bPx + 'px';
   };

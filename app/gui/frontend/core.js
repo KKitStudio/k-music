@@ -334,7 +334,23 @@ const progressState = {
   lastSnapshot: null,
   // 胶囊状态：updating / paused / stopped / done / error。
   pillMode: 'updating',
+  // v0.15.1：任务种类（import=导入 / reorg=曲库重组）与重组计时。
+  kind: 'import',
+  startedAt: 0,
+  pausedAt: 0,
+  pausedMs: 0,
 };
+
+/** 秒 → mm:ss（超过 1 小时显示 hh:mm:ss，用于重组已用 / 预计剩余时间）。 */
+function fmtProgressDuration(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(r).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
 
 // 动作 key → 中文文案（与后端 progress.rs 的 ImportAction 对应）。
 const ACTION_LABELS = {
@@ -352,12 +368,23 @@ const STATUS_LABELS = {
   failed: '失败',
 };
 
-function showProgressPanel(title) {
+function showProgressPanel(title, kind) {
   state.progressTitle = title || '正在处理…';
   const panel = $('progress-panel');
   if (!panel) return;
   clearAutoHideProgressPanel();
   progressState.emptyMode = false;
+  // v0.15.1：新一轮任务重置种类与计时；重组据此显示时间行与「结束（回滚）」文案。
+  progressState.kind = kind === 'reorg' ? 'reorg' : 'import';
+  progressState.startedAt = Date.now();
+  progressState.pausedAt = 0;
+  progressState.pausedMs = 0;
+  const stopBtn = $('pp-stop');
+  if (stopBtn) {
+    stopBtn.textContent = progressState.kind === 'reorg' ? '结束' : t('progress.stop', { _fallback: '停止' });
+    stopBtn.title = progressState.kind === 'reorg' ? '结束并回滚到原结构' : '停止导入';
+    stopBtn.setAttribute('aria-label', stopBtn.title);
+  }
   // v0.14.5：新一轮任务重置完成态 / 关闭态。
   progressState.finished = false;
   progressState.dismissed = false;
@@ -385,6 +412,8 @@ function showProgressPanel(title) {
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = false;
   $('pp-current').textContent = '';
+  const timeEl = $('pp-time');
+  if (timeEl) timeEl.textContent = '';
   $('pp-summary').textContent = '';
   $('pp-summary').hidden = false;
   const fill = $('pp-bar-fill');
@@ -483,17 +512,23 @@ function renderProgress(p) {
   // v0.14.5：完成态用「已完成」收口（不再停在「导入中」）；v0.12.18 的暂停/停止态保留。
   const title = $('pp-title');
   if (title && p.source) {
-    // 后端已收敛（running=false 且 processed 达 total）也视为完成，避免异步快照稍慢时
-    // 面板停在「导入中」——这是「看起来已完成却还显示更新中」的直接修复。
-    const backendDone = !p.running && p.total > 0 && p.processed >= p.total;
-    const phase = p.cancelled
-      ? t('progress.stopped', { _fallback: '已停止' })
-      : (progressState.finished || backendDone)
-        ? t('progress.done', { _fallback: '已完成' })
-        : p.paused
-          ? t('progress.paused', { _fallback: '已暂停' })
-          : t('progress.updating', { _fallback: '导入中' });
-    title.textContent = p.source + '：' + phase;
+    if (progressState.kind === 'reorg') {
+      // 重组阶段文案由后端 set_source 下发（扫描 / 移动 / 清理 / 回滚 / 完成），
+      // 不再拼「导入中」；暂停单独标注，完成/取消状态已含在后端文案里。
+      title.textContent = p.source + (p.paused && !p.cancelled && !progressState.finished ? '（已暂停）' : '');
+    } else {
+      // 后端已收敛（running=false 且 processed 达 total）也视为完成，避免异步快照稍慢时
+      // 面板停在「导入中」——这是「看起来已完成却还显示更新中」的直接修复。
+      const backendDone = !p.running && p.total > 0 && p.processed >= p.total;
+      const phase = p.cancelled
+        ? t('progress.stopped', { _fallback: '已停止' })
+        : (progressState.finished || backendDone)
+          ? t('progress.done', { _fallback: '已完成' })
+          : p.paused
+            ? t('progress.paused', { _fallback: '已暂停' })
+            : t('progress.updating', { _fallback: '导入中' });
+      title.textContent = p.source + '：' + phase;
+    }
   }
 
   // 计数：已处理 / 总数。
@@ -525,6 +560,32 @@ function renderProgress(p) {
     } else {
       cur.textContent = '';
       cur.title = '';
+    }
+  }
+
+  // v0.15.1：重组显示已用 / 预计剩余时间（线性外推；暂停期间不计入已用）。
+  const timeEl = $('pp-time');
+  if (timeEl) {
+    if (progressState.kind === 'reorg' && progressState.startedAt) {
+      const now = Date.now();
+      if (p.paused && !progressState.pausedAt) progressState.pausedAt = now;
+      if (!p.paused && progressState.pausedAt) {
+        progressState.pausedMs += now - progressState.pausedAt;
+        progressState.pausedAt = 0;
+      }
+      const pausedNow = progressState.pausedAt ? now - progressState.pausedAt : 0;
+      const elapsedMs = Math.max(0, now - progressState.startedAt - progressState.pausedMs - pausedNow);
+      const elapsed = Math.floor(elapsedMs / 1000);
+      let txt = (progressState.finished ? '用时 ' : '已用 ') + fmtProgressDuration(elapsed);
+      if (p.paused && !progressState.finished) txt += ' · 预计剩余 —（已暂停）';
+      else if (progressState.finished || p.cancelled) { /* 完成 / 结束不再显示剩余 */ }
+      else if (p.total > 0 && p.processed > 0) {
+        const remain = Math.ceil((p.total - p.processed) * elapsedMs / p.processed / 1000);
+        txt += ' · 预计剩余 ' + fmtProgressDuration(remain);
+      } else txt += ' · 预计剩余 —';
+      timeEl.textContent = txt;
+    } else {
+      timeEl.textContent = '';
     }
   }
 
@@ -561,7 +622,14 @@ function renderProgress(p) {
   // 底部汇总计数；取消后切换为「已停止，保留已入库」。
   // v0.14.5：补「重复挂起」精确计数，使 imported+skipped+pending+held+failed == processed。
   const sum = $('pp-summary');
-  if (sum) {
+  if (sum && progressState.kind === 'reorg') {
+    sum.textContent = p.cancelled
+      ? '已结束并回滚到原结构'
+      : (progressState.finished || (!p.running && p.total > 0 && p.processed >= p.total))
+        ? `重组完成：已移动 ${p.processed} 首`
+        : `正在重组：已处理 ${p.processed}${p.total ? ' / ' + p.total : ''} 首`;
+    sum.classList.toggle('is-stopped', !!p.cancelled);
+  } else if (sum) {
     const parts = [`入库 ${p.imported}`, `跳过 ${p.skipped}`];
     if (p.pending) parts.push(`待转换 ${p.pending}`);
     if (p.held) parts.push(`重复挂起 ${p.held}`);
@@ -576,10 +644,10 @@ function renderProgress(p) {
 // ---------- v0.12.7 胶囊 / 暂停 / 停止 ----------
 function progressPillLabel(mode) {
   if (mode === 'paused') return t('progress.paused', { _fallback: '已暂停' });
-  if (mode === 'stopped') return t('progress.stopped', { _fallback: '已停止' });
+  if (mode === 'stopped') return progressState.kind === 'reorg' ? '已结束' : t('progress.stopped', { _fallback: '已停止' });
   if (mode === 'done') return t('progress.done', { _fallback: '已完成' });
   if (mode === 'error') return t('progress.conn_error', { _fallback: '连接异常' });
-  return t('progress.updating', { _fallback: '导入中' });
+  return progressState.kind === 'reorg' ? '重组中' : t('progress.updating', { _fallback: '导入中' });
 }
 
 function setProgressPillMode(mode) {
@@ -730,7 +798,7 @@ async function toggleProgressPause() {
   }
 }
 
-/** 停止：POST 取消标志；剩余候选结算为跳过，已入库保留。 */
+/** 停止：POST 取消标志。导入=保留已入库；重组=整体回滚到原结构。 */
 async function stopProgressTask() {
   if (!progressState.taskActive || progressState.cancelled) return;
   progressState.cancelled = true;
@@ -5165,16 +5233,29 @@ async function applyScheme() {
   const sel = document.querySelector('input[name="set-scheme"]:checked');
   if (!sel) return;
   if (sel.value === state.file_scheme) { setHint('文件结构方案未变化'); return; }
-  if (!confirm('切换方案将按新结构整体移动 / 重命名曲库文件，目录结构将大幅变化。确定继续？')) return;
+  if (!confirm('切换方案将按新结构整体移动 / 重命名曲库文件，目录结构将大幅变化。重组中可暂停或结束（结束会整体回滚）。确定继续？')) return;
+
+  // v0.15.1：先弹进度面板并开始轮询，再发阻塞式重组请求；共用导入进度面板与暂停/结束按钮。
+  showProgressPanel('曲库重组', 'reorg');
+  startProgressPolling();
   setHint('正在按新方案重组曲库…');
-  const { data } = await api('/api/reorganize', {
+  const { ok, data } = await api('/api/reorganize', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ scheme: sel.value }),
   });
-  if (!data || !data.ok) { setHint((data && data.error) || '重组失败'); return; }
-  state.file_scheme = sel.value;
-  setHint(`重组完成：已移动 ${data.moved} 个文件`);
-  loadTracks($('search').value);
+  if (!ok || !data || !data.ok) {
+    finishProgressTask();
+    setHint((data && data.error) || '重组失败');
+    return;
+  }
+  if (data.cancelled) {
+    setHint('重组已结束，曲库已回滚到原结构');
+  } else {
+    state.file_scheme = sel.value;
+    setHint(`重组完成：已移动 ${data.moved} 个文件，清理 ${data.pruned || 0} 个空目录`);
+    loadTracks($('search').value);
+  }
+  finishProgressTask();
 }
 
 // ================= 外观 / 主题 / 换肤 =================

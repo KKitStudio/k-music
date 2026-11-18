@@ -190,6 +190,15 @@ impl ProgressTracker {
         self.emit();
     }
 
+    /// 更新任务来源文案：重组等长任务用它切换「扫描 / 移动 / 清理 / 回滚」阶段显示。
+    pub fn set_source(&self, source: &str) {
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.source = source.to_string();
+        }
+        self.emit();
+    }
+
     /// 请求停止：只置标志，不回滚已入库结果；分桶循环下一轮检查后跳过剩余候选。
     pub fn request_cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);

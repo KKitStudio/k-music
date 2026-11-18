@@ -1580,7 +1580,13 @@ struct ReorganizeRequest {
     scheme: String,
 }
 
-/// 切换文件结构方案时全量重组（docs/05 §4c）：按新方案移动文件并更新 DB，失败回滚。
+/// 一次重组移动的记录：(local_id, 音频旧路径, 音频新路径, 歌词旧路径)。
+/// 歌词旧路径记录的是 `find_sidecar` 实际命中的文件（可能大小写不同），
+/// 新路径由音频新路径 `with_extension("lrc")` 推导，不入库（见 lyrics.rs 约定）。
+type ReorgMove = (i64, PathBuf, PathBuf, Option<PathBuf>);
+
+/// 切换文件结构方案时全量重组（docs/05 §4c）：按新方案移动音频 + 同名歌词并更新 DB。
+/// 复用全局 `import_progress`：支持暂停（协作式挂起）/ 停止（整体回滚），失败亦整体回滚。
 async fn reorganize_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<ReorganizeRequest>,
@@ -1589,21 +1595,41 @@ async fn reorganize_handler(
     if !config::LibraryConfig::is_valid_scheme(&scheme) {
         return err_json(&format!("未知文件结构方案：{scheme}"));
     }
+    // 全局一份进度跟踪器：已有导入 / 重组在跑时拒绝，避免两套任务互相取消、进度串台。
+    if st.import_progress.snapshot().running {
+        return err_json("已有导入或重组任务正在进行，请等待完成后再试");
+    }
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
     let cp_arc = st.config_path.clone();
     let scheme_inner = scheme.clone();
+    let tracker = st.import_progress.clone();
+    tracker.start("曲库重组（扫描中）");
+    let t = tracker.clone();
+
     match blocking(move || -> Result<serde_json::Value> {
         let c = conn.lock().unwrap();
         let rows = db::list_tracks(&c, None, None, false)?;
-        // 以新方案计算目标：先切换到新 scheme。
         let mut cfg = cfg;
         cfg.library.file_scheme = scheme_inner;
+        t.set_total(rows.len() as u32);
+        t.set_source("曲库重组（移动中）");
         let mut moved: u32 = 0;
-        let mut mapping: Vec<(i64, PathBuf, PathBuf)> = Vec::new();
-        for t in rows {
-            let old = PathBuf::from(&t.file_path);
+        let mut mapping: Vec<ReorgMove> = Vec::new();
+        let mut pruned: u32 = 0;
+        let root = cfg.paths.download_root.clone();
+        let protected = cfg.paths.download_dir.clone();
+        let mut cancelled = false;
+
+        for item in rows {
+            t.wait_if_paused();
+            if t.is_cancelled() {
+                cancelled = true;
+                break;
+            }
+            let old = PathBuf::from(&item.file_path);
             if !old.exists() {
+                t.advance();
                 continue;
             }
             let ext = old
@@ -1613,53 +1639,153 @@ async fn reorganize_handler(
                 .to_ascii_lowercase();
             let new = library::target_path(
                 &cfg,
-                t.artist.as_deref().unwrap_or(""),
-                t.album.as_deref().unwrap_or(""),
-                &t.name,
+                item.artist.as_deref().unwrap_or(""),
+                item.album.as_deref().unwrap_or(""),
+                &item.name,
                 &ext,
             );
             if new == old {
+                t.advance();
                 continue;
             }
+            t.begin_file(&old.to_string_lossy());
+            t.set_action(crate::progress::ImportAction::Move);
+
+            let old_lrc = crate::lyrics::find_sidecar(&old);
+            let new_lrc = old_lrc.as_ref().map(|_| new.with_extension("lrc"));
             if let Some(parent) = new.parent() {
-                std::fs::create_dir_all(parent)?;
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    rollback_reorg(&c, &mapping);
+                    anyhow::bail!("创建目标目录失败，已回滚：{e}");
+                }
             }
             if let Err(e) = std::fs::rename(&old, &new) {
                 rollback_reorg(&c, &mapping);
                 anyhow::bail!("重组移动失败，已回滚：{e}");
             }
-            if let Err(e) = db::update_file_path(&c, t.local_id, &new.to_string_lossy()) {
+            if let (Some(src_lrc), Some(dst_lrc)) = (&old_lrc, &new_lrc) {
+                if src_lrc != dst_lrc {
+                    let _ = std::fs::remove_file(dst_lrc);
+                    if let Err(e) = std::fs::rename(src_lrc, dst_lrc) {
+                        let _ = std::fs::rename(&new, &old);
+                        rollback_reorg(&c, &mapping);
+                        anyhow::bail!("歌词移动失败，已回滚：{e}");
+                    }
+                }
+            }
+            if let Err(e) = db::update_file_path(&c, item.local_id, &new.to_string_lossy()) {
                 let _ = std::fs::rename(&new, &old);
+                if let (Some(src_lrc), Some(dst_lrc)) = (&old_lrc, &new_lrc) {
+                    if src_lrc != dst_lrc {
+                        let _ = std::fs::rename(dst_lrc, src_lrc);
+                    }
+                }
                 rollback_reorg(&c, &mapping);
                 anyhow::bail!("重组更新数据库失败，已回滚：{e}");
             }
-            mapping.push((t.local_id, old, new));
+            mapping.push((item.local_id, old.clone(), new, old_lrc));
             moved += 1;
+            t.advance();
+            t.end_file(crate::progress::EntryStatus::Imported);
+            // 随时清理：旧目录链一旦空了就逐层删，止于库根 / download/ 保护目录。
+            if let Some(parent) = old.parent() {
+                pruned += prune_empty_dirs_upward(&root, parent, &protected) as u32;
+            }
+        }
+
+        if cancelled {
+            t.set_source("曲库重组（回滚中）");
+            let rolled_back = rollback_reorg(&c, &mapping);
+            drop(c);
+            t.set_source("曲库重组（已停止并回滚）");
+            t.finish();
+            return Ok(serde_json::json!({
+                "ok": true, "cancelled": true, "moved": 0, "rolled_back": rolled_back
+            }));
+        }
+
+        t.set_source("曲库重组（清理空目录）");
+        // 完成时兜底：最后再扫一遍旧目录链，清掉重组过程中才变空的目录。
+        for (_, old, _, _) in &mapping {
+            if let Some(parent) = old.parent() {
+                pruned += prune_empty_dirs_upward(&root, parent, &protected) as u32;
+            }
         }
         drop(c);
         // 持久化新 scheme 到曲库配置 <曲库>/.mt/config.toml（曲库级）。
         let cp = cp_arc.lock().unwrap().clone();
         cfg.save_library(&cp)?;
-        Ok(serde_json::json!({ "ok": true, "moved": moved }))
+        t.set_source("曲库重组（完成）");
+        t.finish();
+        Ok(serde_json::json!({ "ok": true, "moved": moved, "pruned": pruned }))
     })
     .await
     {
         Ok(v) => {
-            // 同步运行态 scheme。
-            let mut g = st.cfg.lock().unwrap();
-            g.library.file_scheme = scheme;
+            let cancelled = v.get("cancelled").and_then(|x| x.as_bool()).unwrap_or(false);
+            if !cancelled {
+                // 同步运行态 scheme（仅成功且未取消时）。
+                let mut g = st.cfg.lock().unwrap();
+                g.library.file_scheme = scheme;
+            }
             axum::Json(v).into_response()
         }
-        Err(e) => err_json(&e.to_string()),
+        // 失败路径也要让跟踪器收敛，否则前端会一直轮询一个永远不会完成的快照。
+        Err(e) => {
+            tracker.finish();
+            err_json(&e.to_string())
+        }
     }
 }
 
-/// 重组失败回滚：把已移动的文件还原并更新 DB。
-fn rollback_reorg(conn: &Connection, mapping: &[(i64, PathBuf, PathBuf)]) {
-    for (id, old, new) in mapping {
-        let _ = std::fs::rename(new, old);
+/// 从 `start` 向上逐层删除因重组而变空的目录，止于曲库根 / download/ 保护目录。
+/// 返回实际删除的目录数。清理失败一律忽略（空目录残留不影响数据正确性）。
+fn prune_empty_dirs_upward(root: &Path, start: &Path, protected: &Path) -> usize {
+    let mut cur = start.to_path_buf();
+    let mut n = 0;
+    loop {
+        if cur == root || !cur.starts_with(root) || cur == protected {
+            break;
+        }
+        match std::fs::read_dir(&cur) {
+            Ok(mut it) => {
+                if it.next().is_some() {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+        if std::fs::remove_dir(&cur).is_err() {
+            break;
+        }
+        n += 1;
+        match cur.parent() {
+            Some(p) => cur = p.to_path_buf(),
+            None => break,
+        }
+    }
+    n
+}
+
+/// 重组失败 / 停止时的整体回滚：还原音频与歌词、恢复 DB 路径，重建被清理掉的旧目录。
+fn rollback_reorg(conn: &Connection, mapping: &[ReorgMove]) -> usize {
+    let mut restored = 0;
+    for (id, old, new, old_lrc) in mapping {
+        if let Some(parent) = old.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if new.exists() && std::fs::rename(new, old).is_ok() {
+            restored += 1;
+        }
+        if let Some(src_lrc) = old_lrc {
+            let dst_lrc = new.with_extension("lrc");
+            if src_lrc != &dst_lrc && dst_lrc.exists() {
+                let _ = std::fs::rename(&dst_lrc, src_lrc);
+            }
+        }
         let _ = db::update_file_path(conn, *id, &old.to_string_lossy());
     }
+    restored
 }
 
 async fn pick_library_directory_handler(State(st): State<AppState>) -> Response {

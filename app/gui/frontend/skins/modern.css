@@ -96,14 +96,14 @@ html.skin-modern.has-accent[data-theme="dark"] {
   --primary-soft: color-mix(in srgb, var(--primary) 16%, transparent);
   --chip-bg: color-mix(in srgb, var(--primary) 12%, transparent);
 }
-/* v0.15.4：中性灰三系（gray / slate 银灰 / sand 暖白）选为主色时，rail 不再用 26% 主色混深底，
-   改用该系自身 3 阶为底、11/12 阶为字：浅色主题得到真正的浅灰白侧栏（解决「侧栏太深」），
-   深色主题自动切到该系深阶；rail 全部文字/描边/hover 均走令牌，故一处改写整体生效。
-   彩色 5 系不命中本规则，仍走上方 26% 混深底，出厂观感不变。 */
-html.skin-modern.has-accent[data-radix-scale="gray"],
+/* v0.15.5：中性灰两系（slate「灰」/ sand「暖白」）选为主色时，rail 不再用 26% 主色混深底，
+   改用该系自身 6 阶为底、11/12 阶为字：浅色主题得到浅灰白侧栏（解决「侧栏太深」），且 slate↔sand
+   在 6 阶色差 ΔE≈5.2 可辨（3 阶仅 2.1 看不出），深色主题自动切到该系深阶；
+   rail 全部文字/描边/hover 均走令牌，故一处改写整体生效。
+   v0.15.4 的纯灰 NEUTRAL 预设已移除；彩色 5 系不命中本规则，仍走 26% 混深底，出厂观感不变。 */
 html.skin-modern.has-accent[data-radix-scale="slate"],
 html.skin-modern.has-accent[data-radix-scale="sand"] {
-  --rail: var(--radix-3);
+  --rail: var(--radix-6);
   --rail-text: var(--radix-12);
   --rail-muted: var(--radix-11);
   --rail-line: color-mix(in srgb, var(--radix-8) 55%, transparent);

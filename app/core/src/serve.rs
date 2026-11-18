@@ -20,6 +20,7 @@ use axum::Router;
 use rusqlite::Connection;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone)]
@@ -147,6 +148,15 @@ static WINDOW_CONTROL_SINK: OnceLock<fn(&'static str)> = OnceLock::new();
 
 pub fn set_window_control_sink(f: fn(&'static str)) {
     let _ = WINDOW_CONTROL_SINK.set(f);
+}
+
+/// 主窗口最大化状态的权威副本（GUI 壳在窗口事件 / toggle 后写入）。
+/// 前端点击按钮时即时翻转图标，启动与 resize 时经 /api/status 回读校准；
+/// CLI serve 模式无窗口，恒为 false，前端按字段缺失同样保持默认。
+static WINDOW_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_window_maximized(maximized: bool) {
+    WINDOW_MAXIMIZED.store(maximized, Ordering::Relaxed);
 }
 
 /// 托盘状态（前端事件驱动推送，零轮询）。
@@ -612,6 +622,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     axum::Json(
         serde_json::json!({
             "tray_available": TRAY_AVAILABLE_STATUS.get().copied().unwrap_or(false),
+            "maximized": WINDOW_MAXIMIZED.load(Ordering::Relaxed),
             "library_configured": library_configured,
             "library_dir": library_dir,
             "library_name": library_name,

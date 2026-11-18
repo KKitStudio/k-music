@@ -420,6 +420,9 @@ pub fn run() {
             if let Some(g) = geom {
                 window_state::restore(&win, &g);
             }
+            // v0.14.13：几何恢复（含上次最大化态）完成后立即同步给前端，
+            // 否则首屏 /api/status 拿不到真实状态，图标停留在「最大化」。
+            serve::set_window_maximized(win.is_maximized().unwrap_or(false));
             // 交互增强 b 级：先建托盘状态原子（供 track 共享），再建托盘；
             // 关闭行为按「开关 + 托盘可用性」决策（R1：托盘失败则开关强制 false）。
             let tray_atomic = Arc::new(AtomicBool::new(false));

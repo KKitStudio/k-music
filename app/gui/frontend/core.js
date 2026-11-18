@@ -797,6 +797,8 @@ async function refreshStatus() {
     state.library_config_compat = data.library_config_compat || '';
     state.library_config_conflict = data.library_config_conflict_reason || '';
     state.app_version = data.app_version || '';
+    // v0.14.13：窗口最大化态由 GUI 壳写入权威值，首屏 / 设置重读时校准图标。
+    if (typeof data.maximized === 'boolean') applyWindowMaximizeState(data.maximized);
     // #34：左侧品牌区第二行显示编译期版本号，与窗口标题 / 设置·关于同源，升级版本自动跟随。
     const brandVer = $('brand-version');
     if (brandVer) brandVer.textContent = state.app_version ? 'v' + state.app_version : '';
@@ -1415,6 +1417,43 @@ function windowControl(action) {
   }).catch(() => {});
 }
 
+// v0.14.13：最大化按钮图标必须跟随窗口真实状态（□=最大化 / ❐=还原）。
+// 后端在 toggle / 启动恢复 / 外部 Resized 后写入权威值，前端首屏与 resize 时
+// 从 /api/status 回读；点击时即时翻转以保证零延迟（后端动作是确定性 toggle），
+// 避免 Tauri maximize() 异步状态导致读回滞后一帧。
+let windowMaximized = false;
+function applyWindowMaximizeState(on) {
+  const btn = $('win-maximize');
+  if (!btn) return;
+  windowMaximized = !!on;
+  const glyph = windowMaximized ? '❐' : '□';
+  const label = windowMaximized ? '还原' : '最大化';
+  if (btn.textContent !== glyph) btn.textContent = glyph;
+  if (btn.title !== label) btn.title = label;
+  if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+}
+
+// 外部方式（双击标题栏 / Win+↑ / 贴靠 / 任务栏）最大化不走本按钮点击，
+// 靠 resize 事件回读权威态；150ms 防抖 + 在途去重，避免拖动窗口时刷请求。
+let maxResizeTimer = null;
+let maxSyncInFlight = false;
+async function syncWindowMaximizeFromStatus() {
+  if (maxSyncInFlight) return;
+  maxSyncInFlight = true;
+  try {
+    const { data } = await api('/api/status');
+    if (data && typeof data.maximized === 'boolean') applyWindowMaximizeState(data.maximized);
+  } catch (_) {
+    // 后端尚未就绪 / CLI serve 模式无窗口：保留当前图标，不打扰用户。
+  } finally {
+    maxSyncInFlight = false;
+  }
+}
+window.addEventListener('resize', () => {
+  clearTimeout(maxResizeTimer);
+  maxResizeTimer = setTimeout(syncWindowMaximizeFromStatus, 150);
+});
+
 (function initWindowControls() {
   const map = {
     'win-minimize': 'minimize',
@@ -1423,7 +1462,10 @@ function windowControl(action) {
   };
   Object.keys(map).forEach((id) => {
     const el = $(id);
-    if (el) el.addEventListener('click', () => windowControl(map[id]));
+    if (el) el.addEventListener('click', () => {
+      if (id === 'win-maximize') applyWindowMaximizeState(!windowMaximized);
+      windowControl(map[id]);
+    });
   });
   // v0.12.10：主界面背景空白区也能拖动窗口。判定用 matches 而非 closest —— 只有事件
   // **直接命中**背景容器才算，否则点内容 / 控件时会因其祖先是背景容器而误拖窗口。

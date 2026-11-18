@@ -639,8 +639,8 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-info { width: 260px; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .now-playing { min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.queue-title { min-width: 0; font-size: 11px; color: var(--text-soft); opacity: .78;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* v0.14.6：左下角不再显示「全部曲库（N 首）」——计数已在队列抽屉与列表右上角呈现，
+   删除 .queue-title 死样式，player-info 只保留当前曲名一行。 */
 .md-btn.round.sm { width: 32px; height: 32px; font-size: 13px; }
 .md-btn.is-active { background: var(--primary); color: #fff; border-color: var(--primary); }
 /* 中列：播放键组在上、进度条在下；右列：工具组 + 音量。 */
@@ -1048,6 +1048,8 @@ input[type="radio"], input[type="checkbox"] {
   color: var(--warn-text); background: var(--warn-bg);
 }
 .config-conflict code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+/* v0.14.6：配置文件分区正常态只留一行摘要，紧凑、无边框。 */
+.cfg-summary { margin: 0; }
 .ncm-status { font-size: 13px; color: var(--text-soft); margin-bottom: 8px; }
 .modal-hint.warn { color: var(--warn-text); background: var(--warn-bg); padding: 9px 11px; border-radius: 8px; }
 
@@ -1877,9 +1879,11 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .src-pane #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 #settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
+/* v0.14.6：空态提示改为紧凑纯文字（无背景、无边框、左对齐），不再占大块空间。
+   modern.css 经 @import 继承；只作用于设置面板曲源子页，不影响独立曲源弹窗。 */
 #settings-modal .src-pane .sources-empty {
-  padding: 28px 16px; border: 1px dashed var(--divider); border-radius: var(--radius);
-  text-align: center; color: var(--text-soft); font-size: 13px; background: var(--surface-2);
+  padding: 0; border: 0; border-radius: 0;
+  text-align: left; color: var(--text-muted); font-size: 12px; background: transparent;
 }
 #settings-modal .src-pane #src-dup-groups { max-height: 40vh; overflow-y: auto; }
 #settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--divider); }
@@ -1961,7 +1965,6 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .sources-list { max-height: 32vh; }
 #settings-modal .src-pane .src-label { margin: 6px 0 4px; }
 #settings-modal .src-pane #src-probe { margin-top: 6px; }
-#settings-modal .src-pane .sources-empty { padding: 14px 12px; }
 #settings-modal .src-pane .src-history { margin-top: 10px; padding-top: 9px; }
 @media (max-width: 1000px) {
   #settings-modal .src-pane .sources-list { max-height: 20vh; }

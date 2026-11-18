@@ -375,11 +375,10 @@
   <footer class="player">
     <div class="player-info">
       <div class="now-playing" id="now-playing">未在播放</div>
-      <div class="queue-title" id="queue-title"></div>
     </div>
     <div class="controls">
       <div class="cbtns">
-        <button id="btn-shuffle" class="md-btn sm" type="button" title="随机播放当前队列" aria-label="随机播放">🔀</button>
+        <button id="btn-shuffle" class="md-btn sm" type="button" title="随机播放当前播放列表" aria-label="随机播放">🔀</button>
         <button id="btn-prev" class="md-btn round sm" type="button" title="上一首" aria-label="上一首">⏮</button>
         <button id="btn-play" class="md-btn round">▶</button>
         <button id="btn-next" class="md-btn round sm" type="button" title="下一首" aria-label="下一首">⏭</button>
@@ -392,8 +391,8 @@
       </div>
     </div>
     <div class="player-extras">
-      <button id="btn-queue" class="md-btn sm" type="button" title="查看当前播放队列">队列</button>
-      <button id="btn-lyrics" class="md-btn sm" type="button" title="显示歌词">词</button>
+      <button id="btn-queue" class="md-btn sm" type="button" title="播放列表" aria-label="播放列表">☰</button>
+      <button id="btn-lyrics" class="md-btn sm" type="button" title="显示歌词" aria-label="显示歌词">📝</button>
       <!-- #29：全屏「正在播放 / 歌词」覆盖层入口；抽屉「词」按钮保持原行为不变。 -->
       <button id="btn-now-view" class="md-btn sm" type="button" title="全屏歌词" aria-label="全屏歌词">⛶</button>
       <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" title="静音 / 恢复" aria-label="静音 / 恢复">🔊</button>
@@ -815,11 +814,11 @@
       <div class="settings-section">
         <h4>自动播放列表歌曲数上限</h4>
         <p class="modal-hint">
-          在曲库 / 专辑 / 歌手页面播放歌曲时，会按当前列表顺序自动生成一个临时播放队列，
+          在曲库 / 专辑 / 歌手页面播放歌曲时，会按当前列表顺序自动生成一个临时播放列表，
           最多列入 <b>n</b> 首（默认 20，范围 1–200）。<br />
-          该数值<b>只影响自动生成的播放队列</b>：不会改动任何播放列表的内容、列表行数或导出文件；
+          该数值<b>只影响自动生成的播放列表</b>：不会改动任何播放列表的内容、列表行数或导出文件；
           用户自己创建的有名播放列表始终按其全量曲目播放。<br />
-          修改后，<b>下一次</b>触发播放时才生效，当前正在播放的队列不变。<br />
+          修改后，<b>下一次</b>触发播放时才生效，当前正在播放的列表不变。<br />
           <b>双击左侧二级列表（专辑 / 歌手 / 播放列表）会播放该列表全量曲目，不受此上限约束</b>（FR-24 新增入口）。
         </p>
         <div class="playback-count-row">
@@ -920,15 +919,18 @@
 
       <div class="settings-section">
         <h4>配置文件</h4>
-        <p class="modal-hint">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
-          仅按需更新版本信息；只有出现结构或字段不兼容时才会重建（原文件备份为 <code>*.conflict-<版本>.bak</code>）。</p>
-        <dl class="about-list">
-          <div class="about-row"><dt>配置文件生成版本</dt><dd id="cfg-version">—</dd></div>
-          <div class="about-row"><dt>最低兼容版本</dt><dd id="cfg-min-version">—</dd></div>
-          <div class="about-row"><dt>当前程序版本</dt><dd id="cfg-app-version">—</dd></div>
-          <div class="about-row"><dt>兼容状态</dt><dd id="cfg-compat">—</dd></div>
-          <div class="about-row"><dt>曲库配置版本</dt><dd id="cfg-library-version">—</dd></div>
-        </dl>
+        <p id="cfg-summary" class="modal-hint cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
+        <div id="cfg-detail" hidden>
+          <p class="modal-hint">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
+            仅按需更新版本信息；只有出现结构或字段不兼容时才会重建（原文件备份为 <code>*.conflict-<版本>.bak</code>）。</p>
+          <dl class="about-list">
+            <div class="about-row"><dt>配置文件生成版本</dt><dd id="cfg-version">—</dd></div>
+            <div class="about-row"><dt>最低兼容版本</dt><dd id="cfg-min-version">—</dd></div>
+            <div class="about-row"><dt>当前程序版本</dt><dd id="cfg-app-version">—</dd></div>
+            <div class="about-row"><dt>兼容状态</dt><dd id="cfg-compat">—</dd></div>
+            <div class="about-row"><dt>曲库配置版本</dt><dd id="cfg-library-version">—</dd></div>
+          </dl>
+        </div>
         <p class="modal-hint config-conflict" id="cfg-conflict" hidden></p>
       </div>
           </div><!-- /pane: about -->
@@ -937,10 +939,10 @@
     </div>
   </div>
 
-  <!-- 播放队列面板：统一播放上下文的可视化（有名 / 无名队列共用） -->
+  <!-- 播放列表面板：统一播放上下文的可视化（有名 / 无名列表共用） -->
   <div class="queue-drawer" id="queue-drawer" hidden>
     <div class="queue-drawer-head">
-      <span class="queue-drawer-title" id="queue-drawer-title">播放队列</span>
+      <span class="queue-drawer-title" id="queue-drawer-title">播放列表</span>
       <span id="queue-count" class="queue-count"></span>
       <button id="queue-clear" class="md-btn sm" type="button">清空队列</button>
       <button id="queue-close" class="md-btn sm" type="button">关闭</button>

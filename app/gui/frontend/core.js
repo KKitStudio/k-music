@@ -876,14 +876,8 @@ async function refreshStatus() {
 
 function updateChrome() {
   const st = $('status');
-  // 曲库状态 + NCM 工具状态（网易云登录态已移除，不再展示）。
-  if (!state.library_configured) {
-    st.textContent = '未指定曲库';
-  } else if (!state.ncm_ready) {
-    st.textContent = '曲库就绪（未配置 NCM 工具）';
-  } else {
-    st.textContent = '曲库就绪';
-  }
+  // 只显示曲库状态；NCM 工具状态由设置页曲源分区承载，左下角不再重复提示。
+  st.textContent = state.library_configured ? '曲库就绪' : '未指定曲库';
 }
 
 // ---------- 布局风格（横向 / 纵向）----------
@@ -1242,13 +1236,26 @@ function renderConfigStatus() {
     const el = $(id);
     if (el) el.textContent = text;
   };
-  set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
-  set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
-  set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
-  set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
-  const label = COMPAT_LABELS[state.config_compat] || state.config_compat || '—';
-  const libLabel = COMPAT_LABELS[state.library_config_compat];
-  set('cfg-compat', libLabel ? label + ' / 曲库：' + libLabel : label);
+  const appOk = !state.config_compat || state.config_compat === 'compatible';
+  const libOk = !state.library_config_compat || state.library_config_compat === 'compatible';
+  const normal = appOk && libOk;
+  const summary = $('cfg-summary');
+  if (summary) {
+    summary.textContent = normal
+      ? '配置文件状态：正常（app 与曲库配置均兼容）'
+      : '配置文件状态：存在兼容性提示，详见下方版本信息';
+  }
+  const detail = $('cfg-detail');
+  if (detail) detail.hidden = normal;
+  if (!normal) {
+    set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
+    set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
+    set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
+    set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
+    const label = COMPAT_LABELS[state.config_compat] || state.config_compat || '—';
+    const libLabel = COMPAT_LABELS[state.library_config_compat];
+    set('cfg-compat', libLabel ? label + ' / 曲库：' + libLabel : label);
+  }
   // 冲突原因：明确展示（app 级与曲库级都列出）。
   const reasons = [];
   if (state.config_conflict) reasons.push('app 配置：' + state.config_conflict);
@@ -1930,7 +1937,7 @@ function playTrack(t, view) {
 function playCurrent() {
   const pb = state.playback;
   const id = pb.queue[pb.index];
-  if (!id) { setHint('队列已空'); return; }
+  if (!id) { setHint('播放列表已空'); return; }
   const m = pb.meta[id] || {};
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
@@ -1946,7 +1953,7 @@ function playCurrent() {
 // 上一首 / 下一首 / 自动推进。auto=true 表示由 audio.ended 触发。
 function stepQueue(delta, auto) {
   const pb = state.playback;
-  if (!pb.queue.length) { setHint('当前没有播放队列'); return; }
+  if (!pb.queue.length) { setHint('当前没有播放列表'); return; }
   let next = pb.index + delta;
   if (next < 0 || next >= pb.queue.length) {
     if (!pb.repeat) {
@@ -1954,7 +1961,7 @@ function stepQueue(delta, auto) {
         $('btn-play').textContent = '▶';
         setHint('播放结束');
       } else {
-        setHint(delta > 0 ? '已是队列最后一首' : '已是队列第一首');
+        setHint(delta > 0 ? '已是播放列表最后一首' : '已是播放列表第一首');
       }
       return;
     }
@@ -2055,15 +2062,14 @@ function clearQueue() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clear: true }),
   });
-  setHint('播放队列已清空');
+  setHint('播放列表已清空');
 }
 
 // 队列面板：超过窗口阈值时只渲染当前位置附近的一段，避免上千行 DOM 卡顿。
 function renderQueueUI() {
   const pb = state.playback;
   const total = pb.queue.length;
-  $('queue-title').textContent = total ? (pb.title + '（' + total + ' 首）') : '';
-  $('queue-drawer-title').textContent = pb.title || '播放队列';
+  $('queue-drawer-title').textContent = pb.title || '播放列表';
   $('queue-count').textContent = total ? ((pb.index + 1) + '/' + total) : '';
   $('btn-shuffle').classList.toggle('is-active', pb.shuffle);
   $('btn-repeat').classList.toggle('is-active', pb.repeat);
@@ -2131,7 +2137,7 @@ async function restorePlaystate() {
   pb.meta = s.meta && typeof s.meta === 'object' ? s.meta : {};
   pb.index = Math.max(0, Math.min(Number(s.index) || 0, pb.queue.length - 1));
   pb.source = s.source || '';
-  pb.title = s.title || '播放队列';
+  pb.title = s.title || '播放列表';
   pb.named = !!s.named;
   pb.n = s.n == null ? null : Number(s.n);
   pb.shuffle = !!s.shuffle;
@@ -2664,7 +2670,7 @@ audio.addEventListener('error', () => {
   if (!audio.src || !pb.queue.length) return;
   errorSkips += 1;
   if (errorSkips > pb.queue.length) {
-    setHint('队列中多首歌曲已失效，播放停止');
+    setHint('播放列表中多首歌曲已失效，播放停止');
     errorSkips = 0;
     return;
   }
@@ -2750,7 +2756,7 @@ $('btn-shuffle').addEventListener('click', () => {
   if (pb.shuffle) applyShuffle(); else restoreOriginalOrder();
   renderQueueUI();
   savePlaystate();
-  setHint(pb.shuffle ? '随机播放：已打乱当前队列并固定顺序' : '顺序播放：已恢复界面顺序');
+  setHint(pb.shuffle ? '随机播放：已打乱当前播放列表并固定顺序' : '顺序播放：已恢复界面顺序');
 });
 $('btn-repeat').addEventListener('click', () => {
   const pb = state.playback;
@@ -4235,7 +4241,6 @@ function renderSourcesList() {
   if (!state.sources.length) {
     const empty = document.createElement('div');
     empty.className = 'sources-empty';
-    empty.style.padding = '12px';
     empty.textContent = '暂无外部曲源';
     box.appendChild(empty);
   }

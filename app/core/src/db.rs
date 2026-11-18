@@ -35,6 +35,10 @@ pub struct TrackView {
     /// #28：曲级流派 / 发行年份（音频标签）。空串视为无流派，前端按「空字段不渲染」处理。
     pub genre: Option<String>,
     pub year: Option<i64>,
+    /// #31：歌曲列表「有歌词」标记——同名 `.lrc` 侧车文件存在（导入时随音频复制歌词的约定）。
+    /// 仅做文件存在性检查，不读取音频内嵌歌词，保证列表批量渲染不产生昂贵探测。
+    /// 内嵌歌词（无同名 .lrc）的曲目不显示标记，仍可通过详情页全屏歌词入口访问。
+    pub has_lyrics: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -384,7 +388,14 @@ pub fn update_file_path(conn: &Connection, local_id: i64, file_path: &str) -> Re
     Ok(())
 }
 
-/// 行 → TrackView 映射（多个查询复用，保证列序一致，避免各查询各自维护字段顺序）。
+/// 判断曲目是否「有歌词」：以同名 `.lrc` 侧车文件存在为判定（导入时随音频复制歌词的约定）。
+// 仅做目录存在性检查，不读取音频内嵌歌词，保证列表批量渲染不产生昂贵探测。
+// 内嵌歌词（无同名 .lrc）的曲目不显示标记，仍可通过详情页全屏歌词入口正常访问。
+fn track_has_lyrics(file_path: &str) -> bool {
+    crate::lyrics::find_sidecar(std::path::Path::new(file_path)).is_some()
+}
+
+// 行 → TrackView 映射（多个查询复用，保证列序一致，避免各查询各自维护字段顺序）。
 fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<TrackView> {
     Ok(TrackView {
         local_id: row.get(0)?,
@@ -406,6 +417,7 @@ fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<TrackView> {
         favorite: row.get::<_, i64>(16)? != 0,
         genre: row.get(17)?,
         year: row.get(18)?,
+        has_lyrics: track_has_lyrics(&row.get::<_, String>(13)?),
     })
 }
 
@@ -650,6 +662,8 @@ pub struct PlaylistItemView {
     /// #28：曲级流派 / 发行年份（与 TrackView 同源）。
     pub genre: Option<String>,
     pub year: Option<i64>,
+    /// #31：歌曲列表「有歌词」标记——同名 `.lrc` 侧车存在（与 `TrackView` 同源判定）。
+    pub has_lyrics: bool,
 }
 
 /// 播放列表名称上限（按 Unicode 字符计）。
@@ -767,6 +781,7 @@ pub fn get_playlist_tracks(conn: &Connection, playlist_id: i64) -> Result<Vec<Pl
             favorite: r.get::<_, i64>(12)? != 0,
             genre: r.get(13)?,
             year: r.get(14)?,
+            has_lyrics: track_has_lyrics(&r.get::<_, String>(9)?),
         })
     })?;
     let mut out = Vec::new();

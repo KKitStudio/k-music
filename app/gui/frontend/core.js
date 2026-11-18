@@ -188,14 +188,17 @@ function trackHeadHtml(cols) {
 function trackCellsHtml(t, cols) {
   return cols.map((k) => `<td>${COLUMN_DEFS[k].render(t)}</td>`).join('');
 }
-// 序号列内嵌收藏心形（不新增独立列，避免破坏列宽 / 拖拽 / nth-child 回归断言）。
+// 序号列内嵌收藏心形与歌词标记（不新增独立列，避免破坏列宽 / 拖拽 / nth-child 回归断言）。
 // 四表共用：点击心形切换收藏，捕获阶段委托已阻止冒泡到行选中。
+// 有歌词的曲目在序号单元格内嵌一个极小音符符号；无歌词保持原样。
 function idxCellHtml(t, i) {
   const fav = t.favorite ? '♥' : '♡';
   const cls = t.favorite ? 'fav-btn active' : 'fav-btn';
+  const lyric = t.has_lyrics ? '<span class="lyric-dot" title="有歌词">♪</span>' : '';
   return (
     `<td class="idx-col"><button class="${cls}" type="button" data-id="${t.local_id}" ` +
     `aria-label="收藏" aria-pressed="${!!t.favorite}">${fav}</button>` +
+    lyric +
     `<span class="idx-num">${i + 1}</span></td>`
   );
 }

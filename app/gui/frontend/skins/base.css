@@ -480,14 +480,14 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .fav-btn.active { color: #e5484d; }
 .fav-btn.active:hover { color: #f2555a; }
 
-/* 序号列内嵌的歌词标记（有歌词曲目显示；极小、低透明度，不额外占布局宽度，不参与列宽分配）。 */
+/* 曲名后内嵌的歌词标记（有歌词曲目显示；极小、低透明度，行内元素不额外占列宽）。 */
 .lyric-dot {
-  flex: none;
   font-size: 11px;
   line-height: 1;
   color: var(--primary);
   opacity: 0.5;
-  align-self: center;
+  margin-left: 5px;
+  vertical-align: 1px;
 }
 
 /* ---------- 全部曲库筛选条（#33：音质四档平铺按钮，无下拉、无「已收藏」） ---------- */

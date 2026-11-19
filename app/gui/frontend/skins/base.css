@@ -505,10 +505,14 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   cursor: default; user-select: none;
 }
 
-/* 播放栏按钮内的图标字符 / SVG（抽屉「词」、全屏展开）。 */
+/* 播放栏按钮内的图标字符 / SVG（抽屉「词」、全屏展开）。
+   display:block 消除 inline SVG 的基线偏高，使四枚按钮视觉等高对齐。 */
 .md-btn .ch { font-size: 12px; line-height: 1; }
-.md-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none;
+.md-btn svg { display: block; width: 14px; height: 14px; stroke: currentColor; fill: none;
   stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* 播放栏工具组四枚按钮统一 28px 方形 + flex 居中，消除字符 / 词字 / SVG / emoji 的高度与宽度差异。 */
+.player-extras .md-btn { display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; min-width: 28px; padding: 0; border-radius: 8px; }
 
 /* ---------- 全部曲库筛选条（#33：音质四档平铺按钮，无下拉、无「已收藏」） ---------- */
 .filter-bar {
@@ -722,7 +726,7 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
 .player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
 .player-extras .md-btn.is-active { background: transparent; color: var(--primary); }
-.player-extras .volume-mute-btn { width: 30px; height: 30px; padding: 0; font-size: 14px; flex: none; }
+.player-extras .volume-mute-btn { width: 28px; height: 28px; padding: 0; font-size: 14px; flex: none; }
 
 /* ---------- 播放队列面板 ---------- */
 .queue-drawer {
@@ -1725,8 +1729,9 @@ body.detail-collapsed .inline-detail::before { display: none; }
   0%   { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent); }
   100% { border-color: var(--divider); box-shadow: var(--shadow-sm); }
 }
-/* 音量条：滑块与静音键均为 flex:none，#seek 保住 min-width:60px 不被挤破 */
-.volume-mute-btn { width: 32px; height: 32px; padding: 0; font-size: 14px; flex: none; }
+/* 音量条：滑块与静音键均为 flex:none，#seek 保住 min-width:60px 不被挤破。
+   静音键与播放栏工具组四枚按钮统一 28px（原 32px 比其它按钮高一截）。 */
+.volume-mute-btn { width: 28px; height: 28px; padding: 0; font-size: 14px; flex: none; }
 #volume { width: 92px; flex: none; accent-color: var(--primary); height: 6px; cursor: pointer; }
 /* #35：断点值必须比默认 260px 更窄，否则窄屏反而比默认态更宽（倒挂）。
    v0.12.15：三列布局下列宽必须与文字区同步收窄，否则留白会把 T3 的 <=14px 间隙撑破。

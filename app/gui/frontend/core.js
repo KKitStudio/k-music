@@ -894,6 +894,8 @@ function setHint(msg, opts) {
     hintHideTimer = setTimeout(() => { hintHideTimer = null; hideHint(); }, ms);
   }
 }
+/** 纯成功确认提示：5s 后自动收起（可传 ms 覆盖）；错误 / 警告 / 进度仍用 setHint 常驻。 */
+function setHintOk(msg, ms = 5000) { setHint(msg, { autoHideMs: ms }); }
 $('hint-close').addEventListener('click', hideHint);
 
 // ---------- 状态与界面 ----------
@@ -2243,7 +2245,7 @@ function enqueueNext(id, view) {
     if (fresh.shuffle) applyShuffle();
     renderQueueUI();
     playCurrent();                                // 内部会 savePlaystate()
-    setHint('已建立自动播放列表，并把该曲加入其中');
+    setHintOk('已建立自动播放列表，并把该曲加入其中');
     return;
   }
 
@@ -2267,7 +2269,7 @@ function enqueueNext(id, view) {
   pb.index = Math.max(0, pb.queue.indexOf(curId));
   renderQueueUI();
   savePlaystate();
-  setHint('已插到下一首播放，并同步加入当前播放列表');
+  setHintOk('已插到下一首播放，并同步加入当前播放列表');
 }
 
 function clearQueue() {
@@ -2288,7 +2290,7 @@ function clearQueue() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clear: true }),
   });
-  setHint('播放列表已清空');
+  setHintOk('播放列表已清空');
 }
 
 // 队列面板：超过窗口阈值时只渲染当前位置附近的一段，避免上千行 DOM 卡顿。
@@ -2531,7 +2533,7 @@ async function runTrackContextAction(act, btn) {
     if (state.currentPlaylist && Number(state.currentPlaylist.id) === plId) {
       await loadPlaylistTracks(plId);
     }
-    setHint(`「${t.name || '未命名'}」已加入播放列表`);
+    setHintOk(`「${t.name || '未命名'}」已加入播放列表`);
     return;
   }
 
@@ -2556,7 +2558,7 @@ async function runTrackContextAction(act, btn) {
         document.execCommand('copy');
         ta.remove();
       }
-      setHint('已复制歌曲信息');
+      setHintOk('已复制歌曲信息');
     } catch (err) {
       setHint('复制失败：' + (err && err.message ? err.message : err));
     }
@@ -2586,7 +2588,7 @@ async function confirmDeleteTrack(id, t, view) {
   }
   dropFromPlaybackQueue(id);
   await refreshAfterTrackDelete(id, view);
-  setHint(`已删除「${t.name || '未命名'}」` +
+  setHintOk(`已删除「${t.name || '未命名'}」` +
     (res.data.playlists_affected ? `，并从 ${res.data.playlists_affected} 个列表移除` : '') +
     (res.data.trashed ? '；文件在 .mt/trash/ 可恢复' : ''));
 }
@@ -2999,14 +3001,14 @@ $('btn-shuffle').addEventListener('click', () => {
   if (pb.shuffle) applyShuffle(); else restoreOriginalOrder();
   renderQueueUI();
   savePlaystate();
-  setHint(pb.shuffle ? '随机播放：已打乱当前播放列表并固定顺序' : '顺序播放：已恢复界面顺序');
+  setHintOk(pb.shuffle ? '随机播放：已打乱当前播放列表并固定顺序' : '顺序播放：已恢复界面顺序');
 });
 $('btn-repeat').addEventListener('click', () => {
   const pb = state.playback;
   pb.repeat = !pb.repeat;
   renderQueueUI();
   savePlaystate();
-  setHint(pb.repeat ? '列表循环已开启' : '列表循环已关闭（顺序播放到末尾停止）');
+  setHintOk(pb.repeat ? '列表循环已开启' : '列表循环已关闭（顺序播放到末尾停止）');
 });
 $('btn-queue').addEventListener('click', () => {
   const box = $('queue-drawer');
@@ -3236,7 +3238,7 @@ async function submitDuplicateDecisions(prefix = 'dup') {
   }
   const failed = data.failed || [];
   if (failed.length) setHint(`部分决策未生效：${failed.join('；')}`);
-  else setHint(`已处理 ${data.applied} 组重复文件`);
+  else setHintOk(`已处理 ${data.applied} 组重复文件`);
   updateDupBadge(data.pending_duplicates);
   // v0.12.7：替换决策可能修正归属，曲源分组即时重算（只 UPDATE 同一行，local_id 不变）。
   if (state.activeTab === 'sources') await loadSourceGroups();
@@ -3381,7 +3383,7 @@ $('ncm-organize-go').addEventListener('click', async () => {
   if (data.pending) parts.push(`暂存 ${data.pending}（无工具，待配置后自动转换）`);
   if (data.skipped) parts.push(`跳过 ${data.skipped}`);
   if (data.failed) parts.push(`失败 ${data.failed}`);
-  setHint(`散落 .ncm 处理完成：${parts.join('，')}`);
+  setHintOk(`散落 .ncm 处理完成：${parts.join('，')}`);
   await refreshStatus();
   loadTracks($('search').value);
 });
@@ -3626,7 +3628,7 @@ $('pl-new').addEventListener('click', async () => {
   if (!data || !data.ok) { setHint((data && data.error) || '创建播放列表失败'); return; }
   await loadPlaylists();
   await selectPlaylist(data.id); // 自动选中新建列表
-  setHint('已创建播放列表：' + name);
+  setHintOk('已创建播放列表：' + name);
 });
 
 // 点击左侧列表项 → 选中对应播放列表。
@@ -3755,7 +3757,7 @@ $('pl-rename').addEventListener('click', async () => {
   if (!data || !data.ok) { setHint((data && data.error) || '重命名失败'); return; }
   await loadPlaylists();
   await selectPlaylist(state.currentPlaylist.id);
-  setHint('播放列表已重命名：' + name);
+  setHintOk('播放列表已重命名：' + name);
 });
 
 // ---------- 导入导出（FR-20）----------
@@ -3777,7 +3779,7 @@ $('pl-export').addEventListener('click', async () => {
   ].concat((data.files || []).map((f) => f));
   lines.push('JSON 为无损备份（可回读），M3U8 为通用交换格式（单向投影）。');
   await showDialog({ title: '导出完成', report: lines, okText: '好' });
-  setHint('播放列表已导出');
+  setHintOk('播放列表已导出');
 });
 
 // 导入：文件对话框选外部播放列表 → 后端匹配 + 去重 → 新建列表 → 展示完整报告。
@@ -3811,7 +3813,7 @@ $('pl-import').addEventListener('click', async () => {
   await showDialog({ title: '导入报告', report: lines, okText: '好' });
   await loadPlaylists();
   await selectPlaylist(data.playlist_id);
-  setHint('已导入播放列表：' + data.name);
+  setHintOk('已导入播放列表：' + data.name);
 });
 
 // 将「全部曲库」页当前选中的曲目加入当前播放列表。
@@ -3828,7 +3830,7 @@ $('pl-add-current').addEventListener('click', async () => {
     body: JSON.stringify({ local_id: libTrack.local_id }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '加入失败'); return; }
-  setHint(`已加入「${state.currentPlaylist.name}」：${libTrack.name}`);
+  setHintOk(`已加入「${state.currentPlaylist.name}」：${libTrack.name}`);
   await loadPlaylists();                      // 刷新左侧曲目计数
   await selectPlaylist(state.currentPlaylist.id); // 重新载入内容并保留高亮
 });
@@ -3858,7 +3860,7 @@ $('pl-delete').addEventListener('click', async () => {
   if (state.activeTab === 'playlists') renderActiveDetail();
   $('pl-content').innerHTML =
     '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
-  setHint('已删除播放列表');
+  setHintOk('已删除播放列表');
 });
 
 // 从播放列表移除曲目。
@@ -4105,7 +4107,7 @@ $('set-name-apply').addEventListener('click', async () => {
   });
   if (!data || !data.ok) { setHint((data && data.error) || '保存失败'); return; }
   state.library_name = data.library_name || name;
-  setHint('曲库名称已保存：' + state.library_name);
+  setHintOk('曲库名称已保存：' + state.library_name);
   updateLibraryName();
   await refreshStatus();
 });
@@ -4259,7 +4261,7 @@ $('layout-style-list').addEventListener('click', async (e) => {
     body: JSON.stringify({ layout_styles: { [view]: style } }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '保存布局风格失败'); return; }
-  setHint(LAYOUT_VIEWS[view].label + ' 已切换为' + LAYOUT_STYLE_LABELS[style]);
+  setHintOk(LAYOUT_VIEWS[view].label + ' 已切换为' + LAYOUT_STYLE_LABELS[style]);
 });
 
 // 渲染「列宽比例」列表（各列当前占比 + 占比条）。
@@ -4286,7 +4288,7 @@ $('set-reset-widths').addEventListener('click', async () => {
   renderColWidthUI();
   scheduleColumnWidths();
   await saveColumnWidths();
-  setHint('已恢复默认列宽比例');
+  setHintOk('已恢复默认列宽比例');
 });
 
 // 列配置交互：勾选切换可见、↑/↓ 调整顺序。
@@ -4323,7 +4325,7 @@ $('set-apply-columns').addEventListener('click', async () => {
   state.visible = new Set(data.columns);
   renderColConfig();
   renderTracks();
-  setHint('歌曲列表显示设置已保存');
+  setHintOk('歌曲列表显示设置已保存');
 });
 
 // 设置 → 播放：n 只写 app 级 [ui] 段，下次生成队列才生效（当前队列的 n 已快照）。
@@ -4344,7 +4346,7 @@ $('set-apply-playback').addEventListener('click', async () => {
   $('set-auto-count').value = String(state.autoPlaylistCount);
   $('set-auto-count-hint').textContent =
     '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
-  setHint('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
+  setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
 });
 
 $('library-dir-cancel').addEventListener('click', () => {
@@ -4385,7 +4387,7 @@ async function saveLibraryDirectory() {
   setHint('曲库目录已设置，正在扫描…');
   const scan = await api('/api/scan', { method: 'POST' });
   if (scan.data && scan.data.ok) {
-    setHint(`曲库目录已更新：${state.library_dir}（新增 ${scan.data.inserted}，更新 ${scan.data.updated}，移除 ${scan.data.removed}）`);
+    setHintOk(`曲库目录已更新：${state.library_dir}（新增 ${scan.data.inserted}，更新 ${scan.data.updated}，移除 ${scan.data.removed}）`);
     maybeShowNcmOrganize(scan.data.ncm_found || [], true);
     if ((scan.data.pending_duplicates || 0) > 0) await openDuplicatesDialog();
   } else {
@@ -4880,7 +4882,7 @@ async function saveSource() {
   });
   if (!data || !data.ok) { setHint((data && data.error) || '保存来源失败'); return; }
   state.sources = data.sources || state.sources;
-  setHint('来源设置已保存');
+  setHintOk('来源设置已保存');
   renderSourcesList();
   renderSourceForm();
 }
@@ -4897,7 +4899,7 @@ async function saveAddSource() {
   state.sources = data.sources || state.sources;
   state.sourcesCurrentId = (data.source && data.source.id) || '';
   closeSourceAddModal();
-  setHint('来源已添加');
+  setHintOk('来源已添加');
   renderSourcesList();
   renderSourceForm();
   if (state.activeTab === 'sources') loadSourceGroups();
@@ -4922,7 +4924,7 @@ async function deleteSource() {
   if (!data || !data.ok) { setHint((data && data.error) || '删除来源失败'); return; }
   state.sources = data.sources || [];
   state.sourcesCurrentId = '';
-  setHint('来源已删除');
+  setHintOk('来源已删除');
   renderSourcesList();
   renderSourceForm();
   if (state.activeTab === 'sources') loadSourceGroups();
@@ -4957,9 +4959,8 @@ async function importSource(id, opts) {
     // v0.16.2：单曲源导入也显示汇总反馈（串行更新由 updateAllEnabledSources 统一累计，不在此覆盖）
     state.sourceSummary = { done: 1, total: 1, imported: data.imported || 0, skipped: data.skipped || 0 };
     renderSourceSummary(true);
-    setHint(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}` +
-      `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`,
-    { autoHideMs: 5000 });
+    setHintOk(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}` +
+      `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
   }
   await refreshDuplicateBadge();
   if (data.held && (!opts || !opts.silent)) {
@@ -5311,7 +5312,7 @@ async function finishInit(requestedMode = 'copy') {
     const imported = await importSource(createdSource.id, { silent: true });
     if (imported && imported.ok) importText = `，来源导入 ${imported.imported} 首`;
   }
-  setHint(`初始化完成：${state.library_dir}${scanText}${importText}`, { autoHideMs: 5000 });
+  setHintOk(`初始化完成：${state.library_dir}${scanText}${importText}`);
   loadTracks($('search').value);
 }
 
@@ -5391,12 +5392,12 @@ async function installPlugin() {
     if (empty) {
       showProgressEmpty('无积压 .ncm / 0 首');
       scheduleAutoHideProgressPanel(3000);
-      setHint('NCM 插件已安装：' + data.tool_path + '；无积压 .ncm');
+      setHintOk('NCM 插件已安装：' + data.tool_path + '；无积压 .ncm');
     } else {
-      setHint(`NCM 插件已安装：${data.tool_path}；积压转换：入库 ${b.imported}，待转换 ${b.pending}，失败 ${b.failed}`);
+      setHintOk(`NCM 插件已安装：${data.tool_path}；积压转换：入库 ${b.imported}，待转换 ${b.pending}，失败 ${b.failed}`);
     }
   } else {
-    setHint('NCM 插件已安装：' + data.tool_path);
+    setHintOk('NCM 插件已安装：' + data.tool_path);
   }
   await refreshStatus();
   await refreshPluginsPage();
@@ -5410,7 +5411,7 @@ async function togglePlugin() {
     body: JSON.stringify({ id: 'ncm', enabled: !p.enabled }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '操作失败'); return; }
-  setHint(data.enabled ? 'NCM 插件已开启' : 'NCM 插件已关闭（工具文件保留）');
+  setHintOk(data.enabled ? 'NCM 插件已开启' : 'NCM 插件已关闭（工具文件保留）');
   await refreshStatus();
   await refreshPluginsPage();
 }
@@ -5429,7 +5430,7 @@ async function removePlugin() {
     body: JSON.stringify({ id: 'ncm' }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '删除失败'); return; }
-  setHint('NCM 插件已删除');
+  setHintOk('NCM 插件已删除');
   await refreshStatus();
   await refreshPluginsPage();
 }
@@ -5440,7 +5441,7 @@ async function organizeNcmBacklog() {
   const { data } = await api('/api/ncm/organize', { method: 'POST' });
   finishProgressTask();
   if (!data || !data.ok) { setHint((data && data.error) || '转换失败'); return; }
-  setHint(`积压转换完成：入库 ${data.imported || 0}，待转换 ${data.pending || 0}`);
+  setHintOk(`积压转换完成：入库 ${data.imported || 0}，待转换 ${data.pending || 0}`);
   await refreshStatus();
 }
 
@@ -5454,7 +5455,7 @@ $('plugin-install').addEventListener('click', installPlugin);
 $('plugin-open-dir').addEventListener('click', openPluginDir);
 $('plugin-refresh').addEventListener('click', () => {
   refreshPluginsPage();
-  setHint('插件列表已重新检测');
+  setHintOk('插件列表已重新检测');
 });
 $('plugin-toggle').addEventListener('click', togglePlugin);
 $('plugin-remove').addEventListener('click', removePlugin);
@@ -5484,7 +5485,7 @@ async function applyScheme() {
     setHint('重组已结束，曲库已回滚到原结构');
   } else {
     state.file_scheme = sel.value;
-    setHint(`重组完成：已移动 ${data.moved} 个文件，清理 ${data.pruned || 0} 个空目录`);
+    setHintOk(`重组完成：已移动 ${data.moved} 个文件，清理 ${data.pruned || 0} 个空目录`);
     loadTracks($('search').value);
   }
   finishProgressTask();
@@ -6089,7 +6090,7 @@ function initAppearanceEvents() {
         const eff = resolveTheme(loadAppearance().theme);
         const accent = extractDominantColor(img, eff) || '#0090ff';
         setSkin({ type: 'custom', src: dataUrl, accent, name: '自定义' });
-        setHint('已应用自定义皮肤，主题色已根据图片自动调整');
+        setHintOk('已应用自定义皮肤，主题色已根据图片自动调整');
       };
       img.onerror = () => { setHint('图片解码失败'); };
       img.src = dataUrl;

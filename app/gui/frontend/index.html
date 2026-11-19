@@ -491,6 +491,12 @@
           <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
         </div>
         <div id="wiz-netease-status" class="ncm-status"></div>
+        <div class="seg" id="wiz-mode-seg" role="group" aria-label="导入方式">
+          <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true">复制</button>
+          <button class="seg-btn" type="button" data-mode="move" aria-pressed="false">移动</button>
+        </div>
+        <div class="ap-subhint">复制：保留源文件，把副本加入曲库；移动：源文件移入曲库，原位置不再保留。</div>
+        <label class="copy-opt" id="wiz-netease-row"><input type="checkbox" id="wiz-netease" /> 这是网易云曲库（按探测结果预填，可手动更正）</label>
       </div>
 
       <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。插件化后不再填路径，统一到 设置→插件 安装。 -->

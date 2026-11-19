@@ -5149,7 +5149,21 @@ function renderWizStep() {
   $('wiz-skip').hidden = (wizStep < 3);
 }
 
-/** 只读探测曲库目录 + 来源目录：任一命中网易云特征或 .ncm 才显示 NCM 引导。
+/** 向导导入方式：读分段按钮选中值；网易云来源固定 copy。 */
+function wizMode() {
+  const seg = $('wiz-mode-seg');
+  const b = seg && seg.querySelector('.seg-btn.active');
+  return b ? b.dataset.mode : 'copy';
+}
+function syncWizModeUI(mode, netease) {
+  const seg = $('wiz-mode-seg');
+  if (!seg) return;
+  syncSegGroup('wiz-mode-seg', 'mode', netease ? 'copy' : mode);
+  const move = seg.querySelector('[data-mode="move"]');
+  if (move) move.disabled = !!netease;
+}
+
+/** 只读探测曲库目录 + 来源目录：仅以 .ncm 为网易云信号，目录名不再作为判据。
  *  探测失败静默降级为「未检测到」，不阻塞向导；只在点击 / 离开输入框时触发，不轮询。 */
 async function wizProbeForNcm() {
   const libraryPath = $('wiz-library-input').value.trim();
@@ -5169,9 +5183,12 @@ async function wizProbeForNcm() {
   if (sourceProbe) state.wizSourceProbe = sourceProbe;
   wizNeedNcm = hit;
   if (sourcePath && sourceProbe) {
-    $('wiz-netease-status').textContent = sourceProbe.is_netease
-      ? '检测为网易云曲库：按只加不删逻辑导入，并强制使用复制方式'
-      : (sourceProbe.ncm_found ? '发现 .ncm 文件，下一步可指定解密工具' : '普通本地目录：可选复制或移动');
+    const netease = !!sourceProbe.ncm_found || !!sourceProbe.is_netease;
+    $('wiz-netease').checked = netease;
+    $('wiz-netease-status').textContent = netease
+      ? '发现 .ncm 文件：已预勾选「这是网易云曲库」，按只加不删逻辑导入并强制复制（可手动取消）'
+      : '普通本地目录：未发现 .ncm，可在上方选择复制或移动';
+    syncWizModeUI(wizMode(), netease);
   } else if (sourcePath) {
     $('wiz-netease-status').textContent = '已选择：' + sourcePath;
   }
@@ -5214,11 +5231,25 @@ $('wiz-next').addEventListener('click', async () => {
 $('wiz-prev').addEventListener('click', () => { if (wizStep > 1) { wizStep--; renderWizStep(); } });
 $('wiz-skip').addEventListener('click', finishInit);
 $('wiz-finish').addEventListener('click', finishInit);
+$('wiz-mode-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('.seg-btn');
+  if (!b || b.disabled) return;
+  syncWizModeUI(b.dataset.mode, $('wiz-netease').checked);
+});
+$('wiz-netease').addEventListener('change', () => {
+  const netease = $('wiz-netease').checked;
+  syncWizModeUI(wizMode(), netease);
+  $('wiz-netease-status').textContent = netease
+    ? '网易云曲库：按只加不删逻辑导入，强制使用复制方式'
+    : '普通本地目录：可在上方选择复制或移动';
+});
 
 async function finishInit() {
   const path = $('wiz-library-input').value.trim();
   if (!path) { setHint('请先指定曲库目录'); return; }
   const scheme = document.querySelector('input[name="wiz-scheme"]:checked').value;
+  const mode = wizMode();
+  const is_netease = !!$('wiz-netease').checked;
   const library_name = $('wiz-name-input').value.trim();
   setHint('初始化曲库中…');
   const r = await api('/api/library-directory', {
@@ -5234,7 +5265,7 @@ async function finishInit() {
   if (sourcePath) {
     const created = await api('/api/sources', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: sourcePath, mode: 'copy', enabled: true }),
+      body: JSON.stringify({ path: sourcePath, mode, is_netease, enabled: true }),
     });
     if (created.data && created.data.ok) {
       // 兼容旧端点 / CLI：网易云来源同时回填旧单值 [netease].library_dir（失败不阻塞初始化）。

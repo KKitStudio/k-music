@@ -32,14 +32,14 @@
     'sources.overview': '曲源',
     'sources.refresh': '刷新',
     'sources.tracks_title': '曲源歌曲',
-    'sources.update_all': '导入全部曲源',
-    'sources.import_once': '导入此曲源',
+    'sources.update_all': '全部更新',
+    'sources.import_once': '更新',
     // v0.12.12：曲库文件夹内由扫描登记的歌曲来源明确，显示名由「未指定来源」改为「本地曲库」；
     // 并在曲源总览常显为内置特殊曲源（不可改名 / 不可删除 / 不参与更新）。内部 id 仍为 local_scan。
     'sources.local_library': '本地曲库',
     'sources.type_library': '内置曲源',
     'sources.builtin_meta': '内置，不可删除',
-    'sources.builtin_tip': '曲库文件夹内由扫描登记的歌曲自动归入此曲源。它是内置项，不能改名、不能删除，也不参与「导入全部曲源」。',
+    'sources.builtin_tip': '曲库文件夹内由扫描登记的歌曲自动归入此曲源。它是内置项，不能改名、不能删除，也不参与「全部更新」。',
     'sources.tip_readonly': '曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹。',
     'sources.tip_rename': '仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属。',
     'sources.delete_confirm': '确定删除「{name}」吗？只移除这条曲源记录，不会删除曲库或原始文件夹里的任何文件。',

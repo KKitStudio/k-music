@@ -1415,7 +1415,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
 #settings-modal #set-apply-playback, #settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
-#settings-modal #src-browse, #settings-modal #src-save, #settings-modal #src-import,
+#settings-modal #src-save, #settings-modal #src-import,
 #settings-modal #src-delete, #settings-modal #src-dup-apply,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh,
 #settings-modal #plugin-toggle, #settings-modal #plugin-organize, #settings-modal #plugin-remove {
@@ -1424,6 +1424,18 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
 #settings-modal .directory-picker input { height: 38px; font-size: 13px; }
 #settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
+/* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */
+#settings-modal .directory-picker .src-pick-btn {
+  flex: none; width: 38px; height: 38px; padding: 0; line-height: 1;
+  font-size: 16px; letter-spacing: 1px; color: var(--text-soft);
+  background: var(--surface-2); border: 0.5px solid var(--divider); border-radius: 8px;
+  cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out;
+}
+#settings-modal .directory-picker .src-pick-btn:hover,
+#settings-modal .directory-picker .src-pick-btn:focus-visible {
+  color: var(--primary); border-color: var(--primary); outline: none;
+}
+#settings-modal .directory-picker .src-pick-btn:disabled { opacity: .5; cursor: not-allowed; }
 #settings-modal .copy-opt {
   display: flex; align-items: center; gap: 8px; margin: 12px 0 0;
   font-size: 13px; color: var(--text-soft); cursor: pointer;
@@ -1948,6 +1960,16 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
 #settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
+/* v0.16.11：曲源信息块标题行已删除，首控件为列表；取消 28px 标题偏移使右栏按钮与列表顶部对齐 */
+#settings-modal .src-pane #src-info-block .src-block-actions { margin-top: 0; }
+/* v0.16.11 曲源总览：三项统计横排紧凑、无边框，靠间距与字重层级表达（规范第 2/10 条） */
+#settings-modal .src-pane #src-overview-block h4 { margin: 0 0 10px; }
+#settings-modal .src-pane .src-overview-stats { display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
+#settings-modal .src-pane .src-stat { display: inline-flex; align-items: baseline; gap: 6px; }
+#settings-modal .src-pane .src-stat-value {
+  font-size: 20px; font-weight: 600; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums;
+}
+#settings-modal .src-pane .src-stat-label { font-size: 12px; color: var(--text-soft); }
 #settings-modal .src-pane .src-block .src-block-actions {
   display: flex; flex-direction: row; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
   /* v0.16.1：按钮顶部与标题下首个内容控件对齐（h4 行高 20 + 块内 margin-bottom 8） */
@@ -2024,7 +2046,8 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
 #settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
 #settings-modal .src-pane #src-form.is-builtin #src-netease-row { display: none; }
-/* v0.14.11：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（导入全部/添加曲源）始终可见 */
+/* v0.14.11（v0.16.11 文案更新）：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（添加曲源）始终可见；
+   曲源总览块的「全部更新」独立在总览块右栏，不受这两态影响 */
 #settings-modal .src-pane #src-info-block.no-selection #src-mode-options,
 #settings-modal .src-pane #src-info-block.no-selection #src-browse,
 #settings-modal .src-pane #src-info-block.no-selection .src-actions { display: none; }
@@ -2073,7 +2096,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* v0.14.9：树形展开/收缩 chevron —— 纯 ::before（不增 DOM、不动 .src-row > strong + .src-state 结构）。
    未展开 ▸、展开（.active）旋转 90° 成 ▾ 并染主色，150ms ease-out。 */
 #settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row::before {
-  content: '▸'; flex: none; width: 10px; text-align: center; font-size: 10px; line-height: 1;
+  content: '▸'; flex: none; width: 14px; text-align: center; font-size: 14px; line-height: 1;
   color: var(--text-muted); transform: rotate(0deg);
   transition: transform .15s ease-out, color .15s ease-out;
 }

@@ -3033,11 +3033,32 @@ $('queue-list').addEventListener('click', (e) => {
 $('btn-rescan').addEventListener('click', async () => {
   setHint('扫描中…');
   const { data } = await api('/api/scan', { method: 'POST' });
-  setHint(data && data.ok ? `扫描完成：新增 ${data.inserted}，更新 ${data.updated}，移除 ${data.removed}${data.held ? `，重复挂起 ${data.held}` : ''}` : '扫描失败');
+  const scanOk = !!(data && data.ok);
+  let msg = scanOk
+    ? `曲库扫描完成：新增 ${data.inserted}，更新 ${data.updated}，移除 ${data.removed}${data.held ? `，重复挂起 ${data.held}` : ''}`
+    : '曲库扫描失败';
+  // v0.16.11：串联外部曲源导入，让「重新扫描曲库」一并覆盖 [[sources]] 上游目录。
+  // boot 不预加载 state.sources，必须先拉取；沿用各曲源 copy/move 配置（网易云后端强制 copy）。
+  if (scanOk) {
+    try {
+      await loadSources();
+      const enabled = (state.sources || []).filter((s) => s.enabled);
+      if (enabled.length) {
+        await updateAllEnabledSources();
+        const ss = state.sourceSummary || {};
+        msg += `；曲源 ${ss.done || 0}/${ss.total || 0}，入库 ${ss.imported || 0}，跳过 ${ss.skipped || 0}`;
+      } else {
+        msg += '；无启用的曲源';
+      }
+    } catch (e) {
+      msg += '；曲源导入未完成';
+    }
+  }
+  setHint(msg);
   // 手动扫描是新决策点：即使之前忽略过，发现散落 .ncm 仍再次询问。
   maybeShowNcmOrganize((data && data.ncm_found) || [], true);
   // FR-22 P1①：手动「重新扫描曲库」才打开批量对比窗；boot scan 只静默登记角标。
-  if (data && data.ok && (data.pending_duplicates || 0) > 0) {
+  if (scanOk && (data.pending_duplicates || 0) > 0) {
     updateDupBadge(data.pending_duplicates);
     await openDuplicatesDialog();
   } else {
@@ -4471,7 +4492,18 @@ async function refreshSourcesPage() {
   if (tip) tip.dataset.tip = sourceLabels().tipReadonly;
   const nameTip = $('src-name-tip');
   if (nameTip) nameTip.dataset.tip = sourceLabels().tipRename;
+  renderSourceOverviewStats();
   syncSrcBlockLayout();
+}
+
+/** v0.16.11 曲源总览·歌曲数：取 /api/sources/groups 的 count 求和（含内置曲库扫描入库的曲目）。
+ *  端点已存在，无新增路由；曲源数 / 启用数在 renderSourcesList() 内同步更新。 */
+async function renderSourceOverviewStats() {
+  const { data } = await api('/api/sources/groups');
+  const groups = (data && data.ok && Array.isArray(data.groups)) ? data.groups : [];
+  const total = groups.reduce((n, g) => n + (Number(g.count) || 0), 0);
+  const el = $('ov-stat-tracks');
+  if (el) el.textContent = String(total);
 }
 
 /** v0.14.9：四块左右分栏仲裁。按钮始终在右栏（网格两栏固定），右栏内默认横排；
@@ -4592,6 +4624,11 @@ function renderSourcesList() {
     renderSourceForm();
   });
   box.appendChild(builtin);
+  // v0.16.11：曲源数 / 启用数随列表实时更新（内置 local_scan 不计入）。
+  const src = state.sources || [];
+  const cSrc = $('ov-stat-sources'), cOn = $('ov-stat-enabled');
+  if (cSrc) cSrc.textContent = String(src.length);
+  if (cOn) cOn.textContent = String(src.filter((s) => s.enabled).length);
 }
 
 // ==========================================================================
@@ -4604,7 +4641,7 @@ state.unspecifiedSourceId = LOCAL_LIBRARY_ID;
 
 function sourceLabels() {
   return {
-    importOnce: t('sources.import_once', { _fallback: '导入此曲源' }),
+    importOnce: t('sources.import_once', { _fallback: '更新' }),
     del: t('sources.delete', { _fallback: '删除' }),
     enabled: t('sources.enabled', { _fallback: '启用' }),
     disabled: t('sources.disabled', { _fallback: '停用' }),

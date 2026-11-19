@@ -708,12 +708,25 @@
               </h4>
             </div>
 
-            <!-- 1. 曲源信息：并入原「汇总」块（已完成字样 + 导入全部/添加曲源）。
-                 左栏：summary + 曲源列表 + 点选树形展开详情；右栏：全局按钮 + 复制/移动 + 浏览 + 保存/导入/删除。
-                 .src-split 类名保留作既有断言锚点；src-*/ov-* id 一律不变。 -->
+            <!-- v0.16.11：曲源总览——三项统计横排（曲源 / 已启用 / 歌曲）+ 右栏「全部更新」组内唯一 primary -->
+            <div class="settings-section src-pane-block src-block" id="src-overview-block">
+              <div class="src-block-main">
+                <h4>曲源总览</h4>
+                <div class="src-overview-stats">
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
+                </div>
+              </div>
+              <div class="src-block-actions">
+                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">全部更新</button>
+              </div>
+            </div>
+
+            <!-- v0.16.11：曲源信息——左栏 summary + 列表 + 点选树形展开详情（含导入方式）；
+                 右栏：添加曲源 + 保存/更新/删除。.src-split 保留作断言锚点；src-*/ov-* id 一律不变。 -->
             <div class="settings-section src-pane-block src-block src-split" id="src-info-block">
               <div class="src-block-main">
-                <h4>曲源信息 <small class="src-block-hint">点左侧曲源，向下展开详情</small></h4>
                 <!-- v0.16.2：汇总行仅作操作反馈，空闲态隐藏；由 renderSourceSummary() 控制显隐与 2.5s 自动收起 -->
                 <span id="ov-summary" class="ov-summary" hidden>已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
@@ -728,32 +741,34 @@
                   <label class="src-label" for="src-path">曲源目录</label>
                   <div class="directory-picker">
                     <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
+                    <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
                   </div>
                   <div id="src-probe" class="ncm-status"></div>
                   <label class="copy-opt" id="src-netease-row"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
                   <label class="copy-opt"><input type="checkbox" id="src-enabled" checked /> 启用此曲源</label>
+                  <div class="src-mode-wrap">
+                    <span class="src-label">导入方式</span>
+                    <div class="scheme-options imp-options" id="src-mode-options">
+                      <label class="imp-option" title="保留源文件，把副本加入曲库">
+                        <input type="radio" name="src-mode" value="copy" checked />
+                        <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span></span>
+                      </label>
+                      <label class="imp-option" title="源文件移入曲库，原位置不再保留">
+                        <input type="radio" name="src-mode" value="move" />
+                        <span class="imp-option-body"><span class="imp-option-title">移动</span></span>
+                      </label>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="src-block-actions">
                 <!-- 全局按钮：始终可见，不受 no-selection / is-builtin 隐藏（那两态只隐藏下面的曲源相关动作） -->
                 <div class="ov-toolbar src-global-actions">
-                  <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">导入全部曲源</button>
                   <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
                 </div>
-                <div class="scheme-options imp-options" id="src-mode-options">
-                  <label class="imp-option">
-                    <input type="radio" name="src-mode" value="copy" checked />
-                    <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span><span class="imp-option-desc">保留源文件，把副本加入曲库</span></span>
-                  </label>
-                  <label class="imp-option">
-                    <input type="radio" name="src-mode" value="move" />
-                    <span class="imp-option-body"><span class="imp-option-title">移动</span><span class="imp-option-desc">源文件移入曲库，原位置不再保留</span></span>
-                  </label>
-                </div>
-                <button id="src-browse" class="md-btn" type="button">浏览…</button>
                 <div class="modal-actions src-actions">
                   <button id="src-save" class="md-btn" type="button">保存设置</button>
-                  <button id="src-import" class="md-btn primary" type="button" data-i18n="sources.import_once">导入此曲源</button>
+                  <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新</button>
                   <button id="src-delete" class="md-btn" type="button">删除曲源</button>
                 </div>
               </div>

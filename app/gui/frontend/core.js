@@ -5133,6 +5133,7 @@ function showInitWizard() {
   }
   $('wiz-netease-input').value = '';
   $('wiz-netease-status').textContent = '';
+  syncWizFinishButtons(false);
   renderWizStep();
 }
 
@@ -5144,23 +5145,18 @@ function renderWizStep() {
   });
   $('wiz-prev').hidden = (wizStep <= 1);
   $('wiz-next').hidden = (wizStep >= max);
-  $('wiz-finish').hidden = (wizStep < max);
+  $('wiz-finish-move').hidden = (wizStep < max);
+  $('wiz-finish-copy').hidden = (wizStep < max);
   // 第 3 步（来源目录）与条件第 4 步（NCM 工具）都可选，可直接完成。
   $('wiz-skip').hidden = (wizStep < 3);
 }
 
-/** 向导导入方式：读分段按钮选中值；网易云来源固定 copy。 */
-function wizMode() {
-  const seg = $('wiz-mode-seg');
-  const b = seg && seg.querySelector('.seg-btn.active');
-  return b ? b.dataset.mode : 'copy';
-}
-function syncWizModeUI(mode, netease) {
-  const seg = $('wiz-mode-seg');
-  if (!seg) return;
-  syncSegGroup('wiz-mode-seg', 'mode', netease ? 'copy' : mode);
-  const move = seg.querySelector('[data-mode="move"]');
-  if (move) move.disabled = !!netease;
+/** 向导底部双导入按钮：导入方式由用户点的按钮直接决定；网易云来源只加不删，禁用移动。 */
+function syncWizFinishButtons(netease) {
+  const move = $('wiz-finish-move');
+  if (!move) return;
+  move.disabled = !!netease;
+  move.title = netease ? '网易云曲库只加不删，只能复制导入' : '源文件移入曲库，原位置不再保留';
 }
 
 /** 只读探测曲库目录 + 来源目录：仅以 .ncm 为网易云信号，目录名不再作为判据。
@@ -5186,9 +5182,9 @@ async function wizProbeForNcm() {
     const netease = !!sourceProbe.ncm_found || !!sourceProbe.is_netease;
     $('wiz-netease').checked = netease;
     $('wiz-netease-status').textContent = netease
-      ? '发现 .ncm 文件：已预勾选「这是网易云曲库」，按只加不删逻辑导入并强制复制（可手动取消）'
-      : '普通本地目录：未发现 .ncm，可在上方选择复制或移动';
-    syncWizModeUI(wizMode(), netease);
+      ? '检测到 .ncm 文件：已按网易云曲库预勾选，只加不删、只能复制导入（可手动取消勾选）'
+      : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
+    syncWizFinishButtons(netease);
   } else if (sourcePath) {
     $('wiz-netease-status').textContent = '已选择：' + sourcePath;
   }
@@ -5230,26 +5226,22 @@ $('wiz-next').addEventListener('click', async () => {
 });
 $('wiz-prev').addEventListener('click', () => { if (wizStep > 1) { wizStep--; renderWizStep(); } });
 $('wiz-skip').addEventListener('click', finishInit);
-$('wiz-finish').addEventListener('click', finishInit);
-$('wiz-mode-seg').addEventListener('click', (e) => {
-  const b = e.target.closest('.seg-btn');
-  if (!b || b.disabled) return;
-  syncWizModeUI(b.dataset.mode, $('wiz-netease').checked);
-});
+$('wiz-finish-copy').addEventListener('click', () => finishInit('copy'));
+$('wiz-finish-move').addEventListener('click', () => finishInit('move'));
 $('wiz-netease').addEventListener('change', () => {
   const netease = $('wiz-netease').checked;
-  syncWizModeUI(wizMode(), netease);
+  syncWizFinishButtons(netease);
   $('wiz-netease-status').textContent = netease
-    ? '网易云曲库：按只加不删逻辑导入，强制使用复制方式'
-    : '普通本地目录：可在上方选择复制或移动';
+    ? '网易云曲库按只加不删逻辑导入，只能复制导入'
+    : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
 });
 
-async function finishInit() {
+async function finishInit(requestedMode = 'copy') {
   const path = $('wiz-library-input').value.trim();
   if (!path) { setHint('请先指定曲库目录'); return; }
   const scheme = document.querySelector('input[name="wiz-scheme"]:checked').value;
-  const mode = wizMode();
   const is_netease = !!$('wiz-netease').checked;
+  const mode = is_netease ? 'copy' : requestedMode;
   const library_name = $('wiz-name-input').value.trim();
   setHint('初始化曲库中…');
   const r = await api('/api/library-directory', {

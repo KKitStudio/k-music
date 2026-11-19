@@ -1283,7 +1283,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
    仅作用于 #settings-modal，所有控件 ID 与功能保持不变。
    ============================================================ */
 #settings-modal .settings-modal {
-  width: min(860px, calc(100vw - 32px));
+  width: min(680px, calc(100vw - 32px));
   max-height: min(86vh, 780px);
   padding: 0; overflow: hidden;
   display: flex; flex-direction: column;
@@ -1301,7 +1301,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
-  flex: none; width: 208px; padding: 14px 10px;
+  flex: none; width: 176px; padding: 14px 10px;
   border-right: 1px solid var(--divider); background: var(--surface-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
 }
@@ -1325,7 +1325,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .settings-tab.active svg { opacity: 1; }
 
 #settings-modal .settings-content {
-  flex: 1; min-width: 0; overflow-y: auto; padding: 20px 24px 26px;
+  flex: 1; min-width: 0; overflow-y: auto; padding: 20px 16px 26px;
 }
 #settings-modal .settings-pane { display: none; }
 #settings-modal .settings-pane.active { display: block; }
@@ -1336,7 +1336,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 /* 卡片化分区：统一间距、标题层级与卡片外观 */
 #settings-modal .settings-section,
 #settings-modal .settings-section:first-of-type {
-  padding: 16px 18px; margin: 0 0 14px; border-top: none;
+  padding: 16px 14px; margin: 0 0 14px; border-top: none;
   border: 1px solid var(--divider); border-radius: 12px;
   background: var(--surface); box-shadow: var(--shadow-sm);
 }

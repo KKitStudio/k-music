@@ -3008,8 +3008,8 @@ function updateDupBadge(n) {
   const btn = $('btn-sources');
   if (btn) {
     const label = (window.KQK && typeof window.KQK.t === 'function')
-      ? window.KQK.t('sources.btn', { _fallback: '曲源总览' })
-      : '曲源总览';
+      ? window.KQK.t('sources.btn', { _fallback: '曲源' })
+      : '曲源';
     btn.setAttribute('aria-label', label);
     btn.title = count
       ? `${count} 组待处理重复文件，点开「${label}」处理`
@@ -3200,7 +3200,7 @@ $('dup-later').addEventListener('click', () => {
   // W4：稍后处理不提交决策，挂起文件保持留在 .mt/pending-duplicates/。
   closeDuplicatesDialog();
   setHint(state.pendingDuplicates
-    ? `已保留 ${state.pendingDuplicates} 组待处理重复文件，可随时点顶栏「曲源总览」继续` : '已关闭对比窗口');
+    ? `已保留 ${state.pendingDuplicates} 组待处理重复文件，可随时点顶栏「曲源」继续` : '已关闭对比窗口');
 });
 $('dup-apply').addEventListener('click', () => submitDuplicateDecisions('dup'));
 $('src-dup-later').addEventListener('click', () => {
@@ -5176,7 +5176,7 @@ async function finishInit() {
         if (ne.data && ne.data.ok) state.netease_library_dir = ne.data.library_dir || sourcePath;
       }
     } else {
-      setHint((created.data && created.data.error) || '来源目录写入失败，可稍后在「曲源总览」里添加');
+      setHint((created.data && created.data.error) || '来源目录写入失败，可稍后在「曲源」里添加');
     }
   }
   $('init-wizard').hidden = true;

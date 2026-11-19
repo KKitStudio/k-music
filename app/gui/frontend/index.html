@@ -94,7 +94,7 @@
     </button>
     <!-- 曲库维护操作组：来源管理（纯图标 + 悬浮提示，未决状态为无数字小圆点）与重新扫描，紧邻切换曲库 -->
     <div class="lib-extra-actions">
-      <button id="btn-sources" class="md-btn icon-btn lib-btn" type="button" title="曲源总览" aria-label="曲源总览">
+      <button id="btn-sources" class="md-btn icon-btn lib-btn" type="button" title="曲源" aria-label="曲源">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5 9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
         <i id="sources-badge" class="src-dot" hidden></i>
       </button>
@@ -530,7 +530,7 @@
           </button>
           <button class="settings-tab" type="button" data-tab="import">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            <span><strong data-i18n="sources.title">曲源总览</strong><small>曲源 重复</small></span>
+            <span><strong data-i18n="sources.title">曲源</strong><small>曲源 重复</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="plugins">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
@@ -694,7 +694,7 @@
           <!-- v0.12.11：设置 → 曲源总览，不再弹独立窗口。B2 四块单栏纵向堆叠；C2 右侧详情直接可编辑 -->
           <div class="settings-pane src-pane" data-pane="import">
             <div class="settings-pane-head">
-              <h4><span data-i18n="sources.overview">曲源总览</span>
+              <h4><span data-i18n="sources.overview">曲源</span>
                 <span class="src-tip" id="ov-tip" data-tip="曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹" tabindex="0" aria-label="说明">?</span>
               </h4>
             </div>
@@ -749,7 +749,7 @@
               </div>
             </div>
 
-            <!-- 2. 导入状态：待处理重复 + 同步/导入历史（历史默认折叠成摘要）；清除历史按钮与历史标题同行右对齐 -->
+            <!-- 2. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
             <div class="settings-section src-pane-block src-block" id="src-dup-section">
               <div class="src-block-main">
                 <h4><span>导入状态</span>
@@ -759,23 +759,27 @@
                 <div class="dup-count" id="src-dup-count"></div>
                 <div class="dup-path" id="src-dup-path"></div>
                 <div id="src-dup-groups" class="dup-groups"></div>
-                <div class="src-history">
-                  <div class="src-history-head">
-                    <h5>同步 / 导入历史</h5>
-                    <button id="set-dup-clear-history" class="md-btn" type="button">清除同步/导入历史</button>
-                  </div>
-                  <button id="src-history-toggle" class="src-history-summary" type="button" aria-expanded="false">
-                    <span id="src-history-summary-text">暂无历史记录</span>
-                    <span class="src-history-chevron" aria-hidden="true">▸</span>
-                  </button>
-                  <div id="src-history-body" class="src-history-body" hidden>
-                    <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
-                  </div>
-                </div>
               </div>
               <div class="src-block-actions">
                 <button id="src-dup-later" class="md-btn" type="button">稍后处理</button>
                 <button id="src-dup-apply" class="md-btn primary" type="button">应用所选</button>
+              </div>
+            </div>
+
+            <!-- 3. 同步 / 导入历史：v0.16.1 拆为独立块，清除按钮进右栏，与其余两块风格一致；折叠摘要与 id/事件不变 -->
+            <div class="settings-section src-pane-block src-block" id="src-history-section">
+              <div class="src-block-main">
+                <h4>同步 / 导入历史</h4>
+                <button id="src-history-toggle" class="src-history-summary" type="button" aria-expanded="false">
+                  <span id="src-history-summary-text">暂无历史记录</span>
+                  <span class="src-history-chevron" aria-hidden="true">▸</span>
+                </button>
+                <div id="src-history-body" class="src-history-body" hidden>
+                  <p class="modal-hint">曲库的同步与导入流水单独记录在 .mt/sync-import.jsonl 中；重复对比窗口会把上次选择作为默认预选项。清除后可重新对比同一首歌。</p>
+                </div>
+              </div>
+              <div class="src-block-actions">
+                <button id="set-dup-clear-history" class="md-btn" type="button">清除同步/导入历史</button>
               </div>
             </div>
 

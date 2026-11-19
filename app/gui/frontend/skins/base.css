@@ -1381,8 +1381,8 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 /* 控件统一：按钮成行、输入框高度/圆角一致、单选卡片化 */
 #settings-modal .settings-section > .md-btn { margin: 10px 8px 0 0; }
 /* v0.15.2：设置子界面「专属功能按钮」宽度统一 120px（与曲源总览右栏 AK11 对齐）。
-   仅下列 ID 命中；关闭 / 确认 / 取消 / 稍后处理等全局通用按钮、清除历史（AK9 紧凑同行）、
-   .src-history-summary 专用折叠控件均不在此列，保持自适应。 */
+   仅下列 ID 命中；关闭 / 确认 / 取消 / 稍后处理等全局通用按钮、.src-history-summary 专用折叠控件
+   不在此列，保持自适应；清除历史按钮 v0.16.1 起进右栏，由 .src-block-actions .md-btn 规则统一 120px。 */
 #settings-modal #ap-skin-pick, #settings-modal #ap-skin-clear,
 #settings-modal #set-change-library, #settings-modal #set-name-apply, #settings-modal #set-apply-scheme,
 #settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
@@ -1923,10 +1923,13 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
 #settings-modal .src-pane .src-block .src-block-actions {
   display: flex; flex-direction: row; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
+  /* v0.16.1：按钮顶部与标题下首个内容控件对齐（h4 行高 20 + 块内 margin-bottom 8） */
+  margin-top: 28px;
 }
 #settings-modal .src-pane .src-block .src-block-actions .modal-actions { margin-top: 0; }
 /* v0.14.12：右栏按钮统一固定 120px、文字居中（原 v0.14.11 的 width:auto 按文字长短撑宽导致大小不一）。
-   作用域仅曲源总览三块的 .src-block-actions 内按钮，不动历史标题行的紧凑清除按钮、不动其它弹窗。 */
+   作用域为曲源总览三块的 .src-block-actions 内按钮；v0.16.1 起历史清除按钮也进该右栏并统一 120px，
+   高度另按 28px 紧凑档覆盖；其它弹窗不受影响。 */
 #settings-modal .src-pane .src-block .src-block-actions .md-btn {
   width: 120px; flex: none; text-align: center; padding: 0 10px;
 }
@@ -1970,11 +1973,10 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #settings-modal .src-pane #src-dup-groups { max-height: 40vh; overflow-y: auto; }
 #settings-modal .src-pane .dup-sub-title { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-soft); }
-/* v0.14.11：「导入状态」块内历史区默认折叠成摘要；清除历史按钮与标题同一行右对齐 */
-#settings-modal .src-pane .src-history { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--divider); }
-#settings-modal .src-pane .src-history-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#settings-modal .src-pane .src-history h5 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
-#settings-modal .src-pane .src-history-head .md-btn { height: var(--btn-h-sm); padding: 0 10px; font-size: 11.5px; }
+/* v0.16.1：历史拆为独立块，清除按钮进右栏；宽度由 .src-block-actions .md-btn 统一 120px，高度保留 28px 紧凑档 */
+#settings-modal .src-pane #set-dup-clear-history {
+  height: var(--btn-h-sm); padding: 0 10px; font-size: 11.5px;
+}
 #settings-modal .src-pane .src-history-summary {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
   margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; background: var(--surface-2);
@@ -2012,6 +2014,8 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
     grid-template-columns: minmax(0, 1fr);
   }
   #settings-modal .src-pane .src-block.side-actions .src-block-actions { flex-direction: row; align-items: center; }
+  /* v0.16.1：单栏时按钮回块底，取消与标题下内容对齐的偏移 */
+  #settings-modal .src-pane .src-block .src-block-actions { margin-top: 0; }
   #settings-modal .src-pane .sources-list { max-height: 24vh; }
 }
 
@@ -2085,7 +2089,6 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .sources-list { max-height: 32vh; }
 #settings-modal .src-pane .src-label { margin: 6px 0 4px; }
 #settings-modal .src-pane #src-probe { margin-top: 6px; }
-#settings-modal .src-pane .src-history { margin-top: 10px; padding-top: 9px; }
 @media (max-width: 1000px) {
   #settings-modal .src-pane .sources-list { max-height: 20vh; }
 }
@@ -2100,6 +2103,8 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
   display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start;
   gap: 8px;
+  /* v0.16.1：与标题下首个内容控件顶部对齐（h4 行高 20 + margin-bottom 12） */
+  margin-top: 32px;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
   width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;
@@ -2122,6 +2127,9 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main { min-width: 0; }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
   display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 8px;
+  /* v0.16.1：插件块标题用默认 h5 边距（上 .83em + 行高 + 下 .83em ≈ 61px），
+     按钮下移与该标题下的说明文字顶部对齐；曲库/曲源块用 h4 规范，偏移 28/32px。 */
+  margin-top: 61px;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
   width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;

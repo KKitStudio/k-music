@@ -15,8 +15,8 @@
     // v0.12.7：术语统一为「曲源」，旧词「曲库来源」「导入文件夹」退役。
     // v0.12.11：曲源总览改为设置子页；「检查 / 一键导入 / 持续监听」只读检查链下线，
     //           对应词条一并移除（check_i18n 要求字典与引用严格对齐）。
-    'sources.btn': '曲源总览',
-    'sources.title': '曲源总览',
+    'sources.btn': '曲源',
+    'sources.title': '曲源',
     'sources.add': '添加曲源',
     'sources.add_title': '添加曲源',
     'sources.duplicates': '待处理重复',
@@ -29,7 +29,7 @@
     'sources.ncm_found_pending': '发现 .ncm 加密文件，未安装插件时会跳过并留在源目录',
     // v0.12.7：曲源总览分页 / rail 曲源页 / 进度面板
     'sources.tab': '曲源',
-    'sources.overview': '曲源总览',
+    'sources.overview': '曲源',
     'sources.refresh': '刷新',
     'sources.tracks_title': '曲源歌曲',
     'sources.update_all': '导入全部曲源',

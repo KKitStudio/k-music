@@ -4,7 +4,7 @@
 //!   服务器、界面偏好等），**外加「当前曲库路径」**（`last_library_dir`）——这是唯一放在 app 目录的
 //!   「曲库相关」项，因为应用必须先知道当前曲库才能找到它的配置。
 //! - **曲库级** → `<曲库>/.mt/config.toml`：只存与**该曲库**相关的设置：曲库名称、文件结构方案、
-//!   目录布局（download 体系、tools、app_data）。
+//!   目录布局（download 体系、app_data）。
 //!
 //! 运行期使用 `Config`（两份配置的合并视图），调用方（serve / library / import / db / log）无感知。
 //! 持久化时按 `split()` 拆回两份分别写盘；`save_app()` 写 app 目录，`save_library()` 写 `.mt/`。
@@ -61,8 +61,6 @@ pub struct PathsConfig {
     /// 已转换 ncm 的原始 .ncm 归档（= download_dir/ncm）。顶层 _ncm_raw 已废弃，统一到 download 体系。
     #[serde(default)]
     pub ncm_raw_dir: PathBuf,
-    #[serde(default)]
-    pub tools_dir: PathBuf,
 }
 
 /// 网易云音乐（本地导入源）。2026-10-29 起不再含登录/下载能力：
@@ -129,12 +127,20 @@ pub fn normalize_source(s: &mut SourceEntry) {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NcmConfig {
-    /// NCM 解密工具路径（如 ncmdump.exe）。置空或指向不存在的文件 = 未配置。
-    /// 唯一开关 = tool_ready()（tool_path 指向存在的文件），指定了工具即自动转换所有 .ncm。
+    /// NCM 插件启用开关。禁用时工具文件保留在 plugin 目录，随时可再开启。
+    /// `#[serde(default = "default_enabled")]`：老配置无此键时默认启用，升级不静默失效。
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    /// NCM 解密工具路径（安装后指向 `<exe目录>/plugin/` 下的文件）。
+    /// 置空或指向不存在的文件 = 未安装。
     #[serde(default)]
     pub tool_path: PathBuf,
     #[serde(default = "default_command_template")]
     pub command_template: String,
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 /// NCM 命令模板默认值。
@@ -144,14 +150,18 @@ fn default_command_template() -> String {
 
 impl Default for NcmConfig {
     fn default() -> Self {
-        Self { tool_path: PathBuf::new(), command_template: default_command_template() }
+        Self {
+            enabled: true,
+            tool_path: PathBuf::new(),
+            command_template: default_command_template(),
+        }
     }
 }
 
 impl NcmConfig {
-    /// NCM 转换的唯一开关：指定了工具（路径存在）即视为已配置，所有 .ncm 自动转换。
+    /// NCM 转换的唯一开关：插件启用且工具文件存在才视为就绪。
     pub fn tool_ready(&self) -> bool {
-        self.tool_path.is_file()
+        self.enabled && self.tool_path.is_file()
     }
 }
 
@@ -1155,7 +1165,8 @@ pub fn default_app_settings() -> AppSettings {
             library_dir: PathBuf::new(), // 未设置（向导或设置页指定后才写入）
         },
         ncm: NcmConfig {
-            tool_path: PathBuf::new(), // 未配置（指定工具后写入，含 .mt/tools 内副本路径）
+            enabled: true,
+            tool_path: PathBuf::new(), // 未安装（安装后写入 <exe目录>/plugin/ 下工具路径）
             command_template: r#"{tool} "{input}""#.into(),
         },
         scanner: ScannerConfig {
@@ -1188,7 +1199,6 @@ pub fn default_library_settings(library_dir: &Path) -> LibrarySettings {
             download_dir: library_dir.join("download"),
             download_ing_dir: library_dir.join("download").join("ing"),
             ncm_raw_dir: library_dir.join("download").join("ncm"),
-            tools_dir: mt.join("tools"),
         },
         library: LibraryConfig {
             file_scheme: "artist_album".into(),
@@ -1235,6 +1245,12 @@ pub fn app_dir() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 插件目录（app 级，跨曲库共享）：`<exe目录>/plugin/`。
+/// 目录本身只由程序创建；插件二进制由用户自行放入，不随程序分发。
+pub fn plugin_dir() -> PathBuf {
+    app_dir().join("plugin")
 }
 
 // ============================================================
@@ -1297,13 +1313,14 @@ impl Config {
     /// 确保运行时目录（app_data / download_root / download 体系 / ncm 归档）存在。
     pub fn ensure_dirs(&self) -> Result<()> {
         let pending = self.paths.pending_ncm_dir();
+        let plugin = plugin_dir();
         for d in [&self.paths.app_data,
                   &self.paths.download_root,
                   &self.paths.download_dir,
                   &self.paths.download_ing_dir,
                   &self.paths.ncm_raw_dir,
                   &pending,
-                  &self.paths.tools_dir] {
+                  &plugin] {
             std::fs::create_dir_all(d)?;
         }
         Ok(())
@@ -2296,7 +2313,6 @@ pub fn load_startup() -> Result<LoadedConfig> {
                     download_dir: guest.join("download"),
                     download_ing_dir: guest.join("download").join("ing"),
                     ncm_raw_dir: guest.join("download").join("ncm"),
-                    tools_dir: guest.join("tools"),
                 },
                 library: LibraryConfig {
                     file_scheme: "artist_album".into(),
@@ -2345,9 +2361,8 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
         // 限制长度，避免极端输入影响 UI / 配置可读性。
         trimmed.chars().take(120).collect()
     };
-    // NCM 开关 = tool_ready()：.mt/tools/ 下检测到工具则用其路径；否则置空（未配置，.ncm 暂存 pendingNcm）。
-    lib.paths.tools_dir = mt.join("tools");
-    let detected = detect_ncm_tool(&mt).unwrap_or_else(PathBuf::new);
+    // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 暂存 pendingNcm）。
+    let detected = detect_ncm_tool().unwrap_or_else(PathBuf::new);
 
     // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 导入源 / 界面偏好等），曲库级用新建的。
     // 用兼容感知加载：坏配置不再静默清空，而是先备份原文件再重建。
@@ -2386,7 +2401,6 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     cfg.paths.download_dir = library_dir.join("download");
     cfg.paths.download_ing_dir = library_dir.join("download").join("ing");
     cfg.paths.ncm_raw_dir = library_dir.join("download").join("ncm");
-    cfg.paths.tools_dir = mt.join("tools");
     if LibraryConfig::is_valid_scheme(scheme) {
         cfg.library.file_scheme = scheme.to_string();
     }
@@ -2400,7 +2414,7 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     } else {
         trimmed.chars().take(120).collect()
     };
-    cfg.ncm.tool_path = detect_ncm_tool(&mt).unwrap_or_else(PathBuf::new);
+    cfg.ncm.tool_path = detect_ncm_tool().unwrap_or_else(PathBuf::new);
     cfg
 }
 
@@ -2409,12 +2423,12 @@ pub fn resolve_download_root(app_data: &Path) -> PathBuf {
     app_data.parent().unwrap_or(app_data).to_path_buf()
 }
 
-/// 在 .mt/tools/ 下检测 ncm 解密工具（候选名）。找到返回其路径。
-pub fn detect_ncm_tool(app_data: &Path) -> Option<PathBuf> {
-    let tools = app_data.join("tools");
+/// 在 `<exe目录>/plugin/` 下检测 ncm 解密工具（候选名）。找到返回其路径。
+pub fn detect_ncm_tool() -> Option<PathBuf> {
+    let dir = plugin_dir();
     const CANDIDATES: &[&str] = &["ncmdump.exe", "ncmdump", "ncmpy.exe"];
     for name in CANDIDATES {
-        let p = tools.join(name);
+        let p = dir.join(name);
         if p.is_file() {
             return Some(p);
         }
@@ -2537,7 +2551,6 @@ mod config_tests {
             download_dir = "./musiclibrary/download"
             download_ing_dir = "./musiclibrary/download/ing"
             ncm_raw_dir = "./musiclibrary/download/ncm"
-            tools_dir = "./tools"
             [netease]
             library_dir = ""
             [ncm]
@@ -2576,8 +2589,7 @@ mod config_tests {
         assert_eq!(app.netease.library_dir, PathBuf::from("D:/Music"));
         assert_eq!(app.last_library_dir, Some(PathBuf::from("E:/Lib")));
         assert_eq!(lib.library.name, "曲库A");
-        // 曲库级不应携带 app 级字段。
-        assert!(!lib.paths.tools_dir.as_os_str().is_empty());
+        // 曲库级不应携带 app 级字段（NCM 工具路径属 app 级，见上方断言）。
 
         let merged = Config::merge(&app, &lib);
         assert_eq!(merged.library.name, "曲库A");
@@ -2614,7 +2626,6 @@ mod config_tests {
             download_dir = "./musiclibrary/download"
             download_ing_dir = "./musiclibrary/download/ing"
             ncm_raw_dir = "./musiclibrary/download/ncm"
-            tools_dir = "./tools"
             [netease]
             library_dir = "D:/Music"
             [ncm]

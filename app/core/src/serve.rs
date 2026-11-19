@@ -411,6 +411,11 @@ fn build_router(
         .route("/api/pick-ncm-tool", post(pick_ncm_tool_handler))
         .route("/api/ncm-tool", post(ncm_tool_handler))
         .route("/api/ncm/organize", post(ncm_organize_handler))
+        // 插件（L1 伪插件：当前仅 NCM 转换器一项）
+        .route("/api/plugins", get(plugins_list_handler))
+        .route("/api/plugins/install", post(plugin_install_handler))
+        .route("/api/plugins/toggle", post(plugin_toggle_handler))
+        .route("/api/plugins/remove", post(plugin_remove_handler))
         .route("/api/reorganize", post(reorganize_handler))
         .route("/api/columns", get(columns_get_handler).post(columns_post_handler))
         .route("/api/ui-prefs", get(ui_prefs_get_handler).post(ui_prefs_post_handler))
@@ -564,8 +569,9 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let library_dir = cfg_guard.paths.download_root.to_string_lossy().to_string();
     let file_scheme = cfg_guard.library.file_scheme.clone();
     let library_name = cfg_guard.library.name.clone();
-    // NCM 开关 = tool_ready()（指定了工具即自动转换）。
+    // NCM 开关 = tool_ready()（插件启用且工具文件存在才自动转换）。
     let ncm_ready = cfg_guard.ncm.tool_ready();
+    let ncm_enabled = cfg_guard.ncm.enabled;
     let ncm_tool = cfg_guard.ncm.tool_path.to_string_lossy().to_string();
     let track_columns = cfg_guard.ui.track_columns.clone();
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
@@ -629,6 +635,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "netease_library_dir": netease_library_dir,
             "file_scheme": file_scheme,
             "ncm_ready": ncm_ready,
+            "ncm_enabled": ncm_enabled,
             "ncm_tool": ncm_tool,
             "pending_ncm": pending_ncm,
             "loose_ncm": loose_ncm,
@@ -1375,8 +1382,8 @@ struct NcmToolRequest {
     copy_to_library: bool,
 }
 
-/// 指定 NCM 解密工具：copy_to_library=true 时复制到 .mt/tools 并用该路径；否则用原路径。
-/// 路径写入 .mt/config.toml 的 [ncm]（docs/05 §6）。
+/// 兼容端点：指定 NCM 工具路径。copy_to_library=true 时复制到 `<exe目录>/plugin/` 并用该路径；
+/// 否则用原路径。插件化后前端统一走 `/api/plugins/install`，本端点保留供旧客户端/向导过渡。
 async fn ncm_tool_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<NcmToolRequest>,
@@ -1389,23 +1396,13 @@ async fn ncm_tool_handler(
     if !src_p.is_file() {
         return err_json("指定的文件不存在");
     }
-    let cp = st.config_path.lock().unwrap().clone();
-    // .mt/config.toml → parent(.mt) → parent(曲库根)
-    let library_root = cp
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|p| p.to_path_buf());
 
     let final_path = if body.copy_to_library {
-        let lib = match library_root {
-            Some(l) => l,
-            None => return err_json("无法确定曲库目录"),
-        };
-        let tools = lib.join(".mt").join("tools");
-        if let Err(e) = std::fs::create_dir_all(&tools) {
-            return err_json(&format!("创建 tools 目录失败：{e}"));
+        let dir = crate::config::plugin_dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            return err_json(&format!("创建 plugin 目录失败：{e}"));
         }
-        let dst = tools.join(src_p.file_name().unwrap_or_default());
+        let dst = dir.join(src_p.file_name().unwrap_or_default());
         if let Err(e) = std::fs::copy(&src_p, &dst) {
             return err_json(&format!("复制工具失败：{e}"));
         }
@@ -1480,6 +1477,164 @@ async fn pick_ncm_tool_handler(State(st): State<AppState>) -> Response {
     };
     restore_focus_after_dialog();
     resp
+}
+
+/// 插件管理列表（L1 伪插件：当前仅 NCM 转换器一项）。
+/// installed = 工具文件存在于 plugin 目录；enabled = 用户开关；ready = 两者皆真。
+async fn plugins_list_handler(State(st): State<AppState>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let tool = cfg.ncm.tool_path.clone();
+    let installed = tool.is_file();
+    let enabled = cfg.ncm.enabled;
+    let version = {
+        // 从工具文件名提取版本（如 ncmdump-1.5.1.exe → 1.5.1），失败则留空由前端显示「—」。
+        let stem = tool.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let digits: String = stem
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        let parts: Vec<&str> = digits.split('.').filter(|s| !s.is_empty()).collect();
+        if (2..=4).contains(&parts.len()) { digits } else { String::new() }
+    };
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "plugins": [{
+            "id": "ncm",
+            "name": "NCM 转换器",
+            "description": "将网易云 .ncm 加密文件还原为原始音频（调用外部 ncmdump 工具）",
+            "installed": installed,
+            "enabled": enabled,
+            "ready": installed && enabled,
+            "version": version,
+            "path": tool.to_string_lossy(),
+            "dir": crate::config::plugin_dir().to_string_lossy(),
+        }]
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct PluginToggleRequest {
+    id: String,
+    enabled: bool,
+}
+
+/// 开启 / 关闭插件：只改 enabled，工具文件保留在 plugin 目录，随时可恢复。
+async fn plugin_toggle_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<PluginToggleRequest>,
+) -> Response {
+    if body.id != "ncm" {
+        return err_json("未知插件");
+    }
+    let mut cfg = st.cfg.lock().unwrap().clone();
+    cfg.ncm.enabled = body.enabled;
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    if let Err(e) = cfg.save_app(&app_cp) {
+        return err_json(&format!("保存配置失败：{e}"));
+    }
+    *st.cfg.lock().unwrap() = cfg;
+    axum::Json(serde_json::json!({ "ok": true, "enabled": body.enabled })).into_response()
+}
+
+#[derive(Deserialize)]
+struct PluginRemoveRequest {
+    id: String,
+}
+
+/// 删除插件：物理删除 plugin 目录下的工具文件，并清空 tool_path。
+/// 严格校验目标文件位于 plugin_dir 内，防止路径穿越误删其它文件。
+async fn plugin_remove_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<PluginRemoveRequest>,
+) -> Response {
+    if body.id != "ncm" {
+        return err_json("未知插件");
+    }
+    let mut cfg = st.cfg.lock().unwrap().clone();
+    let tool = cfg.ncm.tool_path.clone();
+    let dir = crate::config::plugin_dir();
+    // 校验：路径必须是 plugin_dir 的直接子文件（canonicalize 后仍在 plugin_dir 内）。
+    let in_dir = tool.parent().map(|p| p == dir.as_path()).unwrap_or(false)
+        || tool.canonicalize().ok().and_then(|c| c.parent().map(|p| p == dir.as_path())).unwrap_or(false);
+    if tool.as_os_str().is_empty() || !in_dir {
+        return err_json("插件工具路径不在 plugin 目录内，未执行删除");
+    }
+    if let Err(e) = std::fs::remove_file(&tool) {
+        return err_json(&format!("删除插件文件失败：{e}"));
+    }
+    cfg.ncm.tool_path = PathBuf::new();
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    if let Err(e) = cfg.save_app(&app_cp) {
+        return err_json(&format!("保存配置失败：{e}"));
+    }
+    *st.cfg.lock().unwrap() = cfg;
+    axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+/// 安装插件（当前仅 NCM）：原生选文件 → 复制到 `<exe目录>/plugin/` → 写配置并启用 → 回补积压 .ncm。
+/// 复制是必然动作，前端无需也不应指定路径。
+async fn plugin_install_handler(State(st): State<AppState>) -> Response {
+    let init_dir = crate::config::app_dir();
+    let picked = blocking(move || {
+        rfd::FileDialog::new()
+            .set_title("选择 NCM 解密工具（ncmdump.exe）")
+            .set_directory(init_dir)
+            .add_filter("可执行文件", &["exe"])
+            .pick_file()
+    })
+    .await;
+    let Some(src) = picked else {
+        restore_focus_after_dialog();
+        return axum::Json(serde_json::json!({ "ok": true, "canceled": true })).into_response();
+    };
+
+    let dir = crate::config::plugin_dir();
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        restore_focus_after_dialog();
+        return err_json(&format!("创建 plugin 目录失败：{e}"));
+    }
+    let dst = dir.join(src.file_name().unwrap_or_default());
+    if let Err(e) = std::fs::copy(&src, &dst) {
+        restore_focus_after_dialog();
+        return err_json(&format!("复制工具失败：{e}"));
+    }
+    restore_focus_after_dialog();
+
+    let mut cfg = st.cfg.lock().unwrap().clone();
+    cfg.ncm.tool_path = dst.clone();
+    cfg.ncm.enabled = true;
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    if let Err(e) = cfg.save_app(&app_cp) {
+        return err_json(&format!("保存配置失败：{e}"));
+    }
+    *st.cfg.lock().unwrap() = cfg.clone();
+
+    // 安装后自动处理 pendingNcm 积压（同 ncm_tool_handler 的既有语义）。
+    let conn = st.conn.clone();
+    let tracker = st.import_progress.clone();
+    tracker.start("NCM 积压转换");
+    let t = tracker.clone();
+    let backlog = blocking(move || {
+        let c = conn.lock().unwrap();
+        import::process_pending_ncm_with_progress(&cfg, &c, &t)
+    })
+    .await;
+    tracker.finish();
+
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "tool_path": dst.to_string_lossy(),
+        "tool_ready": true,
+        "backlog": {
+            "imported": backlog.imported,
+            "skipped": backlog.skipped,
+            "pending": backlog.pending,
+            "failed": backlog.failed,
+            "held": backlog.held
+        }
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

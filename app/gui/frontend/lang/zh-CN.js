@@ -20,15 +20,13 @@
     'sources.add': '添加曲源',
     'sources.add_title': '添加曲源',
     'sources.duplicates': '待处理重复',
-    'sources.ncm': 'NCM 工具',
-    // v0.14.0：网易云 NCM 导入重设计 —— 探测引导弹窗 / 跳过口径 / 重复版本位置
+    // v0.16.0：插件化后引导改为「安装插件」语义（原 sources.ncm / sources.ncm_not_ready 随曲源旧 NCM 块移除而删除）
     'sources.ncm_guide_title': '检测到网易云加密歌曲',
-    'sources.ncm_guide_text': '该目录包含 .ncm 加密文件。未配置 NCM 工具时会跳过并留在源目录，只导入普通音频；配置后导入曲源即可处理。',
-    'sources.ncm_setup_now': '现在设置',
-    'sources.ncm_setup_later': '暂不设置',
-    'sources.ncm_not_ready': '未配置（.ncm 加密文件会跳过并留在源目录）',
+    'sources.ncm_guide_text': '该目录包含 .ncm 加密文件。未安装 NCM 插件时会跳过并留在源目录，只导入普通音频；安装插件后导入曲源即可处理。',
+    'sources.ncm_setup_now': '现在安装',
+    'sources.ncm_setup_later': '暂不安装',
     'sources.ncm_found_ready': '发现 .ncm 加密文件，导入时会转换',
-    'sources.ncm_found_pending': '发现 .ncm 加密文件，未配置工具时会跳过并留在源目录',
+    'sources.ncm_found_pending': '发现 .ncm 加密文件，未安装插件时会跳过并留在源目录',
     // v0.12.7：曲源总览分页 / rail 曲源页 / 进度面板
     'sources.tab': '曲源',
     'sources.overview': '曲源总览',

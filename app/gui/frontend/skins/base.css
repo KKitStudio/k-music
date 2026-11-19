@@ -1390,7 +1390,8 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal #ov-update-all, #settings-modal #sources-add,
 #settings-modal #src-browse, #settings-modal #src-save, #settings-modal #src-import,
 #settings-modal #src-delete, #settings-modal #src-dup-apply,
-#settings-modal #src-ncm-pick, #settings-modal #src-ncm-apply, #settings-modal #src-ncm-organize {
+#settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh,
+#settings-modal #plugin-toggle, #settings-modal #plugin-organize, #settings-modal #plugin-remove {
   width: 120px; text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
@@ -1911,13 +1912,13 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #sources-modal #add-src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 
-/* v0.14.9：四块统一「左内容 / 右按钮列」——永远 grid 两栏（右栏固定 240px，四块左边界对齐）。
+/* v0.14.9：四块统一「左内容 / 右按钮列」——永远 grid 两栏（右栏固定 160px，四块左边界对齐）。
    按钮始终在右栏；右栏内默认横排（flex row wrap）；仅当左栏自然高 >= 按钮竖排高时加 .side-actions → 右栏内改竖排（column）。 */
 #settings-modal .src-pane .src-pane-block { margin-bottom: 12px; }
 #settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--text-soft); }
 #settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
 #settings-modal .src-pane .src-block {
-  display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
 #settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
 #settings-modal .src-pane .src-block .src-block-actions {
@@ -1940,7 +1941,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* .src-split 类名在块②保留作既有断言锚点；分栏统一由 .src-block 承担，两条规则同形避免优先级冲突 */
 #settings-modal .src-pane .src-block.src-split,
 #settings-modal .src-pane .src-block.src-split.side-actions {
-  display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
 /* 块②左栏：曲源列表 + 点选后向下树形展开的详情（左侧竖线 + 缩进） */
 #settings-modal .src-pane #src-form {
@@ -2093,7 +2094,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
    作用域严格限于设置弹窗的 library 子页 .lib-block，不动曲源总览、其它子页与主界面。
    modern.css 经 @import 继承本段；每块各 1 个按钮，故固定竖排、无需 JS 高度仲裁。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-block {
-  display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-main { min-width: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
@@ -2103,12 +2104,45 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
   width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
-/* 窄屏退回单栏、按钮横排块底（宽屏保持右栏 240px） */
+/* 窄屏退回单栏、按钮横排块底（宽屏保持右栏 160px） */
 @media (max-width: 1000px) {
   #settings-modal .settings-pane[data-pane="library"] .lib-block {
     grid-template-columns: minmax(0, 1fr);
   }
   #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
+    flex-direction: row; align-items: center; justify-content: flex-end; margin-top: 10px;
+  }
+}
+
+/* ---------- v0.16.0 设置→插件子页：左栏插件列表 + 右栏竖排按钮(160px) ----------
+   风格对齐曲源总览 / 曲库子页；固定竖排，无需 JS 高度仲裁；窄屏单栏回退。 */
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-block {
+  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
+}
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main { min-width: 0; }
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 8px;
+}
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
+  width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;
+}
+#settings-modal .plugin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+#settings-modal .plugin-item {
+  border: 1px solid var(--divider); border-radius: 8px; padding: 10px 12px;
+  background: var(--surface-2);
+}
+#settings-modal .plugin-item-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#settings-modal .plugin-name { font-size: 14px; font-weight: 600; color: var(--text); }
+#settings-modal .plugin-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+#settings-modal .plugin-badge.ok { color: #00B42A; background: rgba(0, 180, 42, .1); }
+#settings-modal .plugin-badge.warn { color: #FF7D00; background: rgba(255, 125, 0, .1); }
+#settings-modal .plugin-badge.muted { color: var(--text-soft); background: var(--divider); }
+#settings-modal .plugin-desc { margin-top: 6px; font-size: 12px; color: var(--text-soft); line-height: 1.5; }
+#settings-modal .plugin-meta { margin-top: 6px; font-size: 11px; color: var(--text-soft); }
+#settings-modal .plugin-empty { padding: 16px; text-align: center; color: var(--text-soft); font-size: 12px; }
+@media (max-width: 1000px) {
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block { grid-template-columns: minmax(0, 1fr); }
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
     flex-direction: row; align-items: center; justify-content: flex-end; margin-top: 10px;
   }
 }

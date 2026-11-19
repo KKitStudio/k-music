@@ -490,17 +490,12 @@
         <div id="wiz-netease-status" class="ncm-status"></div>
       </div>
 
-      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现 -->
+      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。插件化后不再填路径，统一到 设置→插件 安装。 -->
       <div class="wizard-step" data-step="4" hidden id="wiz-ncm-step">
-        <h4>NCM 解密工具（可选）</h4>
-        <p class="modal-hint">检测到网易云曲库或 .ncm 文件，可在此指定 ncmdump.exe；没有可跳过，之后也能在「来源管理」里补配。</p>
+        <h4>NCM 转换器插件（可选）</h4>
+        <p class="modal-hint">检测到网易云曲库或 .ncm 文件。如需转换加密歌曲，请在初始化完成后到「设置 → 插件」安装 NCM 转换器；没有可跳过，之后也能随时补装。</p>
         <p class="modal-hint">请注意，转换加密音乐文件的行为本身可能涉及版权问题。请确保你转换的音乐是已购买或拥有合法使用权限的，仅供自己方便使用，不要用于传播。</p>
-        <div id="wiz-ncm-status" class="ncm-status">未指定 NCM 工具</div>
-        <div class="directory-picker">
-          <input id="wiz-ncm-input" type="text" autocomplete="off" placeholder="ncmdump.exe 路径（可选）" />
-          <button id="wiz-ncm-pick" class="md-btn" type="button">选择文件…</button>
-        </div>
-        <label class="copy-opt"><input type="checkbox" id="wiz-ncm-copy" checked /> 复制到本曲库 .mt/tools</label>
+        <div id="wiz-ncm-status" class="ncm-status">插件状态：未安装</div>
       </div>
       </div><!-- /wizard-body -->
 
@@ -535,7 +530,11 @@
           </button>
           <button class="settings-tab" type="button" data-tab="import">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            <span><strong data-i18n="sources.title">曲源总览</strong><small>曲源 重复 NCM 工具</small></span>
+            <span><strong data-i18n="sources.title">曲源总览</strong><small>曲源 重复</small></span>
+          </button>
+          <button class="settings-tab" type="button" data-tab="plugins">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
+            <span><strong>插件</strong><small>NCM 转换器</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="columns">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
@@ -780,23 +779,6 @@
               </div>
             </div>
 
-            <!-- 3. 转换工具（NCM）：左栏状态文字+勾选；路径输入框未配置时 hidden（DOM 保留供 JS 取值）；右栏三按钮 -->
-            <div class="settings-section src-pane-block src-block" id="src-ncm-block">
-              <div class="src-block-main">
-                <h4>转换工具</h4>
-                <h5 class="dup-sub-title" data-i18n="sources.ncm">NCM 工具</h5>
-                <p class="modal-hint">请确保转换的是已购买或拥有合法使用权限的音乐，仅供自己方便使用，不要传播。</p>
-                <div id="src-ncm-status" class="settings-value"></div>
-                <input id="src-ncm-input" type="text" autocomplete="off" placeholder="ncmdump.exe 路径（可选）" hidden />
-                <label class="copy-opt"><input type="checkbox" id="src-ncm-copy" checked /> 复制到本曲库 .mt/tools</label>
-              </div>
-              <div class="src-block-actions">
-                <button id="src-ncm-pick" class="md-btn" type="button">选择文件…</button>
-                <button id="src-ncm-apply" class="md-btn primary" type="button">应用 NCM 工具</button>
-                <button id="src-ncm-organize" class="md-btn" type="button">转换积压 .ncm</button>
-              </div>
-            </div>
-
           </div><!-- /pane: import -->
 
           <div class="settings-pane" data-pane="columns">
@@ -851,6 +833,27 @@
         <p class="modal-hint" id="set-auto-count-hint"></p>
       </div>
           </div><!-- /pane: playback -->
+
+          <!-- 插件管理页（L1 伪插件）：左栏插件列表 + 右栏竖排按钮；当前仅 NCM 转换器一项。 -->
+          <div class="settings-pane" data-pane="plugins">
+            <div class="settings-pane-head"><h4>插件</h4></div>
+
+            <div class="settings-section plugin-block" id="plugin-block">
+              <div class="plugin-block-main">
+                <h5 class="dup-sub-title">已安装插件</h5>
+                <p class="modal-hint">插件存放于应用目录 <code id="plugin-dir-text">plugin/</code>，不随程序分发。请选择已购买或拥有合法使用权限的音乐，仅供自己方便使用，不要传播。</p>
+                <div id="plugin-list" class="plugin-list"></div>
+              </div>
+              <div class="plugin-block-actions">
+                <button id="plugin-install" class="md-btn primary" type="button">安装插件…</button>
+                <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
+                <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
+                <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
+                <button id="plugin-organize" class="md-btn" type="button" hidden>转换积压 .ncm</button>
+                <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>
+              </div>
+            </div>
+          </div><!-- /pane: plugins -->
 
           <!-- FR-30：联网设置页。默认全部关闭；总闸关闭时子项只灰显禁用、值保留不清零。 -->
           <div class="settings-pane" data-pane="network">

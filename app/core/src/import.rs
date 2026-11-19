@@ -868,7 +868,8 @@ mod import_ncm_tests {
         // sample 与源文件夹都放在 root 之外，避免被曲库音频计数误计。
         let sample = std::env::temp_dir().join(format!("mt_imp_smp_{}.wav", std::process::id()));
         write_valid_wav(&sample);
-        let tool_path = cfg.paths.tools_dir.join("fake_ncmdump.cmd");
+        let tool_path = root.join("tools").join("fake_ncmdump.cmd");
+        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
         let cmd = format!(
             "@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n",
             sample.display()
@@ -936,7 +937,8 @@ mod import_ncm_tests {
 
         let sample = std::env::temp_dir().join(format!("mt_imp_smp_{}_dedup.wav", std::process::id()));
         write_valid_wav(&sample);
-        let tool_path = cfg.paths.tools_dir.join("fake_ncmdump.cmd");
+        let tool_path = root.join("tools").join("fake_ncmdump.cmd");
+        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
         std::fs::write(
             &tool_path,
             format!("@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n", sample.display()),

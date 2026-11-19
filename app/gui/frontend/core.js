@@ -83,9 +83,12 @@ const state = {
   updateBarDismissed: false,
   file_scheme: 'artist_album',
   ncm_ready: false,
+  ncm_enabled: true,
   ncm_tool: '',
   // v0.14.0：添加曲源探测到网易云时的 NCM 引导，会话内只弹一次。
   ncmGuideShown: false,
+  // 插件页状态（GET /api/plugins）。
+  plugins: [],
   pending_ncm: 0,
   // FR-22：未决重复组数（W15 只统计当前曲库、按组数）与挂起目录 / 独立日志路径。
   pendingDuplicates: 0,
@@ -881,6 +884,7 @@ async function refreshStatus() {
     state.netease_library_dir = data.netease_library_dir || '';
     state.file_scheme = data.file_scheme || 'artist_album';
     state.ncm_ready = !!data.ncm_ready;
+    state.ncm_enabled = data.ncm_enabled !== false;
     state.ncm_tool = data.ncm_tool || '';
     state.pending_ncm = data.pending_ncm || 0;
     state.pendingDuplicates = Number(data.pending_duplicates) || 0;
@@ -4056,6 +4060,7 @@ document.querySelectorAll('#settings-modal .settings-nav > .settings-tab').forEa
   tab.addEventListener('click', () => {
     // v0.12.11：设置里「曲源总览」是普通子页面，不弹独立窗口；切进去时刷新四块常显内容。
     if (tab.dataset.tab === 'import') { activateSettingsTab('import'); refreshSourcesPage(); return; }
+    if (tab.dataset.tab === 'plugins') { activateSettingsTab('plugins'); refreshPluginsPage(); return; }
     activateSettingsTab(tab.dataset.tab);
   });
 });
@@ -4455,7 +4460,6 @@ async function loadSources() {
   }
   renderSourcesList();
   renderSourceForm();
-  renderSourcesNcm();
 }
 
 /** 曲源信息列表（v0.12.14 A1）：与歌曲表同口径的简约紧凑单行 —— 名称 + 状态圆点。
@@ -4628,18 +4632,6 @@ async function loadSourceTracks(id) {
   renderActiveDetail();
 }
 
-function renderSourcesNcm() {
-  const el = $('src-ncm-status');
-  if (!el) return;
-  el.textContent = state.ncm_ready
-    ? ('已启用：' + (state.ncm_tool || ''))
-    : t('sources.ncm_not_ready', { _fallback: '未配置（.ncm 加密文件会跳过并留在源目录）' });
-  const input = $('src-ncm-input');
-  if (!input) return;
-  if (!input.value) input.value = state.ncm_tool || '';
-  // v0.14.8：未配置且不显示路径时隐藏空输入框；已配置或有用户选择值则显示（DOM 始终保留供 JS 取值）。
-  input.hidden = !state.ncm_ready && !input.value;
-}
 
 /** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把右栏动作整体隐藏）。 */
 function setSourceFormReadonly(ro) {
@@ -4724,14 +4716,14 @@ async function probeSourceDir(path, quiet, p, guide) {
     ? '检测为网易云曲库：只加不删，强制复制' : '普通本地目录：可选复制或移动');
   if (data.ncm_found) bits.push(state.ncm_ready
     ? t('sources.ncm_found_ready', { _fallback: '发现 .ncm 加密文件，导入时会转换' })
-    : t('sources.ncm_found_pending', { _fallback: '发现 .ncm 加密文件，未配置工具时会跳过并留在源目录' }));
+    : t('sources.ncm_found_pending', { _fallback: '发现 .ncm 加密文件，未安装插件时会跳过并留在源目录' }));
   const el = $(prefix + '-probe');
   if (el) el.textContent = bits.join('；');
   if (guide && prefix === 'add-src') await maybeGuideNcmTool(data);
   return Object.assign({ path }, data);
 }
 
-/** 添加曲源探测到网易云且无 NCM 工具时引导配置；会话内只提示一次。 */
+/** 添加曲源探测到网易云且未安装 NCM 插件时引导；会话内只提示一次。 */
 async function maybeGuideNcmTool(data) {
   if (state.ncm_ready || state.ncmGuideShown) return;
   if (!data.is_netease || !data.ncm_found) return;
@@ -4739,25 +4731,17 @@ async function maybeGuideNcmTool(data) {
   const choice = await showDialog({
     title: t('sources.ncm_guide_title', { _fallback: '检测到网易云加密歌曲' }),
     text: t('sources.ncm_guide_text', {
-      _fallback: '该目录包含 .ncm 加密文件。未配置 NCM 工具时会跳过并留在源目录，只导入普通音频；配置后导入曲源即可处理。',
+      _fallback: '该目录包含 .ncm 加密文件。未安装 NCM 插件时会跳过并留在源目录，只导入普通音频；安装插件后导入曲源即可处理。',
     }),
-    okText: t('sources.ncm_setup_now', { _fallback: '现在设置' }),
-    cancelText: t('sources.ncm_setup_later', { _fallback: '暂不设置' }),
+    okText: t('sources.ncm_setup_now', { _fallback: '现在安装' }),
+    cancelText: t('sources.ncm_setup_later', { _fallback: '暂不安装' }),
     cancelValue: 'later',
   });
   if (choice === 'later') return;
   closeSourceAddModal();
-  await openSourcesPage();
-  const input = $('src-ncm-input');
-  if (!input) return;
-  // v0.14.8：引导「现在设置」时输入框默认 hidden，先解除才能 focus / 让用户看到。
-  input.hidden = false;
-  const block = input.closest('.settings-section');
-  const content = document.querySelector('#settings-modal .settings-content');
-  if (block && content) {
-    content.scrollTop += block.getBoundingClientRect().top - content.getBoundingClientRect().top - 8;
-  }
-  input.focus();
+  openSettings();
+  activateSettingsTab('plugins');
+  refreshPluginsPage();
 }
 
 async function pickSourceDir(p) {
@@ -4969,16 +4953,6 @@ $('sv-list').addEventListener('dblclick', (e) => {
   if (first) startPlayback(first, 'sources', { fullGroup: true });
   else setHint('该曲源暂无可播放的歌曲');
 });
-$('src-ncm-pick').addEventListener('click', () => pickNcmTool('src-ncm-input'));
-$('src-ncm-apply').addEventListener('click', () => applyNcmTool('src-ncm-input', 'src-ncm-copy'));
-$('src-ncm-organize').addEventListener('click', () => {
-  if (!$('src-ncm-input').value.trim()) {
-    setHint('请先指定 NCM 工具文件；应用后会自动回补积压的 .ncm');
-    return;
-  }
-  applyNcmTool('src-ncm-input', 'src-ncm-copy');
-});
-
 // ---------- 下载管理（队列监控 / 控制）----------
 function openDownloads() {
   $('downloads-panel').hidden = false;
@@ -5086,7 +5060,6 @@ function showInitWizard() {
   } else {
     $('wiz-name-input').value = '';
   }
-  $('wiz-ncm-input').value = '';
   $('wiz-netease-input').value = '';
   $('wiz-netease-status').textContent = '';
   renderWizStep();
@@ -5169,7 +5142,6 @@ $('wiz-next').addEventListener('click', async () => {
 });
 $('wiz-prev').addEventListener('click', () => { if (wizStep > 1) { wizStep--; renderWizStep(); } });
 $('wiz-skip').addEventListener('click', finishInit);
-$('wiz-ncm-pick').addEventListener('click', () => pickNcmTool('wiz-ncm-input'));
 $('wiz-finish').addEventListener('click', finishInit);
 
 async function finishInit() {
@@ -5185,9 +5157,7 @@ async function finishInit() {
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '初始化失败'); return; }
   state.library_dir = r.data.library_dir;
   state.library_name = r.data.library_name || library_name;
-  // 条件步骤：仅当 NCM 引导确实出现过、且用户填了工具路径才应用。
-  const ncmPath = $('wiz-ncm-input').value.trim();
-  if (wizNeedNcm && ncmPath) await applyNcmTool('wiz-ncm-input', 'wiz-ncm-copy');
+  // 插件化后向导不再指定 NCM 工具路径；如需转换请到「设置 → 插件」安装。
   // 来源目录：统一走 /api/sources（后端自动检测网易云 + 强制复制），不再有独立的网易云导入界面。
   const sourcePath = $('wiz-netease-input').value.trim();
   if (sourcePath) {
@@ -5220,48 +5190,151 @@ async function finishInit() {
   loadTracks($('search').value);
 }
 
-// ---------- NCM 工具指定 ----------
-async function pickNcmTool(inputId) {
-  const { data } = await api('/api/pick-ncm-tool', { method: 'POST' });
-  if (data && data.ok && !data.canceled && data.path) {
-    const input = $(inputId);
-    input.value = data.path;
-    // v0.14.8：选中文件后解除隐藏，让用户看到所选路径；DOM 始终在，applyNcmTool 照常取值。
-    if (inputId === 'src-ncm-input') input.hidden = false;
-  } else if (!data || !data.ok) setHint((data && data.error) || '打开文件选择失败');
+// ---------- 插件管理（L1 伪插件：当前仅 NCM 转换器）----------
+function pluginNcm() {
+  return (state.plugins || []).find((p) => p.id === 'ncm') || null;
 }
-async function applyNcmTool(inputId, copyId) {
-  const path = $(inputId).value.trim();
-  if (!path) { setHint('请先选择 NCM 工具文件'); return; }
-  const copy = $(copyId).checked;
-  setHint('应用 NCM 工具中…');
-  // 指定工具后会自动回补 pendingNcm 积压（可能几十上百首）→ 打开进度面板。
+
+/** 渲染插件页：左栏列表 + 右栏按钮（依安装/启用状态切换文案与显隐）。 */
+function renderPluginsPage() {
+  const list = $('plugin-list');
+  if (!list) return;
+  const p = pluginNcm();
+  const dirEl = $('plugin-dir-text');
+  if (dirEl && p && p.dir) dirEl.textContent = p.dir;
+  if (!p) {
+    list.textContent = '未找到插件信息';
+    list.classList.add('plugin-empty');
+    return;
+  }
+  list.classList.remove('plugin-empty');
+  const statusCls = p.ready ? 'ok' : (p.installed ? 'warn' : 'muted');
+  const statusText = p.ready ? '已启用' : (p.installed ? '已禁用' : '未安装');
+  const version = p.version ? ` · v${p.version}` : '';
+
+  const item = document.createElement('div');
+  item.className = 'plugin-item';
+  item.dataset.id = 'ncm';
+  const head = document.createElement('div');
+  head.className = 'plugin-item-head';
+  const name = document.createElement('span');
+  name.className = 'plugin-name';
+  name.textContent = p.name || 'NCM 转换器';
+  const badge = document.createElement('span');
+  badge.className = 'plugin-badge ' + statusCls;
+  badge.textContent = statusText;
+  head.append(name, badge);
+  const desc = document.createElement('div');
+  desc.className = 'plugin-desc';
+  desc.textContent = p.description || '';
+  const meta = document.createElement('div');
+  meta.className = 'plugin-meta';
+  meta.textContent = '状态：' + statusText + version + (p.installed ? '' : ' · 请安装后使用');
+  item.append(head, desc, meta);
+  list.replaceChildren(item);
+  const toggleBtn = $('plugin-toggle');
+  if (toggleBtn) {
+    toggleBtn.hidden = !p.installed;
+    toggleBtn.textContent = p.enabled ? '关闭插件' : '开启插件';
+    toggleBtn.classList.toggle('primary', !p.enabled);
+  }
+  const removeBtn = $('plugin-remove');
+  if (removeBtn) removeBtn.hidden = !p.installed;
+  const organizeBtn = $('plugin-organize');
+  if (organizeBtn) organizeBtn.hidden = !p.installed;
+}
+
+async function refreshPluginsPage() {
+  const { data } = await api('/api/plugins');
+  if (data && data.ok) {
+    state.plugins = data.plugins || [];
+    renderPluginsPage();
+  }
+}
+
+async function installPlugin() {
+  setHint('安装插件中…');
   showProgressPanel('NCM 积压转换');
   startProgressPolling();
-  const { data } = await api('/api/ncm-tool', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path, copy_to_library: copy }),
-  });
+  const { data } = await api('/api/plugins/install', { method: 'POST' });
   finishProgressTask();
-  if (!data || !data.ok) { setHint((data && data.error) || '应用失败'); return; }
-  state.ncm_ready = !!data.tool_ready;
-  state.ncm_tool = data.tool_path || '';
-  if (data.backlog) {
-    const b = data.backlog;
+  if (!data || !data.ok) { setHint((data && data.error) || '安装失败'); return; }
+  if (data.canceled) { setHint('已取消安装'); return; }
+  const b = data.backlog;
+  if (b) {
     const empty = b.imported === 0 && b.pending === 0 && b.failed === 0
       && b.skipped === 0 && b.held === 0;
     if (empty) {
-      // 空积压：显示单行「无积压 .ncm / 0 首」而非留白进度条，几秒后自动消失。
       showProgressEmpty('无积压 .ncm / 0 首');
-      setHint('NCM 工具已应用：' + data.tool_path + '；无积压 .ncm');
       scheduleAutoHideProgressPanel(3000);
-      return;
+      setHint('NCM 插件已安装：' + data.tool_path + '；无积压 .ncm');
+    } else {
+      setHint(`NCM 插件已安装：${data.tool_path}；积压转换：入库 ${b.imported}，待转换 ${b.pending}，失败 ${b.failed}`);
     }
-    setHint(`NCM 工具已应用：${data.tool_path}；pendingNcm 积压转换：入库 ${b.imported}，待转换 ${b.pending}，失败 ${b.failed}`);
   } else {
-    setHint('NCM 工具已应用：' + data.tool_path);
+    setHint('NCM 插件已安装：' + data.tool_path);
   }
+  await refreshStatus();
+  await refreshPluginsPage();
 }
+
+async function togglePlugin() {
+  const p = pluginNcm();
+  if (!p) return;
+  const { data } = await api('/api/plugins/toggle', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'ncm', enabled: !p.enabled }),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '操作失败'); return; }
+  setHint(data.enabled ? 'NCM 插件已开启' : 'NCM 插件已关闭（工具文件保留）');
+  await refreshStatus();
+  await refreshPluginsPage();
+}
+
+async function removePlugin() {
+  const confirmed = await showDialog({
+    title: '删除 NCM 插件',
+    text: '将物理删除 plugin 目录下的工具文件，且不可恢复。确定删除？',
+    okText: '删除',
+    cancelText: '取消',
+    cancelValue: 'cancel',
+  });
+  if (confirmed === 'cancel') return;
+  const { data } = await api('/api/plugins/remove', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'ncm' }),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '删除失败'); return; }
+  setHint('NCM 插件已删除');
+  await refreshStatus();
+  await refreshPluginsPage();
+}
+
+async function organizeNcmBacklog() {
+  showProgressPanel('NCM 积压转换');
+  startProgressPolling();
+  const { data } = await api('/api/ncm/organize', { method: 'POST' });
+  finishProgressTask();
+  if (!data || !data.ok) { setHint((data && data.error) || '转换失败'); return; }
+  setHint(`积压转换完成：入库 ${data.imported || 0}，待转换 ${data.pending || 0}`);
+  await refreshStatus();
+}
+
+async function openPluginDir() {
+  const p = pluginNcm();
+  const dir = (p && p.dir) || 'plugin/';
+  await openExternal(dir);
+}
+
+$('plugin-install').addEventListener('click', installPlugin);
+$('plugin-open-dir').addEventListener('click', openPluginDir);
+$('plugin-refresh').addEventListener('click', () => {
+  refreshPluginsPage();
+  setHint('插件列表已重新检测');
+});
+$('plugin-toggle').addEventListener('click', togglePlugin);
+$('plugin-remove').addEventListener('click', removePlugin);
+$('plugin-organize').addEventListener('click', organizeNcmBacklog);
 
 // ---------- 文件结构方案切换（重排）----------
 async function applyScheme() {
@@ -5321,8 +5394,8 @@ if (!RADIX) console.error('radix.js 未加载：主题色无法套用 Radix 色�
 function mapToRadixScale(hex, theme) { return RADIX ? RADIX.map(hex, theme) : null; }
 function radixAccent(hex, theme) {
   if (RADIX) return RADIX.accent(hex, theme);
-  return { scale: 'tomato', shade: 9, vars: { '--primary': '#e54d2e', '--primary-dark': '#dd4425' },
-    primary: '#e54d2e', dark: '#dd4425' };
+  return { scale: 'blue', shade: 9, vars: { '--primary': '#0090ff', '--primary-dark': '#0588f0' },
+    primary: '#0090ff', dark: '#0588f0' };
 }
 
 // v0.13.0：主题色预设改用 Radix UI Colors 3.0.0 官方 9 阶（实心色）。
@@ -5366,8 +5439,7 @@ function resolveTheme(mode) {
 }
 
 function defaultAppearance() {
-  // v0.13.0：默认不注入行内强调色，让两套皮肤各自的 CSS 默认色生效（classic 1:1 保持品牌蓝，
-  // modern 走 Radix tomato 暖棕），避免改动出厂外观。accent 仍可由色板 / 取色器 / 皮肤取色写入。
+  // 默认不注入行内强调色，由 modern.css 提供 Radix blue 出厂色；用户自选色仍按配置恢复。
   return {
     theme: 'light',
     accent: '',
@@ -5555,8 +5627,8 @@ function extractDominantColor(img, theme) {
   const lig = theme === 'dark' ? 0.62 : 0.48;
   const [nr, ng, nb] = hslToRgb(hue, sat, lig);
   const mapped = mapToRadixScale(rgbToHex(nr, ng, nb), theme);
-  // 映射不可用时回退到该主题 Radix tomato 9 阶出厂色，不吐自调 hex。
-  return mapped ? mapped.hex : RADIX.SCALES.tomato[theme === 'dark' ? 'dark' : 'light'][8];
+  // 映射不可用时回退到该主题 Radix blue 9 阶出厂色，不吐自调 hex。
+  return mapped ? mapped.hex : RADIX.SCALES.blue[theme === 'dark' ? 'dark' : 'light'][8];
 }
 /** 只接受 #RRGGBB（与后端 is_hex_color 同口径），避免脏数据写进 CSS 变量。 */
 function isAccentHex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }
@@ -5604,7 +5676,7 @@ function applyAppearance() {
   root.setAttribute('data-theme-mode', a.theme); // 保留设置值，便于诊断与后续样式扩展
 
   // v0.13.0：强调色经 Radix 映射后成套写入。皮肤激活时优先用皮肤提取色，否则用手动主题色；
-  // 两者都空则清掉行内覆盖，让 classic（品牌蓝）/ modern（Radix tomato 暖棕）各自的 CSS 默认色生效。
+  // 两者都空则清掉行内覆盖，让 modern.css 的 Radix blue 默认色生效。
   const accent = (a.skin && a.skin.enabled && a.skin.accent)
     ? a.skin.accent
     : (a.accent || '');
@@ -5653,7 +5725,7 @@ function applyAppearance() {
   }
 
   // 标题栏与顶栏同色：读当前计算出的 --primary（含各皮肤默认色），避免写死品牌蓝。
-  const titleColor = getComputedStyle(root).getPropertyValue('--primary').trim() || '#e54d2e';
+  const titleColor = getComputedStyle(root).getPropertyValue('--primary').trim() || '#0090ff';
   syncNativeTitlebar(titleColor, eff);
 }
 
@@ -5715,13 +5787,14 @@ function renderAppearanceUI() {
       sw.appendChild(el);
     });
   }
-  const curAccent = (a.skin && a.skin.enabled && a.skin.accent) ? a.skin.accent : (a.accent || '');
+  const curAccent = (a.skin && a.skin.enabled && a.skin.accent)
+    ? a.skin.accent : (a.accent || RADIX.SCALES.blue.light[8]);
   if (sw) sw.querySelectorAll('.swatch').forEach((el) => {
     el.classList.toggle('active', !(a.skin && a.skin.enabled) &&
       !!curAccent && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
   });
   const cc = $('ap-accent-custom');
-  if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#e54d2e';
+  if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#0090ff';
 
   // 皮肤缩略图（仅首次构建）
   const sk = $('ap-skins');
@@ -5890,7 +5963,7 @@ function initAppearanceEvents() {
       const img = new Image();
       img.onload = () => {
         const eff = resolveTheme(loadAppearance().theme);
-        const accent = extractDominantColor(img, eff) || '#e54d2e';
+        const accent = extractDominantColor(img, eff) || '#0090ff';
         setSkin({ type: 'custom', src: dataUrl, accent, name: '自定义' });
         setHint('已应用自定义皮肤，主题色已根据图片自动调整');
       };

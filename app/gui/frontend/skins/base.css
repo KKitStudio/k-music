@@ -1195,7 +1195,11 @@ input[type="radio"], input[type="checkbox"] {
   padding: 7px 18px; border-radius: 7px; font-size: 13px; transition: all .18s;
 }
 .seg-btn:hover { color: var(--text); }
-.seg-btn.active { background: var(--primary); color: var(--on-primary); font-weight: 600; box-shadow: 0 2px 6px color-mix(in srgb, var(--primary) 40%, transparent); }
+.seg-btn.active {
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  color: var(--primary); font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px var(--primary);
+}
 /* #33：布局 / 列表密度复用同一分段控件；文案较长时允许换行，不溢出设置面板。 */
 .appearance-block .seg { max-width: 100%; flex-wrap: wrap; }
 
@@ -1210,7 +1214,7 @@ input[type="radio"], input[type="checkbox"] {
   box-shadow: var(--shadow-sm); transition: transform .12s, border-color .12s; position: relative;
 }
 .swatch:hover { transform: scale(1.12); }
-.swatch.active { border-color: var(--text); transform: scale(1.12); }
+.swatch.active { border-color: var(--primary); transform: scale(1.12); }
 .swatch.active::after {
   content: "✓"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: #fff; font-size: 14px; text-shadow: 0 1px 2px rgba(0,0,0,.4);
@@ -1252,7 +1256,7 @@ html.has-accent .pl-sidebar {
 }
 .skin-thumb:hover { transform: translateY(-2px); }
 .skin-thumb.none { background: var(--surface-2); color: var(--text-soft); display: flex; align-items: center; justify-content: center; font-size: 13px; border: 1px dashed var(--divider); }
-.skin-thumb.active { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 35%, transparent); }
+.skin-thumb.active { border-color: var(--primary); box-shadow: none; }
 .skin-actions { display: flex; gap: 8px; margin-top: 12px; }
 .skin-current { margin-top: 10px; font-size: 12px; color: var(--text-soft); }
 
@@ -1352,7 +1356,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .settings-tab.active {
   background: color-mix(in srgb, var(--primary) 12%, var(--surface));
   color: var(--primary);
-  box-shadow: inset 3px 0 0 var(--primary);
+  box-shadow: inset 0 0 0 0.5px var(--primary);
 }
 #settings-modal .settings-tab.active small { color: var(--primary); opacity: .8; }
 #settings-modal .settings-tab.active svg { opacity: 1; }
@@ -1550,7 +1554,6 @@ body.skin-active .init-wizard .modal-actions {
   }
   #settings-modal .settings-tab { width: auto; flex: none; }
   #settings-modal .settings-tab small { display: none; }
-  #settings-modal .settings-tab.active { box-shadow: inset 0 -3px 0 var(--primary); }
 }
 @media (max-height: 620px) {
   .downloads-modal .dl-list-wrap { max-height: 34vh; }
@@ -1607,7 +1610,10 @@ body.skin-active .init-wizard .modal-actions {
   border: 1px solid var(--divider); border-radius: 10px; padding: 10px 12px;
   background: var(--surface); cursor: pointer; min-width: 0;
 }
-.dup-option.is-selected { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent); }
+.dup-option.is-selected {
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  border-color: var(--primary); box-shadow: none;
+}
 .dup-option-top { display: flex; align-items: flex-start; gap: 8px; }
 .dup-option-top input { margin-top: 3px; flex: none; }
 .dup-option-name { font-size: 13px; font-weight: 600; word-break: break-all; flex: 1; min-width: 0; }
@@ -2081,8 +2087,8 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   background: color-mix(in srgb, var(--primary) 9%, transparent); color: var(--text);
 }
 #settings-modal .src-pane .sources-list .settings-tab.src-item.active {
-  background: color-mix(in srgb, var(--primary) 18%, transparent);
-  color: var(--primary); box-shadow: inset 3px 0 0 var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  color: var(--primary); box-shadow: inset 0 0 0 0.5px var(--primary);
 }
 /* 窄屏下设置导航会隐藏 small，此处列表已无 small，仅需保证单行仍撑满 */
 @media (max-width: 780px) {

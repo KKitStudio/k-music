@@ -5307,7 +5307,6 @@ function renderPluginsPage() {
   if (toggleBtn) {
     toggleBtn.hidden = !p.installed;
     toggleBtn.textContent = p.enabled ? '关闭插件' : '开启插件';
-    toggleBtn.classList.toggle('primary', !p.enabled);
   }
   const removeBtn = $('plugin-remove');
   if (removeBtn) removeBtn.hidden = !p.installed;

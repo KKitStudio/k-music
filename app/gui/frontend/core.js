@@ -876,7 +876,25 @@ function esc(s) {
   );
 }
 
-function setHint(msg) { $('hint').textContent = msg || ''; }
+let hintHideTimer = null;
+function hideHint() {
+  if (hintHideTimer) { clearTimeout(hintHideTimer); hintHideTimer = null; }
+  $('hint').textContent = '';
+  const wrap = $('hint-wrap');
+  if (wrap) wrap.hidden = true;
+}
+/** 成功反馈可传 autoHideMs 定时收起；错误 / 失败类不传，保持常驻。 */
+function setHint(msg, opts) {
+  if (hintHideTimer) { clearTimeout(hintHideTimer); hintHideTimer = null; }
+  $('hint').textContent = msg || '';
+  const wrap = $('hint-wrap');
+  if (wrap) wrap.hidden = !msg;
+  const ms = opts && opts.autoHideMs;
+  if (msg && ms > 0) {
+    hintHideTimer = setTimeout(() => { hintHideTimer = null; hideHint(); }, ms);
+  }
+}
+$('hint-close').addEventListener('click', hideHint);
 
 // ---------- 状态与界面 ----------
 async function refreshStatus() {
@@ -4940,7 +4958,8 @@ async function importSource(id, opts) {
     state.sourceSummary = { done: 1, total: 1, imported: data.imported || 0, skipped: data.skipped || 0 };
     renderSourceSummary(true);
     setHint(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}` +
-      `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
+      `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`,
+    { autoHideMs: 5000 });
   }
   await refreshDuplicateBadge();
   if (data.held && (!opts || !opts.silent)) {
@@ -5254,12 +5273,15 @@ async function finishInit(requestedMode = 'copy') {
   // 插件化后向导不再指定 NCM 工具路径；如需转换请到「设置 → 插件」安装。
   // 来源目录：统一走 /api/sources（后端自动检测网易云 + 强制复制），不再有独立的网易云导入界面。
   const sourcePath = $('wiz-netease-input').value.trim();
+  let createdSource = null;
   if (sourcePath) {
     const created = await api('/api/sources', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: sourcePath, mode, is_netease, enabled: true }),
     });
     if (created.data && created.data.ok) {
+      state.sources = created.data.sources || state.sources;
+      createdSource = created.data.source || null;
       // 兼容旧端点 / CLI：网易云来源同时回填旧单值 [netease].library_dir（失败不阻塞初始化）。
       const isNetease = created.data.source && created.data.source.is_netease;
       if (isNetease) {
@@ -5277,10 +5299,19 @@ async function finishInit(requestedMode = 'copy') {
   setHint('曲库已初始化，正在扫描…');
   await refreshStatus();
   const scan = await api('/api/scan', { method: 'POST' });
+  let scanText = '';
   if (scan.data && scan.data.ok) {
-    setHint(`初始化完成：${state.library_dir}（新增 ${scan.data.inserted}，更新 ${scan.data.updated}，移除 ${scan.data.removed}）`);
+    scanText = `（新增 ${scan.data.inserted}，更新 ${scan.data.updated}，移除 ${scan.data.removed}）`;
     maybeShowNcmOrganize(scan.data.ncm_found || [], true);
   }
+  // v0.16.9：登记来源后必须真正导入一次，否则新曲库歌曲数为 0。
+  let importText = '';
+  if (createdSource && createdSource.id) {
+    setHint('正在导入来源目录…');
+    const imported = await importSource(createdSource.id, { silent: true });
+    if (imported && imported.ok) importText = `，来源导入 ${imported.imported} 首`;
+  }
+  setHint(`初始化完成：${state.library_dir}${scanText}${importText}`, { autoHideMs: 5000 });
   loadTracks($('search').value);
 }
 

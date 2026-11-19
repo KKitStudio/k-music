@@ -130,7 +130,10 @@
        DOM 保留：initStageTitle() / switchTab() 仍写 data-title，窗口拖拽委托仍认 .toolbar。 -->
   <section class="toolbar"></section>
 
-  <div id="hint" class="hint-bar"></div>
+  <div class="hint-wrap" id="hint-wrap" hidden>
+    <div id="hint" class="hint-bar"></div>
+    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" title="关闭提示">×</button>
+  </div>
 
   <!-- FR-30：主界面非阻塞更新提示条。仅「下载链接」由用户自行点击，程序绝不下载 / 安装 / 写盘。
        「稍后」只在本次会话隐藏；重启后按缓存结果重现（A6）。无「跳过此版本」。 -->

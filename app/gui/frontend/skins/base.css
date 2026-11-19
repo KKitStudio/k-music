@@ -220,6 +220,17 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
 /* v0.12.3：工具栏隐藏后，空提示条不再常驻 26px 淡黄带，内容区真正变大；
    有提示内容时行为不变（setHint('') 只写空 textContent，:empty 恰好覆盖）。 */
 #hint.hint-bar:empty { display: none; }
+/* v0.16.9：提示条可关闭 + 成功反馈定时收起；容器只做定位，外观仍在 .hint-bar */
+.hint-wrap { position: relative; }
+.hint-wrap[hidden] { display: none; }
+.hint-bar { padding-right: 44px; }
+.hint-close {
+  position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
+  width: var(--btn-h-xs); height: var(--btn-h-xs); line-height: var(--btn-h-xs);
+  padding: 0; border: 0; border-radius: 4px; background: transparent;
+  color: var(--text-soft); font-size: 16px; text-align: center; cursor: pointer;
+}
+.hint-close:hover { background: color-mix(in srgb, var(--text-soft) 18%, transparent); color: var(--text); }
 
 /* ---------- 导入进度面板（右下角浮层） ---------- */
 .progress-panel {

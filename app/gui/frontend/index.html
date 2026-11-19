@@ -708,7 +708,8 @@
             <div class="settings-section src-pane-block src-block src-split" id="src-info-block">
               <div class="src-block-main">
                 <h4>曲源信息 <small class="src-block-hint">点左侧曲源，向下展开详情</small></h4>
-                <span id="ov-summary" class="ov-summary">已完成 0/0，入库 0，跳过 0</span>
+                <!-- v0.16.2：汇总行仅作操作反馈，空闲态隐藏；由 renderSourceSummary() 控制显隐与 2.5s 自动收起 -->
+                <span id="ov-summary" class="ov-summary" hidden>已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
                 <div id="src-empty" class="sources-empty">选择左侧曲源查看与编辑；添加曲源请点右侧按钮。</div>
                 <div id="src-form" hidden>

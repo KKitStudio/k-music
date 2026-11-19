@@ -4615,14 +4615,25 @@ function sourceGroupName(g) {
     : (g.name || g.id);
 }
 
-function renderSourceSummary() {
+let sourceSummaryHideTimer = null;
+
+// v0.16.2：汇总行仅作更新/导入后的操作反馈；空闲态隐藏。
+// settle=true 表示本次操作已收尾，2.5s 后自动收起（与进度面板完成态节奏一致）。
+function renderSourceSummary(settle) {
   const s = state.sourceSummary;
   const el = $('ov-summary');
-  if (el) {
-    el.textContent = t('sources.summary', {
-      done: s.done, total: s.total, imported: s.imported, skipped: s.skipped,
-      _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}`,
-    });
+  if (!el) return;
+  el.textContent = t('sources.summary', {
+    done: s.done, total: s.total, imported: s.imported, skipped: s.skipped,
+    _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}`,
+  });
+  el.hidden = false;
+  if (sourceSummaryHideTimer) { clearTimeout(sourceSummaryHideTimer); sourceSummaryHideTimer = null; }
+  if (settle) {
+    sourceSummaryHideTimer = setTimeout(() => {
+      el.hidden = true;
+      sourceSummaryHideTimer = null;
+    }, 2500);
   }
 }
 
@@ -4648,6 +4659,7 @@ async function updateAllEnabledSources() {
   } finally {
     state.sourceUpdatingAll = false;
     if (btn) btn.disabled = false;
+    renderSourceSummary(true);
     if (state.activeTab === 'sources') await loadSourceGroups();
   }
 }
@@ -4924,6 +4936,9 @@ async function importSource(id, opts) {
     return { ok: false };
   }
   if (!opts || !opts.silent) {
+    // v0.16.2：单曲源导入也显示汇总反馈（串行更新由 updateAllEnabledSources 统一累计，不在此覆盖）
+    state.sourceSummary = { done: 1, total: 1, imported: data.imported || 0, skipped: data.skipped || 0 };
+    renderSourceSummary(true);
     setHint(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}` +
       `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
   }

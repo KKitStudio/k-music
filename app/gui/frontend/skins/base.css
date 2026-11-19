@@ -2267,6 +2267,13 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 90;
 }
 .src-tip:hover::after, .src-tip:focus::after { opacity: 1; }
+/* v0.16.4：子页标题（.settings-pane-head）里的 ? 靠近内容区顶部与左缘，
+   向上居中弹出会被 .settings-content 的 overflow-y:auto 几何裁剪（z-index 无效）；
+   此处改向下、左对齐弹出，浮在下方卡片上方且 pointer-events:none 不拦交互。
+   曲源名称旁的 ? 位于表单中部，保持原样。 */
+#settings-modal .settings-pane-head .src-tip::after {
+  top: calc(100% + 8px); bottom: auto; left: 0; transform: none;
+}
 @media (prefers-reduced-motion: reduce) { .src-tip::after { transition: none; } }
 
 /* rail 曲源页：复用 .playlists-pane / .pl-sidebar / .pl-main 骨架，仅补头部与计数 */

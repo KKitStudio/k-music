@@ -3284,7 +3284,7 @@ document.addEventListener('keydown', (e) => {
 });
 $('set-dup-clear-history').addEventListener('click', async () => {
   const yes = await showDialog({
-    title: '清除同步/导入历史',
+    title: '清除历史',
     text: '清空同步与导入流水，重复对比不再提供上次选择的预选；挂起的重复组不受影响。',
     okText: '清除',
   });

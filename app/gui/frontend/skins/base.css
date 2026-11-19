@@ -428,7 +428,7 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   padding: 14px 18px; font-size: 15px; font-weight: 600; color: var(--text);
   border-bottom: 1px solid var(--divider); background: var(--surface-2);
 }
-.pl-head-actions { display: flex; gap: 8px; flex: none; }
+.pl-head-actions { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .pl-head-actions .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 13px; }
 /* FR-25 第五轮·表头真机反馈：去掉顶部内边距，让 sticky 表头直接顶到详情条 / 标题栏下沿，
    滚动时歌曲行不会从表头上方的留白区露出；空态占位文字单独补回上边距。 */
@@ -442,6 +442,19 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
    否则 table-layout:fixed 下首行（thead）宽度不定，列宽分配会失准。 */
 .pl-table th.pl-remove-col, .pl-table td.pl-remove { width: 72px; text-align: center; padding-left: 4px; padding-right: 4px; }
 .pl-table td.pl-remove .md-btn { height: var(--btn-h-sm); padding: 0 8px; font-size: 12px; }
+
+/* ---------- v0.16.2：曲库列表加载状态条（加载中 / 空结果 / 失败+重试） ----------
+   位于筛选条与歌曲表格之间，只占一行；[hidden] 时不占位，不动表格 8 列结构。 */
+.track-load-status {
+  display: flex; align-items: center; gap: 10px; min-height: 30px;
+  padding: 4px 14px; font-size: 12px; color: var(--text-soft);
+  background: var(--chip-bg); border-bottom: 1px solid var(--divider);
+}
+.track-load-status[hidden] { display: none; }
+.track-load-status .md-btn { margin-left: auto; }
+/* 播放列表「加入选中歌曲」旁的常驻提示：与按钮同步显隐，弱化次级信息 */
+.pl-add-hint { font-size: 12px; color: var(--text-soft); align-self: center; }
+.pl-add-hint[hidden] { display: none; }
 
 /* ---------- 歌曲表格 ---------- */
 .track-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; table-layout: fixed; }
@@ -1800,7 +1813,6 @@ body.detail-collapsed .inline-detail::before { display: none; }
 #set-network-subitems.is-disabled { opacity: .5; }
 #set-network-subitems.is-disabled .net-toggle-row,
 #set-network-subitems.is-disabled .net-field-row { pointer-events: none; }
-.net-toggle-row.net-todo { color: var(--text-muted); cursor: not-allowed; opacity: .85; }
 .net-check-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
 .net-check-hint { font-size: 12px; color: var(--text-soft); line-height: 1.5; }
 /* 关于页「更新状态」区：红字提示 + 下载按钮（仅开启检测时可见）。 */

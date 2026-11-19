@@ -214,6 +214,8 @@
         <div class="inline-cover" id="lib-detail-cover" hidden></div>
         <div class="inline-fields" id="lib-detail-fields" hidden></div>
       </div>
+      <!-- v0.16.2：曲库列表加载状态条（加载中 / 无结果 / 失败+重试），缺数据时也不清空旧表格 -->
+      <div class="track-load-status" id="track-load-status" hidden></div>
       <div class="list-scroll" id="library-scroll">
         <table class="track-table" id="track-table">
           <thead>
@@ -242,6 +244,7 @@
           <span id="pl-title">播放列表内容</span>
           <div class="pl-head-actions">
             <button id="pl-add-current" class="md-btn primary" type="button" hidden>＋ 加入选中歌曲</button>
+            <span class="pl-add-hint" id="pl-add-hint" hidden>先在「全部曲库」选中歌曲，或右键歌曲直接加入</span>
             <button id="pl-rename" class="md-btn" type="button" hidden>重命名</button>
             <button id="pl-export" class="md-btn" type="button" hidden>导出</button>
             <button id="pl-import" class="md-btn" type="button">导入列表</button>
@@ -900,11 +903,6 @@
               <p class="modal-hint">
                 频率按「启动后触发 + 间隔节流」计算，不会在后台定时轮询。关闭总闸时本区灰显、值仍保留。
               </p>
-              <!-- TODO 占位：始终灰显不可选，不写配置键、不实现任何逻辑。 -->
-              <label class="net-toggle-row net-todo" for="set-lyrics-remote-todo">
-                <input id="set-lyrics-remote-todo" type="checkbox" disabled />
-                <span>是否允许远程下载歌词（暂未开放）</span>
-              </label>
             </div>
 
             <div class="settings-section">

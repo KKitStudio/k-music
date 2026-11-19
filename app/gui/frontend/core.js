@@ -98,6 +98,10 @@ const state = {
   tracks: [],
   // 全部曲库视图的筛选状态（会话内有效，不持久化；音质 quality / 仅看收藏 favorite）。
   tracksQuery: '',
+  // v0.16.2：曲库列表加载状态（idle/loading/ready/empty/error）与错误信息。
+  // 失败时保留 state.tracks 旧数据，不清空表格；状态条显示在曲库表格上方。
+  trackListState: 'idle',
+  trackListError: '',
   // #33：曲库筛选只保留音质；「已收藏」入口已删除（收藏是第 5 个一级视图）。
   trackFilters: { quality: '' },
   // #31/#32：「喜爱」= 第 5 个一级视图（activeTab==='favorites'），与专辑/歌手同级。
@@ -1377,13 +1381,48 @@ function renderConfigStatus() {
 }
 
 // ---------- 曲库列表 ----------
+// v0.16.2：并发序号守卫（与 plReq / albumReq / artistReq 同构）+ 四态状态条。
+// 防抖只挂在搜索框 input 事件上，不进 loadTracks 本体（筛选 / 切 tab / 重组后刷新即时生效）。
+let tracksReq = 0;
+let searchDebounce = null;
+
+function setTrackListStatus(st, err) {
+  state.trackListState = st;
+  state.trackListError = err || '';
+  const box = $('track-load-status');
+  if (!box) return;
+  // 只在「全部曲库」视图展示；收藏视图复用同一表格，不归曲库加载状态管。
+  if (state.activeTab !== 'library') { box.hidden = true; return; }
+  if (st === 'ready') { box.hidden = true; box.textContent = ''; return; }
+  box.hidden = false;
+  if (st === 'loading') {
+    box.innerHTML = '<span>正在加载曲库…</span>';
+  } else if (st === 'empty') {
+    const filtered = !!(state.tracksQuery || state.trackFilters.quality);
+    box.innerHTML = '<span>' + (filtered ? '没有匹配歌曲' : '曲库暂无歌曲') + '</span>';
+  } else if (st === 'error') {
+    box.innerHTML = '<span>' + esc(state.trackListError) + '</span>' +
+      '<button type="button" class="md-btn sm" id="track-load-retry">重试</button>';
+  }
+}
+
 async function loadTracks(q) {
   state.tracksQuery = q || '';
+  const seq = ++tracksReq;
   const params = new URLSearchParams();
   if (state.tracksQuery) params.set('q', state.tracksQuery);
   if (state.trackFilters.quality) params.set('quality', state.trackFilters.quality);
-  const { data } = await api('/api/tracks?' + params.toString());
-  state.tracks = (data && data.tracks) || [];
+  setTrackListStatus('loading');
+  const { ok, data } = await api('/api/tracks?' + params.toString());
+  if (seq !== tracksReq) return; // 旧响应直接丢弃：不改数据、不渲染
+  if (!ok || !data || !Array.isArray(data.tracks)) {
+    // 失败保留旧列表，不清空 state.tracks / 不 renderTracks；仅状态条提示错误 + 重试。
+    const why = (data && data.error) || '曲库加载失败';
+    setTrackListStatus('error', why + '，已保留上次结果');
+    return;
+  }
+  state.tracks = data.tracks;
+  setTrackListStatus(data.tracks.length ? 'ready' : 'empty');
   renderTracks();
 }
 
@@ -1618,6 +1657,9 @@ window.addEventListener('resize', () => {
 function renderTracks() {
   const head = $('track-head');
   const body = $('track-body');
+  // 状态条只与曲库视图绑定：收藏视图复用同一表格，此时状态条必须隐藏。
+  const statusBox = $('track-load-status');
+  if (statusBox && state.activeTab !== 'library') statusBox.hidden = true;
   // 表头：最左侧固定 # 序号列 + 可见业务列（按 state.columns 顺序）。
   // 业务列带 data-col-key，供列宽拖拽与占比分配使用。
   const cols = visibleTrackCols();
@@ -3325,7 +3367,19 @@ $('ncm-organize-go').addEventListener('click', async () => {
   await refreshStatus();
   loadTracks($('search').value);
 });
-$('search').addEventListener('input', (e) => loadTracks(e.target.value));
+// v0.16.2：搜索 180ms 防抖，只在此处（不进 loadTracks 本体），重试 / 切页等即时调用不受影响。
+$('search').addEventListener('input', (e) => {
+  const q = e.target.value;
+  if (searchDebounce) clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(() => { searchDebounce = null; loadTracks(q); }, 180);
+});
+// 失败态重试：直接重发当前 query 与筛选，不清空旧列表。
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('#track-load-retry') : null;
+  if (!btn) return;
+  e.stopPropagation();
+  loadTracks(state.tracksQuery);
+});
 
 // ---------- 左侧 tab 选择栏（全部曲库 / 播放列表 / 专辑 / 歌手 / 喜爱）----------
 // #32：收藏与专辑/歌手同级，只是没有二级栏：直接复用 #library-pane 的单张歌曲表格。
@@ -3574,6 +3628,7 @@ async function selectPlaylist(id) {
   if (li) li.classList.add('selected');
   $('pl-title').textContent = pl ? pl.name : '播放列表内容';
   $('pl-add-current').hidden = !pl;
+  $('pl-add-hint').hidden = !pl;
   $('pl-rename').hidden = !pl;
   $('pl-export').hidden = !pl;
   $('pl-delete').hidden = !pl;
@@ -3603,7 +3658,7 @@ function renderPlaylistTracks() {
   }
   if (!state.playlistTracks.length) {
     box.innerHTML =
-      '<div class="placeholder">该播放列表暂无歌曲。在「全部曲库」选中一首歌，再点上方「＋ 加入选中歌曲」。</div>';
+      '<div class="placeholder">该播放列表暂无歌曲。在「全部曲库」选中歌曲后点上方「＋ 加入选中歌曲」，或右键歌曲直接加入。</div>';
     return;
   }
   const cols = visibleTrackCols();
@@ -3776,6 +3831,7 @@ $('pl-delete').addEventListener('click', async () => {
   state.viewSelection.playlists = null;
   $('pl-title').textContent = '播放列表内容';
   $('pl-add-current').hidden = true;
+  $('pl-add-hint').hidden = true;
   $('pl-rename').hidden = true;
   $('pl-export').hidden = true;
   $('pl-delete').hidden = true;

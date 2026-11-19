@@ -166,9 +166,39 @@ const state = {
   lyricsLocalId: null,
 };
 
+// 曲名单元格内的「正在播放」音符（SVG 结构，切歌增量同步共用）。
+const PLAY_MARK_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><ellipse cx="4.1" cy="8.9" rx="2.7" ry="2.2" transform="rotate(-22 4.1 8.9)"/><rect x="6.1" y="1.4" width="1.35" height="7.7" rx=".6"/></svg>';
+const PLAY_MARK_HTML = `<span class="play-mark" title="正在播放" aria-label="正在播放">${PLAY_MARK_SVG}</span>`;
+// 当前播放曲目 id（queue 为空 / index 越界时为 null）。兼容 number / string。
+function currentPlayingId() {
+  const pb = state.playback;
+  return pb && pb.queue ? (pb.queue[pb.index] ?? null) : null;
+}
+function isPlayingTrack(t) {
+  const id = currentPlayingId();
+  return id != null && String(t.local_id) === String(id);
+}
+// 切歌 / 清空队列后增量更新列表播放标记：不重建表格，保留列宽 / 选中态 / 滚动位置。
+function syncPlayingMark() {
+  document.querySelectorAll('.track-table .name-cell').forEach((cell) => {
+    const mark = cell.querySelector('.play-mark');
+    const should = isPlayingTrack({ local_id: cell.dataset.localId });
+    if (should && !mark) cell.insertAdjacentHTML('afterbegin', PLAY_MARK_HTML);
+    else if (!should && mark) mark.remove();
+  });
+}
+
 // 歌曲列表列定义（key → 表头文案 + 单元格渲染）。顺序即默认显示顺序。
 const COLUMN_DEFS = {
-  name: { label: '曲名', render: (t) => esc(t.name) + (t.has_lyrics ? '<span class="lyric-dot" title="有歌词">♪</span>' : '') },
+  name: {
+    label: '曲名',
+    render: (t) =>
+      `<div class="name-cell" data-local-id="${t.local_id}">` +
+      (isPlayingTrack(t) ? PLAY_MARK_HTML : '') +
+      `<span class="name-text">${esc(t.name)}</span>` +
+      (t.has_lyrics ? '<span class="lyric-mark" title="有歌词">词</span>' : '') +
+      `</div>`,
+  },
   artist: { label: '艺人', render: (t) => esc(t.artist) },
   album: { label: '专辑', render: (t) => esc(t.album) },
   quality_tier: { label: '音质', render: (t) => esc(t.quality_tier) },
@@ -2077,6 +2107,7 @@ function playCurrent() {
   // #29：全屏层打开时切曲，左栏标题/封面/副信息同步更新（零新增请求）。
   if (state.nowViewOpen) syncNowViewMeta();
   renderQueueUI();
+  syncPlayingMark();
   savePlaystate();
 }
 
@@ -2187,6 +2218,7 @@ function clearQueue() {
   setNowPlayingTitle('未在播放');
   $('btn-play').textContent = '▶';
   renderQueueUI();
+  syncPlayingMark();
   api('/api/playstate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2281,6 +2313,7 @@ async function restorePlaystate() {
   // v0.14.10(a)：恢复队列即拉一次歌词，无需等用户点播放 / 打开歌词抽屉。
   if (id) loadLyrics(id);
   renderQueueUI();
+  syncPlayingMark();
 }
 
 // ---------- 播放列表通用对话框（替代 prompt / confirm，避免原生对话框抢焦点）----------
@@ -2692,10 +2725,11 @@ function syncLyrics() {
   });
 }
 
-// 歌词面板开关。
+// 歌词面板开关（按钮激活态与抽屉显示态同步）。
 $('btn-lyrics').addEventListener('click', () => {
   const drawer = $('lyrics-drawer');
   drawer.hidden = !drawer.hidden;
+  $('btn-lyrics').classList.toggle('is-active', !drawer.hidden);
   if (!drawer.hidden) {
     const cur = state.current;
     if (cur) {
@@ -2706,6 +2740,7 @@ $('btn-lyrics').addEventListener('click', () => {
 });
 $('lyrics-close').addEventListener('click', () => {
   $('lyrics-drawer').hidden = true;
+  $('btn-lyrics').classList.remove('is-active');
 });
 
 // ---------- #29 正在播放 / 全屏歌词 ----------

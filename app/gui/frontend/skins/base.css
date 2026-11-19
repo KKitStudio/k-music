@@ -484,15 +484,31 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .fav-btn.active { color: #e5484d; }
 .fav-btn.active:hover { color: #f2555a; }
 
-/* 曲名后内嵌的歌词标记（有歌词曲目显示；极小、低透明度，行内元素不额外占列宽）。 */
-.lyric-dot {
-  font-size: 11px;
-  line-height: 1;
-  color: var(--primary);
-  opacity: 0.5;
-  margin-left: 5px;
-  vertical-align: 1px;
+/* 曲名列：曲名文本负责省略号，前后两个标记在文本之外，长标题不裁掉标记。 */
+.name-cell { display: flex; align-items: center; min-width: 0; overflow: hidden; width: 100%; }
+.name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 正在播放：主题色实心音符（仅当前曲目，暂停时仍显示）。 */
+.play-mark {
+  flex: none; width: 11px; height: 11px; margin-right: 6px;
+  color: var(--primary); display: grid; place-items: center;
+  cursor: default; user-select: none;
 }
+.play-mark svg { width: 100%; height: 100%; fill: currentColor; display: block; }
+
+/* 有歌词：纯字，无底块。 */
+.lyric-mark {
+  flex: none; margin-left: 6px;
+  font-size: 10px; line-height: 1; letter-spacing: 0;
+  color: inherit; opacity: .45;
+  transform: translateY(-.5px);
+  cursor: default; user-select: none;
+}
+
+/* 播放栏按钮内的图标字符 / SVG（抽屉「词」、全屏展开）。 */
+.md-btn .ch { font-size: 12px; line-height: 1; }
+.md-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none;
+  stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- 全部曲库筛选条（#33：音质四档平铺按钮，无下拉、无「已收藏」） ---------- */
 .filter-bar {

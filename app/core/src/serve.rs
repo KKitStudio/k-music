@@ -414,6 +414,7 @@ fn build_router(
         // 插件（L1 伪插件：当前仅 NCM 转换器一项）
         .route("/api/plugins", get(plugins_list_handler))
         .route("/api/plugins/install", post(plugin_install_handler))
+        .route("/api/plugins/open-dir", post(plugin_open_dir_handler))
         .route("/api/plugins/toggle", post(plugin_toggle_handler))
         .route("/api/plugins/remove", post(plugin_remove_handler))
         .route("/api/reorganize", post(reorganize_handler))
@@ -1517,6 +1518,34 @@ async fn plugins_list_handler(State(st): State<AppState>) -> Response {
             "path": tool.to_string_lossy(),
             "dir": crate::config::plugin_dir().to_string_lossy(),
         }]
+    }))
+    .into_response()
+}
+
+/// 打开插件目录（资源管理器）：与 `/api/tracks/reveal` 同范式，走本地 REST + explorer.exe，
+/// 不依赖前端 Tauri IPC `plugin:shell|open`（该路径传本地目录曾静默无反应）。
+/// 路径由后端 `config::plugin_dir()` 权威给出，忽略前端输入，天然防路径穿越。
+async fn plugin_open_dir_handler() -> Response {
+    let dir = crate::config::plugin_dir();
+    // 目录通常不存在时先创建（首次安装前用户也可能想查看位置）。
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return err_json(&format!("无法创建插件目录：{e}"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = crate::silent_command("explorer.exe");
+        // 引号只包路径，兼容带空格的目录（与 reveal_explorer_arg 同一约定）。
+        cmd.raw_arg(format!("\"{}\"", dir.display()));
+        if let Err(e) = cmd.spawn() {
+            return err_json(&format!("无法打开资源管理器：{e}"));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = &dir;
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "path": dir.to_string_lossy(),
     }))
     .into_response()
 }

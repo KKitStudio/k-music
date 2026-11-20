@@ -5539,9 +5539,15 @@ async function organizeNcmBacklog() {
 }
 
 async function openPluginDir() {
-  const p = pluginNcm();
-  const dir = (p && p.dir) || 'plugin/';
-  await openExternal(dir);
+  // 走本地 REST → 后端 explorer.exe 打开 plugin_dir()，与其它「浏览 / 定位」按钮同范式；
+  // 不再用 Tauri IPC plugin:shell|open 传本地路径（该路径曾静默无反应）。
+  try {
+    const { data } = await api('/api/plugins/open-dir', { method: 'POST' });
+    if (data && data.ok) return;
+    setHint((data && data.error) || '打开插件目录失败');
+  } catch (e) {
+    setHint('打开插件目录失败：' + (e && e.message ? e.message : e));
+  }
 }
 
 $('plugin-install').addEventListener('click', installPlugin);

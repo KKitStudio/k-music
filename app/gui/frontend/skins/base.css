@@ -2157,6 +2157,15 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
   width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
+/* v0.16.12：标题旁小字说明（与曲源总览 src-block-hint 同款，正文栈 12px 下限） */
+#settings-modal .settings-pane[data-pane="library"] .lib-block-hint {
+  margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft);
+}
+/* v0.16.12：黄提示缩短后移入右栏，保留轻量警告卡片外观（缩小 padding） */
+#settings-modal .settings-pane[data-pane="library"] .lib-warn-hint {
+  width: 120px; box-sizing: border-box; margin: 0; padding: 7px 8px;
+  font-size: 12px; line-height: 1.5; text-align: center;
+}
 /* 窄屏退回单栏、按钮横排块底（宽屏保持右栏 160px） */
 @media (max-width: 1000px) {
   #settings-modal .settings-pane[data-pane="library"] .lib-block {

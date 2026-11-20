@@ -656,9 +656,8 @@
           </div><!-- /pane: appearance -->
 
           <div class="settings-pane" data-pane="library">
-            <div class="settings-pane-head"><h4>曲库</h4></div>
 
-      <!-- v0.15.6：三块按曲源总览风格改为左右两栏（左内容 / 右竖排按钮），id/data-* 与事件绑定不变。 -->
+      <!-- v0.16.12：三块按曲源总览风格改为左右两栏（左内容 / 右竖排按钮），id/data-* 与事件绑定不变。 -->
       <div class="settings-section lib-block">
         <div class="lib-block-main">
           <h4>曲库位置</h4>
@@ -671,9 +670,7 @@
 
       <div class="settings-section lib-block">
         <div class="lib-block-main">
-          <h4>曲库名称</h4>
-          <p class="modal-hint">用于标识本曲库，便于在多曲库 / 多用户场景下区分。修改后写入本曲库的 .mt/config.toml。</p>
-          <div id="set-library-name" class="settings-value"></div>
+          <h4>曲库名称 <small class="lib-block-hint">多曲库时用于区分</small></h4>
           <div class="directory-picker">
             <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
           </div>
@@ -692,9 +689,9 @@
             <label><input type="radio" name="set-scheme" value="artist" /> 艺人 / 曲目</label>
             <label><input type="radio" name="set-scheme" value="flat" /> 平铺（曲名 - 艺人）</label>
           </div>
-          <p class="modal-hint warn">切换方案会按新结构整体移动 / 重命名文件，目录结构将大幅变化；建议先确认媒体播放器已退出本曲库。重组中可暂停或结束，结束会整体回滚到原结构。</p>
         </div>
         <div class="lib-block-actions">
+          <p class="modal-hint warn lib-warn-hint">整体移动 / 重命名文件，重组可暂停或回滚</p>
           <button id="set-apply-scheme" class="md-btn primary" type="button">应用并重排</button>
         </div>
       </div>

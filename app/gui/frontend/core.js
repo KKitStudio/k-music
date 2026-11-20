@@ -4180,7 +4180,6 @@ document.querySelectorAll('#set-scheme-options input').forEach((r) =>
 function openSettings() {
   $('settings-modal').hidden = false;
   $('set-library-path').textContent = state.library_dir || '（未设置）';
-  $('set-library-name').textContent = state.library_name || '（未命名）';
   $('set-name-input').value = state.library_name || '';
   document.querySelectorAll('#set-scheme-options input').forEach((r) => {
     r.checked = (r.value === state.file_scheme);

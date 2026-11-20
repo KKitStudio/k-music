@@ -277,6 +277,7 @@ fn refresh_existing_metadata(
         c.year,
         None,
         None,
+        None,
     )?;
     Ok(())
 }

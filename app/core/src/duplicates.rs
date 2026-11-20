@@ -329,6 +329,11 @@ pub struct Candidate {
     /// 仅 NCM 转换候选携带 Some，其它来源为 None。serde(default) 兼容旧 pending JSON。
     #[serde(default)]
     pub ncm_origin: Option<(String, String)>,
+    /// v0.17.5：原始 .ncm 源文件大小（字节），与 ncm_origin 共同构成短路三元组。
+    /// 落库写入 download_records.ncm_original_size。同名高清版覆盖时 size 变大 →
+    /// 短路不命中 → 重新转换入库。serde(default) 兼容旧 pending JSON。
+    #[serde(default)]
+    pub ncm_source_size: Option<i64>,
 }
 
 impl Candidate {
@@ -675,6 +680,7 @@ pub fn candidate_from_audio(
         source_id: None,
         // NCM 来源由 import.rs 转换后在候选上显式覆盖；其它来源保持 None。
         ncm_origin: None,
+        ncm_source_size: None,
     })
 }
 
@@ -1189,6 +1195,7 @@ fn import_candidate(_cfg: &Config, conn: &Connection, c: &Candidate) -> Result<b
         c.year,
         c.source_id.as_deref(),
         c.ncm_origin.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+        c.ncm_source_size,
     )?;
     Ok(inserted)
 }
@@ -1358,6 +1365,7 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
         chosen.year,
         Some(source_id),
         chosen.ncm_origin.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+        chosen.ncm_source_size,
     )?;
     Ok(())
 }
@@ -1498,7 +1506,7 @@ mod tests {
                 size: 100, mtime: 0, sample_rate: None, bit_depth: None, bitrate,
                 channels: None, duration_ms: None, quality_tier: tier.into(), genre: None,
                 year: None, mode: FileMode::Copy, origin: Origin::Manual, is_temp: false,
-                source_id: None, ncm_origin: None,
+                source_id: None, ncm_origin: None, ncm_source_size: None,
             }
         }
         fn e(bitrate: Option<i64>, tier: &str, format: &str) -> Existing {
@@ -1617,7 +1625,7 @@ mod tests {
                     channels: None, duration_ms: None, quality_tier: "lossless".into(),
                     genre: None, year: None,
                     mode: FileMode::Copy, origin: Origin::Manual, is_temp: false, source_id: None,
-                    ncm_origin: None,
+                    ncm_origin: None, ncm_source_size: None,
                 },
                 Candidate {
                     id: "cand-3".into(), source: "y".into(), source_lrc: None, target: "t".into(),
@@ -1626,7 +1634,7 @@ mod tests {
                     channels: None, duration_ms: None, quality_tier: "lossless".into(),
                     genre: None, year: None,
                     mode: FileMode::Copy, origin: Origin::Manual, is_temp: false, source_id: None,
-                    ncm_origin: None,
+                    ncm_origin: None, ncm_source_size: None,
                 },
             ],
             suggested: None,
@@ -1674,6 +1682,7 @@ mod tests {
             is_temp: false,
             source_id: None,
             ncm_origin: None,
+            ncm_source_size: None,
         }
     }
 

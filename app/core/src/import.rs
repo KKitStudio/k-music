@@ -580,8 +580,17 @@ fn import_batch(
                     });
                 } else {
                     tracker.set_action(ImportAction::Convert);
-                    let already = source_id.and_then(|sid| {
-                        match db::ncm_conversion_exists(conn, sid, &item.fname) {
+                    // v0.17.5：无曲源 id 的入口（散落整理 / 手工导入 / import-netease）用
+                    // .ncm 所在目录路径作短路键，与曲源 id 的键空间自然隔离；同目录同名
+                    // 同 size 才算已转换。源 size 取不到时不短路（宁可多转不丢歌）。
+                    let dedup_id = source_id.map(|s| s.to_string()).unwrap_or_else(|| {
+                        item.path.parent()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    });
+                    let ncm_size = std::fs::metadata(&item.path).ok().map(|m| m.len() as i64);
+                    let already = ncm_size.and_then(|sz| {
+                        match db::ncm_conversion_exists(conn, &dedup_id, &item.fname, sz) {
                             Ok(v) => Some(v),
                             Err(e) => {
                                 eprintln!("NCM 转换判重查询失败（降级为不跳过）：{e}");
@@ -593,11 +602,20 @@ fn import_batch(
                         prepared = Some(Prepared::Skipped {
                             fname: item.fname.clone(),
                             action: ImportAction::Skip,
-                            reason: "该 .ncm 已转换入库，跳过".to_string(),
+                            reason: "该 .ncm 已转换入库（同名同大小），跳过".to_string(),
                         });
                     } else {
                         match stage_ncm_audio(cfg, &item.path, tracker, &item.fname) {
                             Ok(audio_out) => {
+                                // 历史库该 (id,name) 的 size 为 NULL → 首次转换后回填，
+                                // 下次同版本 .ncm 即可短路；不覆盖已有 size（高清版独立记录）。
+                                if let Some(sz) = ncm_size {
+                                    if let Err(e) = db::backfill_ncm_original_size(
+                                        conn, &dedup_id, &item.fname, sz,
+                                    ) {
+                                        eprintln!("NCM 历史 size 回填失败（不影响本次入库）：{e}");
+                                    }
+                                }
                                 let out_name = fname_of(&audio_out).to_string_lossy().to_string();
                                 match duplicates::candidate_from_audio(
                                     cfg, &audio_out, FileMode::Move, origin,
@@ -605,7 +623,8 @@ fn import_batch(
                                     Ok(mut c) => {
                                         c.is_temp = true;
                                         c.source_id = source_id.map(|s| s.to_string());
-                                        c.ncm_origin = source_id.map(|sid| (sid.to_string(), item.fname.clone()));
+                                        c.ncm_origin = Some((dedup_id.clone(), item.fname.clone()));
+                                        c.ncm_source_size = ncm_size;
                                         if let Some(reason) = filter_reason(cfg, &c) {
                                             cleanup_temp(&c, true);
                                             prepared = Some(Prepared::Filtered {
@@ -963,18 +982,21 @@ mod import_ncm_tests {
         let src = std::env::temp_dir().join(format!("mt_imp_src_{}_dedup", std::process::id()));
         let _ = std::fs::remove_dir_all(&src);
         std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(src.join("trackD.ncm"), b"FAKE_NCM_BYTES_D").unwrap();
+        let ncm_bytes = b"FAKE_NCM_BYTES_D";
+        std::fs::write(src.join("trackD.ncm"), ncm_bytes).unwrap();
 
-        // 网易云来源强制 Copy：源 .ncm 保留，转换产物入库并记 ncm_origin。
+        // 网易云来源强制 Copy：源 .ncm 保留，转换产物入库并记 ncm_origin + size。
         let first = import_source_with_progress(
             &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
         )
         .unwrap();
         assert_eq!(first.imported, 1);
         assert!(src.join("trackD.ncm").is_file(), "Copy 模式源 ncm 应保留");
-        assert!(db::ncm_conversion_exists(&conn, "src-dedup", "trackD.ncm").unwrap());
+        assert!(db::ncm_conversion_exists(
+            &conn, "src-dedup", "trackD.ncm", ncm_bytes.len() as i64,
+        ).unwrap());
 
-        // 第二次更新同一曲源：命中短路，不再调外部工具解码。
+        // 第二次更新同一曲源：同名同 size 命中短路，不再调外部工具解码。
         let second = import_source_with_progress(
             &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
         )
@@ -982,6 +1004,83 @@ mod import_ncm_tests {
         assert_eq!(second.imported, 0, "已转换 ncm 不应重复入库");
         assert_eq!(second.skipped, 1);
         assert_eq!(second.ncm_skipped, 0, "已转换短路不是未配置工具跳过");
+
+        // 同名 .ncm 被更高清版本覆盖（size 变大）：不得短路，重新转换入库。
+        let hq_bytes = b"FAKE_NCM_BYTES_D_HIGHER_QUALITY_MUCH_LARGER";
+        assert!(hq_bytes.len() > ncm_bytes.len());
+        std::fs::write(src.join("trackD.ncm"), hq_bytes).unwrap();
+        assert!(!db::ncm_conversion_exists(
+            &conn, "src-dedup", "trackD.ncm", hq_bytes.len() as i64,
+        ).unwrap(), "高清版 size 不同，不应命中短路");
+        let third = import_source_with_progress(
+            &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
+        )
+        .unwrap();
+        // 假样本转换出的音频与库内等价 → 判重 Skipped（不应重复入库）；
+        // 但转换已实际发生，size 必须回填，使下次同版本扫描直接短路。
+        assert_eq!(third.imported, 0, "等价音频不应重复入库");
+        assert!(db::ncm_conversion_exists(
+            &conn, "src-dedup", "trackD.ncm", hq_bytes.len() as i64,
+        ).unwrap(), "高清版 size 应回填成为新短路键");
+        // 第四次：同高清版再扫描 → 短路，无转换。
+        let fourth = import_source_with_progress(
+            &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(fourth.skipped, 1, "同版本高清 ncm 应命中短路");
+
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_file(&sample);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ncm_short_circuit_works_without_source_id_by_parent_dir() {
+        // v0.17.5：散落整理 / 手工导入（source_id=None）用父目录路径作短路键。
+        let root = std::env::temp_dir().join(format!("mt_imp_{}_nosid", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+
+        let sample = std::env::temp_dir().join(format!("mt_imp_smp_{}_nosid.wav", std::process::id()));
+        write_valid_wav(&sample);
+        let tool_path = root.join("tools").join("fake_ncmdump.cmd");
+        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &tool_path,
+            format!("@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n", sample.display()),
+        )
+        .unwrap();
+        cfg.ncm.tool_path = tool_path;
+        cfg.ncm.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+
+        let src = std::env::temp_dir().join(format!("mt_imp_src_{}_nosid", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src).unwrap();
+        let bytes = b"FAKE_NCM_BYTES_NOSID";
+        std::fs::write(src.join("trackE.ncm"), bytes).unwrap();
+
+        // 无 source_id 的 import_folder 两次导入：首次入库，第二次按目录+名字+size 短路。
+        let first = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
+        assert_eq!(first.imported, 1);
+        let parent = src.to_string_lossy().to_string();
+        assert!(db::ncm_conversion_exists(&conn, &parent, "trackE.ncm", bytes.len() as i64).unwrap());
+
+        let second = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
+        assert_eq!(second.imported, 0, "无 source_id 同目录同名同 size 应短路");
+        assert_eq!(second.skipped, 1);
+
+        // 同名不同 size：不短路，重新转换 + size 回填。
+        let hq = b"FAKE_NCM_BYTES_NOSID_HIGH_QUALITY";
+        std::fs::write(src.join("trackE.ncm"), hq).unwrap();
+        let third = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
+        assert_eq!(third.imported, 0, "等价音频不重复入库");
+        assert!(db::ncm_conversion_exists(&conn, &parent, "trackE.ncm", hq.len() as i64).unwrap(),
+            "无 source_id 场景高清版 size 也应回填");
 
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_file(&sample);

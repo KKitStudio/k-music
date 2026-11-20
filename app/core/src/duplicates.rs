@@ -34,7 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Origin {
     /// GUI `/api/import-netease` + CLI `import-netease`：整目录 Copy 增量合并。
     NeteaseSync,
-    /// `/api/ncm-tool` 指定工具后的 pendingNcm 批量回补（含散落 .ncm 整理）。
+    /// 散落 .ncm 整理 / 历史回补（v0.17.3：原件不删不挪，有工具转换入库、无工具跳过）。
     NcmBackfill,
     /// GUI `/api/import` + CLI `import`（Copy / Move 均算）。
     Manual,

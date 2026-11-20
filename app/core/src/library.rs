@@ -175,7 +175,6 @@ fn is_excluded_dir(name: &OsStr) -> bool {
             | Some("_ncm_raw")
             | Some("ing")
             | Some("ncm")
-            | Some("pendingNcm")
             | Some("pending-duplicates")
             | Some("trash")
     )
@@ -199,8 +198,8 @@ fn scan_dir(
         } else if is_playable_audio(&path) {
             scan_file(&path, cfg, conn, stats, batch)?;
         } else if path.extension().and_then(|e| e.to_str()) == Some("ncm") {
-            // 散落 .ncm（不在 ing/ncm/pendingNcm 暂存目录内）：不作为音频入库，仅记录路径，
-            // 由前端扫描完成后弹窗询问是否移入 download 按下载逻辑处理。
+            // 散落 .ncm（不在旧 ing/ncm 暂存目录内）：不作为音频入库，仅记录路径，
+            // 由前端扫描完成后弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库）。
             stats.loose_ncm.push(path.to_string_lossy().to_string());
         }
     }
@@ -425,7 +424,6 @@ mod trash_tests {
             "_ncm_raw",
             "ing",
             "ncm",
-            "pendingNcm",
         ] {
             assert!(is_excluded_dir(OsStr::new(n)), "{n} 必须跳过扫描");
         }

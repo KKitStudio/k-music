@@ -126,8 +126,8 @@ fn main() -> anyhow::Result<()> {
             tracker.finish();
             match r {
                 Ok(res) => println!(
-                    "从本地网易云曲库合并完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，升级 {}，低质忽略 {}，待转换 {}，失败 {}，重复挂起 {}",
-                    res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.upgraded, res.lower_quality_ignored, res.pending, res.failed, res.held
+                    "从本地网易云曲库合并完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，升级 {}，低质忽略 {}，失败 {}，重复挂起 {}",
+                    res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.upgraded, res.lower_quality_ignored, res.failed, res.held
                 ),
                 Err(e) => {
                     eprintln!("导入失败：{e}");
@@ -136,11 +136,11 @@ fn main() -> anyhow::Result<()> {
             }
         }
         "ncm-organize" => {
-            // 处理曲库内散落的 .ncm（移入 download 按下载逻辑处理）+ download/pendingNcm 积压。
+            // v0.17.3：处理曲库内散落的 .ncm（原件不删不挪，有工具转换入库、无工具跳过）。
             let res = cli_ncm_organize(&cfg, &*conn)?;
             println!(
-            "散落 .ncm 处理完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，待转换 {}，失败 {}，重复挂起 {}",
-            res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.pending, res.failed, res.held
+            "散落 .ncm 处理完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，失败 {}，重复挂起 {}",
+            res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.failed, res.held
         );
         }
         _ => {
@@ -182,7 +182,6 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
             let status = match e.status {
                 EntryStatus::Imported => "已入库",
                 EntryStatus::Skipped => "已跳过",
-                EntryStatus::Pending => "待转换",
                 EntryStatus::Held => "重复挂起",
                 EntryStatus::Failed => "失败",
             };
@@ -198,13 +197,12 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
         // 进度行（覆盖写）；仅在内容变化时重画，避免刷屏。
         if p.total > 0 {
             let bar = format!(
-                "{}：{}/{}（入库 {} · 跳过 {} · 待转换 {} · 失败 {}）",
+                "{}：{}/{}（入库 {} · 跳过 {} · 失败 {}）",
                 label,
                 p.processed,
                 p.total,
                 p.imported,
                 p.skipped,
-                p.pending,
                 p.failed
             );
             let mut last = last_bar.lock().unwrap();
@@ -218,24 +216,15 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
     })
 }
 
-/// 处理曲库内散落的 .ncm（移入 download 按下载逻辑处理）+ download/pendingNcm 积压。
-/// - 有工具：转换 → 原始 .ncm 归档 download/ncm/ → 音频入库（song_id=NULL）。
-/// - 无工具：暂存 download/pendingNcm/（待后续配置工具后自动处理）。
+/// v0.17.3：处理曲库内散落的 .ncm，原始 .ncm 一律不删不挪。
+/// - 有工具：复制到中转转换 → 音频按结构入库（song_id=NULL），原件留原地；
+/// - 无工具：跳过、原件留原地。
 fn cli_ncm_organize(
     cfg: &config::Config,
     conn: &std::sync::Mutex<mt_core::db::SqliteConnection>,
 ) -> anyhow::Result<import::ImportResult> {
     let mut res = import::ImportResult::default();
     let c = conn.lock().unwrap();
-    // 1) 先处理 download/pendingNcm 积压（此前无工具暂存的 .ncm），配置了工具即自动转换入库。
-    let backlog = import::process_pending_ncm(cfg, &c);
-    res.imported += backlog.imported;
-    res.skipped += backlog.skipped;
-    res.pending += backlog.pending;
-    res.failed += backlog.failed;
-    res.held += backlog.held;
-    // 2) 再处理曲库内散落的 .ncm：移入 download 体系（有工具→转换入库，无工具→暂存 pendingNcm）。
-    //    放在积压之后，避免刚移入 pendingNcm 的松散文件被本函数二次计数。
     let loose = library::scan_library(cfg, &c)?.loose_ncm;
     for p in &loose {
         let pb = PathBuf::from(p);
@@ -243,16 +232,16 @@ fn cli_ncm_organize(
             res.skipped += 1;
             continue;
         }
+        // Copy 强制保留原始 .ncm（用户规则）。
         match import::import_ncm(
             cfg,
             &c,
             &pb,
-            import::ImportMode::Move,
+            import::ImportMode::Copy,
             mt_core::duplicates::Origin::NcmBackfill,
         ) {
             Ok(import::ImportOutcome::Imported) => res.imported += 1,
             Ok(import::ImportOutcome::Skipped) => res.skipped += 1,
-            Ok(import::ImportOutcome::Pending) => res.pending += 1,
             Ok(import::ImportOutcome::Held) => res.held += 1,
             Err(e) => {
                 eprintln!("散落 ncm 处理失败 {}: {}", pb.display(), e);
@@ -271,7 +260,7 @@ fn print_help() {
          mt-cli import <文件夹> [copy|move]   从外部文件夹导入\n\
          mt-cli import-netease       从「本地网易云音乐曲库目录」增量合并（不联网/不登录）\n\
          mt-cli serve                启动本地 HTTP 服务（GUI 同源后端）\n\
-         mt-cli ncm-organize         处理曲库内散落的 .ncm + download/pendingNcm 积压\n\
+         mt-cli ncm-organize         处理曲库内散落的 .ncm（原件不删不挪）\n\
          mt-cli --version            显示版本号 / 作者联系方式",
         app::APP_NAME,
         app::APP_VERSION

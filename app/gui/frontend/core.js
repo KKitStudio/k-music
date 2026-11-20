@@ -89,7 +89,6 @@ const state = {
   ncmGuideShown: false,
   // 插件页状态（GET /api/plugins）。
   plugins: [],
-  pending_ncm: 0,
   // FR-22：未决重复组数（W15 只统计当前曲库、按组数）与挂起目录 / 独立日志路径。
   pendingDuplicates: 0,
   duplicatesDir: '',
@@ -407,7 +406,6 @@ const ACTION_LABELS = {
 const STATUS_LABELS = {
   imported: '已入库',
   skipped: '已跳过',
-  pending: '待转换',
   held: '重复挂起',
   failed: '失败',
 };
@@ -724,7 +722,6 @@ function renderProgress(p) {
     sum.classList.toggle('is-stopped', !!p.cancelled);
   } else if (sum) {
     const parts = [`入库 ${p.imported}`, `跳过 ${p.skipped}`];
-    if (p.pending) parts.push(`待转换 ${p.pending}`);
     if (p.held) parts.push(`重复挂起 ${p.held}`);
     if (p.failed) parts.push(`失败 ${p.failed}`);
     sum.textContent = p.cancelled
@@ -973,7 +970,6 @@ async function refreshStatus() {
     state.ncm_ready = !!data.ncm_ready;
     state.ncm_enabled = data.ncm_enabled !== false;
     state.ncm_tool = data.ncm_tool || '';
-    state.pending_ncm = data.pending_ncm || 0;
     state.pendingDuplicates = Number(data.pending_duplicates) || 0;
     state.duplicatesDir = data.pending_duplicates_dir || '';
     updateDupBadge(state.pendingDuplicates);
@@ -5542,7 +5538,7 @@ function renderPluginsPage() {
     list.textContent = '未找到插件信息';
     list.classList.add('plugin-empty');
     // v0.17.0：插件信息缺失时同步隐藏右栏单项按钮，避免上一次渲染的显隐残留。
-    ['plugin-toggle', 'plugin-organize', 'plugin-remove'].forEach((id) => {
+    ['plugin-toggle', 'plugin-remove'].forEach((id) => {
       const btn = $(id);
       if (btn) btn.hidden = true;
     });
@@ -5585,29 +5581,8 @@ function renderPluginsPage() {
   }
   const removeBtn = $('plugin-remove');
   if (removeBtn) removeBtn.hidden = !p.installed;
-  const organizeBtn = $('plugin-organize');
-  if (organizeBtn) {
-    organizeBtn.hidden = !p.installed;
-    // v0.17.0：接上 /api/status 的 pending_ncm，按钮文案前缀不变（demo AP17 口径不动），
-    // 数量作为独立角标，0 时隐藏，避免 100px 按钮内文案被挤断。
-    const n = Number(state.pending_ncm) || 0;
-    organizeBtn.textContent = '转换积压 .ncm';
-    let count = $('plugin-organize-count');
-    if (n > 0) {
-      if (!count) {
-        count = document.createElement('span');
-        count.id = 'plugin-organize-count';
-        count.className = 'plugin-count';
-        organizeBtn.appendChild(count);
-      }
-      count.textContent = String(n);
-      count.hidden = false;
-      organizeBtn.title = `待转换 ${n} 首 .ncm`;
-    } else if (count) {
-      count.hidden = true;
-      organizeBtn.title = '暂无积压 .ncm';
-    }
-  }
+  // v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 积压链路取消）；
+  // 原始 .ncm 留在源曲源，用户通过「更新曲源」/「处理散落 .ncm」显式转换。
 }
 
 /** 重取插件列表。v0.17.0：返回是否成功，供「重新检测」区分提示；失败不渲染、不假成功。 */
@@ -5620,7 +5595,7 @@ async function refreshPluginsPage() {
 }
 
 async function installPlugin() {
-  // 安装只负责安装：不弹进度面板、不触发任何转换（转换由「转换积压 .ncm」显式入口负责）。
+  // 安装只负责安装：不弹进度面板、不触发转换（v0.17.3 积压回补已删，转换走曲源更新 / 散落整理）。
   setHint('安装插件中…');
   const { data } = await api('/api/plugins/install', {
     method: 'POST',
@@ -5666,26 +5641,6 @@ async function removePlugin() {
   await refreshPluginsPage();
 }
 
-async function organizeNcmBacklog() {
-  // 显式回补 pendingNcm 积压：走专用端点，复用统一进度面板（安装插件不再触发此流程）。
-  showProgressPanel('NCM 积压转换');
-  startProgressPolling();
-  const { data } = await api('/api/ncm/backlog', { method: 'POST' });
-  finishProgressTask();
-  if (!data || !data.ok) { setHint((data && data.error) || '转换失败'); return; }
-  const b = data.backlog || {};
-  const empty = b.imported === 0 && b.pending === 0 && b.failed === 0
-    && b.skipped === 0 && b.held === 0;
-  if (empty) {
-    showProgressEmpty('无积压 .ncm / 0 首');
-    scheduleAutoHideProgressPanel(3000);
-    setHintOk('无积压 .ncm');
-  } else {
-    setHintOk(`积压转换完成：入库 ${b.imported || 0}，待转换 ${b.pending || 0}，失败 ${b.failed || 0}`);
-  }
-  await refreshStatus();
-}
-
 async function openPluginDir() {
   // 走本地 REST → 后端 explorer.exe 打开 plugin_dir()，与其它「浏览 / 定位」按钮同范式；
   // 不再用 Tauri IPC plugin:shell|open 传本地路径（该路径曾静默无反应）。
@@ -5708,7 +5663,6 @@ $('plugin-refresh').addEventListener('click', async () => {
 });
 $('plugin-toggle').addEventListener('click', togglePlugin);
 $('plugin-remove').addEventListener('click', removePlugin);
-$('plugin-organize').addEventListener('click', organizeNcmBacklog);
 
 // ---------- 文件结构方案切换（重排）----------
 async function applyScheme() {

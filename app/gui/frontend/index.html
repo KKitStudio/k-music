@@ -905,7 +905,6 @@
               </div>
               <div class="plugin-block-actions">
                 <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
-                <button id="plugin-organize" class="md-btn" type="button" hidden>转换积压 .ncm</button>
                 <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>
               </div>
             </div>
@@ -1057,8 +1056,8 @@
       </div>
 
       <div class="ncm-body">
-        <p class="modal-hint ncm-hint">扫描发现以下 .ncm 文件不在 download 体系内。建议移入 download 并按下载逻辑处理：
-          有 NCM 工具时自动转换入库（原始 .ncm 归档到 download/ncm），无工具时暂存到 download/pendingNcm。</p>
+        <p class="modal-hint ncm-hint">扫描发现以下 .ncm 文件。原始文件不会被移动或删除：
+          有 NCM 工具时自动转换入库，无工具时跳过、原件留在原目录。</p>
         <div class="ncm-list-wrap">
           <div class="ncm-list-count" id="ncm-organize-count"></div>
           <ul id="ncm-organize-list" class="ncm-list"></ul>

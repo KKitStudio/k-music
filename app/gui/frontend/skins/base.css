@@ -315,7 +315,7 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   white-space: normal; overflow: visible; text-overflow: clip;
   word-break: break-word; line-height: 1.45; color: var(--text-soft);
 }
-/* 状态着色：失败红、待转换橙、跳过灰 */
+/* 状态着色：失败红、挂起橙、跳过灰（v0.17.3：待转换状态已删，st-pending 规则保留兼容旧快照不误伤） */
 .pp-log-item.st-failed .pp-log-status { color: #d32f2f; font-weight: 600; }
 .pp-log-item.st-pending .pp-log-status { color: var(--warn-text); font-weight: 600; }
 .pp-log-item.st-skipped .pp-log-status { color: var(--text-soft); }
@@ -1425,7 +1425,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal #src-delete, #settings-modal #src-dup-apply,
 #settings-modal #set-apply-filter,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh,
-#settings-modal #plugin-toggle, #settings-modal #plugin-organize, #settings-modal #plugin-remove {
+#settings-modal #plugin-toggle, #settings-modal #plugin-remove {
   width: 100px; height: var(--btn-h-sm); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
@@ -2229,14 +2229,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
   width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
-/* v0.17.0：积压数量角标叠在按钮右上角，不改按钮文案与 100×28 规范；0 时隐藏。 */
-#settings-modal .settings-pane[data-pane="plugins"] #plugin-organize { position: relative; }
-#settings-modal .settings-pane[data-pane="plugins"] .plugin-count {
-  position: absolute; top: -6px; right: -6px; min-width: 16px; height: 16px; line-height: 16px;
-  padding: 0 4px; border-radius: 8px; background: #FF7D00; color: #fff;
-  font-size: 10px; text-align: center; box-sizing: border-box;
-}
-#settings-modal .settings-pane[data-pane="plugins"] .plugin-count[hidden] { display: none; }
+/* v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 链路取消）。 */
 #settings-modal .plugin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 #settings-modal .plugin-item {
   border: 1px solid var(--divider); border-radius: 8px; padding: 10px 12px;

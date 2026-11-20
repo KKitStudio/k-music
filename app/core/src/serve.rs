@@ -458,7 +458,6 @@ fn build_router(
         .route("/api/pick-ncm-tool", post(pick_ncm_tool_handler))
         .route("/api/ncm-tool", post(ncm_tool_handler))
         .route("/api/ncm/organize", post(ncm_organize_handler))
-        .route("/api/ncm/backlog", post(ncm_backlog_handler))
         // 插件（L1 伪插件：当前仅 NCM 转换器一项）
         .route("/api/plugins", get(plugins_list_handler))
         .route("/api/plugins/install", post(plugin_install_handler))
@@ -664,7 +663,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     });
     // 本地网易云曲库目录（导入源）：空 = 未设置。
     let netease_library_dir = cfg_guard.netease.library_dir.to_string_lossy().to_string();
-    let pending_dir = cfg_guard.paths.pending_ncm_dir();
     // FR-22 W15：角标只读当前曲库的未决组数（换库不汇总、不自动清理）。
     let pending_duplicates = duplicates::pending_count(&cfg_guard);
     let pending_duplicates_dir = duplicates::pending_dir(&cfg_guard)
@@ -673,14 +671,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     drop(cfg_guard);
     // 配置文件版本状态（生成版本 / 最低兼容版本 / 兼容判定 / 冲突原因）。
     let cs = st.config_status.lock().unwrap().clone();
-    // 轻量只读目录，直接在异步上下文中执行（read_dir 代价可忽略，避免引入额外future导致Handler推断失败）。
-    let pending_ncm = std::fs::read_dir(&pending_dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("ncm"))
-                .count()
-        })
-        .unwrap_or(0);
     axum::Json(
         serde_json::json!({
             "tray_available": TRAY_AVAILABLE_STATUS.get().copied().unwrap_or(false),
@@ -693,7 +683,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "ncm_ready": ncm_ready,
             "ncm_enabled": ncm_enabled,
             "ncm_tool": ncm_tool,
-            "pending_ncm": pending_ncm,
             "loose_ncm": loose_ncm,
             "pending_duplicates": pending_duplicates,
             "pending_duplicates_dir": pending_duplicates_dir,
@@ -1483,30 +1472,12 @@ async fn ncm_tool_handler(
     }
     *st.cfg.lock().unwrap() = cfg.clone();
 
-    // 指定了工具即自动转换：处理 pendingNcm 积压（此前无工具时暂存的 .ncm）。
-    // 批量转换会逐首调用外部工具 → 接入进度上报，前端可显示「正在转换第 N 首」。
-    let conn = st.conn.clone();
-    let tracker = st.import_progress.clone();
-    tracker.start("NCM 积压转换");
-    let t = tracker.clone();
-    let backlog = blocking(move || {
-        let c = conn.lock().unwrap();
-        import::process_pending_ncm_with_progress(&cfg, &c, &t)
-    })
-    .await;
-    tracker.finish();
-
+    // v0.17.3：指定工具只保存配置，不再自动回补积压（pendingNcm 已删除）。
+    // 原始 .ncm 留在源曲源，用户通过「更新曲源」或「处理散落 .ncm」显式转换入库。
     axum::Json(serde_json::json!({
         "ok": true,
         "tool_path": final_path.to_string_lossy(),
-        "tool_ready": true,
-        "backlog": {
-            "imported": backlog.imported,
-            "skipped": backlog.skipped,
-            "pending": backlog.pending,
-            "failed": backlog.failed,
-            "held": backlog.held
-        }
+        "tool_ready": true
     }))
     .into_response()
 }
@@ -1808,34 +1779,6 @@ async fn plugin_install_handler(
     .into_response()
 }
 
-/// 显式回补 pendingNcm 积压：用户点「转换积压 .ncm」才触发，复用统一进度面板。
-/// 逻辑与 ncm_tool_handler 的自动回补一致，但从安装路径中解耦出来。
-async fn ncm_backlog_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.lock().unwrap().clone();
-    let conn = st.conn.clone();
-    let tracker = st.import_progress.clone();
-    tracker.start("NCM 积压转换");
-    let t = tracker.clone();
-    let backlog = blocking(move || {
-        let c = conn.lock().unwrap();
-        import::process_pending_ncm_with_progress(&cfg, &c, &t)
-    })
-    .await;
-    tracker.finish();
-
-    axum::Json(serde_json::json!({
-        "ok": true,
-        "backlog": {
-            "imported": backlog.imported,
-            "skipped": backlog.skipped,
-            "pending": backlog.pending,
-            "failed": backlog.failed,
-            "held": backlog.held
-        }
-    }))
-    .into_response()
-}
-
 #[derive(Deserialize)]
 struct NcmOrganizeRequest {
     /// 要处理的散落 .ncm 绝对路径列表（前端把扫描结果原样传回）。
@@ -1843,9 +1786,9 @@ struct NcmOrganizeRequest {
     paths: Vec<String>,
 }
 
-/// 处理扫描发现的散落 .ncm：移入 download 体系并按下载逻辑处理
-/// （有工具：转换 → 原始归档 download/ncm/ → 音频入库；无工具：暂存 download/pendingNcm/）。
-/// 处理完成后清空共享散件列表；失败的文件仍在磁盘上，下次扫描会再次发现。
+/// 处理扫描发现的散落 .ncm（v0.17.3 新语义）：原始 .ncm 一律不删不挪。
+/// 有工具：复制一份到 .mt/convert 转换 → 音频按结构归位入库 → 清理中转副本，原件留原地；
+/// 无工具：跳过、原件留原地。处理完成后清空共享散件列表；失败文件下次扫描会再次发现。
 async fn ncm_organize_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<NcmOrganizeRequest>,
@@ -1873,11 +1816,12 @@ async fn ncm_organize_handler(
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
             t.begin_file(&fname);
+            // v0.17.3：Copy 强制不删挪原始 .ncm（用户规则：原件留源曲源）。
             match import::import_ncm_with_progress(
                 &cfg,
                 &c,
                 &pb,
-                import::ImportMode::Move,
+                import::ImportMode::Copy,
                 Origin::NcmBackfill,
                 &t,
             ) {
@@ -1889,14 +1833,10 @@ async fn ncm_organize_handler(
                     r.skipped += 1;
                     t.end_file(crate::progress::EntryStatus::Skipped);
                 }
-                Ok(import::ImportOutcome::Pending) => {
-                    r.pending += 1;
-                    t.end_file(crate::progress::EntryStatus::Pending);
-                }
                 Ok(import::ImportOutcome::Held) => {
                     // 重复已挂起：落盘等 GUI 批量对比，不就地默认保留第一个（W7–W13）。
                     r.held += 1;
-                    t.end_file(crate::progress::EntryStatus::Pending);
+                    t.end_file(crate::progress::EntryStatus::Held);
                 }
                 Err(e) => {
                     eprintln!("散落 ncm 处理失败 {}: {}", pb.display(), e);
@@ -1922,7 +1862,6 @@ async fn ncm_organize_handler(
         "imported": res.imported,
         "skipped": res.skipped,
         "ncm_skipped": res.ncm_skipped,
-        "pending": res.pending,
         "failed": res.failed,
         "held": res.held
     }))
@@ -1972,7 +1911,8 @@ async fn reorganize_handler(
         let mut mapping: Vec<ReorgMove> = Vec::new();
         let mut pruned: u32 = 0;
         let root = cfg.paths.download_root.clone();
-        let protected = cfg.paths.download_dir.clone();
+        // v0.17.3：转换中转在 .mt/convert（被 .mt 排除规则覆盖），重组时保护该目录。
+        let protected = cfg.paths.convert_dir.clone();
         let mut cancelled = false;
 
         for item in rows {
@@ -2824,7 +2764,6 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "imported": r.imported,
             "skipped": r.skipped,
             "ncm_skipped": r.ncm_skipped,
-            "pending": r.pending,
             "failed": r.failed,
             "held": r.held,
             "filtered": r.filtered,
@@ -3172,7 +3111,6 @@ async fn sources_import_handler(
             "imported": r.imported,
             "skipped": r.skipped,
             "ncm_skipped": r.ncm_skipped,
-            "pending": r.pending,
             "failed": r.failed,
             "held": r.held,
             "filtered": r.filtered,
@@ -3358,7 +3296,7 @@ async fn import_handler(
     match res {
         Ok(r) => axum::Json(serde_json::json!({
             "ok": true, "imported": r.imported, "skipped": r.skipped,
-            "pending": r.pending, "failed": r.failed, "held": r.held,
+            "failed": r.failed, "held": r.held,
             "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
             "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
         }))

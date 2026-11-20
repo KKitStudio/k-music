@@ -61,15 +61,11 @@ pub struct PathsConfig {
     /// 曲库根 = .mt 的父目录（扫描根）。运行时由 app_data.parent() 推导，不持久化绝对路径。
     #[serde(default)]
     pub download_root: PathBuf,
+    /// NCM 转换中转目录（= <曲库根>/.mt/convert）：只放转换用临时副本，用完即清。
+    /// 位于 .mt 内，扫描天然跳过；原始 .ncm 一律留在源曲源，不在此归档、不暂存。
+    /// v0.17.3 起取代旧 download_dir / download_ing_dir / ncm_raw_dir / pendingNcm。
     #[serde(default)]
-    pub download_dir: PathBuf,
-    /// 下载中临时目录。服务端下载已移除，字段仅保留以兼容读取老配置；
-    /// 新配置不再写入、运行时不再创建该目录（v0.16.21）。
-    #[serde(default)]
-    pub download_ing_dir: PathBuf,
-    /// 已转换 ncm 的原始 .ncm 归档（= download_dir/ncm）。顶层 _ncm_raw 已废弃，统一到 download 体系。
-    #[serde(default)]
-    pub ncm_raw_dir: PathBuf,
+    pub convert_dir: PathBuf,
 }
 
 /// 网易云音乐（本地导入源）。2026-10-29 起不再含登录/下载能力：
@@ -1426,9 +1422,7 @@ pub fn default_library_settings(library_dir: &Path) -> LibrarySettings {
         paths: PathsConfig {
             app_data: mt.clone(),
             download_root: library_dir.to_path_buf(),
-            download_dir: library_dir.join("download"),
-            download_ing_dir: PathBuf::new(),
-            ncm_raw_dir: library_dir.join("download").join("ncm"),
+            convert_dir: mt.join("convert"),
         },
         library: LibraryConfig {
             file_scheme: "artist_album".into(),
@@ -1509,9 +1503,19 @@ impl Config {
         window.apply_to_ui(&mut ui);
         let mut import = app.import.clone();
         import.sanitize();
+        // v0.17.3：老配置无 convert_dir 键（serde default 为空）时，从曲库根推导
+        // `<曲库根>/.mt/convert`；app_data 同理兜底。这样老库加载后中转目录自动归位，
+        // 无需物理迁移（用户内测阶段已清空曲库）。
+        let mut paths = lib.paths.clone();
+        if paths.convert_dir.as_os_str().is_empty() && !paths.download_root.as_os_str().is_empty() {
+            paths.convert_dir = paths.app_data.join("convert");
+            if paths.convert_dir.as_os_str().is_empty() {
+                paths.convert_dir = paths.download_root.join(".mt").join("convert");
+            }
+        }
         Config {
             last_library_dir: app.last_library_dir.clone(),
-            paths: lib.paths.clone(),
+            paths,
             netease: app.netease.clone(),
             ncm: app.ncm.clone(),
             scanner: app.scanner.clone(),
@@ -1561,16 +1565,13 @@ impl Config {
         self.paths.app_data.join("app.log")
     }
 
-    /// 确保运行时目录（app_data / download_root / download / ncm 归档）存在。
-    /// download/ing 已停建（服务端下载移除），仅保留字段兼容读取老配置。
+    /// 确保运行时目录（app_data / 曲库根 / .mt/convert 转换中转 / plugin）存在。
+    /// v0.17.3 起不再创建 download / download/ing / ncm 归档 / pendingNcm（中间态收敛到 convert_dir）。
     pub fn ensure_dirs(&self) -> Result<()> {
-        let pending = self.paths.pending_ncm_dir();
         let plugin = plugin_dir();
         for d in [&self.paths.app_data,
                   &self.paths.download_root,
-                  &self.paths.download_dir,
-                  &self.paths.ncm_raw_dir,
-                  &pending,
+                  &self.paths.convert_dir,
                   &plugin] {
             std::fs::create_dir_all(d)?;
         }
@@ -2637,9 +2638,7 @@ pub fn load_startup() -> Result<LoadedConfig> {
                 paths: PathsConfig {
                     app_data: guest.clone(),
                     download_root: guest.clone(),
-                    download_dir: guest.join("download"),
-                    download_ing_dir: PathBuf::new(),
-                    ncm_raw_dir: guest.join("download").join("ncm"),
+                    convert_dir: guest.join("convert"),
                 },
                 library: LibraryConfig {
                     file_scheme: "artist_album".into(),
@@ -2688,7 +2687,7 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
         // 限制长度，避免极端输入影响 UI / 配置可读性。
         trimmed.chars().take(120).collect()
     };
-    // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 暂存 pendingNcm）。
+    // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 跳过留源目录）。
     let detected = detect_ncm_tool().unwrap_or_else(PathBuf::new);
 
     // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 导入源 / 界面偏好等），曲库级用新建的。
@@ -2709,7 +2708,7 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
     app.last_library_dir = Some(library_dir.to_path_buf());
 
     let cfg = Config::merge(&app, &lib);
-    cfg.ensure_dirs()?; // 建 app_data/download/download_ing/ncm/pendingNcm/tools
+    cfg.ensure_dirs()?; // 建 app_data / 曲库根 / .mt/convert 转换中转 / plugin
     cfg.save_library(&library_config_path(library_dir))?;
     cfg.save_app(&app_path)?;
     std::fs::write(mt.join("README.txt"), README_TEXT)?;
@@ -2725,9 +2724,7 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     let mt = library_dir.join(".mt");
     cfg.paths.app_data = mt.clone();
     cfg.paths.download_root = library_dir.to_path_buf();
-    cfg.paths.download_dir = library_dir.join("download");
-    cfg.paths.download_ing_dir = PathBuf::new();
-    cfg.paths.ncm_raw_dir = library_dir.join("download").join("ncm");
+    cfg.paths.convert_dir = mt.join("convert");
     if LibraryConfig::is_valid_scheme(scheme) {
         cfg.library.file_scheme = scheme.to_string();
     }
@@ -2802,13 +2799,6 @@ const README_TEXT: &str = r#"K music 曲库数据目录
 - 如需使用 NCM 解密功能，请把 ncmdump.exe 放入 tools/ 目录
   （或在应用内「指定 NCM 工具」，应用会自动复制到此目录）。
 "#;
-
-impl PathsConfig {
-    /// 无 ncm 工具时待转换 .ncm 的暂存目录（= download_dir/pendingNcm）。
-    pub fn pending_ncm_dir(&self) -> PathBuf {
-        self.download_dir.join("pendingNcm")
-    }
-}
 
 /// 清洗文件名组件：去除路径分隔符、控制字符，压缩空白，避免越界或空名。
 fn sanitize_component(s: &str) -> String {

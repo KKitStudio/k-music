@@ -32,7 +32,7 @@ pub enum ImportAction {
     Move,
     /// 调用 NCM 工具转换（解密转码）。
     Convert,
-    /// 无 NCM 工具，暂存到 `download/pendingNcm/`。
+    /// 阶段处置（当前用于重复文件挂起等待对比决策）。
     Stage,
     /// 目标已存在且大小一致，跳过。
     Skip,
@@ -59,8 +59,6 @@ pub enum EntryStatus {
     Imported,
     /// 已存在，跳过。
     Skipped,
-    /// 待转换（无 NCM 工具，暂存 pendingNcm）。
-    Pending,
     /// 重复文件已挂起，等待批量对比决策。
     Held,
     /// 处理失败。
@@ -120,8 +118,6 @@ pub struct ImportProgress {
     pub imported: u32,
     /// 结果计数：跳过。
     pub skipped: u32,
-    /// 结果计数：待转换。
-    pub pending: u32,
     /// 结果计数：重复挂起（等待对比决策）。
     pub held: u32,
     /// 结果计数：失败。
@@ -395,7 +391,6 @@ impl ProgressTracker {
             match status {
                 EntryStatus::Imported => g.imported += 1,
                 EntryStatus::Skipped => g.skipped += 1,
-                EntryStatus::Pending => g.pending += 1,
                 EntryStatus::Held => g.held += 1,
                 EntryStatus::Failed => g.failed += 1,
             }

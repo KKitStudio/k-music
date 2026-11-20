@@ -5368,8 +5368,6 @@ function renderPluginsPage() {
   const list = $('plugin-list');
   if (!list) return;
   const p = pluginNcm();
-  const dirEl = $('plugin-dir-text');
-  if (dirEl && p && p.dir) dirEl.textContent = p.dir;
   if (!p) {
     list.textContent = '未找到插件信息';
     list.classList.add('plugin-empty');

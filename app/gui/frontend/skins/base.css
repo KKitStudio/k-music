@@ -2199,6 +2199,15 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 
 /* ---------- v0.16.0 设置→插件子页：左栏插件列表 + 右栏竖排按钮(160px) ----------
    风格对齐曲源总览 / 曲库子页；固定竖排，无需 JS 高度仲裁；窄屏单栏回退。 */
+/* 通用插件操作条：面向整个插件体系（非 NCM 单项），刻意不放进阴影卡片，避免视觉绑定。
+   无 border / 无 box-shadow / 透明背景；按钮沿用设置子页 100×28 规范。 */
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 8px; margin: 0 0 14px;
+}
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions .md-btn {
+  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
+}
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }

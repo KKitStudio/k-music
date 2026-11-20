@@ -63,6 +63,8 @@ pub struct PathsConfig {
     pub download_root: PathBuf,
     #[serde(default)]
     pub download_dir: PathBuf,
+    /// 下载中临时目录。服务端下载已移除，字段仅保留以兼容读取老配置；
+    /// 新配置不再写入、运行时不再创建该目录（v0.16.21）。
     #[serde(default)]
     pub download_ing_dir: PathBuf,
     /// 已转换 ncm 的原始 .ncm 归档（= download_dir/ncm）。顶层 _ncm_raw 已废弃，统一到 download 体系。
@@ -1425,7 +1427,7 @@ pub fn default_library_settings(library_dir: &Path) -> LibrarySettings {
             app_data: mt.clone(),
             download_root: library_dir.to_path_buf(),
             download_dir: library_dir.join("download"),
-            download_ing_dir: library_dir.join("download").join("ing"),
+            download_ing_dir: PathBuf::new(),
             ncm_raw_dir: library_dir.join("download").join("ncm"),
         },
         library: LibraryConfig {
@@ -1559,14 +1561,14 @@ impl Config {
         self.paths.app_data.join("app.log")
     }
 
-    /// 确保运行时目录（app_data / download_root / download 体系 / ncm 归档）存在。
+    /// 确保运行时目录（app_data / download_root / download / ncm 归档）存在。
+    /// download/ing 已停建（服务端下载移除），仅保留字段兼容读取老配置。
     pub fn ensure_dirs(&self) -> Result<()> {
         let pending = self.paths.pending_ncm_dir();
         let plugin = plugin_dir();
         for d in [&self.paths.app_data,
                   &self.paths.download_root,
                   &self.paths.download_dir,
-                  &self.paths.download_ing_dir,
                   &self.paths.ncm_raw_dir,
                   &pending,
                   &plugin] {
@@ -2636,7 +2638,7 @@ pub fn load_startup() -> Result<LoadedConfig> {
                     app_data: guest.clone(),
                     download_root: guest.clone(),
                     download_dir: guest.join("download"),
-                    download_ing_dir: guest.join("download").join("ing"),
+                    download_ing_dir: PathBuf::new(),
                     ncm_raw_dir: guest.join("download").join("ncm"),
                 },
                 library: LibraryConfig {
@@ -2724,7 +2726,7 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     cfg.paths.app_data = mt.clone();
     cfg.paths.download_root = library_dir.to_path_buf();
     cfg.paths.download_dir = library_dir.join("download");
-    cfg.paths.download_ing_dir = library_dir.join("download").join("ing");
+    cfg.paths.download_ing_dir = PathBuf::new();
     cfg.paths.ncm_raw_dir = library_dir.join("download").join("ncm");
     if LibraryConfig::is_valid_scheme(scheme) {
         cfg.library.file_scheme = scheme.to_string();

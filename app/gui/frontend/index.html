@@ -883,14 +883,18 @@
               <h4>插件</h4>
             </div>
 
+            <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
+            <div class="plugin-global-actions" id="plugin-global-actions">
+              <button id="plugin-install" class="md-btn primary" type="button">安装插件…</button>
+              <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
+              <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
+            </div>
+
             <div class="settings-section plugin-block" id="plugin-block">
               <div class="plugin-block-main">
                 <div id="plugin-list" class="plugin-list"></div>
               </div>
               <div class="plugin-block-actions">
-                <button id="plugin-install" class="md-btn primary" type="button">安装插件…</button>
-                <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
-                <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
                 <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
                 <button id="plugin-organize" class="md-btn" type="button" hidden>转换积压 .ncm</button>
                 <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>

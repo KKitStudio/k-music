@@ -5500,27 +5500,16 @@ async function refreshPluginsPage() {
 }
 
 async function installPlugin() {
+  // 安装只负责安装：不弹进度面板、不触发任何转换（转换由「转换积压 .ncm」显式入口负责）。
   setHint('安装插件中…');
-  showProgressPanel('NCM 积压转换');
-  startProgressPolling();
-  const { data } = await api('/api/plugins/install', { method: 'POST' });
-  finishProgressTask();
+  const { data } = await api('/api/plugins/install', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'ncm' }),
+  });
   if (!data || !data.ok) { setHint((data && data.error) || '安装失败'); return; }
   if (data.canceled) { setHint('已取消安装'); return; }
-  const b = data.backlog;
-  if (b) {
-    const empty = b.imported === 0 && b.pending === 0 && b.failed === 0
-      && b.skipped === 0 && b.held === 0;
-    if (empty) {
-      showProgressEmpty('无积压 .ncm / 0 首');
-      scheduleAutoHideProgressPanel(3000);
-      setHintOk('NCM 插件已安装：' + data.tool_path + '；无积压 .ncm');
-    } else {
-      setHintOk(`NCM 插件已安装：${data.tool_path}；积压转换：入库 ${b.imported}，待转换 ${b.pending}，失败 ${b.failed}`);
-    }
-  } else {
-    setHintOk('NCM 插件已安装：' + data.tool_path);
-  }
+  setHintOk('NCM 插件已安装：' + data.tool_path);
   await refreshStatus();
   await refreshPluginsPage();
 }
@@ -5558,12 +5547,22 @@ async function removePlugin() {
 }
 
 async function organizeNcmBacklog() {
+  // 显式回补 pendingNcm 积压：走专用端点，复用统一进度面板（安装插件不再触发此流程）。
   showProgressPanel('NCM 积压转换');
   startProgressPolling();
-  const { data } = await api('/api/ncm/organize', { method: 'POST' });
+  const { data } = await api('/api/ncm/backlog', { method: 'POST' });
   finishProgressTask();
   if (!data || !data.ok) { setHint((data && data.error) || '转换失败'); return; }
-  setHintOk(`积压转换完成：入库 ${data.imported || 0}，待转换 ${data.pending || 0}`);
+  const b = data.backlog || {};
+  const empty = b.imported === 0 && b.pending === 0 && b.failed === 0
+    && b.skipped === 0 && b.held === 0;
+  if (empty) {
+    showProgressEmpty('无积压 .ncm / 0 首');
+    scheduleAutoHideProgressPanel(3000);
+    setHintOk('无积压 .ncm');
+  } else {
+    setHintOk(`积压转换完成：入库 ${b.imported || 0}，待转换 ${b.pending || 0}，失败 ${b.failed || 0}`);
+  }
   await refreshStatus();
 }
 

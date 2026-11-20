@@ -5453,12 +5453,19 @@ function renderPluginsPage() {
   if (!p) {
     list.textContent = '未找到插件信息';
     list.classList.add('plugin-empty');
+    // v0.17.0：插件信息缺失时同步隐藏右栏单项按钮，避免上一次渲染的显隐残留。
+    ['plugin-toggle', 'plugin-organize', 'plugin-remove'].forEach((id) => {
+      const btn = $(id);
+      if (btn) btn.hidden = true;
+    });
     return;
   }
   list.classList.remove('plugin-empty');
-  const statusCls = p.ready ? 'ok' : (p.installed ? 'warn' : 'muted');
-  const statusText = p.ready ? '已启用' : (p.installed ? '已禁用' : '未安装');
-  const version = p.version ? ` · v${p.version}` : '';
+  // v0.17.0：状态以 installed/enabled 为准（后端保证 ready = installed && enabled），
+  // 不再出现「未安装」却显示「关闭插件」的口径冲突；meta 去掉重复的「状态：」。
+  const statusCls = p.installed ? (p.enabled ? 'ok' : 'warn') : 'muted';
+  const statusText = p.installed ? (p.enabled ? '已启用' : '已禁用') : '未安装';
+  const version = p.version ? `v${p.version}` : '';
 
   const item = document.createElement('div');
   item.className = 'plugin-item';
@@ -5477,7 +5484,10 @@ function renderPluginsPage() {
   desc.textContent = p.description || '';
   const meta = document.createElement('div');
   meta.className = 'plugin-meta';
-  meta.textContent = '状态：' + statusText + version + (p.installed ? '' : ' · 请安装后使用');
+  const metaBits = [];
+  if (version) metaBits.push(version);
+  if (!p.installed) metaBits.push('请安装后使用');
+  meta.textContent = metaBits.join(' · ');
   item.append(head, desc, meta);
   list.replaceChildren(item);
   const toggleBtn = $('plugin-toggle');
@@ -5488,15 +5498,37 @@ function renderPluginsPage() {
   const removeBtn = $('plugin-remove');
   if (removeBtn) removeBtn.hidden = !p.installed;
   const organizeBtn = $('plugin-organize');
-  if (organizeBtn) organizeBtn.hidden = !p.installed;
+  if (organizeBtn) {
+    organizeBtn.hidden = !p.installed;
+    // v0.17.0：接上 /api/status 的 pending_ncm，按钮文案前缀不变（demo AP17 口径不动），
+    // 数量作为独立角标，0 时隐藏，避免 100px 按钮内文案被挤断。
+    const n = Number(state.pending_ncm) || 0;
+    organizeBtn.textContent = '转换积压 .ncm';
+    let count = $('plugin-organize-count');
+    if (n > 0) {
+      if (!count) {
+        count = document.createElement('span');
+        count.id = 'plugin-organize-count';
+        count.className = 'plugin-count';
+        organizeBtn.appendChild(count);
+      }
+      count.textContent = String(n);
+      count.hidden = false;
+      organizeBtn.title = `待转换 ${n} 首 .ncm`;
+    } else if (count) {
+      count.hidden = true;
+      organizeBtn.title = '暂无积压 .ncm';
+    }
+  }
 }
 
+/** 重取插件列表。v0.17.0：返回是否成功，供「重新检测」区分提示；失败不渲染、不假成功。 */
 async function refreshPluginsPage() {
   const { data } = await api('/api/plugins');
-  if (data && data.ok) {
-    state.plugins = data.plugins || [];
-    renderPluginsPage();
-  }
+  if (!data || !data.ok) return false;
+  state.plugins = data.plugins || [];
+  renderPluginsPage();
+  return true;
 }
 
 async function installPlugin() {
@@ -5580,9 +5612,11 @@ async function openPluginDir() {
 
 $('plugin-install').addEventListener('click', installPlugin);
 $('plugin-open-dir').addEventListener('click', openPluginDir);
-$('plugin-refresh').addEventListener('click', () => {
-  refreshPluginsPage();
-  setHintOk('插件列表已重新检测');
+$('plugin-refresh').addEventListener('click', async () => {
+  // v0.17.0：后端列表查询已真实重扫 plugin 目录并落盘；成功才提示，失败回显错误。
+  const ok = await refreshPluginsPage();
+  if (ok) setHintOk('插件列表已重新检测');
+  else setHint('插件列表检测失败，请稍后重试');
 });
 $('plugin-toggle').addEventListener('click', togglePlugin);
 $('plugin-remove').addEventListener('click', removePlugin);

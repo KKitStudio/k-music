@@ -2221,6 +2221,14 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
   width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
+/* v0.17.0：积压数量角标叠在按钮右上角，不改按钮文案与 100×28 规范；0 时隐藏。 */
+#settings-modal .settings-pane[data-pane="plugins"] #plugin-organize { position: relative; }
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-count {
+  position: absolute; top: -6px; right: -6px; min-width: 16px; height: 16px; line-height: 16px;
+  padding: 0 4px; border-radius: 8px; background: #FF7D00; color: #fff;
+  font-size: 10px; text-align: center; box-sizing: border-box;
+}
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-count[hidden] { display: none; }
 #settings-modal .plugin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 #settings-modal .plugin-item {
   border: 1px solid var(--divider); border-radius: 8px; padding: 10px 12px;

@@ -1577,6 +1577,25 @@ fn plugin_apply_remove(cfg: &mut Config, id: &str) -> bool {
     match id { "ncm" => { cfg.ncm.tool_path = PathBuf::new(); true }, _ => false }
 }
 
+/// 重扫命中的工具路径写回配置（仅路径，不碰 enabled，避免重新打开用户手动关闭的插件）。
+/// 返回是否实际写入，供调用方决定是否落盘。
+fn plugin_apply_detected(cfg: &mut Config, id: &str, path: &Path) -> bool {
+    match id {
+        "ncm" if cfg.ncm.tool_path != path => { cfg.ncm.tool_path = path.to_path_buf(); true }
+        _ => false,
+    }
+}
+
+/// 工具文件是否位于 plugin_dir 内（直接子文件，或 canonicalize 后仍在目录内）。
+/// 列表 installed 判定与删除前置校验共用此口径，根除「删除按钮可见但必失败」。
+fn plugin_file_in_dir(tool: &Path, dir: &Path) -> bool {
+    if tool.as_os_str().is_empty() { return false; }
+    tool.parent().map(|p| p == dir).unwrap_or(false)
+        || tool.canonicalize().ok()
+            .and_then(|c| c.parent().map(|p| p == dir))
+            .unwrap_or(false)
+}
+
 /// 从工具文件名提取版本（如 ncmdump-1.5.1.exe → 1.5.1），失败留空由前端显示「—」。
 fn plugin_version_from_path(tool: &Path) -> String {
     let stem = tool.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -1586,14 +1605,26 @@ fn plugin_version_from_path(tool: &Path) -> String {
 }
 
 /// 插件管理列表（按 id 分派；当前仅 NCM 转换器一项）。
-/// installed = 工具文件存在于 plugin 目录；enabled = 用户开关；ready = 两者皆真。
+/// 每次查询对 plugin 目录做一次真实重扫：探测到工具即更新 cfg.tool_path 并落盘
+/// （只改路径、不碰 enabled，避免把用户手动关闭的插件重新打开），使「重新检测」闭环。
+/// installed = 工具文件存在且位于 plugin 目录；enabled = 用户开关；ready = 两者皆真。
 async fn plugins_list_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.lock().unwrap().clone();
+    let mut cfg = st.cfg.lock().unwrap().clone();
+    let dir = crate::config::plugin_dir();
+    if let Some(ref found) = crate::config::detect_ncm_tool() {
+        if plugin_apply_detected(&mut cfg, "ncm", found) {
+            let app_cp = st.app_config_path.lock().unwrap().clone();
+            if let Err(e) = cfg.save_app(&app_cp) {
+                return err_json(&format!("保存插件探测结果失败：{e}"));
+            }
+            *st.cfg.lock().unwrap() = cfg.clone();
+        }
+    }
     let plugins: Vec<serde_json::Value> = PLUGIN_DESCRIPTORS
         .iter()
         .map(|spec| {
             let tool = plugin_path(&cfg, spec.id).unwrap_or_default();
-            let installed = tool.is_file();
+            let installed = tool.is_file() && plugin_file_in_dir(&tool, &dir);
             let enabled = plugin_enabled(&cfg, spec.id).unwrap_or(false);
             serde_json::json!({
                 "id": spec.id,
@@ -1682,10 +1713,8 @@ async fn plugin_remove_handler(
     let mut cfg = st.cfg.lock().unwrap().clone();
     let tool = plugin_path(&cfg, &body.id).unwrap_or_default();
     let dir = crate::config::plugin_dir();
-    // 校验：路径必须是 plugin_dir 的直接子文件（canonicalize 后仍在 plugin_dir 内）。
-    let in_dir = tool.parent().map(|p| p == dir.as_path()).unwrap_or(false)
-        || tool.canonicalize().ok().and_then(|c| c.parent().map(|p| p == dir.as_path())).unwrap_or(false);
-    if tool.as_os_str().is_empty() || !in_dir {
+    // 校验：与列表 installed 同口径，必须是 plugin_dir 内的工具文件。
+    if !plugin_file_in_dir(&tool, &dir) {
         return err_json("插件工具路径不在 plugin 目录内，未执行删除");
     }
     if let Err(e) = std::fs::remove_file(&tool) {

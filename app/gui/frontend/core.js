@@ -459,6 +459,13 @@ function showProgressPanel(title, kind) {
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = false;
   $('pp-current').textContent = '';
+  // v0.17.2：两行分类计数复位。
+  const split = $('pp-split');
+  if (split) split.hidden = false;
+  const convertedEl = $('pp-converted');
+  if (convertedEl) convertedEl.textContent = '0';
+  const importedEl = $('pp-imported');
+  if (importedEl) importedEl.textContent = '0';
   const timeEl = $('pp-time');
   if (timeEl) timeEl.textContent = '';
   $('pp-summary').textContent = '';
@@ -479,6 +486,8 @@ function showProgressEmpty(line) {
   if (log) { log.hidden = true; log.innerHTML = ''; }
   const cur = $('pp-current');
   if (cur) { cur.hidden = true; cur.textContent = ''; }
+  const split = $('pp-split');
+  if (split) split.hidden = true;
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = true;
   $('pp-count').textContent = '';
@@ -543,18 +552,21 @@ async function pollProgress() {
   syncProgressButtons();
 }
 
-/** v0.17.1：导入期间把后端 new_imports 增量按 seq 攒入缓冲，每约 10 首追加进
- *  全部列表并渲染一次；收敛时 flush 剩余。仅曲库视图生效，重组/其它任务不处理。 */
-function consumeImportTracks(p) {
-  if (progressState.kind !== 'reorg' && state.activeTab === 'library' && Array.isArray(p.new_imports)) {
+/** v0.17.2：导入期间把后端 new_imports 增量按 seq 攒入缓冲，每约 10 首追加进
+ *  全部列表并渲染一次；收敛时 flush 剩余。v0.17.2 两处修复：① 去掉 state.activeTab==='library'
+ *  门槛（曲源页 / 向导导入也照常累积，否则导入期间列表不刷新）；② 新增 force 参数，供
+ *  finishProgressTask 在轮询停止后用最终快照强制刷出尾批（不足 10 首时原逻辑永远丢失）。
+ *  重组任务不处理。 */
+function consumeImportTracks(p, force) {
+  if (progressState.kind !== 'reorg' && Array.isArray(p.new_imports)) {
     const fresh = p.new_imports.filter((t) => (t.seq || 0) > progressState.importSeq);
     if (fresh.length) {
       fresh.sort((a, b) => (a.seq || 0) - (b.seq || 0));
       for (const t of fresh) progressState.importSeq = Math.max(progressState.importSeq, t.seq || 0);
       progressState.pendingImports.push(...fresh);
     }
-    // 每攒够 10 首刷一次；导入已收敛则把剩余全部刷出（不遗漏尾批）。
-    const settled = !p.running && p.total > 0 && p.processed >= p.total;
+    // 每攒够 10 首刷一次；导入已收敛或 finish 强制时把剩余全部刷出（不遗漏尾批）。
+    const settled = !!force || (!p.running && p.total > 0 && p.processed >= p.total);
     if (progressState.pendingImports.length >= 10 || (settled && progressState.pendingImports.length)) {
       for (const t of progressState.pendingImports) {
         if (!state.tracks.some((x) => Number(x.local_id) === Number(t.local_id))) state.tracks.push(t);
@@ -605,6 +617,17 @@ function renderProgress(p) {
   const count = $('pp-count');
   if (count) {
     count.textContent = p.total > 0 ? `${p.processed} / ${p.total}` : `${p.processed}`;
+  }
+
+  // v0.17.2：转换 / 导入两行分类计数（后端 converted 为结果计数，imported 为入库数）。
+  // 重组（kind=reorg）不是导入流程，隐藏这两行。
+  const split = $('pp-split');
+  if (split) {
+    split.hidden = progressState.kind === 'reorg';
+    const c = $('pp-converted');
+    if (c) c.textContent = String(Number(p.converted) || 0);
+    const imp = $('pp-imported');
+    if (imp) imp.textContent = String(Number(p.imported) || 0);
   }
 
   // 进度条：总数未知（扫描阶段）时用不确定态（CSS 动画）。
@@ -822,9 +845,16 @@ function finishProgressTask() {
     if (ok && data) {
       progressState.lastSnapshot = data;
       progressState.cancelled = !!data.cancelled;
+      // v0.17.2 A：轮询已停，这里用最终快照强制刷出不足 10 首的尾批 new_imports。
+      consumeImportTracks(data, true);
     }
+    // v0.17.2 B：导入完成后无条件重载权威列表，确保增量链路失效时列表也不为空。
+    if (progressState.kind !== 'reorg') loadTracks($('search').value);
     settleProgressDone();
-  }).catch(() => settleProgressDone());
+  }).catch(() => {
+    if (progressState.kind !== 'reorg') loadTracks($('search').value);
+    settleProgressDone();
+  });
 }
 
 /** 面板隐藏后重新展开：恢复轮询；暂停态以后端快照为准，不在此擅自清除。 */

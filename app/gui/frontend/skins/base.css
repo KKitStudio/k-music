@@ -276,6 +276,11 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
 }
 @media (prefers-reduced-motion: reduce) { .pp-bar.indeterminate .pp-bar-fill { animation: none; width: 100%; } }
 
+/* v0.17.2：转换 / 导入两行分类计数（仅展示，非独立进度条） */
+.pp-split { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-soft); }
+.pp-split-item { font-variant-numeric: tabular-nums; }
+.pp-split-item b { color: var(--text); font-weight: 600; }
+
 /* v0.15.1：重组已用 / 预计剩余时间（空串不占位） */
 .pp-time {
   font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums;

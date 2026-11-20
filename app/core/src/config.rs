@@ -42,6 +42,13 @@ pub struct Config {
     /// 界面偏好（歌曲列表显示列等）。缺失时回退默认，向后兼容旧配置。
     #[serde(default)]
     pub ui: UiConfig,
+    /// v0.16.18 拆出的非界面偏好；运行期与 `ui` 中同名键保持同步。
+    #[serde(default)]
+    pub playback: PlaybackConfig,
+    #[serde(default)]
+    pub network: NetworkConfig,
+    #[serde(default)]
+    pub window: WindowConfig,
     /// 曲库来源（歌曲更新源）数组。app 级；旧配置缺失时回退空数组。
     #[serde(default)]
     pub sources: Vec<SourceEntry>,
@@ -405,6 +412,11 @@ pub const UPDATE_INTERVAL_DEFAULT: &str = "daily";
 fn default_sidebar_width() -> u32 { SIDEBAR_WIDTH_DEFAULT }
 fn default_group_width() -> u32 { GROUP_WIDTH_DEFAULT }
 fn default_volume() -> u32 { VOLUME_DEFAULT }
+/// 音量接口写入的宽容钳制：坏值回默认，合法值四舍五入到 [0, 100]。
+pub fn clamp_volume(n: f64) -> u32 {
+    if !n.is_finite() { return VOLUME_DEFAULT; }
+    (n.round() as u64).min(100) as u32
+}
 fn default_lyrics_opacity() -> u32 { LYRICS_OPACITY_DEFAULT }
 fn default_skin_blur() -> u32 { SKIN_BLUR_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
@@ -952,6 +964,115 @@ impl UiConfig {
     }
 }
 
+// ---- v0.16.18：从 [ui] 拆出的非界面偏好（双读兼容：新段优先，旧 [ui] 键兜底）----
+
+/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybackConfig {
+    #[serde(default = "default_auto_playlist_count", deserialize_with = "de_auto_playlist_count")]
+    pub auto_playlist_count: u32,
+    #[serde(default = "default_volume", deserialize_with = "de_ui_u32")]
+    pub volume: u32,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+impl Default for PlaybackConfig {
+    fn default() -> Self {
+        Self {
+            auto_playlist_count: default_auto_playlist_count(),
+            volume: default_volume(),
+            muted: false,
+        }
+    }
+}
+
+impl PlaybackConfig {
+    pub fn from_ui(ui: &UiConfig) -> Self {
+        Self { auto_playlist_count: ui.auto_playlist_count, volume: ui.volume, muted: ui.muted }
+    }
+    /// 与 `UiConfig::sanitize()` 对这三项的规则保持一致。
+    pub fn sanitize(&mut self) {
+        self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX).max(AUTO_PLAYLIST_COUNT_MIN);
+        self.volume = self.volume.min(100);
+    }
+    pub fn apply_to_ui(&self, ui: &mut UiConfig) {
+        ui.auto_playlist_count = self.auto_playlist_count;
+        ui.volume = self.volume;
+        ui.muted = self.muted;
+    }
+}
+
+/// 联网偏好（app 级 `[network]`）：总闸 + 版本检测子项，默认全关。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub network_enabled: bool,
+    #[serde(default)]
+    pub update_check_enabled: bool,
+    #[serde(default = "default_update_source", deserialize_with = "de_ui_enum_string")]
+    pub update_source: String,
+    #[serde(default = "default_update_interval", deserialize_with = "de_ui_enum_string")]
+    pub update_check_interval: String,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            network_enabled: false,
+            update_check_enabled: false,
+            update_source: default_update_source(),
+            update_check_interval: default_update_interval(),
+        }
+    }
+}
+
+impl NetworkConfig {
+    pub fn from_ui(ui: &UiConfig) -> Self {
+        Self {
+            network_enabled: ui.network_enabled,
+            update_check_enabled: ui.update_check_enabled,
+            update_source: ui.update_source.clone(),
+            update_check_interval: ui.update_check_interval.clone(),
+        }
+    }
+    pub fn sanitize(&mut self) {
+        self.update_source = clamp_update_source(&self.update_source);
+        self.update_check_interval = clamp_update_interval(&self.update_check_interval);
+    }
+    pub fn apply_to_ui(&self, ui: &mut UiConfig) {
+        ui.network_enabled = self.network_enabled;
+        ui.update_check_enabled = self.update_check_enabled;
+        ui.update_source = self.update_source.clone();
+        ui.update_check_interval = self.update_check_interval.clone();
+    }
+}
+
+/// 窗口行为偏好（app 级 `[window]`）：关闭 / 最小化到托盘，默认关闭。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowConfig {
+    #[serde(default)]
+    pub close_to_tray: bool,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self { close_to_tray: false, minimize_to_tray: false }
+    }
+}
+
+impl WindowConfig {
+    pub fn from_ui(ui: &UiConfig) -> Self {
+        Self { close_to_tray: ui.close_to_tray, minimize_to_tray: ui.minimize_to_tray }
+    }
+    pub fn apply_to_ui(&self, ui: &mut UiConfig) {
+        ui.close_to_tray = self.close_to_tray;
+        ui.minimize_to_tray = self.minimize_to_tray;
+    }
+}
+
 /// 合法的主题模式（与前端 #ap-theme-seg 的三个分段按钮一致）。
 pub const THEME_MODES: [&str; 3] = ["light", "system", "dark"];
 
@@ -1163,6 +1284,13 @@ pub struct AppSettings {
     pub logging: LoggingConfig,
     #[serde(default)]
     pub ui: UiConfig,
+    /// v0.16.18 起非 UI 偏好拆到独立段；`None` = 老配置未写新段，回退读 `[ui]` 同名键。
+    #[serde(default)]
+    pub playback: Option<PlaybackConfig>,
+    #[serde(default)]
+    pub network: Option<NetworkConfig>,
+    #[serde(default)]
+    pub window: Option<WindowConfig>,
     /// 曲库来源数组（`[[sources]]`）。缺失时回退空数组，兼容旧配置。
     ///
     /// 空数组时**不写出**该键：`toml::to_string_pretty` 对空 Vec 会生成顶层
@@ -1276,6 +1404,9 @@ pub fn default_app_settings() -> AppSettings {
             level: "info".into(),
         },
         ui: UiConfig::default(),
+        playback: Some(PlaybackConfig::default()),
+        network: Some(NetworkConfig::default()),
+        window: Some(WindowConfig::default()),
         sources: Vec::new(),
     }
 }
@@ -1355,7 +1486,20 @@ impl Config {
         // 界面偏好统一归一化（布局风格限定 1/2、列宽占比限定范围且总和为 100），
         // 防止用户手改配置写出越界值导致前端渲染异常。
         let mut ui = app.ui.clone();
+        // v0.16.18 双读兼容：新段存在时优先，未写新段的老配置沿用 [ui] 同名键。
+        let mut playback = app.playback.clone().unwrap_or_else(|| PlaybackConfig::from_ui(&ui));
+        playback.sanitize();
+        playback.apply_to_ui(&mut ui);
+        let mut network = app.network.clone().unwrap_or_else(|| NetworkConfig::from_ui(&ui));
+        network.sanitize();
+        network.apply_to_ui(&mut ui);
+        let window = app.window.clone().unwrap_or_else(|| WindowConfig::from_ui(&ui));
+        window.apply_to_ui(&mut ui);
         ui.sanitize();
+        // 归一化后再回写一次，保证 Config.ui 与三组新段在内存里始终一致。
+        playback.apply_to_ui(&mut ui);
+        network.apply_to_ui(&mut ui);
+        window.apply_to_ui(&mut ui);
         let mut import = app.import.clone();
         import.sanitize();
         Config {
@@ -1369,6 +1513,9 @@ impl Config {
             server: app.server.clone(),
             logging: app.logging.clone(),
             ui,
+            playback,
+            network,
+            window,
             sources: app.sources.clone(),
         }
     }
@@ -1389,6 +1536,9 @@ impl Config {
                 server: self.server.clone(),
                 logging: self.logging.clone(),
                 ui: self.ui.clone(),
+                playback: Some(self.playback.clone()),
+                network: Some(self.network.clone()),
+                window: Some(self.window.clone()),
                 sources: self.sources.clone(),
             },
             LibrarySettings {
@@ -1635,29 +1785,36 @@ pub fn read_ui_tray_flags(path: &Path) -> (bool, bool) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return (false, false);
     };
-    let mut close_to_tray = false;
-    let mut minimize_to_tray = false;
-    let mut in_ui = false;
-    for line in text.lines() {
-        let t = line.trim();
-        if t == "[ui]" {
-            in_ui = true;
-            continue;
+    fn scan_section(text: &str, header: &str) -> Option<(bool, bool)> {
+        let mut close = false;
+        let mut minimize = false;
+        let mut in_section = false;
+        let mut seen = false;
+        for line in text.lines() {
+            let t = line.trim();
+            if t == header {
+                in_section = true;
+                continue;
+            }
+            if in_section && t.starts_with('[') {
+                break;
+            }
+            if !in_section {
+                continue;
+            }
+            let Some((k, v)) = t.split_once('=') else { continue };
+            match k.trim() {
+                "close_to_tray" => { close = v.trim() == "true"; seen = true; }
+                "minimize_to_tray" => { minimize = v.trim() == "true"; seen = true; }
+                _ => {}
+            }
         }
-        if in_ui && t.starts_with('[') {
-            break; // 进入下一个表头，[ui] 段结束
-        }
-        if !in_ui {
-            continue;
-        }
-        let Some((k, v)) = t.split_once('=') else { continue };
-        match k.trim() {
-            "close_to_tray" => close_to_tray = v.trim() == "true",
-            "minimize_to_tray" => minimize_to_tray = v.trim() == "true",
-            _ => {}
-        }
+        if seen { Some((close, minimize)) } else { None }
     }
-    (close_to_tray, minimize_to_tray)
+    // v0.16.18：新 [window] 段优先；老配置仍留在 [ui] 段时兜底。
+    scan_section(&text, "[window]")
+        .or_else(|| scan_section(&text, "[ui]"))
+        .unwrap_or((false, false))
 }
 
 /// 计算一行 TOML 中未闭合的括号深度（忽略字符串字面量与行注释内的括号）。
@@ -1696,126 +1853,23 @@ fn toml_bracket_depth(line: &str) -> i32 {
     depth
 }
 
-/// 就地更新配置文件中的 `[ui]` 段（显示列 / 布局风格 / 列宽比例）。
-///
-/// **只改 `[ui]` 段内的已知键**：段内注释、未知键、既有键序原样保留
-/// （与 `inject_meta` 同一策略——运行时改界面偏好不应破坏用户手写的内容）。
-/// 缺失的键追加到段尾；若原文没有 `[ui]` 段，则在文件末尾追加整段。
-pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
-    // 序列化为「键 → 单行 TOML 值」，便于逐键替换。
-    let table: toml::Table = toml::Value::try_from(ui)
-        .ok()
-        .and_then(|v| v.as_table().cloned())
-        .unwrap_or_default();
+/// 通用就地更新：只改指定段内的已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
+pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &toml::Table) -> String {
     let mut new_line_for: std::collections::BTreeMap<String, String> = Default::default();
-    for f in UI_FIELD_ORDER {
-        if let Some(v) = table.get(f) {
+    for f in field_order {
+        if let Some(v) = table.get(*f) {
             new_line_for.insert(f.to_string(), format!("{} = {}", f, v.to_string()));
         }
     }
-
+    let header = format!("[{section}]");
     let mut out: Vec<String> = Vec::new();
     let mut lines = text.lines().peekable();
     let mut found = false;
     let mut written: std::collections::BTreeSet<String> = Default::default();
     while let Some(line) = lines.next() {
-        if line.trim() == "[ui]" {
+        if line.trim() == header {
             found = true;
-            out.push("[ui]".to_string());
-            // 逐行处理 [ui] 段：已知键 → 替换为新值；注释 / 未知键 → 原样保留。
-            while let Some(l) = lines.peek() {
-                if l.trim_start().starts_with('[') {
-                    break; // 下一个表头 → [ui] 段结束
-                }
-                let l = lines.next().unwrap();
-                let key = l.split('=').next().unwrap_or("").trim().to_string();
-                let known = !key.is_empty() && new_line_for.contains_key(&key);
-                if known {
-                    out.push(new_line_for[&key].clone());
-                    written.insert(key);
-                } else {
-                    out.push(l.to_string());
-                }
-                // 多行值（多行数组 / 内联表）的续行不参与键匹配：
-                // 已知键被替换时丢弃旧续行，未知键则原样保留。
-                let mut depth = toml_bracket_depth(&l);
-                while depth > 0 {
-                    let nl = match lines.peek() {
-                        Some(x) if !x.trim_start().starts_with('[') => lines.next().unwrap(),
-                        _ => break,
-                    };
-                    if !known {
-                        out.push(nl.to_string());
-                    }
-                    depth += toml_bracket_depth(&nl);
-                }
-            }
-            // 补齐本段缺失的已知键（追加到段尾，保持既有键序不变）。
-            for f in UI_FIELD_ORDER {
-                if !written.contains(f) {
-                    if let Some(line) = new_line_for.get(f) {
-                        out.push(line.clone());
-                    }
-                }
-            }
-            continue;
-        }
-        out.push(line.to_string());
-    }
-    if found {
-        // 已在 [ui] 段内补齐，无需额外处理。
-    } else {
-        if !out.is_empty() && !out.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
-            out.push(String::new());
-        }
-        out.push("[ui]".to_string());
-        for f in UI_FIELD_ORDER {
-            if let Some(line) = new_line_for.get(f) {
-                out.push(line.clone());
-            }
-        }
-    }
-    let mut s = out.join("\n");
-    if !s.ends_with('\n') {
-        s.push('\n');
-    }
-    s
-}
-
-/// 把界面偏好写回 app 配置文件（就地更新 `[ui]` 段，并同步 `[meta]` 版本信息）。
-pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
-    let mut normalized = ui.clone();
-    normalized.sanitize();
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let new_text = inject_meta(&upsert_ui_section(&text, &normalized), &ConfigMeta::current());
-    std::fs::write(path, new_text)?;
-    Ok(())
-}
-
-const IMPORT_FIELD_ORDER: [&str; 3] = ["default_mode", "min_size_kb", "min_duration_sec"];
-
-/// 就地更新配置文件中的 `[import]` 段（歌曲筛选设置）。
-/// 与 `[ui]` 段同策略：只替换已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
-pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
-    let table: toml::Table = toml::Value::try_from(import)
-        .ok()
-        .and_then(|v| v.as_table().cloned())
-        .unwrap_or_default();
-    let mut new_line_for: std::collections::BTreeMap<String, String> = Default::default();
-    for f in IMPORT_FIELD_ORDER {
-        if let Some(v) = table.get(f) {
-            new_line_for.insert(f.to_string(), format!("{} = {}", f, v.to_string()));
-        }
-    }
-
-    let mut out: Vec<String> = Vec::new();
-    let mut lines = text.lines().peekable();
-    let mut found = false;
-    let mut written: std::collections::BTreeSet<String> = Default::default();
-    while let Some(line) = lines.next() {
-        if line.trim() == "[import]" {
-            found = true;
-            out.push("[import]".to_string());
+            out.push(header.clone());
             while let Some(l) = lines.peek() {
                 if l.trim_start().starts_with('[') {
                     break;
@@ -1841,9 +1895,9 @@ pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
                     depth += toml_bracket_depth(&nl);
                 }
             }
-            for f in IMPORT_FIELD_ORDER {
-                if !written.contains(f) {
-                    if let Some(line) = new_line_for.get(f) {
+            for f in field_order {
+                if !written.contains(*f) {
+                    if let Some(line) = new_line_for.get(*f) {
                         out.push(line.clone());
                     }
                 }
@@ -1856,9 +1910,9 @@ pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
         if !out.is_empty() && !out.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
             out.push(String::new());
         }
-        out.push("[import]".to_string());
-        for f in IMPORT_FIELD_ORDER {
-            if let Some(line) = new_line_for.get(f) {
+        out.push(header);
+        for f in field_order {
+            if let Some(line) = new_line_for.get(*f) {
                 out.push(line.clone());
             }
         }
@@ -1868,6 +1922,85 @@ pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
         s.push('\n');
     }
     s
+}
+
+fn table_of<T: serde::Serialize>(value: &T) -> toml::Table {
+    toml::Value::try_from(value)
+        .ok()
+        .and_then(|v| v.as_table().cloned())
+        .unwrap_or_default()
+}
+
+/// 就地更新配置文件中的 `[ui]` 段（显示列 / 布局风格 / 列宽比例）。
+pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
+    upsert_section(text, "ui", &UI_FIELD_ORDER, &table_of(ui))
+}
+
+/// 把界面偏好写回 app 配置文件（就地更新 `[ui]` 段，并同步 `[meta]` 版本信息）。
+pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
+    let mut normalized = ui.clone();
+    normalized.sanitize();
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let new_text = inject_meta(&upsert_ui_section(&text, &normalized), &ConfigMeta::current());
+    std::fs::write(path, new_text)?;
+    Ok(())
+}
+
+const IMPORT_FIELD_ORDER: [&str; 3] = ["default_mode", "min_size_kb", "min_duration_sec"];
+
+/// 就地更新配置文件中的 `[import]` 段（歌曲筛选设置）。
+/// 与 `[ui]` 段同策略：只替换已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
+pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
+    upsert_section(text, "import", &IMPORT_FIELD_ORDER, &table_of(import))
+}
+
+const PLAYBACK_FIELD_ORDER: [&str; 3] = ["auto_playlist_count", "volume", "muted"];
+const NETWORK_FIELD_ORDER: [&str; 4] = [
+    "network_enabled",
+    "update_check_enabled",
+    "update_source",
+    "update_check_interval",
+];
+const WINDOW_FIELD_ORDER: [&str; 2] = ["close_to_tray", "minimize_to_tray"];
+
+pub fn upsert_playback_section(text: &str, pref: &PlaybackConfig) -> String {
+    upsert_section(text, "playback", &PLAYBACK_FIELD_ORDER, &table_of(pref))
+}
+
+pub fn upsert_network_section(text: &str, pref: &NetworkConfig) -> String {
+    upsert_section(text, "network", &NETWORK_FIELD_ORDER, &table_of(pref))
+}
+
+pub fn upsert_window_section(text: &str, pref: &WindowConfig) -> String {
+    upsert_section(text, "window", &WINDOW_FIELD_ORDER, &table_of(pref))
+}
+
+fn write_section_pref(
+    path: &Path,
+    section: &str,
+    order: &[&str],
+    table: toml::Table,
+) -> Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let new_text = inject_meta(&upsert_section(&text, section, order, &table), &ConfigMeta::current());
+    std::fs::write(path, new_text)?;
+    Ok(())
+}
+
+pub fn save_playback_in_place(path: &Path, pref: &PlaybackConfig) -> Result<()> {
+    let mut normalized = pref.clone();
+    normalized.sanitize();
+    write_section_pref(path, "playback", &PLAYBACK_FIELD_ORDER, table_of(&normalized))
+}
+
+pub fn save_network_in_place(path: &Path, pref: &NetworkConfig) -> Result<()> {
+    let mut normalized = pref.clone();
+    normalized.sanitize();
+    write_section_pref(path, "network", &NETWORK_FIELD_ORDER, table_of(&normalized))
+}
+
+pub fn save_window_in_place(path: &Path, pref: &WindowConfig) -> Result<()> {
+    write_section_pref(path, "window", &WINDOW_FIELD_ORDER, table_of(pref))
 }
 
 /// 把歌曲筛选设置写回 app 配置文件（就地更新 `[import]` 段 + 盖 `[meta]` 版本）。
@@ -3411,6 +3544,63 @@ my_own_key = 42
         assert_eq!(back.layout_for("albums"), LAYOUT_STYLE_VERTICAL);
         let sum: f64 = all_track_column_keys().iter().map(|k| back.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "落盘后占比之和应为 100，实为 {sum}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_prefs_new_sections_take_priority_and_legacy_fallback() {
+        let lib = default_library_settings(std::path::Path::new("D:/lib"));
+        let mut app = default_app_settings();
+        app.ui.auto_playlist_count = 11;
+        app.ui.volume = 42;
+        app.ui.muted = true;
+        app.ui.network_enabled = true;
+        app.ui.update_check_interval = "weekly".into();
+        app.ui.close_to_tray = true;
+        app.playback = None;
+        app.network = None;
+        app.window = None;
+        let cfg = Config::merge(&app, &lib);
+        assert_eq!(cfg.playback.auto_playlist_count, 11);
+        assert_eq!(cfg.playback.volume, 42);
+        assert!(cfg.playback.muted);
+        assert!(cfg.network.network_enabled);
+        assert_eq!(cfg.network.update_check_interval, "weekly");
+        assert!(cfg.window.close_to_tray);
+
+        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false });
+        app.network = Some(NetworkConfig { network_enabled: false, ..NetworkConfig::default() });
+        app.window = Some(WindowConfig { close_to_tray: false, minimize_to_tray: true });
+        let cfg = Config::merge(&app, &lib);
+        assert_eq!(cfg.playback.auto_playlist_count, 33);
+        assert_eq!(cfg.ui.auto_playlist_count, 33, "运行期 ui 必须与新段同步");
+        assert!(!cfg.network.network_enabled);
+        assert!(cfg.window.minimize_to_tray);
+        assert!(cfg.ui.minimize_to_tray);
+    }
+
+    #[test]
+    fn save_split_prefs_preserves_comments_and_ui_section() {
+        let dir = std::env::temp_dir().join("kqk_split_prefs_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("应能建临时目录");
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, "# 用户注释\n[ui]\ntheme = \"dark\"\nvolume = 9\n").unwrap();
+        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true }).unwrap();
+        save_network_in_place(&path, &NetworkConfig { network_enabled: true, update_check_enabled: true, ..NetworkConfig::default() }).unwrap();
+        save_window_in_place(&path, &WindowConfig { close_to_tray: true, minimize_to_tray: false }).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# 用户注释"));
+        assert!(text.contains("[ui]\ntheme = \"dark\"\nvolume = 9"), "旧 [ui] 键不应被新段写入改动");
+        let doc: toml::Table = toml::from_str(&text).unwrap();
+        let p: PlaybackConfig = doc["playback"].clone().try_into().unwrap();
+        assert_eq!(p.auto_playlist_count, 55);
+        assert_eq!(p.volume, 66);
+        let n: NetworkConfig = doc["network"].clone().try_into().unwrap();
+        assert!(n.network_enabled && n.update_check_enabled);
+        let w: WindowConfig = doc["window"].clone().try_into().unwrap();
+        assert!(w.close_to_tray && !w.minimize_to_tray);
+        assert_eq!(read_ui_tray_flags(&path), (true, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

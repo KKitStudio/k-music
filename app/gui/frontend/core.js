@@ -4366,11 +4366,11 @@ $('set-apply-columns').addEventListener('click', async () => {
   setHintOk('歌曲列表显示设置已保存');
 });
 
-// 设置 → 播放：n 只写 app 级 [ui] 段，下次生成队列才生效（当前队列的 n 已快照）。
+// 设置 → 播放：n 写 app 级 [playback] 段，下次生成队列才生效（当前队列的 n 已快照）。
 $('set-apply-playback').addEventListener('click', async () => {
   const n = clampAutoCount($('set-auto-count').value);
   $('set-auto-count').value = String(n);
-  const { data } = await api('/api/ui-prefs', {
+  const { data } = await api('/api/playback-prefs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ auto_playlist_count: n }),
@@ -6270,15 +6270,30 @@ function applyPaneLayout() {
   document.body.classList.toggle('detail-collapsed', paneCollapsed('detail'));
   updatePaneHandleArrows();
 }
-// 所有 [ui] 写入都走 /api/ui-prefs（后端 save_ui_in_place，绝不 save_app 整份重写）。
-function savePanePrefs(patch) {
-  api('/api/ui-prefs', {
+// v0.16.18：非 UI 偏好已从 [ui] 拆出，按 patch 键路由到专用端点；真 UI 仍走 /api/ui-prefs。
+const PLAYBACK_PREF_KEYS = new Set(['auto_playlist_count', 'volume', 'muted']);
+const WINDOW_PREF_KEYS = new Set(['close_to_tray', 'minimize_to_tray']);
+function postPrefs(path, patch) {
+  return api(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   }).then(({ data }) => {
-    if (!data || !data.ok) setHint((data && data.error) || '保存界面偏好失败');
+    if (!data || !data.ok) setHint((data && data.error) || '保存偏好失败');
   }).catch(() => {});
+}
+function savePanePrefs(patch) {
+  const ui = {}, playback = {}, window = {};
+  Object.entries(patch).forEach(([k, v]) => {
+    if (PLAYBACK_PREF_KEYS.has(k)) playback[k] = v;
+    else if (WINDOW_PREF_KEYS.has(k)) window[k] = v;
+    else ui[k] = v;
+  });
+  const calls = [];
+  if (Object.keys(playback).length) calls.push(postPrefs('/api/playback-prefs', playback));
+  if (Object.keys(window).length) calls.push(postPrefs('/api/window-prefs', window));
+  if (Object.keys(ui).length) calls.push(postPrefs('/api/ui-prefs', ui));
+  return Promise.all(calls);
 }
 function togglePane(which) {
   if (which === 'sidebar') state.sidebarCollapsed = !state.sidebarCollapsed;
@@ -6632,7 +6647,7 @@ function renderNetworkUI(hasUpdate, gate) {
 }
 
 function saveNetworkPrefs(patch) {
-  return api('/api/ui-prefs', {
+  return api('/api/network-prefs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),

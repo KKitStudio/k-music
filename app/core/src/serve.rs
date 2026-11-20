@@ -420,6 +420,9 @@ fn build_router(
         .route("/api/columns", get(columns_get_handler).post(columns_post_handler))
         .route("/api/ui-prefs", get(ui_prefs_get_handler).post(ui_prefs_post_handler))
         .route("/api/import-prefs", get(import_prefs_get_handler).post(import_prefs_post_handler))
+        .route("/api/playback-prefs", get(playback_prefs_get_handler).post(playback_prefs_post_handler))
+        .route("/api/network-prefs", get(network_prefs_get_handler).post(network_prefs_post_handler))
+        .route("/api/window-prefs", get(window_prefs_get_handler).post(window_prefs_post_handler))
         .route("/api/import", post(import_handler))
         .route("/api/import-netease", post(import_netease_handler))
         .route("/api/import-progress", get(import_progress_handler))
@@ -2248,11 +2251,26 @@ async fn ui_prefs_post_handler(
     }
     ui.sanitize();
 
+    // v0.16.18 兼容：老端点若带了拆分出去的键，同步写到新段，避免重启后新段优先把改动吞掉。
+    let playback = config::PlaybackConfig::from_ui(&ui);
+    let network = config::NetworkConfig::from_ui(&ui);
+    let window = config::WindowConfig::from_ui(&ui);
+    if let Err(e) = config::save_playback_in_place(&app_cp, &playback)
+        .and_then(|_| config::save_network_in_place(&app_cp, &network))
+        .and_then(|_| config::save_window_in_place(&app_cp, &window))
+    {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
+            .into_response();
+    }
+
     // 写盘（就地更新 [ui] 段）→ 失败则不污染内存状态。
     if let Err(e) = config::save_ui_in_place(&app_cp, &ui) {
         return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
             .into_response();
     }
+    g.playback = playback;
+    g.network = network;
+    g.window = window;
     g.ui = ui.clone();
     axum::Json(serde_json::json!({
         "ok": true,
@@ -2333,6 +2351,120 @@ async fn import_prefs_post_handler(
     }
     g.import = import.clone();
     axum::Json(import_prefs_json(&import)).into_response()
+}
+
+// ---------- v0.16.18：从 [ui] 拆出的三组偏好 ----------
+
+fn num_or_nan(v: &serde_json::Value) -> f64 {
+    match v {
+        serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+        _ => f64::NAN,
+    }
+}
+
+fn playback_prefs_json(p: &config::PlaybackConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "auto_playlist_count": p.auto_playlist_count,
+        "volume": p.volume,
+        "muted": p.muted,
+    })
+}
+
+async fn playback_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let pref = st.cfg.lock().unwrap().playback.clone();
+    axum::Json(playback_prefs_json(&pref)).into_response()
+}
+
+async fn playback_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut pref = g.playback.clone();
+    if let Some(v) = body.get("auto_playlist_count") {
+        pref.auto_playlist_count = config::clamp_auto_playlist_count(num_or_nan(v));
+    }
+    if let Some(v) = body.get("volume") {
+        pref.volume = config::clamp_volume(num_or_nan(v));
+    }
+    if let Some(v) = body.get("muted").and_then(|v| v.as_bool()) {
+        pref.muted = v;
+    }
+    pref.sanitize();
+    if let Err(e) = config::save_playback_in_place(&app_cp, &pref) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") })).into_response();
+    }
+    pref.apply_to_ui(&mut g.ui);
+    g.playback = pref.clone();
+    axum::Json(playback_prefs_json(&pref)).into_response()
+}
+
+fn network_prefs_json(p: &config::NetworkConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "network_enabled": p.network_enabled,
+        "update_check_enabled": p.update_check_enabled,
+        "update_source": p.update_source,
+        "update_check_interval": p.update_check_interval,
+    })
+}
+
+async fn network_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let pref = st.cfg.lock().unwrap().network.clone();
+    axum::Json(network_prefs_json(&pref)).into_response()
+}
+
+async fn network_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut pref = g.network.clone();
+    if let Some(v) = body.get("network_enabled").and_then(|v| v.as_bool()) { pref.network_enabled = v; }
+    if let Some(v) = body.get("update_check_enabled").and_then(|v| v.as_bool()) { pref.update_check_enabled = v; }
+    if let Some(v) = body.get("update_source").and_then(|v| v.as_str()) { pref.update_source = config::clamp_update_source(v); }
+    if let Some(v) = body.get("update_check_interval").and_then(|v| v.as_str()) { pref.update_check_interval = config::clamp_update_interval(v); }
+    pref.sanitize();
+    if let Err(e) = config::save_network_in_place(&app_cp, &pref) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") })).into_response();
+    }
+    pref.apply_to_ui(&mut g.ui);
+    g.network = pref.clone();
+    axum::Json(network_prefs_json(&pref)).into_response()
+}
+
+fn window_prefs_json(p: &config::WindowConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "close_to_tray": p.close_to_tray,
+        "minimize_to_tray": p.minimize_to_tray,
+    })
+}
+
+async fn window_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let pref = st.cfg.lock().unwrap().window.clone();
+    axum::Json(window_prefs_json(&pref)).into_response()
+}
+
+async fn window_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut pref = g.window.clone();
+    if let Some(v) = body.get("close_to_tray").and_then(|v| v.as_bool()) { pref.close_to_tray = v; }
+    if let Some(v) = body.get("minimize_to_tray").and_then(|v| v.as_bool()) { pref.minimize_to_tray = v; }
+    if let Err(e) = config::save_window_in_place(&app_cp, &pref) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") })).into_response();
+    }
+    pref.apply_to_ui(&mut g.ui);
+    g.window = pref.clone();
+    axum::Json(window_prefs_json(&pref)).into_response()
 }
 
 // ---------- 下载管理（队列控制）----------

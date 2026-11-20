@@ -163,6 +163,47 @@ fn quality_tier_rank(tier: &str) -> u8 {
     }
 }
 
+/// v0.16.19：有方向的质量比较。保守判定：只有能明确分出好坏时才给方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QualityDirection {
+    Better,
+    Equivalent,
+    Worse,
+    Unknown,
+}
+
+/// 先比格式（不同则不可比），再比码率档（相对差 ≤12% 视为等价），
+/// 码率缺失时退化为 quality_tier 档位比较；都不可判定则 Unknown。
+pub fn quality_direction(c: &Candidate, e: &Existing) -> QualityDirection {
+    let ef = e.format.as_deref().unwrap_or("").to_ascii_lowercase();
+    if ef != c.format.to_ascii_lowercase() {
+        return QualityDirection::Unknown;
+    }
+    if let (Some(a), Some(b)) = (c.bitrate, e.bitrate) {
+        if a <= 0 || b <= 0 {
+            return QualityDirection::Unknown;
+        }
+        let hi = a.max(b);
+        let lo = a.min(b);
+        if (hi - lo) as f64 / hi as f64 <= 0.12 {
+            return QualityDirection::Equivalent;
+        }
+        return if a > b { QualityDirection::Better } else { QualityDirection::Worse };
+    }
+    let cr = quality_tier_rank(&c.quality_tier);
+    let er = quality_tier_rank(e.quality_tier.as_deref().unwrap_or(""));
+    if cr == 0 || er == 0 {
+        return QualityDirection::Unknown;
+    }
+    if cr > er {
+        QualityDirection::Better
+    } else if cr < er {
+        QualityDirection::Worse
+    } else {
+        QualityDirection::Equivalent
+    }
+}
+
 /// 源内自身重复：同批 + 同 `source_id` + 同身份 + 质量等价时才自动选优。
 /// 选优键 `quality_tier → bitrate → size`，最后以路径字典序兜底，保证确定性；
 /// 质量不同返回 None，保留原有 Hold 让用户对比决策。
@@ -745,6 +786,10 @@ pub enum Disposition {
     Skipped,
     /// 同源质量等价的自身重复：已确定性选优，其余静默跳过（不建待决策组）。
     IntraSourceSkipped,
+    /// 新文件质量明确更好：已自动替换库内旧版本（旧文件进回收站）。
+    Upgraded,
+    /// 新文件质量明确更差：静默忽略，不建组、不提示、源文件保留。
+    LowerQualityIgnored,
     Held,
     Failed(String),
 }
@@ -756,6 +801,8 @@ pub struct BatchOutcome {
     pub updated: u32,
     pub skipped: u32,
     pub intra_source_skipped: u32,
+    pub upgraded: u32,
+    pub lower_quality_ignored: u32,
     pub held: u32,
     pub failed: u32,
 }
@@ -763,6 +810,25 @@ pub struct BatchOutcome {
 // ============================================================
 // 阶段②：批次结束统一判定 + 落地
 // ============================================================
+
+/// 为自动升级构造一个内存中的单候选重复组，复用 `apply_one()` 的成熟替换流程：
+/// 旧文件与 .lrc 进回收站、新文件归位、DB 原地 UPDATE 保留播放列表引用。
+fn auto_upgrade_group(c: &Candidate, e: &Existing) -> DuplicateGroup {
+    let now = now_ms();
+    DuplicateGroup {
+        id: format!("auto-upgrade-{}-{now}", c.id),
+        key: format!("auto-upgrade|{}|{}|{}", e.local_id, c.source, c.size),
+        artist: c.artist.clone(),
+        title: c.name.clone(),
+        format: c.format.clone(),
+        origin: c.origin,
+        created_at: now,
+        existing: Some(e.clone()),
+        candidates: vec![c.clone()],
+        suggested: None,
+        last_choice: None,
+    }
+}
 
 /// 批次钩子：让调用方在「每首开始归位 / 每首结果落定」时实时上报进度，
 /// 并在分桶循环之间协作式检查停止请求。
@@ -853,6 +919,46 @@ pub fn finalize_with_hook(
             quality_equiv,
             target_same_size,
         );
+        // v0.16.19：有方向的质量处置，只在「批次内单候选 + 命中库内版本」时启用。
+        let direction = existing
+            .as_ref()
+            .map(|e| quality_direction(&candidates[effective[0]], e));
+        let mut auto_handled = false;
+        if effective.len() == 1 && existing.is_some() {
+            let i = effective[0];
+            match direction {
+                Some(QualityDirection::Better) => {
+                    if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                    let group = auto_upgrade_group(&candidates[i], existing.as_ref().unwrap());
+                    match apply_one(cfg, conn, &group, &candidates[i].id) {
+                        Ok(()) => {
+                            out.upgraded += 1;
+                            out.dispositions[i] = Disposition::Upgraded;
+                            log_for_candidate(cfg, "upgrade", &candidates[i], "ok", Some("质量更好，已自动替换旧版本"));
+                        }
+                        Err(e) => {
+                            out.failed += 1;
+                            out.dispositions[i] = Disposition::Failed(e.to_string());
+                            log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
+                        }
+                    }
+                    if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                    settled[i] = true;
+                    auto_handled = true;
+                }
+                Some(QualityDirection::Worse) => {
+                    if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                    out.lower_quality_ignored += 1;
+                    out.dispositions[i] = Disposition::LowerQualityIgnored;
+                    log_for_candidate(cfg, "lower_quality", &candidates[i], "ok", Some("质量低于库内版本，静默忽略"));
+                    if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                    settled[i] = true;
+                    auto_handled = true;
+                }
+                _ => {}
+            }
+        }
+        if !auto_handled {
         match plan {
             BucketPlan::Import => {
                 let i = effective[0];
@@ -924,6 +1030,7 @@ pub fn finalize_with_hook(
                     settled[i] = true;
                 }
             }
+        }
         }
         // 同源质量等价的落选副本：逐首结算进度，但不建组、不 toast、不搬文件。
         for i in intra_skipped {
@@ -1380,6 +1487,34 @@ mod tests {
         assert!(!quality_equivalent("flac", None, "lossless", Some("flac"), None, Some("lossy")));
         // 库内无格式信息 → 不等价（保守，不误自动跳过）
         assert!(!quality_equivalent("flac", Some(1000), "lossless", None, Some(1000), Some("lossless")));
+    }
+
+    #[test]
+    fn quality_direction_distinguishes_better_worse_and_unknown() {
+        fn c(bitrate: Option<i64>, tier: &str, format: &str) -> Candidate {
+            Candidate {
+                id: "c".into(), source: "s".into(), source_lrc: None, target: "t".into(),
+                name: "T".into(), artist: "A".into(), album: None, format: format.into(),
+                size: 100, mtime: 0, sample_rate: None, bit_depth: None, bitrate,
+                channels: None, duration_ms: None, quality_tier: tier.into(), genre: None,
+                year: None, mode: FileMode::Copy, origin: Origin::Manual, is_temp: false,
+                source_id: None, ncm_origin: None,
+            }
+        }
+        fn e(bitrate: Option<i64>, tier: &str, format: &str) -> Existing {
+            Existing {
+                local_id: 1, file_path: "lib".into(), name: "T".into(),
+                artist: Some("A".into()), format: Some(format.into()), sample_rate: None,
+                bit_depth: None, bitrate, channels: None, duration_ms: None,
+                quality_tier: Some(tier.into()), file_size: 100, file_mtime: None,
+            }
+        }
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(128), "standard", "mp3")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(Some(128), "standard", "mp3"), &e(Some(320), "exhigh", "mp3")), QualityDirection::Worse);
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(330), "exhigh", "mp3")), QualityDirection::Equivalent);
+        assert_eq!(quality_direction(&c(None, "lossless", "flac"), &e(None, "standard", "flac")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(1000), "lossless", "flac")), QualityDirection::Unknown);
+        assert_eq!(quality_direction(&c(None, "", "flac"), &e(None, "", "flac")), QualityDirection::Unknown);
     }
 
     #[test]

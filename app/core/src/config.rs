@@ -215,6 +215,9 @@ pub struct ImportConfig {
     /// 最短时长（秒）。0 = 不启用。
     #[serde(default = "default_min_duration_sec", deserialize_with = "de_min_duration_sec")]
     pub min_duration_sec: u32,
+    /// 启动扫描完成后是否自动更新所有启用的曲源。默认关闭，避免每次启动都产生 I/O。
+    #[serde(default)]
+    pub auto_update_sources_on_start: bool,
 }
 
 impl Default for ImportConfig {
@@ -223,6 +226,7 @@ impl Default for ImportConfig {
             default_mode: default_import_mode(),
             min_size_kb: default_min_size_kb(),
             min_duration_sec: default_min_duration_sec(),
+            auto_update_sources_on_start: false,
         }
     }
 }
@@ -1395,6 +1399,7 @@ pub fn default_app_settings() -> AppSettings {
             default_mode: "copy".into(),
             min_size_kb: default_min_size_kb(),
             min_duration_sec: default_min_duration_sec(),
+            auto_update_sources_on_start: false,
         },
         server: ServerConfig {
             host: "127.0.0.1".into(),
@@ -1946,7 +1951,12 @@ pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
     Ok(())
 }
 
-const IMPORT_FIELD_ORDER: [&str; 3] = ["default_mode", "min_size_kb", "min_duration_sec"];
+const IMPORT_FIELD_ORDER: [&str; 4] = [
+    "default_mode",
+    "min_size_kb",
+    "min_duration_sec",
+    "auto_update_sources_on_start",
+];
 
 /// 就地更新配置文件中的 `[import]` 段（歌曲筛选设置）。
 /// 与 `[ui]` 段同策略：只替换已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
@@ -3367,6 +3377,7 @@ track_columns = ["name", "artist"]
         let d = ImportConfig::default();
         assert_eq!(d.min_size_kb, MIN_IMPORT_SIZE_KB_DEFAULT);
         assert_eq!(d.min_duration_sec, MIN_IMPORT_DURATION_SEC_DEFAULT);
+        assert!(!d.auto_update_sources_on_start, "启动自动更新默认必须关闭");
         assert!(d.passes_filter(500 * 1024, Some(30_000)));
         assert!(!d.passes_filter(500 * 1024 - 1, Some(30_000)));
         assert!(!d.passes_filter(500 * 1024, Some(29_999)));

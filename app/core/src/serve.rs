@@ -92,14 +92,55 @@ where
 /// 失败仅告警，不阻断服务启动。散落 .ncm 结果写入共享列表，供前端加载时弹窗询问。
 fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mutex<Vec<String>>>) {
     tokio::spawn(async move {
+        let scan_cfg = cfg.clone();
+        let scan_conn = conn.clone();
         match blocking(move || {
-            let c = conn.lock().unwrap();
-            library::scan_library(&cfg, &c)
+            let c = scan_conn.lock().unwrap();
+            library::scan_library(&scan_cfg, &c)
         })
         .await
         {
             Ok(stats) => {
                 *ncm_found.lock().unwrap() = stats.loose_ncm;
+                // v0.16.19：开关开启时，扫描结束后串行导入所有启用曲源（静默，不抢占 UI 进度面板）。
+                if cfg.import.auto_update_sources_on_start {
+                    let sources: Vec<config::SourceEntry> = cfg
+                        .sources
+                        .iter()
+                        .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
+                        .cloned()
+                        .collect();
+                    for s in sources {
+                        let name = s.name.clone();
+                        let c_cfg = cfg.clone();
+                        let c_conn = conn.clone();
+                        let path = PathBuf::from(&s.path);
+                        let is_netease = s.is_netease;
+                        let mode = if s.mode == "move" && !s.is_netease {
+                            ImportMode::Move
+                        } else {
+                            ImportMode::Copy
+                        };
+                        let source_id = s.id.clone();
+                        let tracker = crate::progress::ProgressTracker::new();
+                        let t = tracker.clone();
+                        match blocking(move || {
+                            let c = c_conn.lock().unwrap();
+                            import::import_source_with_progress(
+                                &c_cfg, &c, &path, is_netease, mode, &source_id, &t,
+                            )
+                        })
+                        .await
+                        {
+                            Ok(r) => eprintln!(
+                                "启动自动导入曲源 {}：入库 {}，跳过 {}，筛选 {}，同源跳过 {}，升级 {}，低质忽略 {}，挂起 {}",
+                                name, r.imported, r.skipped, r.filtered, r.intra_source_skipped,
+                                r.upgraded, r.lower_quality_ignored, r.held
+                            ),
+                            Err(e) => eprintln!("启动自动导入曲源 {} 失败：{e}", name),
+                        }
+                    }
+                }
             }
             Err(e) => eprintln!("启动自动扫描失败：{e}"),
         }
@@ -580,6 +621,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let ncm_tool = cfg_guard.ncm.tool_path.to_string_lossy().to_string();
     let min_size_kb = cfg_guard.import.min_size_kb;
     let min_duration_sec = cfg_guard.import.min_duration_sec;
+    let auto_update_sources_on_start = cfg_guard.import.auto_update_sources_on_start;
     let track_columns = cfg_guard.ui.track_columns.clone();
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
     // 布局风格（4 视图各自独立）与歌曲列表列宽占比（%）。
@@ -652,6 +694,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "track_columns_saved": track_columns_saved,
             "min_size_kb": min_size_kb,
             "min_duration_sec": min_duration_sec,
+            "auto_update_sources_on_start": auto_update_sources_on_start,
             "layout_styles": layout_styles,
             "column_widths": column_widths,
             "appearance": appearance,
@@ -2337,6 +2380,7 @@ fn import_prefs_json(import: &config::ImportConfig) -> serde_json::Value {
         "default_mode": import.default_mode,
         "min_size_kb": import.min_size_kb,
         "min_duration_sec": import.min_duration_sec,
+        "auto_update_sources_on_start": import.auto_update_sources_on_start,
     })
 }
 
@@ -2372,6 +2416,9 @@ async fn import_prefs_post_handler(
             _ => f64::NAN,
         };
         import.min_duration_sec = config::clamp_min_duration_sec(n);
+    }
+    if let Some(v) = body.get("auto_update_sources_on_start").and_then(|v| v.as_bool()) {
+        import.auto_update_sources_on_start = v;
     }
     import.sanitize();
     if let Err(e) = config::save_import_in_place(&app_cp, &import) {
@@ -2662,7 +2709,9 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "failed": r.failed,
             "held": r.held,
             "filtered": r.filtered,
-            "intra_source_skipped": r.intra_source_skipped
+            "intra_source_skipped": r.intra_source_skipped,
+            "upgraded": r.upgraded,
+            "lower_quality_ignored": r.lower_quality_ignored
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -3008,7 +3057,9 @@ async fn sources_import_handler(
             "failed": r.failed,
             "held": r.held,
             "filtered": r.filtered,
-            "intra_source_skipped": r.intra_source_skipped
+            "intra_source_skipped": r.intra_source_skipped,
+            "upgraded": r.upgraded,
+            "lower_quality_ignored": r.lower_quality_ignored
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -3189,7 +3240,8 @@ async fn import_handler(
         Ok(r) => axum::Json(serde_json::json!({
             "ok": true, "imported": r.imported, "skipped": r.skipped,
             "pending": r.pending, "failed": r.failed, "held": r.held,
-            "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped
+            "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
+            "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))

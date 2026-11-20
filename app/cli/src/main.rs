@@ -123,8 +123,8 @@ fn main() -> anyhow::Result<()> {
             tracker.finish();
             match r {
                 Ok(res) => println!(
-                    "从本地网易云曲库合并完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，待转换 {}，失败 {}，重复挂起 {}",
-                    res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.pending, res.failed, res.held
+                    "从本地网易云曲库合并完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，升级 {}，低质忽略 {}，待转换 {}，失败 {}，重复挂起 {}",
+                    res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.upgraded, res.lower_quality_ignored, res.pending, res.failed, res.held
                 ),
                 Err(e) => {
                     eprintln!("导入失败：{e}");

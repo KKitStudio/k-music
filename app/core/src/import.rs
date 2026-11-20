@@ -42,6 +42,10 @@ pub struct ImportResult {
     pub filtered: u32,
     /// 同源质量等价的自身重复，自动选优后静默跳过的数量。
     pub intra_source_skipped: u32,
+    /// 新文件质量明确更好，已自动替换库内旧版本的数量。
+    pub upgraded: u32,
+    /// 新文件质量明确更差，静默忽略的数量。
+    pub lower_quality_ignored: u32,
 }
 
 /// 导入单文件的结果（供 serve / CLI 计数）。
@@ -463,6 +467,27 @@ impl duplicates::BatchHook for ImportHook<'_> {
                     &m.fname,
                     EntryStatus::Skipped,
                     "同源质量等价，已自动选优",
+                );
+                EntryStatus::Skipped
+            }
+            Disposition::Upgraded => {
+                res.upgraded += 1;
+                self.tracker.log(
+                    m.action,
+                    &m.fname,
+                    EntryStatus::Imported,
+                    "质量更好，已自动替换旧版本",
+                );
+                EntryStatus::Imported
+            }
+            Disposition::LowerQualityIgnored => {
+                res.lower_quality_ignored += 1;
+                cleanup_temp(c, m.temp);
+                self.tracker.log(
+                    ImportAction::Skip,
+                    &m.fname,
+                    EntryStatus::Skipped,
+                    "质量低于库内版本，已静默忽略",
                 );
                 EntryStatus::Skipped
             }

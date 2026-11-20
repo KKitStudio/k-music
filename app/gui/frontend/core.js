@@ -155,7 +155,7 @@ const state = {
   // 自动播放列表上限（由 /api/status 读回；设置 → 播放 可改）。
   autoPlaylistCount: 20,
   // 歌曲筛选设置（app 级 [import]；0 = 不启用）。
-  importPrefs: { minSizeKb: 500, minDurationSec: 30 },
+  importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false },
   // FR-24：侧栏宽度（px）/ 收缩态 / 播放器音量，均为 app 级 [ui] 偏好（换曲库不变）。
   sidebarWidth: 144,
   groupWidth: 230,
@@ -952,6 +952,9 @@ async function refreshStatus() {
     if (data.min_duration_sec !== undefined) {
       const n = Number(data.min_duration_sec);
       state.importPrefs.minDurationSec = Number.isFinite(n) && n >= 0 && n <= 3600 ? Math.round(n) : 30;
+    }
+    if (data.auto_update_sources_on_start !== undefined) {
+      state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
     }
     renderImportPrefs();
     // 解析歌曲列表显示列配置（持久化的是可见列有序列表；补齐缺失列并保留顺序）。
@@ -3064,7 +3067,7 @@ $('btn-rescan').addEventListener('click', async () => {
       if (enabled.length) {
         await updateAllEnabledSources();
         const ss = state.sourceSummary || {};
-        msg += `；曲源导入：已完成 ${ss.done || 0}/${ss.total || 0}，入库 ${ss.imported || 0}，跳过 ${ss.skipped || 0}，筛除 ${ss.filtered || 0}，同源跳过 ${ss.intra || 0}`;
+        msg += `；曲源导入：已完成 ${ss.done || 0}/${ss.total || 0}，入库 ${ss.imported || 0}，跳过 ${ss.skipped || 0}，筛除 ${ss.filtered || 0}，同源跳过 ${ss.intra || 0}，升级 ${ss.upgraded || 0}，低质忽略 ${ss.low || 0}`;
       } else {
         msg += '；无启用的曲源';
       }
@@ -4529,9 +4532,12 @@ let srcLayoutTimer = null;
 function renderImportPrefs() {
   const size = $('set-min-size');
   const dur = $('set-min-duration');
-  if (!size || !dur) return;
-  size.value = String(state.importPrefs.minSizeKb);
-  dur.value = String(state.importPrefs.minDurationSec);
+  if (size && dur) {
+    size.value = String(state.importPrefs.minSizeKb);
+    dur.value = String(state.importPrefs.minDurationSec);
+  }
+  const auto = $('ov-auto-update-on-start');
+  if (auto) auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
 }
 
 function clampImportPref(raw, max, fallback) {
@@ -4558,6 +4564,25 @@ function clampImportPref(raw, max, fallback) {
     state.importPrefs.minDurationSec = Number(data.min_duration_sec);
     renderImportPrefs();
     setHintOk('歌曲筛选设置已保存');
+  });
+}
+
+{
+  const auto = $('ov-auto-update-on-start');
+  if (auto) auto.addEventListener('change', async () => {
+    const { data } = await api('/api/import-prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto_update_sources_on_start: auto.checked }),
+    });
+    if (!data || !data.ok) {
+      setHint((data && data.error) || '保存启动自动更新设置失败');
+      auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
+      return;
+    }
+    state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
+    auto.checked = state.importPrefs.autoUpdateSourcesOnStart;
+    setHintOk(auto.checked ? '已开启启动后自动更新曲源' : '已关闭启动后自动更新曲源');
   });
 }
 
@@ -4688,7 +4713,7 @@ function renderSourcesList() {
 // 所有动态文案集中在此处以字面量 key 调用翻译函数，供 check_i18n.py 校验无未使用条目。
 // ==========================================================================
 state.sourceUpdatingAll = false;
-state.sourceSummary = { done: 0, total: 0, imported: 0, skipped: 0, filtered: 0, intra: 0 };
+state.sourceSummary = { done: 0, total: 0, imported: 0, skipped: 0, filtered: 0, intra: 0, upgraded: 0, low: 0 };
 state.unspecifiedSourceId = LOCAL_LIBRARY_ID;
 
 function sourceLabels() {
@@ -4735,7 +4760,8 @@ function renderSourceSummary(settle) {
   el.textContent = t('sources.summary', {
     done: s.done, total: s.total, imported: s.imported, skipped: s.skipped,
     filtered: s.filtered || 0, intra: s.intra || 0,
-    _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}，筛除 ${s.filtered || 0}，同源跳过 ${s.intra || 0}`,
+    upgraded: s.upgraded || 0, low: s.low || 0,
+    _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}，筛除 ${s.filtered || 0}，同源跳过 ${s.intra || 0}，升级 ${s.upgraded || 0}，低质忽略 ${s.low || 0}`,
   });
   el.hidden = false;
   if (sourceSummaryHideTimer) { clearTimeout(sourceSummaryHideTimer); sourceSummaryHideTimer = null; }
@@ -4752,7 +4778,7 @@ async function updateAllEnabledSources() {
   if (state.sourceUpdatingAll) return;
   const enabled = (state.sources || []).filter((s) => s.enabled);
   state.sourceUpdatingAll = true;
-  state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0, filtered: 0, intra: 0 };
+  state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0, filtered: 0, intra: 0, upgraded: 0, low: 0 };
   renderSourceSummary();
   const btn = $('ov-update-all');
   if (btn) btn.disabled = true;
@@ -4765,6 +4791,8 @@ async function updateAllEnabledSources() {
         state.sourceSummary.skipped += r.skipped || 0;
         state.sourceSummary.filtered += r.filtered || 0;
         state.sourceSummary.intra += r.intra_source_skipped || 0;
+        state.sourceSummary.upgraded += r.upgraded || 0;
+        state.sourceSummary.low += r.lower_quality_ignored || 0;
       }
       renderSourceSummary();
     }
@@ -5052,9 +5080,10 @@ async function importSource(id, opts) {
     state.sourceSummary = {
       done: 1, total: 1, imported: data.imported || 0, skipped: data.skipped || 0,
       filtered: data.filtered || 0, intra: data.intra_source_skipped || 0,
+      upgraded: data.upgraded || 0, low: data.lower_quality_ignored || 0,
     };
     renderSourceSummary(true);
-    setHintOk(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}，筛除 ${data.filtered || 0}，同源跳过 ${data.intra_source_skipped || 0}` +
+    setHintOk(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}，筛除 ${data.filtered || 0}，同源跳过 ${data.intra_source_skipped || 0}，升级 ${data.upgraded || 0}，低质忽略 ${data.lower_quality_ignored || 0}` +
       `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
   }
   await refreshDuplicateBadge();

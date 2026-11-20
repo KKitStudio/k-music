@@ -38,6 +38,10 @@ pub struct ImportResult {
     pub failed: u32,
     /// FR-22：登记为「重复待决策」的文件数（挂起进 `.mt/pending-duplicates*`，等 GUI 批量对比）。
     pub held: u32,
+    /// 歌曲筛选设置过滤掉的文件数（大小 / 时长不达标）。
+    pub filtered: u32,
+    /// 同源质量等价的自身重复，自动选优后静默跳过的数量。
+    pub intra_source_skipped: u32,
 }
 
 /// 导入单文件的结果（供 serve / CLI 计数）。
@@ -71,6 +75,12 @@ enum Prepared {
     /// v0.14.0：源文件未进入候选而直接跳过（无 NCM 工具 / 已转换过）。
     /// 需要在阶段②单独结算 skipped 并 end_file，否则进度分子不收敛（v0.12.18 修复口径）。
     Skipped {
+        fname: String,
+        action: ImportAction,
+        reason: String,
+    },
+    /// 阶段①被歌曲筛选阈值拦下：不进候选，也不参与进度二次结算。
+    Filtered {
         fname: String,
         action: ImportAction,
         reason: String,
@@ -445,6 +455,17 @@ impl duplicates::BatchHook for ImportHook<'_> {
                     .log(ImportAction::Skip, &m.fname, EntryStatus::Skipped, msg);
                 EntryStatus::Skipped
             }
+            Disposition::IntraSourceSkipped => {
+                res.intra_source_skipped += 1;
+                cleanup_temp(c, m.temp);
+                self.tracker.log(
+                    ImportAction::Skip,
+                    &m.fname,
+                    EntryStatus::Skipped,
+                    "同源质量等价，已自动选优",
+                );
+                EntryStatus::Skipped
+            }
             Disposition::Held => {
                 res.held += 1;
                 self.tracker.log(
@@ -469,6 +490,27 @@ impl duplicates::BatchHook for ImportHook<'_> {
     fn is_cancelled(&self) -> bool {
         self.tracker.is_cancelled()
     }
+}
+
+/// 歌曲筛选未通过时给出可读原因；通过返回 None。
+fn filter_reason(cfg: &Config, c: &Candidate) -> Option<String> {
+    if cfg.import.passes_filter(c.size, c.duration_ms) {
+        return None;
+    }
+    let mut reasons: Vec<String> = Vec::new();
+    if cfg.import.min_size_kb > 0 && c.size < cfg.import.min_size_kb as i64 * 1024 {
+        reasons.push(format!("小于 {}KB", cfg.import.min_size_kb));
+    }
+    if cfg.import.min_duration_sec > 0 {
+        match c.duration_ms {
+            None => reasons.push("时长未知".to_string()),
+            Some(ms) if ms / 1000 < cfg.import.min_duration_sec as i64 => {
+                reasons.push(format!("短于 {} 秒", cfg.import.min_duration_sec));
+            }
+            _ => {}
+        }
+    }
+    Some(format!("歌曲筛选未通过：{}", reasons.join("，")))
 }
 
 /// 两阶段批次的公共实现：收集 → `duplicates::finalize_with_hook()`（逐首结算）。
@@ -501,13 +543,21 @@ fn import_batch(
                 tracker.set_action(default_action);
                 match duplicates::candidate_from_audio(cfg, &item.path, mode.into(), origin) {
                     Ok(mut c) => {
-                        c.source_id = source_id.map(|s| s.to_string());
-                        candidates.push(c);
-                        meta.push(CandidateMeta {
-                            fname: item.fname.clone(),
-                            action: default_action,
-                            temp: false,
-                        });
+                        if let Some(reason) = filter_reason(cfg, &c) {
+                            prepared.push(Prepared::Filtered {
+                                fname: item.fname.clone(),
+                                action: default_action,
+                                reason,
+                            });
+                        } else {
+                            c.source_id = source_id.map(|s| s.to_string());
+                            candidates.push(c);
+                            meta.push(CandidateMeta {
+                                fname: item.fname.clone(),
+                                action: default_action,
+                                temp: false,
+                            });
+                        }
                     }
                     Err(e) => prepared.push(Prepared::Failed {
                         fname: item.fname.clone(),
@@ -562,12 +612,21 @@ fn import_batch(
                                         c.source_id = source_id.map(|s| s.to_string());
                                         // v0.14.0：记录 NCM 来源，落库后供转换前短路判重。
                                         c.ncm_origin = source_id.map(|sid| (sid.to_string(), item.fname.clone()));
-                                        candidates.push(c);
-                                        meta.push(CandidateMeta {
-                                            fname: out_name,
-                                            action: ImportAction::Move,
-                                            temp: true,
-                                        });
+                                        if let Some(reason) = filter_reason(cfg, &c) {
+                                            cleanup_temp(&c, true);
+                                            prepared.push(Prepared::Filtered {
+                                                fname: item.fname.clone(),
+                                                action: ImportAction::Convert,
+                                                reason,
+                                            });
+                                        } else {
+                                            candidates.push(c);
+                                            meta.push(CandidateMeta {
+                                                fname: out_name,
+                                                action: ImportAction::Move,
+                                                temp: true,
+                                            });
+                                        }
                                     }
                                     Err(e) => {
                                         let _ = std::fs::remove_file(&audio_out);
@@ -624,6 +683,15 @@ fn import_batch(
                 if reason.starts_with("未配置 NCM 工具") {
                     res.ncm_skipped += 1;
                 }
+                tracker.log(action, &fname, EntryStatus::Skipped, &reason);
+                tracker.end_file(EntryStatus::Skipped);
+            }
+            Prepared::Filtered {
+                fname,
+                action,
+                reason,
+            } => {
+                res.filtered += 1;
                 tracker.log(action, &fname, EntryStatus::Skipped, &reason);
                 tracker.end_file(EntryStatus::Skipped);
             }
@@ -808,7 +876,9 @@ mod import_ncm_tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
 
-        let cfg = config::build_library_config(&root, "artist_album", "");
+        let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
         cfg.ensure_dirs().unwrap();
         let conn = db::open(&cfg).unwrap();
 
@@ -850,6 +920,8 @@ mod import_ncm_tests {
         std::fs::create_dir_all(&root).unwrap();
 
         let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
         cfg.ensure_dirs().unwrap();
         let conn = db::open(&cfg).unwrap();
 
@@ -921,6 +993,8 @@ mod import_ncm_tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
         cfg.ensure_dirs().unwrap();
         let conn = db::open(&cfg).unwrap();
 

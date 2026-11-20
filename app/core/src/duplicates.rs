@@ -152,6 +152,66 @@ pub fn quality_equivalent(
     }
 }
 
+fn quality_tier_rank(tier: &str) -> u8 {
+    match tier {
+        "hires" => 5,
+        "lossless" => 4,
+        "exhigh" => 3,
+        "higher" => 2,
+        "standard" => 1,
+        _ => 0,
+    }
+}
+
+/// 源内自身重复：同批 + 同 `source_id` + 同身份 + 质量等价时才自动选优。
+/// 选优键 `quality_tier → bitrate → size`，最后以路径字典序兜底，保证确定性；
+/// 质量不同返回 None，保留原有 Hold 让用户对比决策。
+pub fn plan_intra_source_winner(candidates: &[Candidate], idxs: &[usize]) -> Option<usize> {
+    if idxs.len() < 2 {
+        return None;
+    }
+    let first = &candidates[idxs[0]];
+    let Some(sid) = first.source_id.as_deref() else { return None };
+    if sid.is_empty() {
+        return None;
+    }
+    if !idxs
+        .iter()
+        .all(|&i| candidates[i].source_id.as_deref() == Some(sid))
+    {
+        return None;
+    }
+    if !idxs.iter().all(|&i| {
+        let c = &candidates[i];
+        quality_equivalent(
+            &first.format,
+            first.bitrate,
+            &first.quality_tier,
+            Some(c.format.as_str()),
+            c.bitrate,
+            Some(c.quality_tier.as_str()),
+        )
+    }) {
+        return None;
+    }
+    idxs.iter()
+        .min_by(|&&a, &&b| {
+            let ka = (
+                quality_tier_rank(&candidates[a].quality_tier),
+                candidates[a].bitrate.unwrap_or(0),
+                candidates[a].size,
+            );
+            let kb = (
+                quality_tier_rank(&candidates[b].quality_tier),
+                candidates[b].bitrate.unwrap_or(0),
+                candidates[b].size,
+            );
+            kb.cmp(&ka)
+                .then_with(|| candidates[a].source.cmp(&candidates[b].source))
+        })
+        .copied()
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -320,6 +380,25 @@ pub fn write_store(cfg: &Config, store: &PendingStore) -> Result<()> {
     std::fs::write(&tmp, body)?;
     std::fs::rename(&tmp, &path)
         .with_context(|| format!("写入挂起组失败：{}", path.display()))?;
+    Ok(())
+}
+
+/// 身份键随标签修正变化时，丢弃仍引用该路径的未决组；
+/// 决策历史按组 key 匹配，key 变化后自然失效，无需改写 JSONL。
+pub fn forget_pending_groups_for_path(cfg: &Config, path: &str) -> Result<()> {
+    let mut store = read_store(cfg);
+    let before = store.groups.len();
+    store.groups.retain(|g| {
+        let hit_candidate = g.candidates.iter().any(|c| c.source == path);
+        let hit_existing = g
+            .existing
+            .as_ref()
+            .is_some_and(|e| e.file_path == path);
+        !hit_candidate && !hit_existing
+    });
+    if store.groups.len() != before {
+        write_store(cfg, &store)?;
+    }
     Ok(())
 }
 
@@ -664,6 +743,8 @@ pub enum Disposition {
     Imported,
     Updated,
     Skipped,
+    /// 同源质量等价的自身重复：已确定性选优，其余静默跳过（不建待决策组）。
+    IntraSourceSkipped,
     Held,
     Failed(String),
 }
@@ -674,6 +755,7 @@ pub struct BatchOutcome {
     pub imported: u32,
     pub updated: u32,
     pub skipped: u32,
+    pub intra_source_skipped: u32,
     pub held: u32,
     pub failed: u32,
 }
@@ -733,7 +815,16 @@ pub fn finalize_with_hook(
             break;
         }
         let exclude: Vec<String> = idxs.iter().map(|&i| candidates[i].source.clone()).collect();
-        let first = &candidates[idxs[0]];
+        // 源内自身重复且质量等价：确定性选优，其余仅静默结算，不进查重判定树。
+        let winner = plan_intra_source_winner(candidates, &idxs);
+        let (effective, intra_skipped): (Vec<usize>, Vec<usize>) = match winner {
+            Some(w) => (
+                vec![w],
+                idxs.iter().copied().filter(|&i| i != w).collect(),
+            ),
+            None => (idxs.clone(), Vec::new()),
+        };
+        let first = &candidates[effective[0]];
         let existing = existing_for(
             conn,
             &first.artist,
@@ -757,14 +848,14 @@ pub fn finalize_with_hook(
             )
         });
         let plan = plan_bucket(
-            idxs.len(),
+            effective.len(),
             existing.is_some(),
             quality_equiv,
             target_same_size,
         );
         match plan {
             BucketPlan::Import => {
-                let i = idxs[0];
+                let i = effective[0];
                 if let Some(h) = hook {
                     h.on_begin(i, &candidates[i]);
                 }
@@ -791,7 +882,7 @@ pub fn finalize_with_hook(
                 settled[i] = true;
             }
             BucketPlan::Skip => {
-                let i = idxs[0];
+                let i = effective[0];
                 if let Some(h) = hook {
                     h.on_begin(i, &candidates[i]);
                 }
@@ -804,14 +895,14 @@ pub fn finalize_with_hook(
                 settled[i] = true;
             }
             BucketPlan::Hold => {
-                for &i in &idxs {
+                for &i in &effective {
                     if let Some(h) = hook {
                         h.on_begin(i, &candidates[i]);
                     }
                 }
-                match register_group(cfg, &candidates, &idxs, existing, &mut store) {
+                match register_group(cfg, &candidates, &effective, existing, &mut store) {
                     Ok(_) => {
-                        for &i in &idxs {
+                        for &i in &effective {
                             out.held += 1;
                             out.dispositions[i] = Disposition::Held;
                             log_for_candidate(cfg, "hold", &candidates[i], "ok", Some("重复组待决策"));
@@ -819,20 +910,33 @@ pub fn finalize_with_hook(
                         dirty = true;
                     }
                     Err(e) => {
-                        for &i in &idxs {
+                        for &i in &effective {
                             out.failed += 1;
                             out.dispositions[i] = Disposition::Failed(e.to_string());
                             log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
                         }
                     }
                 }
-                for &i in &idxs {
+                for &i in &effective {
                     if let Some(h) = hook {
                         h.on_settled(i, &candidates[i], &out.dispositions[i]);
                     }
                     settled[i] = true;
                 }
             }
+        }
+        // 同源质量等价的落选副本：逐首结算进度，但不建组、不 toast、不搬文件。
+        for i in intra_skipped {
+            if let Some(h) = hook {
+                h.on_begin(i, &candidates[i]);
+            }
+            out.intra_source_skipped += 1;
+            out.dispositions[i] = Disposition::IntraSourceSkipped;
+            log_for_candidate(cfg, "intra_skip", &candidates[i], "ok", Some("同源质量等价重复，已自动选优"));
+            if let Some(h) = hook {
+                h.on_settled(i, &candidates[i], &out.dispositions[i]);
+            }
+            settled[i] = true;
         }
     }
     // 补结算：取消跳过的桶 / 任何未被上面覆盖的索引，按预填的 Skipped 收敛。
@@ -1433,9 +1537,31 @@ mod tests {
             mode: FileMode::Copy,
             origin: Origin::Manual,
             is_temp: false,
-            source_id: Some("src-a".into()),
+            source_id: None,
             ncm_origin: None,
         }
+    }
+
+    #[test]
+    fn intra_source_winner_requires_same_source_and_equivalent_quality() {
+        let mut a = hook_candidate("T", "a.flac");
+        let mut b = hook_candidate("T", "b.flac");
+        a.source_id = Some("src-a".into());
+        b.source_id = Some("src-a".into());
+        b.size = 200;
+        assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), Some(1));
+
+        b.source_id = Some("src-b".into());
+        assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), None);
+
+        b.source_id = a.source_id.clone();
+        b.quality_tier = "standard".into();
+        assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), None);
+
+        a.bitrate = Some(320);
+        b.bitrate = Some(128);
+        b.quality_tier = "lossless".into();
+        assert_eq!(plan_intra_source_winner(&[a, b], &[0, 1]), None);
     }
 
     struct RecordingHook {

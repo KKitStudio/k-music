@@ -192,21 +192,111 @@ fn default_match_strategy() -> String {
     "clean_name_db".to_string()
 }
 
+// ---- 歌曲筛选设置（app 级 [import]）：0 表示该维度不启用 ----
+pub const MIN_IMPORT_SIZE_KB_DEFAULT: u32 = 500;
+pub const MIN_IMPORT_SIZE_KB_MAX: u32 = 102400;
+pub const MIN_IMPORT_DURATION_SEC_DEFAULT: u32 = 30;
+pub const MIN_IMPORT_DURATION_SEC_MAX: u32 = 3600;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportConfig {
     #[serde(default = "default_import_mode")]
     pub default_mode: String,
+    /// 最小文件大小（KB）。0 = 不启用。
+    #[serde(default = "default_min_size_kb", deserialize_with = "de_min_size_kb")]
+    pub min_size_kb: u32,
+    /// 最短时长（秒）。0 = 不启用。
+    #[serde(default = "default_min_duration_sec", deserialize_with = "de_min_duration_sec")]
+    pub min_duration_sec: u32,
 }
 
 impl Default for ImportConfig {
     fn default() -> Self {
-        Self { default_mode: default_import_mode() }
+        Self {
+            default_mode: default_import_mode(),
+            min_size_kb: default_min_size_kb(),
+            min_duration_sec: default_min_duration_sec(),
+        }
+    }
+}
+
+impl ImportConfig {
+    /// 越界值回退默认；0 是合法的「不启用」值，不参与钳制。
+    pub fn sanitize(&mut self) {
+        if self.min_size_kb > MIN_IMPORT_SIZE_KB_MAX {
+            self.min_size_kb = default_min_size_kb();
+        }
+        if self.min_duration_sec > MIN_IMPORT_DURATION_SEC_MAX {
+            self.min_duration_sec = default_min_duration_sec();
+        }
+    }
+
+    /// 两个已启用条件同时满足才允许入库（AND）。时长未知时无法证明「够长」，按不达标处理。
+    pub fn passes_filter(&self, size_bytes: i64, duration_ms: Option<i64>) -> bool {
+        if self.min_size_kb > 0 && size_bytes < self.min_size_kb as i64 * 1024 {
+            return false;
+        }
+        if self.min_duration_sec > 0 {
+            let Some(ms) = duration_ms else { return false };
+            if ms / 1000 < self.min_duration_sec as i64 {
+                return false;
+            }
+        }
+        true
     }
 }
 
 /// 导入方式默认值（copy / move）。
 fn default_import_mode() -> String {
     "copy".to_string()
+}
+fn default_min_size_kb() -> u32 { MIN_IMPORT_SIZE_KB_DEFAULT }
+fn default_min_duration_sec() -> u32 { MIN_IMPORT_DURATION_SEC_DEFAULT }
+
+/// 坏值（非数字 / 负数 / NaN / 越界）回退默认。
+pub fn clamp_min_size_kb(v: f64) -> u32 {
+    if !v.is_finite() || v < 0.0 || v > MIN_IMPORT_SIZE_KB_MAX as f64 {
+        default_min_size_kb()
+    } else {
+        v.round() as u32
+    }
+}
+pub fn clamp_min_duration_sec(v: f64) -> u32 {
+    if !v.is_finite() || v < 0.0 || v > MIN_IMPORT_DURATION_SEC_MAX as f64 {
+        default_min_duration_sec()
+    } else {
+        v.round() as u32
+    }
+}
+
+fn de_min_size_kb<'de, D>(de: D) -> std::result::Result<u32, D::Error>
+where D: serde::Deserializer<'de> { de_import_u32(de, default_min_size_kb(), clamp_min_size_kb) }
+fn de_min_duration_sec<'de, D>(de: D) -> std::result::Result<u32, D::Error>
+where D: serde::Deserializer<'de> { de_import_u32(de, default_min_duration_sec(), clamp_min_duration_sec) }
+
+fn de_import_u32<'de, D>(
+    de: D,
+    fallback: u32,
+    clamp: fn(f64) -> u32,
+) -> std::result::Result<u32, D::Error>
+where D: serde::Deserializer<'de> {
+    use serde::de::{Error, Visitor};
+    use std::fmt;
+    struct U32Visitor(u32, fn(f64) -> u32);
+    impl<'de> Visitor<'de> for U32Visitor {
+        type Value = u32;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("非负整数（也接受数字字符串）") }
+        fn visit_i64<E: Error>(self, v: i64) -> std::result::Result<u32, E> { Ok((self.1)(v as f64)) }
+        fn visit_u64<E: Error>(self, v: u64) -> std::result::Result<u32, E> { Ok((self.1)(v as f64)) }
+        fn visit_f64<E: Error>(self, v: f64) -> std::result::Result<u32, E> { Ok((self.1)(v)) }
+        fn visit_str<E: Error>(self, v: &str) -> std::result::Result<u32, E> {
+            Ok((self.1)(v.trim().parse::<f64>().unwrap_or(f64::NAN)))
+        }
+        fn visit_bool<E: Error>(self, _v: bool) -> std::result::Result<u32, E> { Ok(self.0) }
+        fn visit_none<E: Error>(self) -> std::result::Result<u32, E> { Ok(self.0) }
+        fn visit_unit<E: Error>(self) -> std::result::Result<u32, E> { Ok(self.0) }
+    }
+    de.deserialize_any(U32Visitor(fallback, clamp))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1175,6 +1265,8 @@ pub fn default_app_settings() -> AppSettings {
         },
         import: ImportConfig {
             default_mode: "copy".into(),
+            min_size_kb: default_min_size_kb(),
+            min_duration_sec: default_min_duration_sec(),
         },
         server: ServerConfig {
             host: "127.0.0.1".into(),
@@ -1264,13 +1356,15 @@ impl Config {
         // 防止用户手改配置写出越界值导致前端渲染异常。
         let mut ui = app.ui.clone();
         ui.sanitize();
+        let mut import = app.import.clone();
+        import.sanitize();
         Config {
             last_library_dir: app.last_library_dir.clone(),
             paths: lib.paths.clone(),
             netease: app.netease.clone(),
             ncm: app.ncm.clone(),
             scanner: app.scanner.clone(),
-            import: app.import.clone(),
+            import,
             library: lib.library.clone(),
             server: app.server.clone(),
             logging: app.logging.clone(),
@@ -1694,6 +1788,94 @@ pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
     normalized.sanitize();
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let new_text = inject_meta(&upsert_ui_section(&text, &normalized), &ConfigMeta::current());
+    std::fs::write(path, new_text)?;
+    Ok(())
+}
+
+const IMPORT_FIELD_ORDER: [&str; 3] = ["default_mode", "min_size_kb", "min_duration_sec"];
+
+/// 就地更新配置文件中的 `[import]` 段（歌曲筛选设置）。
+/// 与 `[ui]` 段同策略：只替换已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
+pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
+    let table: toml::Table = toml::Value::try_from(import)
+        .ok()
+        .and_then(|v| v.as_table().cloned())
+        .unwrap_or_default();
+    let mut new_line_for: std::collections::BTreeMap<String, String> = Default::default();
+    for f in IMPORT_FIELD_ORDER {
+        if let Some(v) = table.get(f) {
+            new_line_for.insert(f.to_string(), format!("{} = {}", f, v.to_string()));
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = text.lines().peekable();
+    let mut found = false;
+    let mut written: std::collections::BTreeSet<String> = Default::default();
+    while let Some(line) = lines.next() {
+        if line.trim() == "[import]" {
+            found = true;
+            out.push("[import]".to_string());
+            while let Some(l) = lines.peek() {
+                if l.trim_start().starts_with('[') {
+                    break;
+                }
+                let l = lines.next().unwrap();
+                let key = l.split('=').next().unwrap_or("").trim().to_string();
+                let known = !key.is_empty() && new_line_for.contains_key(&key);
+                if known {
+                    out.push(new_line_for[&key].clone());
+                    written.insert(key);
+                } else {
+                    out.push(l.to_string());
+                }
+                let mut depth = toml_bracket_depth(&l);
+                while depth > 0 {
+                    let nl = match lines.peek() {
+                        Some(x) if !x.trim_start().starts_with('[') => lines.next().unwrap(),
+                        _ => break,
+                    };
+                    if !known {
+                        out.push(nl.to_string());
+                    }
+                    depth += toml_bracket_depth(&nl);
+                }
+            }
+            for f in IMPORT_FIELD_ORDER {
+                if !written.contains(f) {
+                    if let Some(line) = new_line_for.get(f) {
+                        out.push(line.clone());
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if !found {
+        if !out.is_empty() && !out.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
+            out.push(String::new());
+        }
+        out.push("[import]".to_string());
+        for f in IMPORT_FIELD_ORDER {
+            if let Some(line) = new_line_for.get(f) {
+                out.push(line.clone());
+            }
+        }
+    }
+    let mut s = out.join("\n");
+    if !s.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// 把歌曲筛选设置写回 app 配置文件（就地更新 `[import]` 段 + 盖 `[meta]` 版本）。
+pub fn save_import_in_place(path: &Path, import: &ImportConfig) -> Result<()> {
+    let mut normalized = import.clone();
+    normalized.sanitize();
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let new_text = inject_meta(&upsert_import_section(&text, &normalized), &ConfigMeta::current());
     std::fs::write(path, new_text)?;
     Ok(())
 }
@@ -3045,6 +3227,45 @@ track_columns = ["name", "artist"]
         assert_eq!(bad.skin_blur, SKIN_BLUR_DEFAULT);
         let sum: f64 = all_track_column_keys().iter().map(|k| bad.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "8 列占比和仍须为 100：{sum}");
+    }
+
+    #[test]
+    fn import_filter_prefs_defaults_clamp_and_roundtrip() {
+        let d = ImportConfig::default();
+        assert_eq!(d.min_size_kb, MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(d.min_duration_sec, MIN_IMPORT_DURATION_SEC_DEFAULT);
+        assert!(d.passes_filter(500 * 1024, Some(30_000)));
+        assert!(!d.passes_filter(500 * 1024 - 1, Some(30_000)));
+        assert!(!d.passes_filter(500 * 1024, Some(29_999)));
+        assert!(!d.passes_filter(500 * 1024, None));
+
+        let mut off = ImportConfig::default();
+        off.min_size_kb = 0;
+        off.min_duration_sec = 0;
+        assert!(off.passes_filter(1, Some(1)));
+
+        assert_eq!(clamp_min_size_kb(f64::NAN), MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(clamp_min_size_kb(-1.0), MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(clamp_min_size_kb(999_999.0), MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(clamp_min_duration_sec(99.0), 99);
+        assert_eq!(clamp_min_duration_sec(9_999.0), MIN_IMPORT_DURATION_SEC_DEFAULT);
+
+        let mut changed = ImportConfig::default();
+        changed.min_size_kb = 700;
+        changed.min_duration_sec = 45;
+        let text = upsert_import_section("# 用户注释\n[import]\ndefault_mode = \"move\"\nunknown = 1\n", &changed);
+        assert!(text.contains("# 用户注释"));
+        assert!(text.contains("unknown = 1"));
+        assert!(text.contains("min_size_kb = 700"));
+        assert!(text.contains("min_duration_sec = 45"));
+        let back: ImportConfig = {
+            let doc: toml::Value = toml::from_str(&text).unwrap();
+            doc["import"].clone().try_into().unwrap()
+        };
+        // 已知键以程序状态为准：输入里的 move 被默认 copy 覆盖，未知键与注释保留。
+        assert_eq!(back.default_mode, "copy");
+        assert_eq!(back.min_size_kb, 700);
+        assert_eq!(back.min_duration_sec, 45);
     }
 
     #[test]

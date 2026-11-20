@@ -54,7 +54,7 @@
     'sources.type_netease': '网易云曲源',
     'sources.type_local': '本地曲源',
     'sources.delete': '删除',
-    'sources.summary': '已完成 {done}/{total}，入库 {imported}，跳过 {skipped}',
+    'sources.summary': '已完成 {done}/{total}，入库 {imported}，跳过 {skipped}，筛除 {filtered}，同源跳过 {intra}',
     'progress.pause': '暂停',
     'progress.resume': '继续',
     'progress.stop': '停止',

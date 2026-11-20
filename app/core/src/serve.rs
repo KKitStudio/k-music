@@ -419,6 +419,7 @@ fn build_router(
         .route("/api/reorganize", post(reorganize_handler))
         .route("/api/columns", get(columns_get_handler).post(columns_post_handler))
         .route("/api/ui-prefs", get(ui_prefs_get_handler).post(ui_prefs_post_handler))
+        .route("/api/import-prefs", get(import_prefs_get_handler).post(import_prefs_post_handler))
         .route("/api/import", post(import_handler))
         .route("/api/import-netease", post(import_netease_handler))
         .route("/api/import-progress", get(import_progress_handler))
@@ -573,6 +574,8 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let ncm_ready = cfg_guard.ncm.tool_ready();
     let ncm_enabled = cfg_guard.ncm.enabled;
     let ncm_tool = cfg_guard.ncm.tool_path.to_string_lossy().to_string();
+    let min_size_kb = cfg_guard.import.min_size_kb;
+    let min_duration_sec = cfg_guard.import.min_duration_sec;
     let track_columns = cfg_guard.ui.track_columns.clone();
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
     // 布局风格（4 视图各自独立）与歌曲列表列宽占比（%）。
@@ -643,6 +646,8 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "pending_duplicates_dir": pending_duplicates_dir,
             "track_columns": track_columns,
             "track_columns_saved": track_columns_saved,
+            "min_size_kb": min_size_kb,
+            "min_duration_sec": min_duration_sec,
             "layout_styles": layout_styles,
             "column_widths": column_widths,
             "appearance": appearance,
@@ -2278,6 +2283,58 @@ async fn ui_prefs_post_handler(
     .into_response()
 }
 
+/// 歌曲筛选设置（[import] 段）：与 UI 偏好分离，独立读写。
+fn import_prefs_json(import: &config::ImportConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "default_mode": import.default_mode,
+        "min_size_kb": import.min_size_kb,
+        "min_duration_sec": import.min_duration_sec,
+    })
+}
+
+async fn import_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let import = st.cfg.lock().unwrap().import.clone();
+    axum::Json(import_prefs_json(&import)).into_response()
+}
+
+async fn import_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut import = g.import.clone();
+    if let Some(v) = body.get("default_mode").and_then(|v| v.as_str()) {
+        if matches!(v, "copy" | "move") {
+            import.default_mode = v.to_string();
+        }
+    }
+    if let Some(v) = body.get("min_size_kb") {
+        let n = match v {
+            serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+            serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+            _ => f64::NAN,
+        };
+        import.min_size_kb = config::clamp_min_size_kb(n);
+    }
+    if let Some(v) = body.get("min_duration_sec") {
+        let n = match v {
+            serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+            serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+            _ => f64::NAN,
+        };
+        import.min_duration_sec = config::clamp_min_duration_sec(n);
+    }
+    import.sanitize();
+    if let Err(e) = config::save_import_in_place(&app_cp, &import) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
+            .into_response();
+    }
+    g.import = import.clone();
+    axum::Json(import_prefs_json(&import)).into_response()
+}
+
 // ---------- 下载管理（队列控制）----------
 
 async fn downloads_handler(State(st): State<AppState>) -> Response {
@@ -2442,7 +2499,9 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "ncm_skipped": r.ncm_skipped,
             "pending": r.pending,
             "failed": r.failed,
-            "held": r.held
+            "held": r.held,
+            "filtered": r.filtered,
+            "intra_source_skipped": r.intra_source_skipped
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -2786,7 +2845,9 @@ async fn sources_import_handler(
             "ncm_skipped": r.ncm_skipped,
             "pending": r.pending,
             "failed": r.failed,
-            "held": r.held
+            "held": r.held,
+            "filtered": r.filtered,
+            "intra_source_skipped": r.intra_source_skipped
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -2966,7 +3027,8 @@ async fn import_handler(
     match res {
         Ok(r) => axum::Json(serde_json::json!({
             "ok": true, "imported": r.imported, "skipped": r.skipped,
-            "pending": r.pending, "failed": r.failed, "held": r.held
+            "pending": r.pending, "failed": r.failed, "held": r.held,
+            "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))

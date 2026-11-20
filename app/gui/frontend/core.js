@@ -154,6 +154,8 @@ const state = {
   columnWidths: { name: 24, artist: 16, album: 18, quality_tier: 6, duration_ms: 6, file_size: 8, imported_at: 11, created_at: 11 },
   // 自动播放列表上限（由 /api/status 读回；设置 → 播放 可改）。
   autoPlaylistCount: 20,
+  // 歌曲筛选设置（app 级 [import]；0 = 不启用）。
+  importPrefs: { minSizeKb: 500, minDurationSec: 30 },
   // FR-24：侧栏宽度（px）/ 收缩态 / 播放器音量，均为 app 级 [ui] 偏好（换曲库不变）。
   sidebarWidth: 144,
   groupWidth: 230,
@@ -942,6 +944,16 @@ async function refreshStatus() {
     if (data.auto_playlist_count !== undefined) {
       state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
     }
+    // 歌曲筛选阈值（app 级 [import]，坏值由后端 sanitize；这里再兜一层）。
+    if (data.min_size_kb !== undefined) {
+      const n = Number(data.min_size_kb);
+      state.importPrefs.minSizeKb = Number.isFinite(n) && n >= 0 && n <= 102400 ? Math.round(n) : 500;
+    }
+    if (data.min_duration_sec !== undefined) {
+      const n = Number(data.min_duration_sec);
+      state.importPrefs.minDurationSec = Number.isFinite(n) && n >= 0 && n <= 3600 ? Math.round(n) : 30;
+    }
+    renderImportPrefs();
     // 解析歌曲列表显示列配置（持久化的是可见列有序列表；补齐缺失列并保留顺序）。
     // 后端 UiConfig::sanitize() 已做过旧配置迁移，这里再兜一层：
     // 若拿到的是完全不含时间列的旧配置（例如后端尚未重启 / 老版本服务），
@@ -3041,7 +3053,7 @@ $('btn-rescan').addEventListener('click', async () => {
   const { data } = await api('/api/scan', { method: 'POST' });
   const scanOk = !!(data && data.ok);
   let msg = scanOk
-    ? `曲库扫描完成：新增 ${data.inserted}，更新 ${data.updated}，移除 ${data.removed}${data.held ? `，重复挂起 ${data.held}` : ''}`
+    ? `曲库扫描：新增 ${data.inserted}，更新 ${data.updated}，移除 ${data.removed}${data.held ? `，重复挂起 ${data.held}` : ''}`
     : '曲库扫描失败';
   // v0.16.11：串联外部曲源导入，让「重新扫描曲库」一并覆盖 [[sources]] 上游目录。
   // boot 不预加载 state.sources，必须先拉取；沿用各曲源 copy/move 配置（网易云后端强制 copy）。
@@ -3052,7 +3064,7 @@ $('btn-rescan').addEventListener('click', async () => {
       if (enabled.length) {
         await updateAllEnabledSources();
         const ss = state.sourceSummary || {};
-        msg += `；曲源 ${ss.done || 0}/${ss.total || 0}，入库 ${ss.imported || 0}，跳过 ${ss.skipped || 0}`;
+        msg += `；曲源导入：已完成 ${ss.done || 0}/${ss.total || 0}，入库 ${ss.imported || 0}，跳过 ${ss.skipped || 0}，筛除 ${ss.filtered || 0}，同源跳过 ${ss.intra || 0}`;
       } else {
         msg += '；无启用的曲源';
       }
@@ -4514,6 +4526,41 @@ async function renderSourceOverviewStats() {
 /** v0.14.9：四块左右分栏仲裁。按钮始终在右栏（网格两栏固定），右栏内默认横排；
  *  仅当左栏自然高 >= 按钮竖排高时加 .side-actions 改竖排。收起态（右栏隐藏）跳过。resize 防抖重测。 */
 let srcLayoutTimer = null;
+function renderImportPrefs() {
+  const size = $('set-min-size');
+  const dur = $('set-min-duration');
+  if (!size || !dur) return;
+  size.value = String(state.importPrefs.minSizeKb);
+  dur.value = String(state.importPrefs.minDurationSec);
+}
+
+function clampImportPref(raw, max, fallback) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > max) return fallback;
+  return Math.round(n);
+}
+
+{
+  const apply = $('set-apply-filter');
+  if (apply) apply.addEventListener('click', async () => {
+    const minSizeKb = clampImportPref($('set-min-size').value, 102400, state.importPrefs.minSizeKb);
+    const minDurationSec = clampImportPref($('set-min-duration').value, 3600, state.importPrefs.minDurationSec);
+    const { data } = await api('/api/import-prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
+    });
+    if (!data || !data.ok) {
+      setHint((data && data.error) || '保存歌曲筛选设置失败');
+      return;
+    }
+    state.importPrefs.minSizeKb = Number(data.min_size_kb);
+    state.importPrefs.minDurationSec = Number(data.min_duration_sec);
+    renderImportPrefs();
+    setHintOk('歌曲筛选设置已保存');
+  });
+}
+
 function syncSrcBlockLayout() {
   const pane = document.querySelector('#settings-modal .src-pane[data-pane="import"]');
   if (!pane || !pane.classList.contains('active') || pane.hidden) return;
@@ -4641,7 +4688,7 @@ function renderSourcesList() {
 // 所有动态文案集中在此处以字面量 key 调用翻译函数，供 check_i18n.py 校验无未使用条目。
 // ==========================================================================
 state.sourceUpdatingAll = false;
-state.sourceSummary = { done: 0, total: 0, imported: 0, skipped: 0 };
+state.sourceSummary = { done: 0, total: 0, imported: 0, skipped: 0, filtered: 0, intra: 0 };
 state.unspecifiedSourceId = LOCAL_LIBRARY_ID;
 
 function sourceLabels() {
@@ -4687,7 +4734,8 @@ function renderSourceSummary(settle) {
   if (!el) return;
   el.textContent = t('sources.summary', {
     done: s.done, total: s.total, imported: s.imported, skipped: s.skipped,
-    _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}`,
+    filtered: s.filtered || 0, intra: s.intra || 0,
+    _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}，筛除 ${s.filtered || 0}，同源跳过 ${s.intra || 0}`,
   });
   el.hidden = false;
   if (sourceSummaryHideTimer) { clearTimeout(sourceSummaryHideTimer); sourceSummaryHideTimer = null; }
@@ -4704,7 +4752,7 @@ async function updateAllEnabledSources() {
   if (state.sourceUpdatingAll) return;
   const enabled = (state.sources || []).filter((s) => s.enabled);
   state.sourceUpdatingAll = true;
-  state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0 };
+  state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0, filtered: 0, intra: 0 };
   renderSourceSummary();
   const btn = $('ov-update-all');
   if (btn) btn.disabled = true;
@@ -4715,6 +4763,8 @@ async function updateAllEnabledSources() {
       if (r && r.ok) {
         state.sourceSummary.imported += r.imported || 0;
         state.sourceSummary.skipped += r.skipped || 0;
+        state.sourceSummary.filtered += r.filtered || 0;
+        state.sourceSummary.intra += r.intra_source_skipped || 0;
       }
       renderSourceSummary();
     }
@@ -4999,9 +5049,12 @@ async function importSource(id, opts) {
   }
   if (!opts || !opts.silent) {
     // v0.16.2：单曲源导入也显示汇总反馈（串行更新由 updateAllEnabledSources 统一累计，不在此覆盖）
-    state.sourceSummary = { done: 1, total: 1, imported: data.imported || 0, skipped: data.skipped || 0 };
+    state.sourceSummary = {
+      done: 1, total: 1, imported: data.imported || 0, skipped: data.skipped || 0,
+      filtered: data.filtered || 0, intra: data.intra_source_skipped || 0,
+    };
     renderSourceSummary(true);
-    setHintOk(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}` +
+    setHintOk(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}，筛除 ${data.filtered || 0}，同源跳过 ${data.intra_source_skipped || 0}` +
       `${data.ncm_skipped ? `（含 ${data.ncm_skipped} 个加密文件，未配置工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
   }
   await refreshDuplicateBadge();

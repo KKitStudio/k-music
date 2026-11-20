@@ -123,8 +123,8 @@ fn main() -> anyhow::Result<()> {
             tracker.finish();
             match r {
                 Ok(res) => println!(
-                    "从本地网易云曲库合并完成：入库 {}，跳过 {}，待转换 {}，失败 {}，重复挂起 {}",
-                    res.imported, res.skipped, res.pending, res.failed, res.held
+                    "从本地网易云曲库合并完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，待转换 {}，失败 {}，重复挂起 {}",
+                    res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.pending, res.failed, res.held
                 ),
                 Err(e) => {
                     eprintln!("导入失败：{e}");
@@ -136,8 +136,8 @@ fn main() -> anyhow::Result<()> {
             // 处理曲库内散落的 .ncm（移入 download 按下载逻辑处理）+ download/pendingNcm 积压。
             let res = cli_ncm_organize(&cfg, &*conn)?;
             println!(
-            "散落 .ncm 处理完成：入库 {}，跳过 {}，待转换 {}，失败 {}，重复挂起 {}",
-            res.imported, res.skipped, res.pending, res.failed, res.held
+            "散落 .ncm 处理完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，待转换 {}，失败 {}，重复挂起 {}",
+            res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.pending, res.failed, res.held
         );
         }
         _ => {

@@ -1418,6 +1418,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal #ov-update-all, #settings-modal #sources-add,
 #settings-modal #src-save, #settings-modal #src-import,
 #settings-modal #src-delete, #settings-modal #src-dup-apply,
+#settings-modal #set-apply-filter,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh,
 #settings-modal #plugin-toggle, #settings-modal #plugin-organize, #settings-modal #plugin-remove {
   width: 100px; height: var(--btn-h-sm); text-align: center; padding: 0 10px;

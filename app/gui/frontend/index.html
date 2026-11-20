@@ -773,7 +773,21 @@
               </div>
             </div>
 
-            <!-- 2. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
+            <!-- 2. 歌曲筛选设置：入库复制的大小 / 时长阈值（0 = 不启用） -->
+            <div class="settings-section src-pane-block src-block" id="src-filter-block">
+              <div class="src-block-main">
+                <h4>歌曲筛选设置</h4>
+                <label class="src-label" for="set-min-size">最小文件大小（KB）</label>
+                <div class="directory-picker"><input id="set-min-size" type="number" min="0" max="102400" step="1" title="0 表示不启用" /></div>
+                <label class="src-label" for="set-min-duration">最短时长（秒）</label>
+                <div class="directory-picker"><input id="set-min-duration" type="number" min="0" max="3600" step="1" title="0 表示不启用" /></div>
+              </div>
+              <div class="src-block-actions">
+                <button id="set-apply-filter" class="md-btn" type="button">应用</button>
+              </div>
+            </div>
+
+            <!-- 3. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
             <div class="settings-section src-pane-block src-block" id="src-dup-section">
               <div class="src-block-main">
                 <h4><span>导入状态</span>
@@ -790,7 +804,7 @@
               </div>
             </div>
 
-            <!-- 3. 同步 / 导入历史：v0.16.1 拆为独立块，清除按钮进右栏，与其余两块风格一致；折叠摘要与 id/事件不变 -->
+            <!-- 4. 同步 / 导入历史：v0.16.1 拆为独立块，清除按钮进右栏，与其余两块风格一致；折叠摘要与 id/事件不变 -->
             <div class="settings-section src-pane-block src-block" id="src-history-section">
               <div class="src-block-main">
                 <h4>同步 / 导入历史</h4>

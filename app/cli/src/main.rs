@@ -181,6 +181,7 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
             };
             let status = match e.status {
                 EntryStatus::Imported => "已入库",
+                EntryStatus::Converted => "已转换",
                 EntryStatus::Skipped => "已跳过",
                 EntryStatus::Held => "重复挂起",
                 EntryStatus::Failed => "失败",

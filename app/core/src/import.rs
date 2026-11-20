@@ -501,7 +501,25 @@ fn filter_reason(cfg: &Config, c: &Candidate) -> Option<String> {
     Some(format!("歌曲筛选未通过：{}", reasons.join("，")))
 }
 
-/// 两阶段批次的公共实现：收集 → `duplicates::finalize_with_hook()`（逐首结算）。
+/// 把单首 finalize 的局部结果合并到总结果（流式逐首累加）。
+fn merge_result(dst: &mut ImportResult, s: ImportResult) {
+    dst.imported += s.imported;
+    dst.skipped += s.skipped;
+    dst.ncm_skipped += s.ncm_skipped;
+    dst.failed += s.failed;
+    dst.held += s.held;
+    dst.filtered += s.filtered;
+    dst.intra_source_skipped += s.intra_source_skipped;
+    dst.upgraded += s.upgraded;
+    dst.lower_quality_ignored += s.lower_quality_ignored;
+}
+
+/// v0.17.4 流式批次的公共实现：逐首「收集 → 判重 → 归位 → 结算」，一首落定再处理下一首。
+/// - 每个源文件恰好 `advance()` 一次（进度分子），归位结果由单首 hook 的 `end_file` 结算；
+/// - 库内命中且质量并非更好 → 复用 FR-22 `stage_duplicate_of` 挂进 `.mt/pending-duplicates/`
+///   （后到重复不丢、不锁死低质量版本，交 GUI 对比决策）；
+/// - 库内未命中或质量更好 → 单首 `finalize_with_hook` 直接入库 / 自动替换。
+/// 这样 `new_imports` 在整个导入过程中持续推送，前端歌曲列表实时增长。
 fn import_batch(
     cfg: &Config,
     conn: &Connection,
@@ -516,38 +534,36 @@ fn import_batch(
         ImportMode::Copy => ImportAction::Copy,
         ImportMode::Move => ImportAction::Move,
     };
-    let mut candidates: Vec<Candidate> = Vec::new();
-    let mut prepared: Vec<Prepared> = Vec::new();
-    let mut meta: Vec<CandidateMeta> = Vec::new();
+    let mut res = ImportResult::default();
 
-    // ===== 阶段①：只收集，不写 DB / 不归位 / 不弹窗 =====
-    // 进度分子在本阶段推进（耗时最长：逐个 .ncm 走外部工具转换），
-    // 避免整段收集期 UI 一直显示 0/N；每个源文件恰好 advance 一次。
     for item in &items {
         tracker.wait_if_paused();
         tracker.begin_file(&item.fname);
+
+        // 构造本首候选（Audio / Ncm 两条路径），失败或无工具走就地结算。
+        let mut candidate: Option<(Candidate, CandidateMeta)> = None;
+        let mut prepared: Option<Prepared> = None;
         match item.kind {
             SourceKind::Audio => {
                 tracker.set_action(default_action);
                 match duplicates::candidate_from_audio(cfg, &item.path, mode.into(), origin) {
                     Ok(mut c) => {
                         if let Some(reason) = filter_reason(cfg, &c) {
-                            prepared.push(Prepared::Filtered {
+                            prepared = Some(Prepared::Filtered {
                                 fname: item.fname.clone(),
                                 action: default_action,
                                 reason,
                             });
                         } else {
                             c.source_id = source_id.map(|s| s.to_string());
-                            candidates.push(c);
-                            meta.push(CandidateMeta {
+                            candidate = Some((c, CandidateMeta {
                                 fname: item.fname.clone(),
                                 action: default_action,
                                 temp: false,
-                            });
+                            }));
                         }
                     }
-                    Err(e) => prepared.push(Prepared::Failed {
+                    Err(e) => prepared = Some(Prepared::Failed {
                         fname: item.fname.clone(),
                         message: e.to_string(),
                         action: default_action,
@@ -556,18 +572,14 @@ fn import_batch(
             }
             SourceKind::Ncm => {
                 if !cfg.ncm.tool_ready() {
-                    // v0.14.0：无 NCM 工具 → 直接跳过，留在源目录、不复制不暂存；
-                    // 下次更新曲源时重扫源目录会再次看到它，配了工具后正常转换。
                     tracker.set_action(ImportAction::Skip);
-                    prepared.push(Prepared::Skipped {
+                    prepared = Some(Prepared::Skipped {
                         fname: item.fname.clone(),
                         action: ImportAction::Skip,
                         reason: "未配置 NCM 工具，跳过加密文件（留在源目录）".to_string(),
                     });
                 } else {
                     tracker.set_action(ImportAction::Convert);
-                    // v0.14.0：转换前按 (曲源 id, 原始 ncm 文件名) 查库短路；
-                    // 已转换过则跳过解码（省外部工具 + 临时文件 I/O）。
                     let already = source_id.and_then(|sid| {
                         match db::ncm_conversion_exists(conn, sid, &item.fname) {
                             Ok(v) => Some(v),
@@ -578,7 +590,7 @@ fn import_batch(
                         }
                     }).unwrap_or(false);
                     if already {
-                        prepared.push(Prepared::Skipped {
+                        prepared = Some(Prepared::Skipped {
                             fname: item.fname.clone(),
                             action: ImportAction::Skip,
                             reason: "该 .ncm 已转换入库，跳过".to_string(),
@@ -588,37 +600,30 @@ fn import_batch(
                             Ok(audio_out) => {
                                 let out_name = fname_of(&audio_out).to_string_lossy().to_string();
                                 match duplicates::candidate_from_audio(
-                                    cfg,
-                                    &audio_out,
-                                    FileMode::Move,
-                                    origin,
+                                    cfg, &audio_out, FileMode::Move, origin,
                                 ) {
                                     Ok(mut c) => {
-                                        // 转换产物是临时文件：挂起时必须搬进 pending 目录，
-                                        // 否则它会留在 download/ 被下次扫描重新入库。
                                         c.is_temp = true;
                                         c.source_id = source_id.map(|s| s.to_string());
-                                        // v0.14.0：记录 NCM 来源，落库后供转换前短路判重。
                                         c.ncm_origin = source_id.map(|sid| (sid.to_string(), item.fname.clone()));
                                         if let Some(reason) = filter_reason(cfg, &c) {
                                             cleanup_temp(&c, true);
-                                            prepared.push(Prepared::Filtered {
+                                            prepared = Some(Prepared::Filtered {
                                                 fname: item.fname.clone(),
                                                 action: ImportAction::Convert,
                                                 reason,
                                             });
                                         } else {
-                                            candidates.push(c);
-                                            meta.push(CandidateMeta {
+                                            candidate = Some((c, CandidateMeta {
                                                 fname: out_name,
                                                 action: ImportAction::Move,
                                                 temp: true,
-                                            });
+                                            }));
                                         }
                                     }
                                     Err(e) => {
                                         let _ = std::fs::remove_file(&audio_out);
-                                        prepared.push(Prepared::Failed {
+                                        prepared = Some(Prepared::Failed {
                                             fname: item.fname.clone(),
                                             message: e.to_string(),
                                             action: ImportAction::Convert,
@@ -626,7 +631,7 @@ fn import_batch(
                                     }
                                 }
                             }
-                            Err(e) => prepared.push(Prepared::Failed {
+                            Err(e) => prepared = Some(Prepared::Failed {
                                 fname: item.fname.clone(),
                                 message: e.to_string(),
                                 action: ImportAction::Convert,
@@ -636,55 +641,50 @@ fn import_batch(
                 }
             }
         }
-        // 一个源文件收集/转换完毕 → 进度分子 +1（与阶段②的 end_file 结果计数分离，不重复）。
-        tracker.advance();
-    }
 
-    // ===== 阶段②：逐首归位并实时结算（不再等整批结束才批量回写） =====
-    // 钩子按候选索引恰好结算一次；`prepared` 里只有「无工具暂存的 .ncm」与
-    // 「抽取失败」两类没有候选，需要在此单独结算，避免重复计数。
-    let hook = ImportHook {
-        tracker,
-        conn,
-        meta,
-        res: RefCell::new(ImportResult::default()),
-    };
-    duplicates::finalize_with_hook(cfg, conn, &candidates, Some(&hook))?;
-    let mut res = hook.res.into_inner();
-    for p in prepared {
-        match p {
-            Prepared::Skipped {
-                fname,
-                action,
-                reason,
-            } => {
-                res.skipped += 1;
-                if reason.starts_with("未配置 NCM 工具") {
-                    res.ncm_skipped += 1;
+        // 本首归位：流式单首 finalize，**完全复用现有整批判重逻辑**（不另造轮子）。
+        // finalize_with_hook 单候选时的口径（duplicates.rs）：
+        //   未命中          → Import
+        //   命中+质量更好    → Better 自动替换（upgraded）
+        //   命中+质量更差    → LowerQualityIgnored 静默忽略（不进 pending）
+        //   命中+质量等价    → Skip（等价不进 pending，用户已确认）
+        //   命中+质量无法判定 → Hold → register_group 挂进 .mt/pending-duplicates/ 待对比
+        // 这样既满足「更好的自动入库、等价不进 pending」，又保持既有判重语义与计数口径。
+        if let Some((c, meta)) = candidate {
+            let hook = ImportHook {
+                tracker,
+                conn,
+                meta: vec![meta],
+                res: RefCell::new(ImportResult::default()),
+            };
+            duplicates::finalize_with_hook(cfg, conn, std::slice::from_ref(&c), Some(&hook))?;
+            merge_result(&mut res, hook.res.into_inner());
+        } else if let Some(p) = prepared {
+            match p {
+                Prepared::Skipped { fname, action, reason } => {
+                    res.skipped += 1;
+                    if reason.starts_with("未配置 NCM 工具") {
+                        res.ncm_skipped += 1;
+                    }
+                    tracker.log(action, &fname, EntryStatus::Skipped, &reason);
+                    tracker.end_file(EntryStatus::Skipped);
                 }
-                tracker.log(action, &fname, EntryStatus::Skipped, &reason);
-                tracker.end_file(EntryStatus::Skipped);
-            }
-            Prepared::Filtered {
-                fname,
-                action,
-                reason,
-            } => {
-                res.filtered += 1;
-                tracker.log(action, &fname, EntryStatus::Skipped, &reason);
-                tracker.end_file(EntryStatus::Skipped);
-            }
-            Prepared::Failed {
-                fname,
-                message,
-                action,
-            } => {
-                res.failed += 1;
-                eprintln!("导入失败 {fname}: {message}");
-                tracker.log(action, &fname, EntryStatus::Failed, &message);
-                tracker.end_file(EntryStatus::Failed);
+                Prepared::Filtered { fname, action, reason } => {
+                    res.filtered += 1;
+                    tracker.log(action, &fname, EntryStatus::Skipped, &reason);
+                    tracker.end_file(EntryStatus::Skipped);
+                }
+                Prepared::Failed { fname, message, action } => {
+                    res.failed += 1;
+                    eprintln!("导入失败 {fname}: {message}");
+                    tracker.log(action, &fname, EntryStatus::Failed, &message);
+                    tracker.end_file(EntryStatus::Failed);
+                }
             }
         }
+
+        // 本首（含候选/无候选）处理完毕 → 进度分子 +1。
+        tracker.advance();
     }
     Ok(res)
 }
@@ -744,7 +744,8 @@ fn stage_ncm_audio(
         let _ = std::fs::copy(lrc, &stage.with_extension("lrc"));
     }
     let audio_out = convert_ncm(cfg, &stage)?;
-    tracker.log(ImportAction::Convert, fname, EntryStatus::Imported, "转换完成");
+    // v0.17.4：阶段①转换成功 ≠ 已入库；用 Converted 状态避免前端误显示「已入库」。
+    tracker.log(ImportAction::Convert, fname, EntryStatus::Converted, "转换完成");
     // 只清理中转副本（含 sidecar 副本），原始 .ncm/.lrc 留在源曲源。
     let _ = std::fs::remove_file(&stage);
     if sidecar.is_some() {
@@ -984,6 +985,45 @@ mod import_ncm_tests {
 
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_file(&sample);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn streaming_import_converges_progress_and_counts() {
+        // v0.17.4：流式逐首入库必须保证每个源文件恰好 advance 一次、结果计数守恒。
+        let root = std::env::temp_dir().join(format!("mt_stream_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+
+        let src = std::env::temp_dir().join(format!("mt_stream_src_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src).unwrap();
+        // 两首不同身份的合法 wav：都应入库。
+        write_valid_wav(&src.join("song_one.wav"));
+        let p2 = src.join("song_two.wav");
+        write_valid_wav(&p2);
+
+        let tracker = ProgressTracker::new();
+        let res = import_folder_with_progress(
+            &cfg, &conn, &src, ImportMode::Copy, Origin::Manual, &tracker,
+        ).unwrap();
+        let snap = tracker.snapshot();
+        assert_eq!(snap.processed, 2, "流式下每个源文件恰好推进一次进度");
+        assert_eq!(snap.total, 2);
+        assert_eq!(
+            res.imported + res.skipped + res.held + res.failed + res.filtered,
+            2,
+            "流式结果计数必须守恒到源文件总数"
+        );
+        assert_eq!(snap.imported as u32, res.imported, "快照 imported 与结果一致");
+        assert_eq!(snap.new_imports.len() as u32, res.imported, "每首入库都推 new_imports（列表实时刷新）");
+
+        let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -161,10 +161,10 @@
               aria-label="关闭进度面板">×</button>
     </div>
     <div class="pp-bar"><div class="pp-bar-fill" id="pp-bar-fill"></div></div>
-    <!-- v0.17.2：两行分类计数（转换 / 导入），仅分类展示，不改「转换成功才进导入」的流程与 processed/total -->
+    <!-- v0.17.4：两行分类计数（已转换待入库 / 已入库），流式逐首入库下全程实时增长 -->
     <div class="pp-split" id="pp-split">
-      <span class="pp-split-item" title="已成功转换的 .ncm 数">转换中 <b id="pp-converted">0</b> 首</span>
-      <span class="pp-split-item" title="本次已入库的曲目数">导入中 <b id="pp-imported">0</b> 首</span>
+      <span class="pp-split-item" title="阶段①已解码成功、等待归位入库的 .ncm 数">已转换待入库 <b id="pp-converted">0</b> 首</span>
+      <span class="pp-split-item" title="本次已归位入库的曲目数">已入库 <b id="pp-imported">0</b> 首</span>
     </div>
     <div class="pp-current" id="pp-current"></div>
     <div class="pp-time" id="pp-time"></div>

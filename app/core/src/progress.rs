@@ -57,6 +57,8 @@ impl ImportAction {
 pub enum EntryStatus {
     /// 已入库。
     Imported,
+    /// v0.17.4：阶段① .ncm 转换成功、等待阶段（流式归位）入库；**不是已入库**。
+    Converted,
     /// 已存在，跳过。
     Skipped,
     /// 重复文件已挂起，等待批量对比决策。
@@ -110,9 +112,9 @@ pub struct ImportProgress {
     pub current_file: String,
     /// 当前动作。
     pub current_action: Option<ImportAction>,
-    /// 结果计数：转换成功（.ncm 解码出音频）的源文件数。
-    /// 与 `imported` 并列，供进度面板「转换中 / 导入中」两行分类展示；**非进度分子**，
-    /// `processed / total` 仍按源文件单一口径，流程顺序（转换成功才进导入）不变。
+    /// 结果计数：已转换成功、等待归位入库的 .ncm 数（阶段①解码）。
+    /// 与 `imported` 并列，供进度面板「已转换待入库 / 已入库」两行展示；**非进度分子**，
+    /// v0.17.4 流式下逐首归位，`processed / total` 仍按源文件单一口径。
     pub converted: u32,
     /// 结果计数：入库。
     pub imported: u32,
@@ -323,9 +325,9 @@ impl ProgressTracker {
             if g.recent.len() > RECENT_LIMIT {
                 g.recent.truncate(RECENT_LIMIT);
             }
-            // v0.17.2：转换成功的独立结果计数（非进度分子），供前端「转换中 / 导入中」两行分类展示。
-            // 转换 + 入库是两条日志，这里只数 Convert+Imported，不重复计入 import 系列计数。
-            if action == ImportAction::Convert && status == EntryStatus::Imported {
+            // v0.17.4：转换成功的独立结果计数（非进度分子），供前端「已转换 N 首（待入库）」展示。
+            // 阶段①转换成功记 Convert+Converted（**不是已入库**）；真正入库由阶段②的 Imported 日志体现。
+            if action == ImportAction::Convert && status == EntryStatus::Converted {
                 g.converted += 1;
             }
             if status == EntryStatus::Failed && !message.is_empty() {
@@ -390,6 +392,8 @@ impl ProgressTracker {
             let mut g = self.inner.lock().unwrap();
             match status {
                 EntryStatus::Imported => g.imported += 1,
+                // v0.17.4：Converted 是阶段①转换日志状态，不是最终归宿；不参与 end_file 结果结算。
+                EntryStatus::Converted => {}
                 EntryStatus::Skipped => g.skipped += 1,
                 EntryStatus::Held => g.held += 1,
                 EntryStatus::Failed => g.failed += 1,
@@ -475,12 +479,12 @@ mod tests {
     fn converted_counts_only_successful_conversion_logs() {
         let t = ProgressTracker::new();
         t.start("x");
-        // 一次 ncm 成功 = 转换日志 + 入库日志，只应数 converted 一次。
-        t.log(ImportAction::Convert, "a.ncm", EntryStatus::Imported, "转换完成");
+        // v0.17.4：阶段①转换成功记 Convert+Converted（待入库），真入库是 Move/Copy+Imported，不重复计数。
+        t.log(ImportAction::Convert, "a.ncm", EntryStatus::Converted, "转换完成");
         t.log(ImportAction::Move, "a.mp3", EntryStatus::Imported, "已入库");
         t.log(ImportAction::Convert, "b.ncm", EntryStatus::Failed, "转换超时");
         t.log(ImportAction::Copy, "c.mp3", EntryStatus::Imported, "");
-        assert_eq!(t.snapshot().converted, 1, "只有 Convert+Imported 计入转换成功数");
+        assert_eq!(t.snapshot().converted, 1, "只有 Convert+Converted 计入转换成功数，Imported 不重复计");
         // 新一轮导入必须清零。
         t.start("y");
         assert_eq!(t.snapshot().converted, 0);

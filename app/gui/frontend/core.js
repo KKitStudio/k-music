@@ -405,6 +405,7 @@ const ACTION_LABELS = {
 };
 const STATUS_LABELS = {
   imported: '已入库',
+  converted: '已转换',
   skipped: '已跳过',
   held: '重复挂起',
   failed: '失败',

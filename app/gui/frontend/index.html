@@ -657,26 +657,28 @@
 
           <div class="settings-pane" data-pane="library">
 
-      <!-- v0.16.12：三块按曲源总览风格改为左右两栏（左内容 / 右竖排按钮），id/data-* 与事件绑定不变。 -->
-      <div class="settings-section lib-block">
-        <div class="lib-block-main">
-          <h4>曲库位置</h4>
-          <div id="set-library-path" class="settings-value"></div>
-        </div>
-        <div class="lib-block-actions">
-          <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
-        </div>
-      </div>
-
-      <div class="settings-section lib-block">
-        <div class="lib-block-main">
-          <h4>曲库名称 <small class="lib-block-hint">多曲库时用于区分</small></h4>
-          <div class="directory-picker">
-            <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
+      <!-- v0.16.14：曲库位置与名称并入「曲库信息」块，两行左标签 + 控件 / 右按钮同行对齐；id/data-* 与事件绑定不变。 -->
+      <div class="settings-section lib-block lib-info-block">
+        <h4>曲库信息</h4>
+        <div class="lib-info-row">
+          <div class="lib-info-main">
+            <label class="lib-info-label" for="set-name-input">曲库名称 <small class="lib-block-hint">多曲库时用于区分</small></label>
+            <div class="directory-picker">
+              <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
+            </div>
+          </div>
+          <div class="lib-info-actions">
+            <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
           </div>
         </div>
-        <div class="lib-block-actions">
-          <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
+        <div class="lib-info-row">
+          <div class="lib-info-main">
+            <span class="lib-info-label">曲库位置</span>
+            <div id="set-library-path" class="settings-value"></div>
+          </div>
+          <div class="lib-info-actions">
+            <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
+          </div>
         </div>
       </div>
 
@@ -691,8 +693,8 @@
           </div>
         </div>
         <div class="lib-block-actions">
-          <p class="modal-hint warn lib-warn-hint">整体移动 / 重命名文件，重组可暂停或回滚</p>
           <button id="set-apply-scheme" class="md-btn primary" type="button">应用并重排</button>
+          <p class="modal-hint warn lib-warn-hint">整体移动 / 重命名文件，重组可暂停或回滚</p>
         </div>
       </div>
           </div><!-- /pane: library -->
@@ -867,7 +869,7 @@
             <div class="settings-section plugin-block" id="plugin-block">
               <div class="plugin-block-main">
                 <h5 class="dup-sub-title">已安装插件</h5>
-                <p class="modal-hint">插件存放于应用目录 <code id="plugin-dir-text">plugin/</code>，不随程序分发。请选择已购买或拥有合法使用权限的音乐，仅供自己方便使用，不要传播。</p>
+                <p class="modal-hint">插件存放于应用目录 <code id="plugin-dir-text">plugin/</code>。</p>
                 <div id="plugin-list" class="plugin-list"></div>
               </div>
               <div class="plugin-block-actions">

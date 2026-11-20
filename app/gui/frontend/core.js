@@ -1660,8 +1660,14 @@ window.addEventListener('resize', () => {
   };
   // 顶栏空白区（#32 原逻辑，含交互元素排除）与背景空白区共用一条委托；
   // 双击的第二下不重复发拖动请求。
+  // v0.16.14：设置弹窗打开时遮罩盖住整窗，标题栏空白区作为等价拖动把手（关闭按钮除外）。
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.detail > 1) return;
+    if (e.target.closest('#settings-modal .settings-head')) {
+      if (e.target.closest('button, input, select, textarea, a, label, [contenteditable]')) return;
+      windowControl('drag');
+      return;
+    }
     if (e.target.closest('.topbar, .toolbar')) {
       if (e.target.closest('button, input, select, textarea, a, label, [contenteditable], .win-controls, #library-name, .topbar-search, .topbar-extras')) return;
       windowControl('drag');

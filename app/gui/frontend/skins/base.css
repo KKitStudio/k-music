@@ -1540,6 +1540,9 @@ body.skin-active .init-wizard .scheme-options label { background: var(--surface-
 }
 /* 向导状态提示：纯说明文字，不套类编辑框卡片；与输入框、勾选项保持呼吸感，空态不占位 */
 .init-wizard .ncm-status:not(:empty) { margin: 8px 0 0; }
+/* 向导第 4 步：插件状态与安装按钮同行，按钮靠右（v0.17.1 纯布局微调，不缩按钮档位） */
+.init-wizard .wiz-ncm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.init-wizard .wiz-ncm-row .ncm-status { margin: 0; }
 /* 导入方式说明：跟随底部双按钮语义，常驻浅色小字 */
 .init-wizard .wiz-mode-note { margin: 6px 0 0; font-size: 12px; color: var(--text-soft); line-height: 1.6; }
 

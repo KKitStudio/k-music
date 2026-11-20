@@ -864,12 +864,13 @@
 
           <!-- 插件管理页（L1 伪插件）：左栏插件列表 + 右栏竖排按钮；当前仅 NCM 转换器一项。 -->
           <div class="settings-pane" data-pane="plugins">
-            <div class="settings-pane-head"><h4>插件</h4></div>
+            <div class="settings-pane-head">
+              <h4>插件</h4>
+              <p>插件存放于应用目录 <code id="plugin-dir-text">plugin/</code>。</p>
+            </div>
 
             <div class="settings-section plugin-block" id="plugin-block">
               <div class="plugin-block-main">
-                <h5 class="dup-sub-title">已安装插件</h5>
-                <p class="modal-hint">插件存放于应用目录 <code id="plugin-dir-text">plugin/</code>。</p>
                 <div id="plugin-list" class="plugin-list"></div>
               </div>
               <div class="plugin-block-actions">

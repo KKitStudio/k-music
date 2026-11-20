@@ -2204,9 +2204,9 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main { min-width: 0; }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
   display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 8px;
-  /* v0.16.1：插件块标题用默认 h5 边距（上 .83em + 行高 + 下 .83em ≈ 61px），
-     按钮下移与该标题下的说明文字顶部对齐；曲库/曲源块用 h4 规范，偏移 28/32px。 */
-  margin-top: 61px;
+  /* v0.16.15：删「已安装插件」栏标题、目录说明移主标题旁后，按钮与左栏
+     #plugin-list 顶部对齐（列表自身 10px 上边距，故此处同取 10px）。 */
+  margin-top: 10px;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
   width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;

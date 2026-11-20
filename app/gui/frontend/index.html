@@ -495,15 +495,17 @@
         </div>
         <div id="wiz-netease-status" class="ncm-status" aria-live="polite"></div>
         <label class="copy-opt" id="wiz-netease-row"><input type="checkbox" id="wiz-netease" /> 这是网易云曲库（按探测结果预填，可手动更正）</label>
-        <p class="wiz-mode-note">导入方式在底部选择：复制导入保留源文件，只把副本加入曲库；移动导入会把源文件移入曲库，原位置不再保留。网易云曲库只加不删，只能复制导入。</p>
+        <p class="wiz-mode-note" id="wiz-mode-note">导入方式在底部选择：复制导入保留源文件，只把副本加入曲库；移动导入会把源文件移入曲库，原位置不再保留。</p>
       </div>
 
-      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。插件化后不再填路径，统一到 设置→插件 安装。 -->
+      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。可直接在本步安装插件，无需跳到设置页。 -->
       <div class="wizard-step" data-step="4" hidden id="wiz-ncm-step">
         <h4>NCM 转换器插件（可选）</h4>
-        <p class="modal-hint">检测到网易云曲库或 .ncm 文件。如需转换加密歌曲，请在初始化完成后到「设置 → 插件」安装 NCM 转换器；没有可跳过，之后也能随时补装。</p>
-        <p class="modal-hint">请注意，转换加密音乐文件的行为本身可能涉及版权问题。请确保你转换的音乐是已购买或拥有合法使用权限的，仅供自己方便使用，不要用于传播。</p>
+        <p class="modal-hint">检测到网易云曲库或 .ncm 文件。如需转换加密歌曲，可直接在下方安装 NCM 转换器插件；也可跳过，之后随时到「设置 → 插件」补装。</p>
+        <p class="modal-hint">导入时的文件处理：只有正常音频文件会作为歌曲入库，同名 .lrc 歌词随音频一起搬运；.ncm 加密文件本身不作为歌曲复制——未安装插件时跳过并留在源目录（下次更新曲源会重新扫描），安装插件后转换出的音频入库、原始 .ncm 文件归档到曲库归档目录。</p>
         <div id="wiz-ncm-status" class="ncm-status">插件状态：未安装</div>
+        <button id="wiz-ncm-install" class="md-btn primary" type="button">安装插件</button>
+        <p class="modal-hint">请注意，转换加密音乐文件的行为本身可能涉及版权问题。请确保你转换的音乐是已购买或拥有合法使用权限的，仅供自己方便使用，不要用于传播。</p>
       </div>
       </div><!-- /wizard-body -->
 

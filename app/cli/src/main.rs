@@ -54,6 +54,8 @@ fn main() -> anyhow::Result<()> {
     let app_cfg_path = loaded.app_path.clone();
     cfg.ensure_dirs()?;
     let conn = Arc::new(Mutex::new(db::open(&cfg)?));
+    // serve 模式另开只读连接：纯读 handler 走它，导入/扫描期间不阻塞列表与播放读取。
+    let read_conn = Arc::new(Mutex::new(db::open_read(&cfg)?));
 
     match cmd {
         "scan" => {
@@ -108,6 +110,7 @@ fn main() -> anyhow::Result<()> {
             serve::run_server_blocking(
                 cfg,
                 conn,
+                read_conn,
                 frontend,
                 cfg_path,
                 app_cfg_path,

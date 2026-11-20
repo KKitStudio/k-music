@@ -354,11 +354,20 @@ pub fn run() {
             return;
         }
     };
+    // 只读连接：纯读 handler 走它，导入/扫描期间列表与播放读取不再被写锁阻塞。
+    let read_conn = match db::open_read(&cfg) {
+        Ok(c) => Arc::new(Mutex::new(c)),
+        Err(e) => {
+            eprintln!("只读连接打开失败: {e}");
+            return;
+        }
+    };
 
     // 在独立线程启动 HTTP 服务，并通过 channel 回传实际监听端口。
     let (tx, rx) = mpsc::channel::<u16>();
     let server_cfg = cfg.clone();
     let server_conn = conn.clone();
+    let server_read_conn = read_conn.clone();
     let server_cfg_path = cfg_path.clone();
     let server_app_cfg_path = app_cfg_path.clone();
     // 前端目录：相对 exe 级联解析（双击运行时 CWD 不可靠，不能写死 ./app/gui/frontend）。
@@ -368,6 +377,7 @@ pub fn run() {
         tx,
         server_cfg,
         server_conn,
+        server_read_conn,
         frontend,
         server_cfg_path,
         server_app_cfg_path,

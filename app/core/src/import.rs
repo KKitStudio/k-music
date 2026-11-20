@@ -425,8 +425,20 @@ struct CandidateMeta {
 /// 从而消除「阶段②全部复制完才批量结算」造成的 0/N 假死。
 struct ImportHook<'a> {
     tracker: &'a ProgressTracker,
+    /// 写连接：落库后按 target 路径回读完整曲目，作为列表增量明细推给前端。
+    conn: &'a Connection,
     meta: Vec<CandidateMeta>,
     res: RefCell<ImportResult>,
+}
+
+impl<'a> ImportHook<'a> {
+    /// 曲目已落库后回读完整 TrackView 推入进度快照，供前端分批刷新歌曲列表。
+    /// 回读失败仅静默跳过本条明细（不影响导入结果本身）。
+    fn push_imported_track(&self, c: &Candidate) {
+        if let Ok(Some(view)) = db::get_track_by_path(self.conn, &c.target) {
+            self.tracker.push_import(view);
+        }
+    }
 }
 
 impl duplicates::BatchHook for ImportHook<'_> {
@@ -444,6 +456,7 @@ impl duplicates::BatchHook for ImportHook<'_> {
         let status = match disposition {
             Disposition::Imported | Disposition::Updated => {
                 res.imported += 1;
+                self.push_imported_track(c);
                 self.tracker.log(m.action, &m.fname, EntryStatus::Imported, "");
                 EntryStatus::Imported
             }
@@ -472,6 +485,7 @@ impl duplicates::BatchHook for ImportHook<'_> {
             }
             Disposition::Upgraded => {
                 res.upgraded += 1;
+                self.push_imported_track(c);
                 self.tracker.log(
                     m.action,
                     &m.fname,
@@ -682,6 +696,7 @@ fn import_batch(
     // 「抽取失败」两类没有候选，需要在此单独结算，避免重复计数。
     let hook = ImportHook {
         tracker,
+        conn,
         meta,
         res: RefCell::new(ImportResult::default()),
     };

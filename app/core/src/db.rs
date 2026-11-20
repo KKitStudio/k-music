@@ -53,13 +53,32 @@ pub struct ScanStats {
     pub loose_ncm: Vec<String>,
 }
 
-/// 按 config 初始化（打开连接 + 建表）。开启外键约束。
+/// 连接级 PRAGMA：外键约束 + WAL 读并发所需的 busy_timeout。
+/// WAL 是库文件级持久设置，写连接打开时开启一次即可；每条连接重设无害。
+fn apply_pragmas(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+    )?;
+    Ok(())
+}
+
+/// 按 config 初始化（打开写连接 + 建表）。开启外键约束与 WAL。
 pub fn open(cfg: &Config) -> Result<Connection> {
     std::fs::create_dir_all(&cfg.paths.app_data)?;
     let db_path = cfg.paths.app_data.join("library.db");
     let conn = Connection::open(&db_path)?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    apply_pragmas(&conn)?;
     init_schema(&conn)?;
+    Ok(conn)
+}
+
+/// 打开只读连接：不跑 init_schema（避免读连接参与 DDL / 破坏性迁移分支），
+/// 供纯读 handler 使用。WAL 下读不阻塞写，导入/扫描期间列表与播放可读。
+/// 必须在写连接 `open()` 之后调用（库与表已就绪）。
+pub fn open_read(cfg: &Config) -> Result<Connection> {
+    let db_path = cfg.paths.app_data.join("library.db");
+    let conn = Connection::open(&db_path)?;
+    apply_pragmas(&conn)?;
     Ok(conn)
 }
 
@@ -523,6 +542,23 @@ pub fn get_track_by_local_id(conn: &Connection, local_id: i64) -> Result<Option<
              WHERE dr.local_id=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
              ORDER BY dr.local_id DESC LIMIT 1",
             params![local_id],
+            track_from_row,
+        )
+        .optional()?;
+    Ok(opt)
+}
+
+/// 按归位后的文件路径取完整曲目视图（导入落库后回读增量明细用）。
+/// 与 `get_track_by_local_id` 同一套列序，复用 `track_from_row`。
+pub fn get_track_by_path(conn: &Connection, file_path: &str) -> Result<Option<TrackView>> {
+    let opt: Option<TrackView> = conn
+        .query_row(
+            "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
+                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+             FROM download_records dr
+             WHERE dr.file_path=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
+             ORDER BY dr.local_id DESC LIMIT 1",
+            params![file_path],
             track_from_row,
         )
         .optional()?;

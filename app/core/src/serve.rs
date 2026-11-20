@@ -27,6 +27,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 struct AppState {
     cfg: Arc<Mutex<Config>>,
     conn: Arc<Mutex<Connection>>,
+    /// 只读连接：纯读 handler 走它，WAL 下与写连接并发，导入/重组期间不再阻塞读请求。
+    read_conn: Arc<Mutex<Connection>>,
     /// 前端磁盘目录：入口 HTML 需按当前 `[ui]` 外观内联注入首屏主题（见 index_handler）。
     frontend_dir: PathBuf,
     /// 当前曲库是否已初始化（.mt 已建）。驱动前端「初始化向导 / 主界面」两态。
@@ -324,6 +326,7 @@ pub fn resolve_frontend_dir(exe_dir: Option<&Path>, cwd: Option<&Path>) -> PathB
 pub fn run_server_blocking(
     cfg: Config,
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
     frontend_dir: PathBuf,
     config_path: PathBuf,
     app_config_path: PathBuf,
@@ -343,7 +346,7 @@ pub fn run_server_blocking(
         let local = listener.local_addr()?;
         println!("musicMT 服务已启动：http://{}/", local);
         crate::log::event(&cfg, "serve", &format!("started http://{}/", local));
-        let app = build_router(cfg, conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
+        let app = build_router(cfg, conn, read_conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
         axum::serve::serve(listener, app)
             .with_graceful_shutdown(async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -358,6 +361,7 @@ pub fn spawn_server(
     port_tx: std::sync::mpsc::Sender<u16>,
     cfg: Config,
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
     frontend_dir: PathBuf,
     config_path: PathBuf,
     app_config_path: PathBuf,
@@ -394,7 +398,7 @@ pub fn spawn_server(
             let _ = port_tx.send(local.port());
             crate::log::event(&cfg, "gui-serve", &format!("started http://{}/", local));
             let log_path = cfg.log_path();
-            let app = build_router(cfg, conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
+            let app = build_router(cfg, conn, read_conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
             if let Err(e) = axum::serve::serve(listener, app).await {
                 eprintln!("服务错误：{e}");
                 crate::log::write_to(&log_path, "gui-serve", &format!("error: {e}"));
@@ -406,6 +410,7 @@ pub fn spawn_server(
 fn build_router(
     cfg: Config,
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
     frontend_dir: PathBuf,
     config_path: PathBuf,
     app_config_path: PathBuf,
@@ -419,6 +424,7 @@ fn build_router(
     let state = AppState {
         cfg: Arc::new(Mutex::new(cfg)),
         conn,
+        read_conn,
         frontend_dir: frontend_dir.clone(),
         library_configured: Arc::new(Mutex::new(library_configured)),
         config_path: Arc::new(Mutex::new(config_path)),
@@ -789,7 +795,7 @@ async fn playlist_export_handler(
     if body.dir.trim().is_empty() {
         return err_json("导出目录不能为空");
     }
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let cfg = st.cfg.clone();
     let res = blocking(move || -> Result<serde_json::Value> {
         let c = conn.lock().unwrap();
@@ -920,7 +926,7 @@ async fn tracks_handler(
     State(st): State<AppState>,
     Query(q): Query<TracksQuery>,
 ) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let kw = q.q.clone();
     let quality = q.quality.clone();
     let fav = q.favorite.unwrap_or(false);
@@ -936,7 +942,7 @@ async fn tracks_handler(
 /// 「喜爱」独立智能列表（第 5 个一级视图）：实时从 download_records 推导收藏集合。
 /// 与 FR-23 一致——只读、不写 playlists 表、不建有名列表；前端拿到的是 local_id[] 快照来源。
 async fn favorites_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
         db::list_tracks(&c, None, None, true)
@@ -947,7 +953,7 @@ async fn favorites_handler(State(st): State<AppState>) -> Response {
 }
 
 async fn track_handler(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let row = blocking(move || {
         let c = conn.lock().unwrap();
         db::get_track_by_local_id(&c, id)
@@ -1071,7 +1077,7 @@ async fn track_reveal_handler(
         return err_json("local_id 无效");
     }
     let cfg = st.cfg.lock().unwrap().clone();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let res = blocking(move || -> crate::Result<PathBuf> {
         let c = conn.lock().unwrap();
         let path = db::lookup_path_by_local_id(&c, body.local_id)
@@ -1109,7 +1115,7 @@ async fn track_reveal_handler(
 /// 歌词：按 local_id 取曲目文件路径 → 优先同名 `.lrc`，其次音频内嵌歌词。
 /// 返回 `{ok, source, text, timed}`；无歌词时 `ok=true, text=""`（前端显示「暂无歌词」）。
 async fn lyrics_handler(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let result = blocking(move || {
         let c = conn.lock().unwrap();
         db::lookup_path_by_local_id(&c, id).ok().flatten()
@@ -1224,7 +1230,7 @@ async fn audio_handler(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let result = blocking(move || -> Option<AudioChunk> {
         let c = conn.lock().unwrap();
         let path = db::lookup_path_by_local_id(&c, local_id).ok().flatten()?;
@@ -1237,7 +1243,7 @@ async fn audio_handler(
 
 /// 专辑封面：优先内嵌封面（lofty 提取），无则 204。按 local_id 检索。
 async fn cover_handler(State(st): State<AppState>, AxumPath(local_id): AxumPath<i64>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let path_opt = blocking(move || {
         let c = conn.lock().unwrap();
         db::lookup_path_by_local_id(&c, local_id).ok().flatten()
@@ -1388,6 +1394,7 @@ async fn library_directory_handler(
 
     let cfg_arc = st.cfg.clone();
     let conn_arc = st.conn.clone();
+    let read_conn_arc = st.read_conn.clone();
     let cp_arc = st.config_path.clone();
     let st_library_configured = st.library_configured.clone();
 
@@ -1407,11 +1414,14 @@ async fn library_directory_handler(
         // 初始化曲库：建 .mt / config.toml / library.db / README / download 体系 / launcher 记忆。
         let new_cfg = config::init_library(&library_dir, &scheme, &body.library_name)?;
         let new_conn = db::open(&new_cfg)?;
+        let new_read_conn = db::open_read(&new_cfg)?;
 
-        // 换库：更新运行态（cfg / conn / config_path / 已初始化标志）。
+        // 换库：更新运行态（cfg / conn / read_conn / config_path / 已初始化标志）。
+        // 固定替换顺序：先 cfg 与路径，再读连接，最后写连接，缩小读写指向不同库的窗口。
         *cfg_arc.lock().unwrap() = new_cfg.clone();
-        *conn_arc.lock().unwrap() = new_conn;
         *cp_arc.lock().unwrap() = library_dir.join(".mt").join("config.toml");
+        *read_conn_arc.lock().unwrap() = new_read_conn;
+        *conn_arc.lock().unwrap() = new_conn;
         *st_library_configured.lock().unwrap() = true;
 
         Ok((library_dir, new_cfg.library.name.clone()))
@@ -3194,7 +3204,7 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
         .filter(|s| s.watch && s.enabled)
         .cloned()
         .collect();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let (results, total) = blocking(move || {
         let c = conn.lock().unwrap();
         let counts = db::source_counts(&c).unwrap_or_default();
@@ -3230,7 +3240,7 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
 /// 只返回统计，不批量 UPDATE；曲源被删后其歌曲自动落入内置组。
 async fn sources_groups_handler(State(st): State<AppState>) -> Response {
     let sources: Vec<config::SourceEntry> = st.cfg.lock().unwrap().sources.clone();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let counts = blocking(move || {
         let c = conn.lock().unwrap();
         db::source_counts(&c).unwrap_or_default()
@@ -3299,7 +3309,7 @@ async fn sources_tracks_handler(
         .iter()
         .map(|s| s.id.clone())
         .collect();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
         db::get_tracks_by_source(&c, &id, &known)
@@ -3370,7 +3380,7 @@ fn fname_of_path(p: &str) -> String {
 
 /// 列出全部播放列表（含各自曲目数）。
 async fn playlists_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
         db::list_playlists(&c)
@@ -3431,7 +3441,7 @@ async fn playlist_tracks_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
         db::get_playlist_tracks(&c, id)
@@ -3541,7 +3551,7 @@ async fn playlist_move_handler(
 
 /// 列出全部专辑（含各专辑曲目数）。
 async fn albums_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
         db::list_albums(&c)
@@ -3553,7 +3563,7 @@ async fn albums_handler(State(st): State<AppState>) -> Response {
 
 /// 列出全部歌手（含各歌手曲目数）。
 async fn artists_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
         db::list_artists(&c)
@@ -3571,7 +3581,7 @@ async fn album_tracks_handler(
     if q.name.trim().is_empty() {
         return err_json("专辑名称不能为空");
     }
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let name = q.name.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
@@ -3590,7 +3600,7 @@ async fn artist_tracks_handler(
     if q.name.trim().is_empty() {
         return err_json("歌手名称不能为空");
     }
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let name = q.name.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();

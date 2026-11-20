@@ -378,6 +378,11 @@ const progressState = {
   startedAt: 0,
   pausedAt: 0,
   pausedMs: 0,
+  // v0.17.1：导入期间「新入库曲目」增量游标与待刷新缓冲。
+  // importSeq 按后端 new_imports[].seq 增量消费；pendingImports 攒够一批（约 10 首）
+  // 才追加进 state.tracks 并渲染一次，避免逐首重绘。
+  importSeq: 0,
+  pendingImports: [],
 };
 
 /** 秒 → mm:ss（超过 1 小时显示 hh:mm:ss，用于重组已用 / 预计剩余时间）。 */
@@ -433,6 +438,9 @@ function showProgressPanel(title, kind) {
   progressState.failStreak = 0;
   progressState.taskActive = true;
   progressState.lastSnapshot = null;
+  // v0.17.1：新一轮任务重置导入明细游标与缓冲。
+  progressState.importSeq = 0;
+  progressState.pendingImports = [];
   setProgressPillMode('updating');
   hideProgressPill();
   syncProgressButtons();
@@ -531,7 +539,30 @@ async function pollProgress() {
   else if (data.total > 0 && data.processed >= data.total && !data.running) setProgressPillMode('done');
   else if (progressState.pillMode === 'paused') setProgressPillMode('updating');
   renderProgress(data);
+  consumeImportTracks(data);
   syncProgressButtons();
+}
+
+/** v0.17.1：导入期间把后端 new_imports 增量按 seq 攒入缓冲，每约 10 首追加进
+ *  全部列表并渲染一次；收敛时 flush 剩余。仅曲库视图生效，重组/其它任务不处理。 */
+function consumeImportTracks(p) {
+  if (progressState.kind !== 'reorg' && state.activeTab === 'library' && Array.isArray(p.new_imports)) {
+    const fresh = p.new_imports.filter((t) => (t.seq || 0) > progressState.importSeq);
+    if (fresh.length) {
+      fresh.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+      for (const t of fresh) progressState.importSeq = Math.max(progressState.importSeq, t.seq || 0);
+      progressState.pendingImports.push(...fresh);
+    }
+    // 每攒够 10 首刷一次；导入已收敛则把剩余全部刷出（不遗漏尾批）。
+    const settled = !p.running && p.total > 0 && p.processed >= p.total;
+    if (progressState.pendingImports.length >= 10 || (settled && progressState.pendingImports.length)) {
+      for (const t of progressState.pendingImports) {
+        if (!state.tracks.some((x) => Number(x.local_id) === Number(t.local_id))) state.tracks.push(t);
+      }
+      progressState.pendingImports = [];
+      renderTracks();
+    }
+  }
 }
 
 function renderProgress(p) {
@@ -5277,7 +5308,11 @@ function showInitWizard() {
   }
   $('wiz-netease-input').value = '';
   $('wiz-netease-status').textContent = '';
-  syncWizFinishButtons(false);
+  $('wiz-netease').checked = false;
+  const ncmReady = !!state.ncm_ready;
+  $('wiz-ncm-status').textContent = ncmReady ? '插件状态：已安装' : '插件状态：未安装';
+  const ncmBtn = $('wiz-ncm-install');
+  if (ncmBtn) { ncmBtn.textContent = ncmReady ? '重新安装' : '安装插件'; ncmBtn.disabled = false; }
   renderWizStep();
 }
 
@@ -5289,18 +5324,15 @@ function renderWizStep() {
   });
   $('wiz-prev').hidden = (wizStep <= 1);
   $('wiz-next').hidden = (wizStep >= max);
-  $('wiz-finish-move').hidden = (wizStep < max);
-  $('wiz-finish-copy').hidden = (wizStep < max);
+  const atFinish = (wizStep >= max);
+  const netease = !!$('wiz-netease').checked;
+  // 网易云只加不删：底部合并为单个「导入」按钮（走 copy），隐藏移动按钮。
+  $('wiz-finish-move').hidden = !atFinish || netease;
+  $('wiz-finish-copy').hidden = !atFinish;
+  $('wiz-finish-copy').textContent = netease ? '导入' : '复制导入';
+  $('wiz-finish-copy').title = netease ? '保留源文件，只把副本与同名歌词加入曲库' : '保留源文件，只把副本加入曲库';
   // 第 3 步（来源目录）与条件第 4 步（NCM 工具）都可选，可直接完成。
   $('wiz-skip').hidden = (wizStep < 3);
-}
-
-/** 向导底部双导入按钮：导入方式由用户点的按钮直接决定；网易云来源只加不删，禁用移动。 */
-function syncWizFinishButtons(netease) {
-  const move = $('wiz-finish-move');
-  if (!move) return;
-  move.disabled = !!netease;
-  move.title = netease ? '网易云曲库只加不删，只能复制导入' : '源文件移入曲库，原位置不再保留';
 }
 
 /** 只读探测曲库目录 + 来源目录：仅以 .ncm 为网易云信号，目录名不再作为判据。
@@ -5326,9 +5358,8 @@ async function wizProbeForNcm() {
     const netease = !!sourceProbe.ncm_found || !!sourceProbe.is_netease;
     $('wiz-netease').checked = netease;
     $('wiz-netease-status').textContent = netease
-      ? '检测到 .ncm 文件：已按网易云曲库预勾选，只加不删、只能复制导入（可手动取消勾选）'
+      ? '检测到 .ncm 文件：已按网易云曲库预勾选，只加不删、底部统一为「导入」（可手动取消勾选）'
       : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
-    syncWizFinishButtons(netease);
   } else if (sourcePath) {
     $('wiz-netease-status').textContent = '已选择：' + sourcePath;
   }
@@ -5374,11 +5405,38 @@ $('wiz-finish-copy').addEventListener('click', () => finishInit('copy'));
 $('wiz-finish-move').addEventListener('click', () => finishInit('move'));
 $('wiz-netease').addEventListener('change', () => {
   const netease = $('wiz-netease').checked;
-  syncWizFinishButtons(netease);
+  renderWizStep();
   $('wiz-netease-status').textContent = netease
-    ? '网易云曲库按只加不删逻辑导入，只能复制导入'
+    ? '网易云曲库按只加不删逻辑导入，底部统一为「导入」（保留源文件）'
     : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
 });
+
+/** 向导第 4 步专用安装：直接调插件安装端点，只局部更新状态，不触发 refreshStatus
+ *  （否则 library_configured=false 时会 showInitWizard 重置向导、清空已填来源）。 */
+async function wizInstallNcm() {
+  const btn = $('wiz-ncm-install');
+  const status = $('wiz-ncm-status');
+  btn.disabled = true;
+  setHint('正在安装 NCM 转换器插件…');
+  try {
+    const { data } = await api('/api/plugins/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'ncm' }),
+    });
+    if (!data || !data.ok) { setHint((data && data.error) || '安装失败'); return; }
+    if (data.canceled) { setHint('已取消安装'); return; }
+    state.ncm_ready = true;
+    state.ncm_tool = data.tool_path || state.ncm_tool;
+    status.textContent = '插件状态：已安装';
+    btn.textContent = '重新安装';
+    setHintOk('NCM 转换器插件已安装');
+  } catch (e) {
+    setHint('安装失败：' + (e && e.message ? e.message : e));
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('wiz-ncm-install').addEventListener('click', wizInstallNcm);
 
 async function finishInit(requestedMode = 'copy') {
   const path = $('wiz-library-input').value.trim();

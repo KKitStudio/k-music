@@ -972,19 +972,26 @@ async fn track_verify_handler(
     if id <= 0 {
         return err_json("local_id 无效");
     }
-    let conn = st.conn.clone();
+    // v0.17.8：判定走读连接（WAL 下与导入并发），绝不因导入持写锁而卡住前端双击。
+    // 写标只做 try_lock：导入长事务占用写连接时跳过，标记交给下次扫描对账补齐，
+    // 前端按返回的 accessible 自行更新 UI —— 本接口永不阻塞等待写锁。
+    let read_conn = st.read_conn.clone();
+    let write_conn = st.conn.clone();
     let res = blocking(move || -> crate::Result<bool> {
-        let c = conn.lock().unwrap();
-        let Some(path) = db::lookup_path_by_local_id(&c, id)? else {
-            return Ok(false);
+        let accessible = {
+            let rc = read_conn.lock().unwrap();
+            let Some(path) = db::lookup_path_by_local_id(&rc, id)? else {
+                return Ok(false);
+            };
+            drop(rc);
+            std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false)
         };
-        let accessible = std::fs::metadata(&path)
-            .map(|m| m.len() > 0)
-            .unwrap_or(false);
-        if accessible {
-            db::clear_unavailable(&c, id)?;
-        } else {
-            db::mark_unavailable(&c, id)?;
+        if let Ok(wc) = write_conn.try_lock() {
+            if accessible {
+                let _ = db::clear_unavailable(&wc, id);
+            } else {
+                let _ = db::mark_unavailable(&wc, id);
+            }
         }
         Ok(accessible)
     })

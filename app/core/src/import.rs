@@ -603,8 +603,10 @@ fn import_batch(
                             .unwrap_or_default()
                     });
                     let ncm_size = std::fs::metadata(&item.path).ok().map(|m| m.len() as i64);
+                    // v0.17.8：短路改查独立缓存表 ncm_processed —— 不再依赖 download_records
+                    // 的 ncm_origin 三列（旧库为 NULL，且判重 Skip 路径不会写那三列 → 死循环）。
                     let already = ncm_size.and_then(|sz| {
-                        match db::ncm_conversion_exists(conn, &dedup_id, &item.fname, sz) {
+                        match db::ncm_processed_exists(conn, &dedup_id, &item.fname, sz) {
                             Ok(v) => Some(v),
                             Err(e) => {
                                 eprintln!("NCM 转换判重查询失败（降级为不跳过）：{e}");
@@ -621,13 +623,20 @@ fn import_batch(
                     } else {
                         match stage_ncm_audio(cfg, &item.path, tracker, &item.fname) {
                             Ok(audio_out) => {
-                                // 历史库该 (id,name) 的 size 为 NULL → 首次转换后回填，
-                                // 下次同版本 .ncm 即可短路；不覆盖已有 size（高清版独立记录）。
+                                // 历史库该 (id,name) 的 size 为 NULL → 首次转换后回填（溯源用）。
                                 if let Some(sz) = ncm_size {
                                     if let Err(e) = db::backfill_ncm_original_size(
                                         conn, &dedup_id, &item.fname, sz,
                                     ) {
                                         eprintln!("NCM 历史 size 回填失败（不影响本次入库）：{e}");
+                                    }
+                                    // v0.17.8：无条件写短路缓存 —— 关键！判重 Skip（曲库中已存在）
+                                    // 不入库、不写 ncm_origin，但转换已发生，必须记一笔，
+                                    // 否则下次同版本 .ncm 还会重新转换（283 转换/0 入库的死循环）。
+                                    if let Err(e) = db::mark_ncm_processed(
+                                        conn, &dedup_id, &item.fname, sz,
+                                    ) {
+                                        eprintln!("NCM 短路缓存写入失败（不影响本次入库）：{e}");
                                     }
                                 }
                                 let out_name = fname_of(&audio_out).to_string_lossy().to_string();
@@ -1006,7 +1015,8 @@ mod import_ncm_tests {
         .unwrap();
         assert_eq!(first.imported, 1);
         assert!(src.join("trackD.ncm").is_file(), "Copy 模式源 ncm 应保留");
-        assert!(db::ncm_conversion_exists(
+        // v0.17.8：短路缓存（独立于 ncm_origin 列）在转换后即写入。
+        assert!(db::ncm_processed_exists(
             &conn, "src-dedup", "trackD.ncm", ncm_bytes.len() as i64,
         ).unwrap());
 
@@ -1023,7 +1033,7 @@ mod import_ncm_tests {
         let hq_bytes = b"FAKE_NCM_BYTES_D_HIGHER_QUALITY_MUCH_LARGER";
         assert!(hq_bytes.len() > ncm_bytes.len());
         std::fs::write(src.join("trackD.ncm"), hq_bytes).unwrap();
-        assert!(!db::ncm_conversion_exists(
+        assert!(!db::ncm_processed_exists(
             &conn, "src-dedup", "trackD.ncm", hq_bytes.len() as i64,
         ).unwrap(), "高清版 size 不同，不应命中短路");
         let third = import_source_with_progress(
@@ -1033,9 +1043,10 @@ mod import_ncm_tests {
         // 假样本转换出的音频与库内等价 → 判重 Skipped（不应重复入库）；
         // 但转换已实际发生，size 必须回填，使下次同版本扫描直接短路。
         assert_eq!(third.imported, 0, "等价音频不应重复入库");
-        assert!(db::ncm_conversion_exists(
+        // 关键守护：判重 Skip（未入库）也必须写缓存 —— 否则下次还会重复转换（旧死循环）。
+        assert!(db::ncm_processed_exists(
             &conn, "src-dedup", "trackD.ncm", hq_bytes.len() as i64,
-        ).unwrap(), "高清版 size 应回填成为新短路键");
+        ).unwrap(), "高清版判 Skip 后仍须写缓存，成为新短路键");
         // 第四次：同高清版再扫描 → 短路，无转换。
         let fourth = import_source_with_progress(
             &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
@@ -1082,19 +1093,19 @@ mod import_ncm_tests {
         let first = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(first.imported, 1);
         let parent = src.to_string_lossy().to_string();
-        assert!(db::ncm_conversion_exists(&conn, &parent, "trackE.ncm", bytes.len() as i64).unwrap());
+        assert!(db::ncm_processed_exists(&conn, &parent, "trackE.ncm", bytes.len() as i64).unwrap());
 
         let second = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(second.imported, 0, "无 source_id 同目录同名同 size 应短路");
         assert_eq!(second.skipped, 1);
 
-        // 同名不同 size：不短路，重新转换 + size 回填。
+        // 同名不同 size：不短路，重新转换 + 缓存写入。
         let hq = b"FAKE_NCM_BYTES_NOSID_HIGH_QUALITY";
         std::fs::write(src.join("trackE.ncm"), hq).unwrap();
         let third = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(third.imported, 0, "等价音频不重复入库");
-        assert!(db::ncm_conversion_exists(&conn, &parent, "trackE.ncm", hq.len() as i64).unwrap(),
-            "无 source_id 场景高清版 size 也应回填");
+        assert!(db::ncm_processed_exists(&conn, &parent, "trackE.ncm", hq.len() as i64).unwrap(),
+            "无 source_id 场景高清版判 Skip 后也应写缓存");
 
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_file(&sample);

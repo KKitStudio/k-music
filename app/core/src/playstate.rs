@@ -103,12 +103,14 @@ mod tests {
     fn conn_with(ids: &[i64]) -> Connection {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(
-            "CREATE TABLE download_records(local_id INTEGER PRIMARY KEY, status TEXT, file_path TEXT);",
+            "CREATE TABLE download_records(local_id INTEGER PRIMARY KEY, status TEXT, file_path TEXT,
+             unavailable INTEGER DEFAULT 0);",
         )
         .unwrap();
         for id in ids {
             c.execute(
-                "INSERT INTO download_records(local_id,status,file_path) VALUES(?1,'downloaded','x')",
+                "INSERT INTO download_records(local_id,status,file_path,unavailable) \
+                 VALUES(?1,'downloaded','x',0)",
                 params![id],
             )
             .unwrap();

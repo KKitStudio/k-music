@@ -150,6 +150,16 @@ fn init_schema(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_dr_path ON download_records(file_path);
         CREATE INDEX IF NOT EXISTS idx_pi_playlist ON playlist_items(playlist_id);
+        -- v0.17.8：NCM 转换短路缓存。与 download_records 的 ncm_origin 三列解耦，
+        -- 转换后无论入库还是判重跳过都记一条，避免旧库 NULL 列导致短路永不命中、
+        -- 以及「转换→判 Skip→不写标记→重复转换」死循环。主键即短路三元组。
+        CREATE TABLE IF NOT EXISTS ncm_processed (
+            source_key TEXT NOT NULL,
+            ncm_name TEXT NOT NULL,
+            ncm_size INTEGER NOT NULL,
+            processed_at INTEGER NOT NULL,
+            PRIMARY KEY (source_key, ncm_name, ncm_size)
+        );
         "#,
     )?;
     // 增量门控需要 file_mtime 列；对已有库做无破坏迁移（CREATE TABLE IF NOT EXISTS 不会补列）。
@@ -438,6 +448,47 @@ pub fn backfill_ncm_original_size(
         params![original_size, source_id, original_name],
     )?;
     Ok(n)
+}
+
+/// v0.17.8：NCM 转换是否已处理过（短路查询，基于独立缓存表）。
+/// 与 download_records 的 ncm_origin 三列无关 —— 旧库那三列为 NULL 时本表依然能命中。
+/// 三元组 (来源标识, 原始 .ncm 文件名, 源字节数) 全等才算已处理；同名高清版 size 变大不命中。
+pub fn ncm_processed_exists(
+    conn: &Connection,
+    source_key: &str,
+    ncm_name: &str,
+    ncm_size: i64,
+) -> Result<bool> {
+    let found = conn
+        .query_row(
+            "SELECT 1 FROM ncm_processed
+             WHERE source_key=?1 AND ncm_name=?2 AND ncm_size=?3
+             LIMIT 1",
+            params![source_key, ncm_name, ncm_size],
+            |_| Ok(true),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// v0.17.8：记录一次 NCM 转换已处理（转换成功后**无条件**调用，不管后续判重是入库还是跳过）。
+/// INSERT OR REPLACE：同三元组重复调用幂等；processed_at 取最新。
+pub fn mark_ncm_processed(
+    conn: &Connection,
+    source_key: &str,
+    ncm_name: &str,
+    ncm_size: i64,
+) -> Result<()> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "INSERT OR REPLACE INTO ncm_processed(source_key, ncm_name, ncm_size, processed_at)
+         VALUES(?1, ?2, ?3, ?4)",
+        params![source_key, ncm_name, ncm_size, now_ms],
+    )?;
+    Ok(())
 }
 
 /// 只在该值与库中不同（或库中为空）时刷新文件创建时间。
@@ -1737,6 +1788,33 @@ mod ncm_tests {
         assert_eq!(backfill_ncm_original_size(&c, "src-1", "song.ncm", 9999).unwrap(), 1);
         assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 9999).unwrap());
         assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
+    }
+
+    #[test]
+    fn ncm_processed_cache_is_triple_keyed_and_independent_of_origin_columns() {
+        // v0.17.8：缓存表不依赖 download_records 的 ncm_origin 三列（旧库为 NULL 也能用）。
+        let c = Connection::open_in_memory().unwrap();
+        init_schema(&c).unwrap();
+        // 故意不插入任何 download_records 记录（模拟旧库无 ncm_origin 信息）。
+        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        // 转换成功后无条件记一笔（哪怕后续判重 Skip 不入库）。
+        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        // 三元组任一不同都不命中：来源不同 / 名字不同 / size 不同（高清版）。
+        assert!(!ncm_processed_exists(&c, "other-source", "song.ncm", 1024).unwrap());
+        assert!(!ncm_processed_exists(&c, "CloudMusic", "other.ncm", 1024).unwrap());
+        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        // 同名高清版转换后另记一条，旧 size 仍在（各自独立短路）。
+        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 51200).unwrap();
+        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        // 同三元组重复写幂等（主键约束）。
+        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        let cnt: i64 = c.query_row(
+            "SELECT COUNT(*) FROM ncm_processed WHERE source_key='CloudMusic' AND ncm_name='song.ncm'",
+            [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(cnt, 2, "两个 size 各一条，重复写不新增");
     }
 }
 

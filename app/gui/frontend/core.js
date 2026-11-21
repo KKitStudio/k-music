@@ -1769,7 +1769,7 @@ function renderTracks() {
     tr.dataset.id = t.local_id;
     tr.innerHTML = idxCellHtml(t, i) + trackCellsHtml(t, cols);
     tr.addEventListener('click', () => selectTrack(t, tr));
-    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrack(t); });
+    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t); });
     tr.addEventListener('contextmenu', (e) => openTrackContextMenu(e, t, 'library', tr));
     body.appendChild(tr);
   });
@@ -2224,6 +2224,13 @@ function startPlayback(t, view, opts) {
 // 列表内不再渲染 ▶ 按钮（用户要求）；播放入口统一为双击与右键菜单。
 function playTrack(t, view) {
   startPlayback(t, view || state.activeTab);
+}
+
+// 双击列表歌曲：若双击的正是当前曲目（♪ 标记同源），则切换暂停/继续而非从头重播。
+// 复用托盘 / 媒体键同一 toggle 语义（恢复态无 src 时点播放即开始）。
+function playTrackToggleIfCurrent(t, view) {
+  if (isPlayingTrack(t)) { window.kqkCommand('toggle-play'); return; }
+  playTrack(t, view);
 }
 
 // v0.14.10：播放栏左列统一渲染——第一行曲名（播放时含艺人），第二行当前歌词行。
@@ -3808,7 +3815,7 @@ function renderPlaylistTracks() {
       if (e.target.closest('button')) return;
       selectTrack(t, tr);
     });
-    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrack(t); });
+    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t); });
     tr.addEventListener('contextmenu', (e) => openTrackContextMenu(e, t, 'playlists', tr));
     tr.querySelector('[data-act="remove"]').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -4011,7 +4018,7 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
       if (e.target.closest('button')) return;
       selectTrack(t, tr);
     });
-    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrack(t); });
+    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t); });
     tr.addEventListener('contextmenu', (e) => openTrackContextMenu(e, t, ctxView, tr));
   });
 }

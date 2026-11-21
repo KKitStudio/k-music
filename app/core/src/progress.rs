@@ -512,6 +512,7 @@ mod tests {
             genre: None,
             year: None,
             has_lyrics: false,
+            unavailable: false,
         }
     }
 

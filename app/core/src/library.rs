@@ -25,6 +25,8 @@ pub fn scan_library(cfg: &Config, conn: &Connection) -> Result<db::ScanStats> {
         inserted: 0,
         updated: 0,
         removed: 0,
+        marked: 0,
+        recovered: 0,
         held: 0,
         loose_ncm: Vec::new(),
     };
@@ -34,8 +36,10 @@ pub fn scan_library(cfg: &Config, conn: &Connection) -> Result<db::ScanStats> {
     stats.inserted += outcome.imported;
     stats.updated += outcome.updated;
     stats.held = outcome.held;
-    // 双向对账：删掉磁盘上已不存在的本地文件记录（用户在工具外删除/移动）。
-    stats.removed = db::prune_missing(conn)?;
+    // v0.17.7 第三段：不可访问打标 / 复核恢复 / 真删后的孤儿清理（不自动删库）。
+    let (marked, recovered) = db::reconcile_unavailable(conn)?;
+    stats.marked = marked;
+    stats.recovered = recovered;
     Ok(stats)
 }
 

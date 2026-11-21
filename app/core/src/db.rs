@@ -37,6 +37,8 @@ pub struct TrackView {
     pub year: Option<i64>,
     /// 歌曲列表「有歌词」标记——与 `lyrics::get_lyrics` 同源：同名 `.lrc` 侧车或音频内嵌歌词命中即为 true。
     pub has_lyrics: bool,
+    /// v0.17.7：文件当前不可访问（404 / 扫描判定），UI 以 ⚠ 标记展示；不代表记录被删除。
+    pub unavailable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +48,10 @@ pub struct ScanStats {
     pub updated: u32,
     /// 本次扫描清理的孤儿记录数（磁盘上已不存在的文件）。
     pub removed: u32,
+    /// v0.17.7：本次扫描新标记为不可访问的曲目数（不删记录）。
+    pub marked: u32,
+    /// v0.17.7：本次扫描复核后恢复可访问的曲目数（清标）。
+    pub recovered: u32,
     /// FR-22：本次扫描登记为「重复待决策」的文件数（P1① 静默登记，启动不弹窗）。
     pub held: u32,
     /// 扫描发现的散落 .ncm 文件（不在旧 ing/ncm 暂存目录 / .mt 内）。
@@ -125,7 +131,9 @@ fn init_schema(conn: &Connection) -> Result<()> {
             downloaded_at TEXT,
             ncm_origin_id TEXT,                  -- v0.14.0：NCM 转换产物的来源曲源 id（转换短路键的一部分）
             ncm_original_name TEXT,              -- v0.14.0：NCM 转换产物的原始 .ncm 文件名（不含路径）
-            ncm_original_size INTEGER            -- v0.17.5：原始 .ncm 文件大小（字节），短路键第三部分
+            ncm_original_size INTEGER,           -- v0.17.5：原始 .ncm 文件大小（字节），短路键第三部分
+            unavailable INTEGER DEFAULT 0,       -- v0.17.7：文件当前不可访问标记（0=可访问，1=不可访问）
+            unavailable_at INTEGER               -- v0.17.7：首次标记为不可访问的时刻（UNIX 毫秒）
         );
         CREATE TABLE IF NOT EXISTS playlists (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -229,6 +237,8 @@ fn init_schema(conn: &Connection) -> Result<()> {
         ("ncm_origin_id", "TEXT"),
         ("ncm_original_name", "TEXT"),
         ("ncm_original_size", "INTEGER"),
+        ("unavailable", "INTEGER DEFAULT 0"),
+        ("unavailable_at", "INTEGER"),
     ] {
         let has_col: bool = conn
             .query_row(
@@ -255,6 +265,11 @@ fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_dr_ncm_origin_size
              ON download_records(ncm_origin_id, ncm_original_name, ncm_original_size);",
+    )?;
+    // v0.17.7：不可访问标记的复核扫描/筛选走此索引。
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_dr_unavailable
+             ON download_records(unavailable, status);",
     )?;
     Ok(())
 }
@@ -479,6 +494,7 @@ fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<TrackView> {
         genre: row.get(17)?,
         year: row.get(18)?,
         has_lyrics: track_has_lyrics(&row.get::<_, String>(13)?),
+        unavailable: row.get::<_, i64>(19)? != 0,
     })
 }
 
@@ -490,10 +506,11 @@ pub fn list_tracks(
     q: Option<&str>,
     quality: Option<&str>,
     favorite_only: bool,
+    unavailable_only: bool,
 ) -> Result<Vec<TrackView>> {
     let mut sql = String::from(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL",
     );
@@ -532,11 +549,15 @@ pub fn list_tracks(
         }
         _ => {}
     }
+    // v0.17.7：仅看不可访问曲目（正向筛选；默认关闭时全部含 ⚠ 标记项）。
+    if unavailable_only {
+        clauses.push("dr.unavailable = 1".to_string());
+    }
     if favorite_only {
         clauses.push(format!("dr.favorite = ?{idx}"));
         fav_val = 1;
         has_fav = true;
-        // idx 在 favorite 子句之后不再被读取（它是最后一个过滤条件），无需自增。
+        // favorite 是最后一个带参数的过滤条件，idx 不再被读取。
     }
     for c in &clauses {
         sql.push_str(" AND ");
@@ -580,7 +601,7 @@ pub fn get_track_by_local_id(conn: &Connection, local_id: i64) -> Result<Option<
     let opt: Option<TrackView> = conn
         .query_row(
             "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
              FROM download_records dr
              WHERE dr.local_id=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
              ORDER BY dr.local_id DESC LIMIT 1",
@@ -597,7 +618,7 @@ pub fn get_track_by_path(conn: &Connection, file_path: &str) -> Result<Option<Tr
     let opt: Option<TrackView> = conn
         .query_row(
             "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
              FROM download_records dr
              WHERE dr.file_path=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
              ORDER BY dr.local_id DESC LIMIT 1",
@@ -618,37 +639,49 @@ pub fn set_favorite(conn: &Connection, local_id: i64, favorite: bool) -> Result<
     Ok(n)
 }
 
-/// 孤儿清理：删除 download_records 中 status='downloaded' 且 file_path 指向的文件在磁盘上
-/// 已不存在的记录。用于检测用户在工具外删除/移动的文件，使曲库索引与磁盘一致。
-///
-/// 直接校验磁盘存在性（而非按路径字符串比对），规避 Windows 下大小写/分隔符差异导致的误判。
-pub fn prune_missing(conn: &Connection) -> Result<u32> {
-    let paths: Vec<String> = {
+/// v0.17.7：扫描对账三段式的第②③段 —— 不可访问打标/复核恢复 + 孤儿清理。
+/// 不再自动删库（本地文件暂时读不到可能是占用/写入中/权限问题）：
+/// - `metadata` 失败或空文件 且当前未标记 → 打 `unavailable=1`（首次记录 `unavailable_at`）；
+/// - 可访问（metadata 成功且非空）且当前已标记 → 清标（文件被放回 / 服务器恢复）；
+/// - 孤儿清理只针对「真删记录」遗留的 playlist_items（trash_track 删索引后本会清，这里是历史兜底）。
+/// 返回 `(新标记数, 恢复数)`。
+pub fn reconcile_unavailable(conn: &Connection) -> Result<(u32, u32)> {
+    let rows: Vec<(i64, String, i64)> = {
         let mut stmt = conn.prepare(
-            "SELECT file_path FROM download_records WHERE status='downloaded' AND file_path IS NOT NULL",
+            "SELECT local_id, file_path, unavailable FROM download_records
+             WHERE status='downloaded' AND file_path IS NOT NULL",
         )?;
         let mut out = Vec::new();
-        let rows = stmt.query_map((), |r| r.get::<_, String>(0))?;
+        let rows = stmt.query_map((), |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        })?;
         for r in rows {
             out.push(r?);
         }
         out
     };
-    let mut removed = 0u32;
-    for p in &paths {
-        if std::fs::metadata(p).is_err() {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut marked = 0u32;
+    let mut recovered = 0u32;
+    for (local_id, path, current) in rows {
+        let accessible = std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
+        if !accessible && current == 0 {
             conn.execute(
-                "DELETE FROM download_records WHERE file_path=?1 AND status='downloaded'",
-                params![p],
+                "UPDATE download_records SET unavailable=1, unavailable_at=?1 WHERE local_id=?2",
+                params![now_ms, local_id],
             )?;
-            removed += 1;
+            marked += 1;
+        } else if accessible && current != 0 {
+            conn.execute(
+                "UPDATE download_records SET unavailable=0, unavailable_at=NULL WHERE local_id=?1",
+                params![local_id],
+            )?;
+            recovered += 1;
         }
     }
-    // 曲目记录消失后，playlist_items 里指向它的条目就成孤儿：
-    //   - 左侧 track_count 用 COUNT(*) 仍计入，右侧 get_playlist_tracks 用 JOIN 取不到 → 计数与列表不符；
-    //   - 播放队列遇到失效 local_id 会中断（FR-18 要求跳过并提示）。
-    // 这里按 NOT EXISTS 全量清扫，顺带修掉旧版本只删 download_records 留下的历史孤儿。
-    // playlist_items 对 download_records 没有外键，必须显式清理。
     conn.execute(
         "DELETE FROM playlist_items
          WHERE NOT EXISTS (
@@ -656,7 +689,77 @@ pub fn prune_missing(conn: &Connection) -> Result<u32> {
          )",
         [],
     )?;
-    Ok(removed)
+    Ok((marked, recovered))
+}
+
+/// v0.17.7：单点打标（播放 404 / verify 判定文件不可访问时）。
+/// `unavailable_at` 只在首次标记时写入（COALESCE），保留「首次失效时刻」语义。
+pub fn mark_unavailable(conn: &Connection, local_id: i64) -> Result<()> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "UPDATE download_records SET unavailable=1, unavailable_at=COALESCE(unavailable_at, ?1)
+         WHERE local_id=?2",
+        params![now_ms, local_id],
+    )?;
+    Ok(())
+}
+
+/// v0.17.7：单点清标（verify 复核 / 双击恢复成功）。
+pub fn clear_unavailable(conn: &Connection, local_id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE download_records SET unavailable=0, unavailable_at=NULL WHERE local_id=?1",
+        params![local_id],
+    )?;
+    Ok(())
+}
+
+/// v0.17.7：原位恢复（曲源重新导入命中不可访问记录时）。
+/// 把新文件的归位路径与新元数据写回**同一条**记录并清标，保留 local_id →
+/// 播放列表 / 收藏 / 历史引用全部不断。source_id 与 NCM 短路来源一并不覆盖（保留原值）。
+pub fn restore_unavailable_record(
+    conn: &Connection,
+    local_id: i64,
+    file_path: &str,
+    file_size: i64,
+    file_mtime: i64,
+    format: Option<&str>,
+    sample_rate: Option<i64>,
+    bit_depth: Option<i64>,
+    bitrate: Option<i64>,
+    channels: Option<i64>,
+    duration_ms: Option<i64>,
+    quality_tier: Option<&str>,
+    genre: Option<&str>,
+    year: Option<i64>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE download_records SET file_path=?1, file_size=?2, file_mtime=?3, format=?4,
+             sample_rate=?5, bit_depth=?6, bitrate=?7, channels=?8, duration_ms=?9,
+             quality_tier=?10, genre=?11, year=?12,
+             unavailable=0, unavailable_at=NULL, status='downloaded'
+         WHERE local_id=?13",
+        params![
+            file_path, file_size, file_mtime, format, sample_rate, bit_depth, bitrate, channels,
+            duration_ms, quality_tier, genre, year, local_id
+        ],
+    )?;
+    Ok(())
+}
+
+/// v0.17.7：列出所有当前不可访问的曲目 ID（供谓词/单测；扫描复核本身在 reconcile 内完成）。
+pub fn list_unavailable_ids(conn: &Connection) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT local_id FROM download_records WHERE unavailable=1 AND status='downloaded'",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
 }
 
 /// 删除曲目索引：连同所有播放列表里指向它的条目一起清掉（单个事务）。
@@ -1023,7 +1126,7 @@ pub fn list_artists(conn: &Connection) -> Result<Vec<GroupView>> {
 pub fn get_tracks_by_album(conn: &Connection, album: &str) -> Result<Vec<TrackView>> {
     let mut stmt = conn.prepare(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL
            AND COALESCE(NULLIF(dr.album,''),'未知专辑')=?1
@@ -1037,7 +1140,7 @@ pub fn get_tracks_by_album(conn: &Connection, album: &str) -> Result<Vec<TrackVi
 pub fn get_tracks_by_artist(conn: &Connection, artist: &str) -> Result<Vec<TrackView>> {
     let mut stmt = conn.prepare(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL
            AND COALESCE(NULLIF(dr.artist,''),'未知艺人')=?1
@@ -1076,7 +1179,7 @@ pub fn get_tracks_by_source(
     known_ids: &[String],
 ) -> Result<Vec<TrackView>> {
     let select = "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND ";
     if source_id != UNSPECIFIED_SOURCE {
@@ -1195,7 +1298,7 @@ mod playlist_tests {
     }
 
     #[test]
-    fn prune_missing_clears_playlist_orphans() {
+    fn reconcile_unavailable_marks_not_deletes_and_clears_real_orphans() {
         let c = test_conn();
         let id = create_playlist(&c, "孤儿测试").unwrap();
         insert_missing_tracks(&c, &[1, 2, 3]);
@@ -1204,12 +1307,22 @@ mod playlist_tests {
         }
         assert_eq!(list_playlists(&c).unwrap()[0].track_count, 3);
 
-        // 旧缺陷：只删 download_records，playlist_items 留下 3 条孤儿，
-        // 左侧计数仍为 3、右侧 JOIN 取不到任何曲目。
-        let removed = prune_missing(&c).unwrap();
-        assert_eq!(removed, 3, "应清掉 3 条失效曲目记录");
-        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 0, "计数必须归零");
-        assert!(get_playlist_tracks(&c, id).unwrap().is_empty());
+        // v0.17.7：文件不存在只打标、不删记录 → 播放列表引用完整保留。
+        let (marked, recovered) = reconcile_unavailable(&c).unwrap();
+        assert_eq!(marked, 3, "3 条文件不存在的记录应被标记");
+        assert_eq!(recovered, 0);
+        assert_eq!(list_unavailable_ids(&c).unwrap().len(), 3);
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 3, "打标不删记录，引用保留");
+        assert_eq!(get_playlist_tracks(&c, id).unwrap().len(), 3);
+
+        // 再次对账：已标记的不重复计数。
+        let (marked2, _) = reconcile_unavailable(&c).unwrap();
+        assert_eq!(marked2, 0, "已标记记录不应重复计数");
+
+        // 真删记录后（模拟用户删除），孤儿条目被清扫。
+        c.execute("DELETE FROM download_records WHERE local_id=1", []).unwrap();
+        let (_, _) = reconcile_unavailable(&c).unwrap();
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 2, "真删后孤儿引用清扫");
 
         // 历史孤儿（旧版本遗留，download_records 里已无对应行）也要被清掉。
         c.execute(
@@ -1217,9 +1330,36 @@ mod playlist_tests {
             params![id],
         )
         .unwrap();
-        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 1);
-        prune_missing(&c).unwrap();
-        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 0, "历史孤儿也要清扫");
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 3);
+        reconcile_unavailable(&c).unwrap();
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 2, "历史孤儿也要清扫");
+    }
+
+    #[test]
+    fn unavailable_mark_clear_and_restore_preserves_local_id() {
+        let c = test_conn();
+        insert_missing_tracks(&c, &[10]);
+        mark_unavailable(&c, 10).unwrap();
+        assert_eq!(list_unavailable_ids(&c).unwrap(), vec![10]);
+        // 首次标记时间不因重复打标而变。
+        let t1: i64 = c.query_row("SELECT unavailable_at FROM download_records WHERE local_id=10", [], |r| r.get(0)).unwrap();
+        mark_unavailable(&c, 10).unwrap();
+        let t2: i64 = c.query_row("SELECT unavailable_at FROM download_records WHERE local_id=10", [], |r| r.get(0)).unwrap();
+        assert_eq!(t1, t2, "unavailable_at 保留首次时刻");
+
+        // 原位恢复：写回新路径 + 元数据 + 清标，local_id 不变。
+        restore_unavailable_record(
+            &c, 10, "/lib/restored.flac", 2048, 123, Some("flac"),
+            Some(44100), Some(16), Some(1000), Some(2), Some(5000),
+            Some("lossless"), Some("流行"), Some(2024),
+        ).unwrap();
+        assert!(list_unavailable_ids(&c).unwrap().is_empty());
+        let p: String = c.query_row("SELECT file_path FROM download_records WHERE local_id=10", [], |r| r.get(0)).unwrap();
+        assert_eq!(p, "/lib/restored.flac");
+
+        // 清标幂等。
+        clear_unavailable(&c, 10).unwrap();
+        assert!(list_unavailable_ids(&c).unwrap().is_empty());
     }
 
     #[test]

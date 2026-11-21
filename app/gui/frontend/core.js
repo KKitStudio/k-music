@@ -102,7 +102,8 @@ const state = {
   trackListState: 'idle',
   trackListError: '',
   // #33：曲库筛选只保留音质；「已收藏」入口已删除（收藏是第 5 个一级视图）。
-  trackFilters: { quality: '' },
+  // v0.17.7：unavailable=true = 仅看不可访问（正向筛选；默认 false = 全部含 ⚠ 标记项）。
+  trackFilters: { quality: '', unavailable: false },
   // #31/#32：「喜爱」= 第 5 个一级视图（activeTab==='favorites'），与专辑/歌手同级。
   // 集合是实时推导的播放来源快照，绝不写入 playlists 表；无二级栏，直接复用曲库表格。
   favoriteTracks: [],
@@ -177,6 +178,8 @@ const state = {
 // 曲名单元格内的「正在播放」音符（SVG 结构，切歌增量同步共用）。
 const PLAY_MARK_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><ellipse cx="4.1" cy="8.9" rx="2.7" ry="2.2" transform="rotate(-22 4.1 8.9)"/><rect x="6.1" y="1.4" width="1.35" height="7.7" rx=".6"/></svg>';
 const PLAY_MARK_HTML = `<span class="play-mark" title="正在播放" aria-label="正在播放">${PLAY_MARK_SVG}</span>`;
+// v0.17.7：文件不可访问标记（与正在播放 ♪ 同一位置、互斥；失效优先覆盖 ♪）。
+const UNAVAILABLE_MARK_HTML = `<span class="unavailable-mark" title="文件不可访问（双击尝试恢复）" aria-label="文件不可访问">⚠</span>`;
 // 当前播放曲目 id（queue 为空 / index 越界时为 null）。兼容 number / string。
 function currentPlayingId() {
   const pb = state.playback;
@@ -186,23 +189,35 @@ function isPlayingTrack(t) {
   const id = currentPlayingId();
   return id != null && String(t.local_id) === String(id);
 }
-// 切歌 / 清空队列后增量更新列表播放标记：不重建表格，保留列宽 / 选中态 / 滚动位置。
-function syncPlayingMark() {
+// 切歌 / 清空队列 / 失效状态变化后增量更新列表标记：不重建表格，保留列宽 / 选中态 / 滚动位置。
+// v0.17.7：同一位置管两种标记，失效（⚠）优先于正在播放（♪）——失效曲目此刻不可播放。
+function syncTrackMarks() {
   document.querySelectorAll('.track-table .name-cell').forEach((cell) => {
-    const mark = cell.querySelector('.play-mark');
-    const should = isPlayingTrack({ local_id: cell.dataset.localId });
-    if (should && !mark) cell.insertAdjacentHTML('afterbegin', PLAY_MARK_HTML);
-    else if (!should && mark) mark.remove();
+    const id = cell.dataset.localId;
+    const unavail = cell.dataset.unavailable === 'true';
+    const play = cell.querySelector('.play-mark');
+    const warn = cell.querySelector('.unavailable-mark');
+    if (unavail) {
+      if (play) play.remove();
+      if (!warn) cell.insertAdjacentHTML('afterbegin', UNAVAILABLE_MARK_HTML);
+    } else {
+      if (warn) warn.remove();
+      const should = isPlayingTrack({ local_id: id });
+      if (should && !play) cell.insertAdjacentHTML('afterbegin', PLAY_MARK_HTML);
+      else if (!should && play) play.remove();
+    }
   });
 }
+// 兼容旧调用名（切歌等处沿用 syncPlayingMark）。
+function syncPlayingMark() { syncTrackMarks(); }
 
 // 歌曲列表列定义（key → 表头文案 + 单元格渲染）。顺序即默认显示顺序。
 const COLUMN_DEFS = {
   name: {
     label: '曲名',
     render: (t) =>
-      `<div class="name-cell" data-local-id="${t.local_id}">` +
-      (isPlayingTrack(t) ? PLAY_MARK_HTML : '') +
+      `<div class="name-cell" data-local-id="${t.local_id}" data-unavailable="${t.unavailable ? 'true' : 'false'}">` +
+      (t.unavailable ? UNAVAILABLE_MARK_HTML : (isPlayingTrack(t) ? PLAY_MARK_HTML : '')) +
       `<span class="name-text">${esc(t.name)}</span>` +
       (t.has_lyrics ? '<span class="lyric-mark" title="有歌词">词</span>' : '') +
       `</div>`,
@@ -1491,7 +1506,7 @@ function setTrackListStatus(st, err) {
   if (st === 'loading') {
     box.innerHTML = '<span>正在加载曲库…</span>';
   } else if (st === 'empty') {
-    const filtered = !!(state.tracksQuery || state.trackFilters.quality);
+    const filtered = !!(state.tracksQuery || state.trackFilters.quality || state.trackFilters.unavailable);
     box.innerHTML = '<span>' + (filtered ? '没有匹配歌曲' : '曲库暂无歌曲') + '</span>';
   } else if (st === 'error') {
     box.innerHTML = '<span>' + esc(state.trackListError) + '</span>' +
@@ -1505,6 +1520,7 @@ async function loadTracks(q) {
   const params = new URLSearchParams();
   if (state.tracksQuery) params.set('q', state.tracksQuery);
   if (state.trackFilters.quality) params.set('quality', state.trackFilters.quality);
+  if (state.trackFilters.unavailable) params.set('unavailable', 'true');
   setTrackListStatus('loading');
   const { ok, data } = await api('/api/tracks?' + params.toString());
   if (seq !== tracksReq) return; // 旧响应直接丢弃：不改数据、不渲染
@@ -1587,13 +1603,34 @@ function setQualityFilter(value) {
   }
   loadTracks(state.tracksQuery);
 }
+// v0.17.7：仅看不可访问（正向筛选，仅全部曲库视图生效）。
+function setUnavailableFilter(on) {
+  state.trackFilters.unavailable = !!on;
+  const seg = $('filter-unavailable');
+  if (seg) {
+    seg.querySelectorAll('.filter-chip').forEach((b) => {
+      const active = state.trackFilters.unavailable;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+  }
+  loadTracks(state.tracksQuery);
+}
 (function initTrackFilters() {
   const seg = $('filter-quality');
-  if (!seg) return;
-  seg.addEventListener('click', (e) => {
-    const b = e.target.closest('.filter-chip');
-    if (b && seg.contains(b)) setQualityFilter(b.dataset.quality);
-  });
+  if (seg) {
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('.filter-chip');
+      if (b && seg.contains(b)) setQualityFilter(b.dataset.quality);
+    });
+  }
+  const ua = $('filter-unavailable');
+  if (ua) {
+    ua.addEventListener('click', (e) => {
+      const b = e.target.closest('.filter-chip');
+      if (b && ua.contains(b)) setUnavailableFilter(b.dataset.unavailable === 'true' && !state.trackFilters.unavailable);
+    });
+  }
 })();
 
 // ---------- #31/#32：「喜爱」独立智能列表（第 5 个一级视图）----------
@@ -2074,13 +2111,17 @@ function libraryTracks() {
 }
 
 function sourceTracks(view) {
-  if (view === 'favorites') return state.favoriteTracks || [];
-  if (view === 'library') return state.tracks || [];
-  if (view === 'playlists') return state.playlistTracks || [];
-  if (view === 'albums') return state.albumTracks || [];
-  if (view === 'artists') return state.artistTracks || [];
+  // v0.17.7：队列来源自动跳过不可访问曲目（避免"播放全部"塞满失效 id 反复 404）。
+  // 例外：单独双击失效曲目走 playTrackToggleIfCurrent 的 verify 恢复入口，恢复后 t.unavailable
+  // 已被清为 false，故此处过滤不影响恢复播放。
+  const skipUnavailable = (arr) => (arr || []).filter((t) => !t.unavailable);
+  if (view === 'favorites') return skipUnavailable(state.favoriteTracks);
+  if (view === 'library') return skipUnavailable(state.tracks);
+  if (view === 'playlists') return skipUnavailable(state.playlistTracks);
+  if (view === 'albums') return skipUnavailable(state.albumTracks);
+  if (view === 'artists') return skipUnavailable(state.artistTracks);
   // v0.12.7：曲源页三级曲目（按 source_kind 归属查询所得），供队列 / 双击播放使用。
-  if (view === 'sources') return state.sourceTracks || [];
+  if (view === 'sources') return skipUnavailable(state.sourceTracks);
   return [];
 }
 
@@ -2227,8 +2268,31 @@ function playTrack(t, view) {
 }
 
 // 双击列表歌曲：若双击的正是当前曲目（♪ 标记同源），则切换暂停/继续而非从头重播。
-// 复用托盘 / 媒体键同一 toggle 语义（恢复态无 src 时点播放即开始）。
-function playTrackToggleIfCurrent(t, view) {
+// v0.17.7：不可访问（⚠）曲目双击先做单点复核，恢复则清标并播放；失败保持标记 + 提示。
+async function playTrackToggleIfCurrent(t, view) {
+  if (t && t.unavailable) {
+    const id = Number(t.local_id);
+    const { ok, data } = await api('/api/tracks/' + id + '/verify', { method: 'POST' });
+    if (!ok || !data || !data.accessible) {
+      setHint('文件仍不可访问，未播放');
+      return;
+    }
+    t.unavailable = false;
+    // 同步所有内存视图里该曲的不可用状态，否则 sourceTracks() 过滤会把刚恢复的曲排除，
+    // 导致双击恢复后 buildQueue 找不到锚点。
+    ['tracks', 'playlistTracks', 'albumTracks', 'artistTracks', 'favoriteTracks', 'sourceTracks'].forEach((k) => {
+      (state[k] || []).forEach((x) => { if (Number(x.local_id) === id) x.unavailable = false; });
+    });
+    // 增量更新所有视图的 ⚠ 标记（清掉该 id），不整表重建。
+    document.querySelectorAll('.track-table .name-cell').forEach((cell) => {
+      if (String(cell.dataset.localId) === String(id)) {
+        cell.dataset.unavailable = 'false';
+        const w = cell.querySelector('.unavailable-mark');
+        if (w) w.remove();
+      }
+    });
+    setHint('文件已恢复访问');
+  }
   if (isPlayingTrack(t)) { window.kqkCommand('toggle-play'); return; }
   playTrack(t, view);
 }
@@ -2254,8 +2318,9 @@ function playCurrent() {
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
-  $('btn-play').textContent = '⏸';
-  loadLyrics(id);
+  // v0.17.7：按钮 ⏸/▶ 由 audio 的 play/pause/error 事件驱动（真实状态），
+  // 歌词延迟到 playing 事件才拉（失效文件不发无效歌词请求）。
+  // 这里不再直接写 btn-play 与 loadLyrics。
   // #29：全屏层打开时切曲，左栏标题/封面/副信息同步更新（零新增请求）。
   if (state.nowViewOpen) syncNowViewMeta();
   renderQueueUI();
@@ -2992,30 +3057,57 @@ audio.addEventListener('loadedmetadata', () => {
 audio.addEventListener('ended', () => { stepQueue(1, true); });
 // 暂停时落盘（S4：不做定时写盘）。
 audio.addEventListener('pause', () => { savePlaystate(); });
-// 文件失效 / 无法解码：跳过该 id，不中断整个队列（FR-18 已拍板）。
+// 文件失效 / 无法解码：标记不可访问 + 从队列剔除 + 跳过该 id（FR-18 / v0.17.7）。
 let errorSkips = 0;
-audio.addEventListener('error', () => {
+audio.addEventListener('error', async () => {
   // 无头断言环境里 /api/audio 不可达，禁用自动跳过以免队列被连续推进（仅供测试置位）。
   if (window.__KQK_DISABLE_AUDIO_ERROR_SKIP__) return;
   const pb = state.playback;
   if (!audio.src || !pb.queue.length) return;
+  const failedId = pb.queue[pb.index];
   errorSkips += 1;
-  if (errorSkips > pb.queue.length) {
-    setHint('播放列表中多首歌曲已失效，播放停止');
+
+  // v0.17.7：后端单点复核并打标（口径：metadata 成功且非空）；随后从队列剔除，
+  // 避免前后切歌又撞上同一个失效 id。verify 失败（网络抖动）也照常剔除，不影响播放。
+  if (failedId != null) {
+    try { await api('/api/tracks/' + failedId + '/verify', { method: 'POST' }); } catch (_) {}
+    const pos = pb.queue.indexOf(Number(failedId));
+    if (pos >= 0) {
+      pb.queue.splice(pos, 1);
+      if (pb.originalQueue) {
+        const oi = pb.originalQueue.indexOf(Number(failedId));
+        if (oi >= 0) pb.originalQueue.splice(oi, 1);
+      }
+      if (pb.meta) delete pb.meta[Number(failedId)];
+      pb.index = Math.min(pos, Math.max(0, pb.queue.length - 1));
+      syncTrackMarks();
+      savePlaystate();
+    }
+  }
+
+  if (!pb.queue.length) {
+    setHint('曲目文件不可访问，已从播放队列移除');
     errorSkips = 0;
+    $('btn-play').textContent = '▶';
     return;
   }
-  setHint('曲目文件失效或无法播放，已跳过');
-  const next = pb.index + 1;
-  if (next >= pb.queue.length) {
-    if (pb.repeat) { pb.index = 0; playCurrent(); }
-    else { $('btn-play').textContent = '▶'; }
-  } else {
-    pb.index = next;
-    playCurrent();
+  if (errorSkips > pb.queue.length + 1) {
+    setHint('播放列表中多首歌曲已失效，播放停止');
+    errorSkips = 0;
+    $('btn-play').textContent = '▶';
+    return;
   }
+  setHint('曲目文件不可访问，已从播放队列移除');
+  playCurrent();
 });
-audio.addEventListener('playing', () => { errorSkips = 0; });
+audio.addEventListener('playing', () => {
+  errorSkips = 0;
+  $('btn-play').textContent = '⏸';
+  const id = currentPlayingId();
+  if (id != null) loadLyrics(id);
+});
+audio.addEventListener('play', () => { $('btn-play').textContent = '⏸'; });
+audio.addEventListener('pause', () => { $('btn-play').textContent = '▶'; });
 $('seek').addEventListener('input', () => {
   if (audio.duration) audio.currentTime = audio.duration * ($('seek').value / 1000);
 });

@@ -20,7 +20,8 @@ pub fn state_path(cfg: &Config) -> PathBuf {
     cfg.paths.app_data.join(FILE_NAME)
 }
 
-/// 校验播放状态：queue 必须是正整数 id 数组、index 落在范围内，且每个 id 仍在曲库里。
+/// 校验播放状态：queue 必须是正整数 id 数组、index 落在范围内，且每个 id 仍在曲库里、
+/// 且未被标记为不可访问（v0.17.7：失效曲目不恢复进播放队列，避免一开机就播不动）。
 pub fn validate(conn: &Connection, state: &Value) -> bool {
     let queue = match state.get("queue").and_then(|v| v.as_array()) {
         Some(q) => q,
@@ -36,7 +37,8 @@ pub fn validate(conn: &Connection, state: &Value) -> bool {
         };
         let exists: bool = conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM download_records WHERE local_id=?1)",
+                "SELECT EXISTS(SELECT 1 FROM download_records
+                  WHERE local_id=?1 AND COALESCE(unavailable,0)=0)",
                 params![id],
                 |r| r.get(0),
             )

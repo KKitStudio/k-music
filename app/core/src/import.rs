@@ -44,6 +44,8 @@ pub struct ImportResult {
     pub upgraded: u32,
     /// 新文件质量明确更差，静默忽略的数量。
     pub lower_quality_ignored: u32,
+    /// v0.17.7：曲源重导命中不可访问记录、原位恢复（清标）的数量。
+    pub restored: u32,
 }
 
 /// 导入单文件的结果（供 serve / CLI 计数）。
@@ -454,6 +456,17 @@ impl duplicates::BatchHook for ImportHook<'_> {
                 );
                 EntryStatus::Skipped
             }
+            Disposition::Restored => {
+                res.restored += 1;
+                self.push_imported_track(c);
+                self.tracker.log(
+                    m.action,
+                    &m.fname,
+                    EntryStatus::Imported,
+                    "曲源重导：已恢复不可访问曲目",
+                );
+                EntryStatus::Imported
+            }
             Disposition::Held => {
                 res.held += 1;
                 self.tracker.log(
@@ -512,6 +525,7 @@ fn merge_result(dst: &mut ImportResult, s: ImportResult) {
     dst.intra_source_skipped += s.intra_source_skipped;
     dst.upgraded += s.upgraded;
     dst.lower_quality_ignored += s.lower_quality_ignored;
+    dst.restored += s.restored;
 }
 
 /// v0.17.4 流式批次的公共实现：逐首「收集 → 判重 → 归位 → 结算」，一首落定再处理下一首。
@@ -1084,6 +1098,59 @@ mod import_ncm_tests {
 
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_file(&sample);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_reimport_restores_unavailable_record_in_place() {
+        // v0.17.7：曲源文件还在、本地归位文件被外部删除 → 重导走恢复分支，
+        // 清标并写回新路径，保留 local_id（播放列表/收藏引用不断）。
+        let root = std::env::temp_dir().join(format!("mt_imp_{}_restore", std::process::id()));
+        let src = std::env::temp_dir().join(format!("mt_imp_src_{}_restore", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+
+        let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+
+        // 曲源文件（保留不删），首次导入 Copy 到曲库。
+        let song = src.join("restore_song.wav");
+        write_valid_wav(&song);
+        let first = import_source_with_progress(
+            &cfg, &conn, &src, true, ImportMode::Copy, "src-restore", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(first.imported, 1);
+        let tracks = db::list_tracks(&conn, None, None, false, false).unwrap();
+        assert_eq!(tracks.len(), 1);
+        let local_id = tracks[0].local_id;
+        let lib_path = tracks[0].file_path.clone();
+        assert!(std::path::Path::new(&lib_path).is_file());
+
+        // 模拟外部删除归位文件 + 标记不可访问。
+        std::fs::remove_file(&lib_path).unwrap();
+        db::mark_unavailable(&conn, local_id).unwrap();
+        assert_eq!(db::list_unavailable_ids(&conn).unwrap(), vec![local_id]);
+
+        // 曲源重新导入：命中恢复分支（非 Scan 候选 + 旧记录 unavailable）。
+        let second = import_source_with_progress(
+            &cfg, &conn, &src, true, ImportMode::Copy, "src-restore", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(second.restored, 1, "曲源重导应原位恢复 1 首");
+        assert_eq!(second.imported, 0, "恢复不应计为新建");
+        assert!(db::list_unavailable_ids(&conn).unwrap().is_empty(), "恢复后应清标");
+        let after = db::list_tracks(&conn, None, None, false, false).unwrap();
+        assert_eq!(after.len(), 1, "不产生重复记录");
+        assert_eq!(after[0].local_id, local_id, "local_id 必须保留");
+        assert!(std::path::Path::new(&after[0].file_path).is_file(), "新路径文件应存在");
+
+        let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&root);
     }
 

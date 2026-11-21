@@ -56,6 +56,8 @@ struct TracksQuery {
     quality: Option<String>,
     /// 仅看已收藏。axum 的 Query 反序列化支持 bool（?favorite=true）。
     favorite: Option<bool>,
+    /// v0.17.7：仅看不可访问曲目（?unavailable=true），默认 false = 全部含 ⚠ 标记项。
+    unavailable: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -439,6 +441,7 @@ fn build_router(
         .route("/api/favorites", get(favorites_handler))
         .route("/api/window/control", post(window_control_handler))
         .route("/api/tracks/:id/favorite", post(track_favorite_handler))
+        .route("/api/tracks/:id/verify", post(track_verify_handler))
         .route("/api/tracks/delete", post(track_delete_handler))
         .route("/api/tracks/reveal", post(track_reveal_handler))
         .route("/api/track/:id", get(track_handler))
@@ -919,9 +922,10 @@ async fn tracks_handler(
     let kw = q.q.clone();
     let quality = q.quality.clone();
     let fav = q.favorite.unwrap_or(false);
+    let unavailable_only = q.unavailable.unwrap_or(false);
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
-        db::list_tracks(&c, kw.as_deref(), quality.as_deref(), fav)
+        db::list_tracks(&c, kw.as_deref(), quality.as_deref(), fav, unavailable_only)
     })
     .await
     .unwrap_or_default();
@@ -934,7 +938,7 @@ async fn favorites_handler(State(st): State<AppState>) -> Response {
     let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
-        db::list_tracks(&c, None, None, true)
+        db::list_tracks(&c, None, None, true, false)
     })
     .await
     .unwrap_or_default();
@@ -956,6 +960,40 @@ async fn track_handler(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) 
 #[derive(Deserialize)]
 struct TrackFavoriteReq {
     favorite: bool,
+}
+
+/// v0.17.7：单点复核曲目文件是否恢复可访问（双击失效曲目时调用）。
+/// 判定口径与扫描端一致：metadata 成功且文件非空。可访问且当前已标记则清标。
+/// 返回 `{accessible: bool}`；前端据此决定自动播放或保持标记。
+async fn track_verify_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Response {
+    if id <= 0 {
+        return err_json("local_id 无效");
+    }
+    let conn = st.conn.clone();
+    let res = blocking(move || -> crate::Result<bool> {
+        let c = conn.lock().unwrap();
+        let Some(path) = db::lookup_path_by_local_id(&c, id)? else {
+            return Ok(false);
+        };
+        let accessible = std::fs::metadata(&path)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
+        if accessible {
+            db::clear_unavailable(&c, id)?;
+        } else {
+            db::mark_unavailable(&c, id)?;
+        }
+        Ok(accessible)
+    })
+    .await;
+    match res {
+        Ok(accessible) => axum::Json(serde_json::json!({ "id": id, "accessible": accessible }))
+            .into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
 }
 
 /// 切换某曲目的收藏标记（按 local_id，路径参数）。只写 download_records.favorite。
@@ -1275,6 +1313,7 @@ async fn scan_handler(State(st): State<AppState>) -> Response {
             axum::Json(serde_json::json!({
                 "ok": true, "scanned": stats.scanned,
                 "inserted": stats.inserted, "updated": stats.updated, "removed": stats.removed,
+                "marked": stats.marked, "recovered": stats.recovered,
                 "held": stats.held,
                 "pending_duplicates": duplicates::pending_count(&cfg_for_count),
                 "ncm_found": stats.loose_ncm
@@ -1902,7 +1941,7 @@ async fn reorganize_handler(
 
     match blocking(move || -> Result<serde_json::Value> {
         let c = conn.lock().unwrap();
-        let rows = db::list_tracks(&c, None, None, false)?;
+        let rows = db::list_tracks(&c, None, None, false, false)?;
         let mut cfg = cfg;
         cfg.library.file_scheme = scheme_inner;
         t.set_total(rows.len() as u32);

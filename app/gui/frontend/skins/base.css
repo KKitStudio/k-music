@@ -525,6 +525,14 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 }
 .play-mark svg { width: 100%; height: 100%; fill: currentColor; display: block; }
 
+/* 文件不可访问（v0.17.7）：与播放音符同位置、同尺寸档，暖色警示。 */
+.unavailable-mark {
+  flex: none; width: 11px; height: 11px; margin-right: 6px;
+  color: #e0a028; display: grid; place-items: center;
+  font-size: 12px; line-height: 1;
+  cursor: pointer; user-select: none;
+}
+
 /* 有歌词：纯字，无底块。 */
 .lyric-mark {
   flex: none; margin-left: 6px;

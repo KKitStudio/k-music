@@ -367,6 +367,9 @@ pub struct Existing {
     pub quality_tier: Option<String>,
     pub file_size: i64,
     pub file_mtime: Option<i64>,
+    /// v0.17.7：该记录当前是否不可访问（曲源重导时走原位恢复分支）。
+    #[serde(default)]
+    pub unavailable: bool,
 }
 
 /// 一个未决重复组（P4 的 cluster）。
@@ -701,13 +704,13 @@ pub fn existing_for(
     };
     let sql = format!(
         "SELECT local_id, name, artist, format, sample_rate, bit_depth, bitrate, channels,
-                duration_ms, quality_tier, file_size, file_path, file_mtime
+                duration_ms, quality_tier, file_size, file_path, file_mtime, unavailable
          FROM download_records
          WHERE status='downloaded' AND file_path IS NOT NULL
            AND lower(COALESCE(artist,''))=lower(?1)
            AND lower(COALESCE(name,''))=lower(?2)
            AND {dur_sql}
-         ORDER BY local_id ASC LIMIT 32"
+         ORDER BY unavailable DESC, local_id ASC LIMIT 32"
     );
     let mut stmt = conn.prepare(&sql)?;
     let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Existing> {
@@ -725,6 +728,7 @@ pub fn existing_for(
             file_size: r.get(10)?,
             file_path: r.get(11)?,
             file_mtime: r.get(12)?,
+            unavailable: r.get::<_, i64>(13)? != 0,
         })
     };
     let rows: Vec<Existing> = if dur_bucket < 0 {
@@ -796,6 +800,8 @@ pub enum Disposition {
     Upgraded,
     /// 新文件质量明确更差：静默忽略，不建组、不提示、源文件保留。
     LowerQualityIgnored,
+    /// v0.17.7：曲源重导命中不可访问记录，原位写回新文件路径并清标（保留 local_id）。
+    Restored,
     Held,
     Failed(String),
 }
@@ -809,6 +815,8 @@ pub struct BatchOutcome {
     pub intra_source_skipped: u32,
     pub upgraded: u32,
     pub lower_quality_ignored: u32,
+    /// v0.17.7：原位恢复（曲源重导命中不可访问记录）的曲目数。
+    pub restored: u32,
     pub held: u32,
     pub failed: u32,
 }
@@ -904,6 +912,45 @@ pub fn finalize_with_hook(
             duration_bucket(first.duration_ms),
             &exclude,
         )?;
+        // v0.17.7：曲源重导命中不可访问记录 → 原位恢复（保留 local_id、清标），
+        // 跳过质量判定（旧文件已不在，无从比较）。Scan 路径不在此处理 —— 文件放回原路径
+        // 由 scan_library 的 reconcile_unavailable 清标；这里只认非 Scan 的新文件导入。
+        let mut restored = false;
+        if effective.len() == 1
+            && first.mode != FileMode::Scan
+            && existing.as_ref().is_some_and(|e| e.unavailable)
+            && Path::new(&first.source).is_file()
+        {
+            let i = effective[0];
+            if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+            let e = existing.as_ref().unwrap();
+            match restore_candidate(conn, &candidates[i], e) {
+                Ok(_) => {
+                    out.restored += 1;
+                    out.dispositions[i] = Disposition::Restored;
+                    log_for_candidate(cfg, "restore", &candidates[i], "ok", Some("曲源重导：已原位恢复不可访问曲目"));
+                }
+                Err(err) => {
+                    out.failed += 1;
+                    out.dispositions[i] = Disposition::Failed(err.to_string());
+                    log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&err.to_string()));
+                }
+            }
+            if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+            settled[i] = true;
+            restored = true;
+        }
+        if restored {
+            // 恢复分支跳过主判定，但同源落选副本仍需结算，保证进度/计数收敛。
+            for i in intra_skipped {
+                if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                out.intra_source_skipped += 1;
+                out.dispositions[i] = Disposition::IntraSourceSkipped;
+                if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                settled[i] = true;
+            }
+            continue;
+        }
         let target_same_size = Path::new(&first.target)
             .metadata()
             .map(|m| m.len() as i64 == first.size)
@@ -1142,6 +1189,52 @@ fn stage_candidate_into_pending(cfg: &Config, c: &mut Candidate) -> Result<()> {
 }
 
 /// 正常入库：ImportMode 决定 copy / move，Scan 原地不动只刷新元数据；随后 upsert（幂等键 = file_path）。
+/// v0.17.7：曲源重导的原位恢复 —— 把新文件搬到旧记录路径并清标写回元数据，
+/// 保留原 local_id → 播放列表 / 收藏引用全保留。返回旧记录的 local_id。
+fn restore_candidate(conn: &Connection, c: &Candidate, e: &Existing) -> Result<i64> {
+    let src = Path::new(&c.source);
+    let target = PathBuf::from(&e.file_path);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if c.mode != FileMode::Scan && src != target.as_path() {
+        match c.mode {
+            FileMode::Copy => { std::fs::copy(src, &target)?; }
+            FileMode::Move => { std::fs::rename(src, &target)?; }
+            FileMode::Scan => {}
+        }
+    }
+    if let Some(lrc) = &c.source_lrc {
+        let lp = PathBuf::from(lrc);
+        if lp.is_file() && c.mode != FileMode::Scan {
+            let dst = target.with_extension("lrc");
+            if c.mode == FileMode::Move {
+                if std::fs::rename(&lp, &dst).is_err() { let _ = std::fs::copy(&lp, &dst); }
+            } else {
+                let _ = std::fs::copy(&lp, &dst);
+            }
+        }
+    }
+    let md = std::fs::metadata(&target)?;
+    db::restore_unavailable_record(
+        conn,
+        e.local_id,
+        &target.to_string_lossy(),
+        md.len() as i64,
+        mtime_secs(&md),
+        Some(&c.format),
+        c.sample_rate,
+        c.bit_depth,
+        c.bitrate,
+        c.channels,
+        c.duration_ms,
+        Some(&c.quality_tier),
+        c.genre.as_deref(),
+        c.year,
+    )?;
+    Ok(e.local_id)
+}
+
 fn import_candidate(_cfg: &Config, conn: &Connection, c: &Candidate) -> Result<bool> {
     let src = Path::new(&c.source);
     let target = PathBuf::from(&c.target);
@@ -1515,6 +1608,7 @@ mod tests {
                 artist: Some("A".into()), format: Some(format.into()), sample_rate: None,
                 bit_depth: None, bitrate, channels: None, duration_ms: None,
                 quality_tier: Some(tier.into()), file_size: 100, file_mtime: None,
+                unavailable: false,
             }
         }
         assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(128), "standard", "mp3")), QualityDirection::Better);
@@ -1616,6 +1710,7 @@ mod tests {
                 quality_tier: None,
                 file_size: 100,
                 file_mtime: Some(7),
+                unavailable: false,
             }),
             candidates: vec![
                 Candidate {

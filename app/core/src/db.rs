@@ -37,6 +37,8 @@ pub struct TrackView {
     pub year: Option<i64>,
     /// 歌曲列表「有歌词」标记——与 `lyrics::get_lyrics` 同源：同名 `.lrc` 侧车或音频内嵌歌词命中即为 true。
     pub has_lyrics: bool,
+    /// v0.17.7：文件当前不可访问（404 / 扫描判定），UI 以 ⚠ 标记展示；不代表记录被删除。
+    pub unavailable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -46,20 +48,43 @@ pub struct ScanStats {
     pub updated: u32,
     /// 本次扫描清理的孤儿记录数（磁盘上已不存在的文件）。
     pub removed: u32,
+    /// v0.17.7：本次扫描新标记为不可访问的曲目数（不删记录）。
+    pub marked: u32,
+    /// v0.17.7：本次扫描复核后恢复可访问的曲目数（清标）。
+    pub recovered: u32,
     /// FR-22：本次扫描登记为「重复待决策」的文件数（P1① 静默登记，启动不弹窗）。
     pub held: u32,
-    /// 扫描发现的散落 .ncm 文件（不在 ing/ncm/pendingNcm 等暂存目录内）。
-    /// 由前端弹窗询问是否移入 download 按下载逻辑处理（有工具即转换入库）。
+    /// 扫描发现的散落 .ncm 文件（不在旧 ing/ncm 暂存目录 / .mt 内）。
+    /// 由前端弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库、无工具跳过）。
     pub loose_ncm: Vec<String>,
 }
 
-/// 按 config 初始化（打开连接 + 建表）。开启外键约束。
+/// 连接级 PRAGMA：外键约束 + WAL 读并发所需的 busy_timeout。
+/// WAL 是库文件级持久设置，写连接打开时开启一次即可；每条连接重设无害。
+fn apply_pragmas(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+    )?;
+    Ok(())
+}
+
+/// 按 config 初始化（打开写连接 + 建表）。开启外键约束与 WAL。
 pub fn open(cfg: &Config) -> Result<Connection> {
     std::fs::create_dir_all(&cfg.paths.app_data)?;
     let db_path = cfg.paths.app_data.join("library.db");
     let conn = Connection::open(&db_path)?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    apply_pragmas(&conn)?;
     init_schema(&conn)?;
+    Ok(conn)
+}
+
+/// 打开只读连接：不跑 init_schema（避免读连接参与 DDL / 破坏性迁移分支），
+/// 供纯读 handler 使用。WAL 下读不阻塞写，导入/扫描期间列表与播放可读。
+/// 必须在写连接 `open()` 之后调用（库与表已就绪）。
+pub fn open_read(cfg: &Config) -> Result<Connection> {
+    let db_path = cfg.paths.app_data.join("library.db");
+    let conn = Connection::open(&db_path)?;
+    apply_pragmas(&conn)?;
     Ok(conn)
 }
 
@@ -105,7 +130,10 @@ fn init_schema(conn: &Connection) -> Result<()> {
             fail_reason   TEXT,
             downloaded_at TEXT,
             ncm_origin_id TEXT,                  -- v0.14.0：NCM 转换产物的来源曲源 id（转换短路键的一部分）
-            ncm_original_name TEXT               -- v0.14.0：NCM 转换产物的原始 .ncm 文件名（不含路径）
+            ncm_original_name TEXT,              -- v0.14.0：NCM 转换产物的原始 .ncm 文件名（不含路径）
+            ncm_original_size INTEGER,           -- v0.17.5：原始 .ncm 文件大小（字节），短路键第三部分
+            unavailable INTEGER DEFAULT 0,       -- v0.17.7：文件当前不可访问标记（0=可访问，1=不可访问）
+            unavailable_at INTEGER               -- v0.17.7：首次标记为不可访问的时刻（UNIX 毫秒）
         );
         CREATE TABLE IF NOT EXISTS playlists (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,6 +150,16 @@ fn init_schema(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_dr_path ON download_records(file_path);
         CREATE INDEX IF NOT EXISTS idx_pi_playlist ON playlist_items(playlist_id);
+        -- v0.17.8：NCM 转换短路缓存。与 download_records 的 ncm_origin 三列解耦，
+        -- 转换后无论入库还是判重跳过都记一条，避免旧库 NULL 列导致短路永不命中、
+        -- 以及「转换→判 Skip→不写标记→重复转换」死循环。主键即短路三元组。
+        CREATE TABLE IF NOT EXISTS ncm_processed (
+            source_key TEXT NOT NULL,
+            ncm_name TEXT NOT NULL,
+            ncm_size INTEGER NOT NULL,
+            processed_at INTEGER NOT NULL,
+            PRIMARY KEY (source_key, ncm_name, ncm_size)
+        );
         "#,
     )?;
     // 增量门控需要 file_mtime 列；对已有库做无破坏迁移（CREATE TABLE IF NOT EXISTS 不会补列）。
@@ -203,7 +241,15 @@ fn init_schema(conn: &Connection) -> Result<()> {
         }
     }
     // v0.14.0：NCM 转换来源两列，无破坏迁移。旧记录保持 NULL（非转换产物）。
-    for (col, decl) in [("ncm_origin_id", "TEXT"), ("ncm_original_name", "TEXT")] {
+    // v0.17.5：追加 ncm_original_size，历史转换产物 size 为 NULL —— 查询侧据此降级为
+    // 「不跳过」（宁可多转一次），由导入侧转换成功后回填 size 闭环。
+    for (col, decl) in [
+        ("ncm_origin_id", "TEXT"),
+        ("ncm_original_name", "TEXT"),
+        ("ncm_original_size", "INTEGER"),
+        ("unavailable", "INTEGER DEFAULT 0"),
+        ("unavailable_at", "INTEGER"),
+    ] {
         let has_col: bool = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('download_records') WHERE name=?1",
@@ -223,6 +269,17 @@ fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_dr_ncm_origin
              ON download_records(ncm_origin_id, ncm_original_name);",
+    )?;
+    // v0.17.5：三列短路索引。老库的两列索引 IF NOT EXISTS 不会改列，故另建新名索引；
+    // 查询 WHERE id+name+size 走此覆盖索引。旧索引保留不删（幂等、无破坏）。
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_dr_ncm_origin_size
+             ON download_records(ncm_origin_id, ncm_original_name, ncm_original_size);",
+    )?;
+    // v0.17.7：不可访问标记的复核扫描/筛选走此索引。
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_dr_unavailable
+             ON download_records(unavailable, status);",
     )?;
     Ok(())
 }
@@ -259,7 +316,7 @@ pub fn upsert_local_record(
     upsert_local_record_with_source(
         conn, file_path, name, artist, album, duration_ms, format, sample_rate, bit_depth,
         bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year, None,
-        None,
+        None, None,
     )
 }
 
@@ -275,6 +332,9 @@ pub fn upsert_local_record(
 /// `ncm_origin`：v0.14.0 NCM 转换产物的来源信息 `(曲源 id, 原始 .ncm 文件名)`。
 /// - `Some((id, name))` = 明确写入转换来源（转换短路键），INSERT/UPDATE 均写；
 /// - `None` = 普通音频，不改动已有值（UPDATE 用 COALESCE 保留原值）。
+///
+/// `ncm_size`：v0.17.5 原始 .ncm 源文件大小（字节），与上面两列共同构成短路三元组。
+/// `Some` 时 INSERT/UPDATE 均写；`None` 保留原值（普通音频 / 扫描刷新）。
 pub fn upsert_local_record_with_source(
     conn: &Connection,
     file_path: &str,
@@ -295,6 +355,7 @@ pub fn upsert_local_record_with_source(
     year: Option<i64>,
     source_id: Option<&str>,
     ncm_origin: Option<(&str, &str)>,
+    ncm_size: Option<i64>,
 ) -> Result<bool> {
     let (ncm_id, ncm_name) = match ncm_origin {
         Some((id, name)) => (Some(id), Some(name)),
@@ -315,12 +376,13 @@ pub fn upsert_local_record_with_source(
                 sample_rate=?6,bit_depth=?7,bitrate=?8,channels=?9,quality_tier=?10,
                 file_size=?11,file_mtime=?12,created_at=?13,genre=COALESCE(?14,''),year=?15,
                 source_kind=COALESCE(?16,source_kind),
-                ncm_origin_id=COALESCE(?18,ncm_origin_id),ncm_original_name=COALESCE(?19,ncm_original_name)
+                ncm_origin_id=COALESCE(?18,ncm_origin_id),ncm_original_name=COALESCE(?19,ncm_original_name),
+                ncm_original_size=COALESCE(?20,ncm_original_size)
              WHERE local_id=?17",
             params![
                 name, artist, album, duration_ms, format, sample_rate, bit_depth, bitrate,
                 channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
-                source_id, rec_id, ncm_id, ncm_name
+                source_id, rec_id, ncm_id, ncm_name, ncm_size
             ],
         )?;
         Ok(false)
@@ -329,38 +391,104 @@ pub fn upsert_local_record_with_source(
         conn.execute(
             "INSERT INTO download_records(song_id,source_kind,status,name,artist,album,duration_ms,
                 file_path,format,sample_rate,bit_depth,bitrate,channels,quality_tier,file_size,
-                file_mtime,imported_at,created_at,downloaded_at,genre,year,ncm_origin_id,ncm_original_name)
+                file_mtime,imported_at,created_at,downloaded_at,genre,year,ncm_origin_id,ncm_original_name,
+                ncm_original_size)
              VALUES(NULL,COALESCE(?17,'local_scan'),'downloaded',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,
-                    CAST(strftime('%s','now') AS INTEGER)*1000,?14,datetime('now'),COALESCE(?15,''),?16,?18,?19)",
+                    CAST(strftime('%s','now') AS INTEGER)*1000,?14,datetime('now'),COALESCE(?15,''),?16,?18,?19,?20)",
             params![
                 name, artist, album, duration_ms, file_path, format, sample_rate, bit_depth,
                 bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
-                source_id, ncm_id, ncm_name
+                source_id, ncm_id, ncm_name, ncm_size
             ],
         )?;
         Ok(true)
     }
 }
 
-/// v0.14.0：NCM 转换前短路查询。判断该 (来源曲源 id, 原始 .ncm 文件名)
-/// 是否已有转换产物入库；命中则跳过外部工具解码。
-/// 查询走 idx_dr_ncm_origin 联合索引；查询失败由调用方降级为「不跳过」（宁可多转不丢歌）。
+/// v0.14.0 / v0.17.5：NCM 转换前短路查询。判断该 (来源标识, 原始 .ncm 文件名, 原始大小)
+/// 是否已有**同版本**转换产物入库；命中才跳过外部工具解码。
+/// 带 size 是为了同名 .ncm 被更高清版本覆盖时（size 变大）不误跳过、让高清版正常入库。
+/// 历史记录 size 为 NULL → `ncm_original_size=?3` 不匹配 → 降级为「不跳过」（宁可多转不丢歌）。
+/// 查询走 idx_dr_ncm_origin_size 联合索引；查询失败由调用方降级为「不跳过」。
 pub fn ncm_conversion_exists(
     conn: &Connection,
     source_id: &str,
     original_name: &str,
+    original_size: i64,
 ) -> Result<bool> {
     let found = conn
         .query_row(
             "SELECT 1 FROM download_records
              WHERE status='downloaded'
-               AND ncm_origin_id=?1 AND ncm_original_name=?2
+               AND ncm_origin_id=?1 AND ncm_original_name=?2 AND ncm_original_size=?3
              LIMIT 1",
-            params![source_id, original_name],
+            params![source_id, original_name, original_size],
             |_| Ok(true),
         )
         .optional()?;
     Ok(found.is_some())
+}
+
+/// v0.17.5：NCM 转换产物源文件大小回填（短路闭环）。
+/// 导入侧**每次实际转换成功后**按 (来源标识, 原始文件名) 把当前 .ncm 的 size 写回，
+/// 使下次同版本扫描直接短路。覆盖两种场景：
+/// - 老库记录 size=NULL → 回填后首次实现短路；
+/// - 同名 .ncm 被新版覆盖且判重为等价/更差（不触发 upsert）→ 更新为新 size，
+///   避免每次扫描都重复转换再跳过。
+/// 库内同一 (id,name) 只有一条归位记录（upsert 按路径），不存在多版本共存，故可覆盖。
+pub fn backfill_ncm_original_size(
+    conn: &Connection,
+    source_id: &str,
+    original_name: &str,
+    original_size: i64,
+) -> Result<usize> {
+    let n = conn.execute(
+        "UPDATE download_records SET ncm_original_size=?1
+         WHERE status='downloaded' AND ncm_origin_id=?2 AND ncm_original_name=?3",
+        params![original_size, source_id, original_name],
+    )?;
+    Ok(n)
+}
+
+/// v0.17.8：NCM 转换是否已处理过（短路查询，基于独立缓存表）。
+/// 与 download_records 的 ncm_origin 三列无关 —— 旧库那三列为 NULL 时本表依然能命中。
+/// 三元组 (来源标识, 原始 .ncm 文件名, 源字节数) 全等才算已处理；同名高清版 size 变大不命中。
+pub fn ncm_processed_exists(
+    conn: &Connection,
+    source_key: &str,
+    ncm_name: &str,
+    ncm_size: i64,
+) -> Result<bool> {
+    let found = conn
+        .query_row(
+            "SELECT 1 FROM ncm_processed
+             WHERE source_key=?1 AND ncm_name=?2 AND ncm_size=?3
+             LIMIT 1",
+            params![source_key, ncm_name, ncm_size],
+            |_| Ok(true),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// v0.17.8：记录一次 NCM 转换已处理（转换成功后**无条件**调用，不管后续判重是入库还是跳过）。
+/// INSERT OR REPLACE：同三元组重复调用幂等；processed_at 取最新。
+pub fn mark_ncm_processed(
+    conn: &Connection,
+    source_key: &str,
+    ncm_name: &str,
+    ncm_size: i64,
+) -> Result<()> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "INSERT OR REPLACE INTO ncm_processed(source_key, ncm_name, ncm_size, processed_at)
+         VALUES(?1, ?2, ?3, ?4)",
+        params![source_key, ncm_name, ncm_size, now_ms],
+    )?;
+    Ok(())
 }
 
 /// 只在该值与库中不同（或库中为空）时刷新文件创建时间。
@@ -417,6 +545,7 @@ fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<TrackView> {
         genre: row.get(17)?,
         year: row.get(18)?,
         has_lyrics: track_has_lyrics(&row.get::<_, String>(13)?),
+        unavailable: row.get::<_, i64>(19)? != 0,
     })
 }
 
@@ -428,10 +557,11 @@ pub fn list_tracks(
     q: Option<&str>,
     quality: Option<&str>,
     favorite_only: bool,
+    unavailable_only: bool,
 ) -> Result<Vec<TrackView>> {
     let mut sql = String::from(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL",
     );
@@ -470,11 +600,15 @@ pub fn list_tracks(
         }
         _ => {}
     }
+    // v0.17.7：仅看不可访问曲目（正向筛选；默认关闭时全部含 ⚠ 标记项）。
+    if unavailable_only {
+        clauses.push("dr.unavailable = 1".to_string());
+    }
     if favorite_only {
         clauses.push(format!("dr.favorite = ?{idx}"));
         fav_val = 1;
         has_fav = true;
-        // idx 在 favorite 子句之后不再被读取（它是最后一个过滤条件），无需自增。
+        // favorite 是最后一个带参数的过滤条件，idx 不再被读取。
     }
     for c in &clauses {
         sql.push_str(" AND ");
@@ -518,11 +652,28 @@ pub fn get_track_by_local_id(conn: &Connection, local_id: i64) -> Result<Option<
     let opt: Option<TrackView> = conn
         .query_row(
             "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
              FROM download_records dr
              WHERE dr.local_id=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
              ORDER BY dr.local_id DESC LIMIT 1",
             params![local_id],
+            track_from_row,
+        )
+        .optional()?;
+    Ok(opt)
+}
+
+/// 按归位后的文件路径取完整曲目视图（导入落库后回读增量明细用）。
+/// 与 `get_track_by_local_id` 同一套列序，复用 `track_from_row`。
+pub fn get_track_by_path(conn: &Connection, file_path: &str) -> Result<Option<TrackView>> {
+    let opt: Option<TrackView> = conn
+        .query_row(
+            "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
+                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
+             FROM download_records dr
+             WHERE dr.file_path=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
+             ORDER BY dr.local_id DESC LIMIT 1",
+            params![file_path],
             track_from_row,
         )
         .optional()?;
@@ -539,37 +690,49 @@ pub fn set_favorite(conn: &Connection, local_id: i64, favorite: bool) -> Result<
     Ok(n)
 }
 
-/// 孤儿清理：删除 download_records 中 status='downloaded' 且 file_path 指向的文件在磁盘上
-/// 已不存在的记录。用于检测用户在工具外删除/移动的文件，使曲库索引与磁盘一致。
-///
-/// 直接校验磁盘存在性（而非按路径字符串比对），规避 Windows 下大小写/分隔符差异导致的误判。
-pub fn prune_missing(conn: &Connection) -> Result<u32> {
-    let paths: Vec<String> = {
+/// v0.17.7：扫描对账三段式的第②③段 —— 不可访问打标/复核恢复 + 孤儿清理。
+/// 不再自动删库（本地文件暂时读不到可能是占用/写入中/权限问题）：
+/// - `metadata` 失败或空文件 且当前未标记 → 打 `unavailable=1`（首次记录 `unavailable_at`）；
+/// - 可访问（metadata 成功且非空）且当前已标记 → 清标（文件被放回 / 服务器恢复）；
+/// - 孤儿清理只针对「真删记录」遗留的 playlist_items（trash_track 删索引后本会清，这里是历史兜底）。
+/// 返回 `(新标记数, 恢复数)`。
+pub fn reconcile_unavailable(conn: &Connection) -> Result<(u32, u32)> {
+    let rows: Vec<(i64, String, i64)> = {
         let mut stmt = conn.prepare(
-            "SELECT file_path FROM download_records WHERE status='downloaded' AND file_path IS NOT NULL",
+            "SELECT local_id, file_path, unavailable FROM download_records
+             WHERE status='downloaded' AND file_path IS NOT NULL",
         )?;
         let mut out = Vec::new();
-        let rows = stmt.query_map((), |r| r.get::<_, String>(0))?;
+        let rows = stmt.query_map((), |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        })?;
         for r in rows {
             out.push(r?);
         }
         out
     };
-    let mut removed = 0u32;
-    for p in &paths {
-        if std::fs::metadata(p).is_err() {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut marked = 0u32;
+    let mut recovered = 0u32;
+    for (local_id, path, current) in rows {
+        let accessible = std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
+        if !accessible && current == 0 {
             conn.execute(
-                "DELETE FROM download_records WHERE file_path=?1 AND status='downloaded'",
-                params![p],
+                "UPDATE download_records SET unavailable=1, unavailable_at=?1 WHERE local_id=?2",
+                params![now_ms, local_id],
             )?;
-            removed += 1;
+            marked += 1;
+        } else if accessible && current != 0 {
+            conn.execute(
+                "UPDATE download_records SET unavailable=0, unavailable_at=NULL WHERE local_id=?1",
+                params![local_id],
+            )?;
+            recovered += 1;
         }
     }
-    // 曲目记录消失后，playlist_items 里指向它的条目就成孤儿：
-    //   - 左侧 track_count 用 COUNT(*) 仍计入，右侧 get_playlist_tracks 用 JOIN 取不到 → 计数与列表不符；
-    //   - 播放队列遇到失效 local_id 会中断（FR-18 要求跳过并提示）。
-    // 这里按 NOT EXISTS 全量清扫，顺带修掉旧版本只删 download_records 留下的历史孤儿。
-    // playlist_items 对 download_records 没有外键，必须显式清理。
     conn.execute(
         "DELETE FROM playlist_items
          WHERE NOT EXISTS (
@@ -577,7 +740,77 @@ pub fn prune_missing(conn: &Connection) -> Result<u32> {
          )",
         [],
     )?;
-    Ok(removed)
+    Ok((marked, recovered))
+}
+
+/// v0.17.7：单点打标（播放 404 / verify 判定文件不可访问时）。
+/// `unavailable_at` 只在首次标记时写入（COALESCE），保留「首次失效时刻」语义。
+pub fn mark_unavailable(conn: &Connection, local_id: i64) -> Result<()> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "UPDATE download_records SET unavailable=1, unavailable_at=COALESCE(unavailable_at, ?1)
+         WHERE local_id=?2",
+        params![now_ms, local_id],
+    )?;
+    Ok(())
+}
+
+/// v0.17.7：单点清标（verify 复核 / 双击恢复成功）。
+pub fn clear_unavailable(conn: &Connection, local_id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE download_records SET unavailable=0, unavailable_at=NULL WHERE local_id=?1",
+        params![local_id],
+    )?;
+    Ok(())
+}
+
+/// v0.17.7：原位恢复（曲源重新导入命中不可访问记录时）。
+/// 把新文件的归位路径与新元数据写回**同一条**记录并清标，保留 local_id →
+/// 播放列表 / 收藏 / 历史引用全部不断。source_id 与 NCM 短路来源一并不覆盖（保留原值）。
+pub fn restore_unavailable_record(
+    conn: &Connection,
+    local_id: i64,
+    file_path: &str,
+    file_size: i64,
+    file_mtime: i64,
+    format: Option<&str>,
+    sample_rate: Option<i64>,
+    bit_depth: Option<i64>,
+    bitrate: Option<i64>,
+    channels: Option<i64>,
+    duration_ms: Option<i64>,
+    quality_tier: Option<&str>,
+    genre: Option<&str>,
+    year: Option<i64>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE download_records SET file_path=?1, file_size=?2, file_mtime=?3, format=?4,
+             sample_rate=?5, bit_depth=?6, bitrate=?7, channels=?8, duration_ms=?9,
+             quality_tier=?10, genre=?11, year=?12,
+             unavailable=0, unavailable_at=NULL, status='downloaded'
+         WHERE local_id=?13",
+        params![
+            file_path, file_size, file_mtime, format, sample_rate, bit_depth, bitrate, channels,
+            duration_ms, quality_tier, genre, year, local_id
+        ],
+    )?;
+    Ok(())
+}
+
+/// v0.17.7：列出所有当前不可访问的曲目 ID（供谓词/单测；扫描复核本身在 reconcile 内完成）。
+pub fn list_unavailable_ids(conn: &Connection) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT local_id FROM download_records WHERE unavailable=1 AND status='downloaded'",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
 }
 
 /// 删除曲目索引：连同所有播放列表里指向它的条目一起清掉（单个事务）。
@@ -944,7 +1177,7 @@ pub fn list_artists(conn: &Connection) -> Result<Vec<GroupView>> {
 pub fn get_tracks_by_album(conn: &Connection, album: &str) -> Result<Vec<TrackView>> {
     let mut stmt = conn.prepare(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL
            AND COALESCE(NULLIF(dr.album,''),'未知专辑')=?1
@@ -958,7 +1191,7 @@ pub fn get_tracks_by_album(conn: &Connection, album: &str) -> Result<Vec<TrackVi
 pub fn get_tracks_by_artist(conn: &Connection, artist: &str) -> Result<Vec<TrackView>> {
     let mut stmt = conn.prepare(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL
            AND COALESCE(NULLIF(dr.artist,''),'未知艺人')=?1
@@ -997,7 +1230,7 @@ pub fn get_tracks_by_source(
     known_ids: &[String],
 ) -> Result<Vec<TrackView>> {
     let select = "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND ";
     if source_id != UNSPECIFIED_SOURCE {
@@ -1116,7 +1349,7 @@ mod playlist_tests {
     }
 
     #[test]
-    fn prune_missing_clears_playlist_orphans() {
+    fn reconcile_unavailable_marks_not_deletes_and_clears_real_orphans() {
         let c = test_conn();
         let id = create_playlist(&c, "孤儿测试").unwrap();
         insert_missing_tracks(&c, &[1, 2, 3]);
@@ -1125,12 +1358,22 @@ mod playlist_tests {
         }
         assert_eq!(list_playlists(&c).unwrap()[0].track_count, 3);
 
-        // 旧缺陷：只删 download_records，playlist_items 留下 3 条孤儿，
-        // 左侧计数仍为 3、右侧 JOIN 取不到任何曲目。
-        let removed = prune_missing(&c).unwrap();
-        assert_eq!(removed, 3, "应清掉 3 条失效曲目记录");
-        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 0, "计数必须归零");
-        assert!(get_playlist_tracks(&c, id).unwrap().is_empty());
+        // v0.17.7：文件不存在只打标、不删记录 → 播放列表引用完整保留。
+        let (marked, recovered) = reconcile_unavailable(&c).unwrap();
+        assert_eq!(marked, 3, "3 条文件不存在的记录应被标记");
+        assert_eq!(recovered, 0);
+        assert_eq!(list_unavailable_ids(&c).unwrap().len(), 3);
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 3, "打标不删记录，引用保留");
+        assert_eq!(get_playlist_tracks(&c, id).unwrap().len(), 3);
+
+        // 再次对账：已标记的不重复计数。
+        let (marked2, _) = reconcile_unavailable(&c).unwrap();
+        assert_eq!(marked2, 0, "已标记记录不应重复计数");
+
+        // 真删记录后（模拟用户删除），孤儿条目被清扫。
+        c.execute("DELETE FROM download_records WHERE local_id=1", []).unwrap();
+        let (_, _) = reconcile_unavailable(&c).unwrap();
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 2, "真删后孤儿引用清扫");
 
         // 历史孤儿（旧版本遗留，download_records 里已无对应行）也要被清掉。
         c.execute(
@@ -1138,9 +1381,36 @@ mod playlist_tests {
             params![id],
         )
         .unwrap();
-        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 1);
-        prune_missing(&c).unwrap();
-        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 0, "历史孤儿也要清扫");
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 3);
+        reconcile_unavailable(&c).unwrap();
+        assert_eq!(list_playlists(&c).unwrap()[0].track_count, 2, "历史孤儿也要清扫");
+    }
+
+    #[test]
+    fn unavailable_mark_clear_and_restore_preserves_local_id() {
+        let c = test_conn();
+        insert_missing_tracks(&c, &[10]);
+        mark_unavailable(&c, 10).unwrap();
+        assert_eq!(list_unavailable_ids(&c).unwrap(), vec![10]);
+        // 首次标记时间不因重复打标而变。
+        let t1: i64 = c.query_row("SELECT unavailable_at FROM download_records WHERE local_id=10", [], |r| r.get(0)).unwrap();
+        mark_unavailable(&c, 10).unwrap();
+        let t2: i64 = c.query_row("SELECT unavailable_at FROM download_records WHERE local_id=10", [], |r| r.get(0)).unwrap();
+        assert_eq!(t1, t2, "unavailable_at 保留首次时刻");
+
+        // 原位恢复：写回新路径 + 元数据 + 清标，local_id 不变。
+        restore_unavailable_record(
+            &c, 10, "/lib/restored.flac", 2048, 123, Some("flac"),
+            Some(44100), Some(16), Some(1000), Some(2), Some(5000),
+            Some("lossless"), Some("流行"), Some(2024),
+        ).unwrap();
+        assert!(list_unavailable_ids(&c).unwrap().is_empty());
+        let p: String = c.query_row("SELECT file_path FROM download_records WHERE local_id=10", [], |r| r.get(0)).unwrap();
+        assert_eq!(p, "/lib/restored.flac");
+
+        // 清标幂等。
+        clear_unavailable(&c, 10).unwrap();
+        assert!(list_unavailable_ids(&c).unwrap().is_empty());
     }
 
     #[test]
@@ -1322,6 +1592,7 @@ mod group_tests {
             None,
             source_id,
             None,
+            None,
         )
         .unwrap()
     }
@@ -1447,6 +1718,7 @@ mod ncm_tests {
         let cols = columns(&c);
         assert!(cols.iter().any(|x| x == "ncm_origin_id"));
         assert!(cols.iter().any(|x| x == "ncm_original_name"));
+        assert!(cols.iter().any(|x| x == "ncm_original_size"));
         let idx: String = c
             .query_row(
                 "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_dr_ncm_origin'",
@@ -1455,6 +1727,14 @@ mod ncm_tests {
             )
             .unwrap();
         assert_eq!(idx, "idx_dr_ncm_origin");
+        let size_idx: String = c
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_dr_ncm_origin_size'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(size_idx, "idx_dr_ncm_origin_size");
     }
 
     #[test]
@@ -1476,22 +1756,65 @@ mod ncm_tests {
         assert!(cols.iter().any(|x| x == "genre"));
         assert!(cols.iter().any(|x| x == "ncm_origin_id"));
         assert!(cols.iter().any(|x| x == "ncm_original_name"));
+        assert!(cols.iter().any(|x| x == "ncm_original_size"));
     }
 
     #[test]
-    fn ncm_conversion_exists_matches_exact_source_and_name() {
+    fn ncm_conversion_exists_matches_exact_source_name_and_size() {
         let c = Connection::open_in_memory().unwrap();
         init_schema(&c).unwrap();
         c.execute(
             "INSERT INTO download_records(local_id,source_kind,status,file_path,name,
-             ncm_origin_id,ncm_original_name)
-             VALUES (1,'src-1','downloaded','/lib/a.flac','A','src-1','song.ncm')",
+             ncm_origin_id,ncm_original_name,ncm_original_size)
+             VALUES (1,'src-1','downloaded','/lib/a.flac','A','src-1','song.ncm',1024)",
             [],
         )
         .unwrap();
-        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm").unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-2", "song.ncm").unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-1", "other.ncm").unwrap());
+        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
+        // 同名但更高清（size 变大）→ 不命中，让高清版正常转换入库。
+        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 51200).unwrap());
+        assert!(!ncm_conversion_exists(&c, "src-2", "song.ncm", 1024).unwrap());
+        assert!(!ncm_conversion_exists(&c, "src-1", "other.ncm", 1024).unwrap());
+        // 历史 size=NULL → 不命中（降级为多转一次）。
+        c.execute(
+            "UPDATE download_records SET ncm_original_size=NULL WHERE local_id=1",
+            [],
+        )
+        .unwrap();
+        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
+        // 回填后命中；再回填新版本 size 会覆盖（等价/更差判重不落库时避免重复转换）。
+        assert_eq!(backfill_ncm_original_size(&c, "src-1", "song.ncm", 2048).unwrap(), 1);
+        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
+        assert_eq!(backfill_ncm_original_size(&c, "src-1", "song.ncm", 9999).unwrap(), 1);
+        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 9999).unwrap());
+        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
+    }
+
+    #[test]
+    fn ncm_processed_cache_is_triple_keyed_and_independent_of_origin_columns() {
+        // v0.17.8：缓存表不依赖 download_records 的 ncm_origin 三列（旧库为 NULL 也能用）。
+        let c = Connection::open_in_memory().unwrap();
+        init_schema(&c).unwrap();
+        // 故意不插入任何 download_records 记录（模拟旧库无 ncm_origin 信息）。
+        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        // 转换成功后无条件记一笔（哪怕后续判重 Skip 不入库）。
+        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        // 三元组任一不同都不命中：来源不同 / 名字不同 / size 不同（高清版）。
+        assert!(!ncm_processed_exists(&c, "other-source", "song.ncm", 1024).unwrap());
+        assert!(!ncm_processed_exists(&c, "CloudMusic", "other.ncm", 1024).unwrap());
+        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        // 同名高清版转换后另记一条，旧 size 仍在（各自独立短路）。
+        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 51200).unwrap();
+        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        // 同三元组重复写幂等（主键约束）。
+        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        let cnt: i64 = c.query_row(
+            "SELECT COUNT(*) FROM ncm_processed WHERE source_key='CloudMusic' AND ncm_name='song.ncm'",
+            [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(cnt, 2, "两个 size 各一条，重复写不新增");
     }
 }
 

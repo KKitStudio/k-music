@@ -42,6 +42,13 @@ pub struct Config {
     /// 界面偏好（歌曲列表显示列等）。缺失时回退默认，向后兼容旧配置。
     #[serde(default)]
     pub ui: UiConfig,
+    /// v0.16.18 拆出的非界面偏好；运行期与 `ui` 中同名键保持同步。
+    #[serde(default)]
+    pub playback: PlaybackConfig,
+    #[serde(default)]
+    pub network: NetworkConfig,
+    #[serde(default)]
+    pub window: WindowConfig,
     /// 曲库来源（歌曲更新源）数组。app 级；旧配置缺失时回退空数组。
     #[serde(default)]
     pub sources: Vec<SourceEntry>,
@@ -54,13 +61,11 @@ pub struct PathsConfig {
     /// 曲库根 = .mt 的父目录（扫描根）。运行时由 app_data.parent() 推导，不持久化绝对路径。
     #[serde(default)]
     pub download_root: PathBuf,
+    /// NCM 转换中转目录（= <曲库根>/.mt/convert）：只放转换用临时副本，用完即清。
+    /// 位于 .mt 内，扫描天然跳过；原始 .ncm 一律留在源曲源，不在此归档、不暂存。
+    /// v0.17.3 起取代旧 download_dir / download_ing_dir / ncm_raw_dir / pendingNcm。
     #[serde(default)]
-    pub download_dir: PathBuf,
-    #[serde(default)]
-    pub download_ing_dir: PathBuf,
-    /// 已转换 ncm 的原始 .ncm 归档（= download_dir/ncm）。顶层 _ncm_raw 已废弃，统一到 download 体系。
-    #[serde(default)]
-    pub ncm_raw_dir: PathBuf,
+    pub convert_dir: PathBuf,
 }
 
 /// 网易云音乐（本地导入源）。2026-10-29 起不再含登录/下载能力：
@@ -192,21 +197,115 @@ fn default_match_strategy() -> String {
     "clean_name_db".to_string()
 }
 
+// ---- 歌曲筛选设置（app 级 [import]）：0 表示该维度不启用 ----
+pub const MIN_IMPORT_SIZE_KB_DEFAULT: u32 = 500;
+pub const MIN_IMPORT_SIZE_KB_MAX: u32 = 102400;
+pub const MIN_IMPORT_DURATION_SEC_DEFAULT: u32 = 30;
+pub const MIN_IMPORT_DURATION_SEC_MAX: u32 = 3600;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportConfig {
     #[serde(default = "default_import_mode")]
     pub default_mode: String,
+    /// 最小文件大小（KB）。0 = 不启用。
+    #[serde(default = "default_min_size_kb", deserialize_with = "de_min_size_kb")]
+    pub min_size_kb: u32,
+    /// 最短时长（秒）。0 = 不启用。
+    #[serde(default = "default_min_duration_sec", deserialize_with = "de_min_duration_sec")]
+    pub min_duration_sec: u32,
+    /// 启动扫描完成后是否自动更新所有启用的曲源。默认关闭，避免每次启动都产生 I/O。
+    #[serde(default)]
+    pub auto_update_sources_on_start: bool,
 }
 
 impl Default for ImportConfig {
     fn default() -> Self {
-        Self { default_mode: default_import_mode() }
+        Self {
+            default_mode: default_import_mode(),
+            min_size_kb: default_min_size_kb(),
+            min_duration_sec: default_min_duration_sec(),
+            auto_update_sources_on_start: false,
+        }
+    }
+}
+
+impl ImportConfig {
+    /// 越界值回退默认；0 是合法的「不启用」值，不参与钳制。
+    pub fn sanitize(&mut self) {
+        if self.min_size_kb > MIN_IMPORT_SIZE_KB_MAX {
+            self.min_size_kb = default_min_size_kb();
+        }
+        if self.min_duration_sec > MIN_IMPORT_DURATION_SEC_MAX {
+            self.min_duration_sec = default_min_duration_sec();
+        }
+    }
+
+    /// 两个已启用条件同时满足才允许入库（AND）。时长未知时无法证明「够长」，按不达标处理。
+    pub fn passes_filter(&self, size_bytes: i64, duration_ms: Option<i64>) -> bool {
+        if self.min_size_kb > 0 && size_bytes < self.min_size_kb as i64 * 1024 {
+            return false;
+        }
+        if self.min_duration_sec > 0 {
+            let Some(ms) = duration_ms else { return false };
+            if ms / 1000 < self.min_duration_sec as i64 {
+                return false;
+            }
+        }
+        true
     }
 }
 
 /// 导入方式默认值（copy / move）。
 fn default_import_mode() -> String {
     "copy".to_string()
+}
+fn default_min_size_kb() -> u32 { MIN_IMPORT_SIZE_KB_DEFAULT }
+fn default_min_duration_sec() -> u32 { MIN_IMPORT_DURATION_SEC_DEFAULT }
+
+/// 坏值（非数字 / 负数 / NaN / 越界）回退默认。
+pub fn clamp_min_size_kb(v: f64) -> u32 {
+    if !v.is_finite() || v < 0.0 || v > MIN_IMPORT_SIZE_KB_MAX as f64 {
+        default_min_size_kb()
+    } else {
+        v.round() as u32
+    }
+}
+pub fn clamp_min_duration_sec(v: f64) -> u32 {
+    if !v.is_finite() || v < 0.0 || v > MIN_IMPORT_DURATION_SEC_MAX as f64 {
+        default_min_duration_sec()
+    } else {
+        v.round() as u32
+    }
+}
+
+fn de_min_size_kb<'de, D>(de: D) -> std::result::Result<u32, D::Error>
+where D: serde::Deserializer<'de> { de_import_u32(de, default_min_size_kb(), clamp_min_size_kb) }
+fn de_min_duration_sec<'de, D>(de: D) -> std::result::Result<u32, D::Error>
+where D: serde::Deserializer<'de> { de_import_u32(de, default_min_duration_sec(), clamp_min_duration_sec) }
+
+fn de_import_u32<'de, D>(
+    de: D,
+    fallback: u32,
+    clamp: fn(f64) -> u32,
+) -> std::result::Result<u32, D::Error>
+where D: serde::Deserializer<'de> {
+    use serde::de::{Error, Visitor};
+    use std::fmt;
+    struct U32Visitor(u32, fn(f64) -> u32);
+    impl<'de> Visitor<'de> for U32Visitor {
+        type Value = u32;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("非负整数（也接受数字字符串）") }
+        fn visit_i64<E: Error>(self, v: i64) -> std::result::Result<u32, E> { Ok((self.1)(v as f64)) }
+        fn visit_u64<E: Error>(self, v: u64) -> std::result::Result<u32, E> { Ok((self.1)(v as f64)) }
+        fn visit_f64<E: Error>(self, v: f64) -> std::result::Result<u32, E> { Ok((self.1)(v)) }
+        fn visit_str<E: Error>(self, v: &str) -> std::result::Result<u32, E> {
+            Ok((self.1)(v.trim().parse::<f64>().unwrap_or(f64::NAN)))
+        }
+        fn visit_bool<E: Error>(self, _v: bool) -> std::result::Result<u32, E> { Ok(self.0) }
+        fn visit_none<E: Error>(self) -> std::result::Result<u32, E> { Ok(self.0) }
+        fn visit_unit<E: Error>(self) -> std::result::Result<u32, E> { Ok(self.0) }
+    }
+    de.deserialize_any(U32Visitor(fallback, clamp))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -315,6 +414,11 @@ pub const UPDATE_INTERVAL_DEFAULT: &str = "daily";
 fn default_sidebar_width() -> u32 { SIDEBAR_WIDTH_DEFAULT }
 fn default_group_width() -> u32 { GROUP_WIDTH_DEFAULT }
 fn default_volume() -> u32 { VOLUME_DEFAULT }
+/// 音量接口写入的宽容钳制：坏值回默认，合法值四舍五入到 [0, 100]。
+pub fn clamp_volume(n: f64) -> u32 {
+    if !n.is_finite() { return VOLUME_DEFAULT; }
+    (n.round() as u64).min(100) as u32
+}
 fn default_lyrics_opacity() -> u32 { LYRICS_OPACITY_DEFAULT }
 fn default_skin_blur() -> u32 { SKIN_BLUR_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
@@ -520,7 +624,7 @@ pub struct UiConfig {
     pub theme: String,
     /// 手动主题色（#RRGGBB，空串表示用各布局皮肤的出厂默认色）。
     /// #37 起恢复消费：前端写 `--primary` / `--primary-dark`，并同步原生标题栏颜色。
-    /// 默认 #4F7CFF（更亮品牌蓝，浅色/深色都醒目），作为清除背景皮肤后的回退强调色。
+    /// 默认 Radix blue 9 #0090ff（与 modern.css 出厂色一致），作为清除背景皮肤后的回退强调色。
     #[serde(default = "default_accent")]
     pub accent: String,
     /// 皮肤类型：""(无皮肤) / preset(预设渐变) / custom(自定义图片)。默认 preset（深海蓝背景）。
@@ -531,7 +635,7 @@ pub struct UiConfig {
     pub skin_preset: String,
     /// 皮肤背景自动提取的强调色（#RRGGBB）。#37 起恢复消费：选图片时 64×64 canvas 取色，
     /// 落盘后首屏脚本可提前预设，重启无需重新解码图片；无皮肤时应为空串。
-    /// 默认 #4F7CFF（更亮品牌蓝，与出厂强调色一致，深海背景的自动强调色）。
+    /// 默认 Radix blue 9 #0090ff（与出厂强调色一致，深海背景的自动强调色）。
     #[serde(default = "default_skin_accent")]
     pub skin_accent: String,
     /// 布局皮肤：v0.15.0 起唯一 modern；字段保留兼容旧配置，读时归一。
@@ -862,16 +966,125 @@ impl UiConfig {
     }
 }
 
+// ---- v0.16.18：从 [ui] 拆出的非界面偏好（双读兼容：新段优先，旧 [ui] 键兜底）----
+
+/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybackConfig {
+    #[serde(default = "default_auto_playlist_count", deserialize_with = "de_auto_playlist_count")]
+    pub auto_playlist_count: u32,
+    #[serde(default = "default_volume", deserialize_with = "de_ui_u32")]
+    pub volume: u32,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+impl Default for PlaybackConfig {
+    fn default() -> Self {
+        Self {
+            auto_playlist_count: default_auto_playlist_count(),
+            volume: default_volume(),
+            muted: false,
+        }
+    }
+}
+
+impl PlaybackConfig {
+    pub fn from_ui(ui: &UiConfig) -> Self {
+        Self { auto_playlist_count: ui.auto_playlist_count, volume: ui.volume, muted: ui.muted }
+    }
+    /// 与 `UiConfig::sanitize()` 对这三项的规则保持一致。
+    pub fn sanitize(&mut self) {
+        self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX).max(AUTO_PLAYLIST_COUNT_MIN);
+        self.volume = self.volume.min(100);
+    }
+    pub fn apply_to_ui(&self, ui: &mut UiConfig) {
+        ui.auto_playlist_count = self.auto_playlist_count;
+        ui.volume = self.volume;
+        ui.muted = self.muted;
+    }
+}
+
+/// 联网偏好（app 级 `[network]`）：总闸 + 版本检测子项，默认全关。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub network_enabled: bool,
+    #[serde(default)]
+    pub update_check_enabled: bool,
+    #[serde(default = "default_update_source", deserialize_with = "de_ui_enum_string")]
+    pub update_source: String,
+    #[serde(default = "default_update_interval", deserialize_with = "de_ui_enum_string")]
+    pub update_check_interval: String,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            network_enabled: false,
+            update_check_enabled: false,
+            update_source: default_update_source(),
+            update_check_interval: default_update_interval(),
+        }
+    }
+}
+
+impl NetworkConfig {
+    pub fn from_ui(ui: &UiConfig) -> Self {
+        Self {
+            network_enabled: ui.network_enabled,
+            update_check_enabled: ui.update_check_enabled,
+            update_source: ui.update_source.clone(),
+            update_check_interval: ui.update_check_interval.clone(),
+        }
+    }
+    pub fn sanitize(&mut self) {
+        self.update_source = clamp_update_source(&self.update_source);
+        self.update_check_interval = clamp_update_interval(&self.update_check_interval);
+    }
+    pub fn apply_to_ui(&self, ui: &mut UiConfig) {
+        ui.network_enabled = self.network_enabled;
+        ui.update_check_enabled = self.update_check_enabled;
+        ui.update_source = self.update_source.clone();
+        ui.update_check_interval = self.update_check_interval.clone();
+    }
+}
+
+/// 窗口行为偏好（app 级 `[window]`）：关闭 / 最小化到托盘，默认关闭。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowConfig {
+    #[serde(default)]
+    pub close_to_tray: bool,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self { close_to_tray: false, minimize_to_tray: false }
+    }
+}
+
+impl WindowConfig {
+    pub fn from_ui(ui: &UiConfig) -> Self {
+        Self { close_to_tray: ui.close_to_tray, minimize_to_tray: ui.minimize_to_tray }
+    }
+    pub fn apply_to_ui(&self, ui: &mut UiConfig) {
+        ui.close_to_tray = self.close_to_tray;
+        ui.minimize_to_tray = self.minimize_to_tray;
+    }
+}
+
 /// 合法的主题模式（与前端 #ap-theme-seg 的三个分段按钮一致）。
 pub const THEME_MODES: [&str; 3] = ["light", "system", "dark"];
 
 fn default_theme() -> String {
     "light".to_string()
 }
-/// 手动主题色出厂默认：更亮品牌蓝 #4F7CFF（浅色/深色都醒目，替代 0.11.3 的深海军蓝）。
+/// 手动主题色出厂默认：Radix blue 9 #0090ff（与 modern.css 出厂色、色板蓝预设同源）。
 /// 作为清除背景皮肤后的回退强调色（空串会退回到各布局皮肤 CSS 出厂色，故此处显式给出）。
 fn default_accent() -> String {
-    "#4F7CFF".to_string()
+    "#0090ff".to_string()
 }
 /// 背景皮肤类型出厂默认：preset（深海蓝渐变背景）。
 fn default_skin_type() -> String {
@@ -881,9 +1094,9 @@ fn default_skin_type() -> String {
 fn default_skin_preset() -> String {
     "ocean".to_string()
 }
-/// 背景皮肤自动强调色出厂默认：更亮品牌蓝 #4F7CFF（与出厂强调色一致）。
+/// 背景皮肤自动强调色出厂默认：Radix blue 9 #0090ff（与出厂强调色一致）。
 fn default_skin_accent() -> String {
-    "#4F7CFF".to_string()
+    "#0090ff".to_string()
 }
 /// 出厂即携带完整外观方案（modern + 深海蓝 + 图标蓝），首跑须保留默认而非清空。
 fn default_appearance_saved() -> bool {
@@ -1073,6 +1286,13 @@ pub struct AppSettings {
     pub logging: LoggingConfig,
     #[serde(default)]
     pub ui: UiConfig,
+    /// v0.16.18 起非 UI 偏好拆到独立段；`None` = 老配置未写新段，回退读 `[ui]` 同名键。
+    #[serde(default)]
+    pub playback: Option<PlaybackConfig>,
+    #[serde(default)]
+    pub network: Option<NetworkConfig>,
+    #[serde(default)]
+    pub window: Option<WindowConfig>,
     /// 曲库来源数组（`[[sources]]`）。缺失时回退空数组，兼容旧配置。
     ///
     /// 空数组时**不写出**该键：`toml::to_string_pretty` 对空 Vec 会生成顶层
@@ -1175,6 +1395,9 @@ pub fn default_app_settings() -> AppSettings {
         },
         import: ImportConfig {
             default_mode: "copy".into(),
+            min_size_kb: default_min_size_kb(),
+            min_duration_sec: default_min_duration_sec(),
+            auto_update_sources_on_start: false,
         },
         server: ServerConfig {
             host: "127.0.0.1".into(),
@@ -1184,6 +1407,9 @@ pub fn default_app_settings() -> AppSettings {
             level: "info".into(),
         },
         ui: UiConfig::default(),
+        playback: Some(PlaybackConfig::default()),
+        network: Some(NetworkConfig::default()),
+        window: Some(WindowConfig::default()),
         sources: Vec::new(),
     }
 }
@@ -1196,9 +1422,7 @@ pub fn default_library_settings(library_dir: &Path) -> LibrarySettings {
         paths: PathsConfig {
             app_data: mt.clone(),
             download_root: library_dir.to_path_buf(),
-            download_dir: library_dir.join("download"),
-            download_ing_dir: library_dir.join("download").join("ing"),
-            ncm_raw_dir: library_dir.join("download").join("ncm"),
+            convert_dir: mt.join("convert"),
         },
         library: LibraryConfig {
             file_scheme: "artist_album".into(),
@@ -1263,18 +1487,46 @@ impl Config {
         // 界面偏好统一归一化（布局风格限定 1/2、列宽占比限定范围且总和为 100），
         // 防止用户手改配置写出越界值导致前端渲染异常。
         let mut ui = app.ui.clone();
+        // v0.16.18 双读兼容：新段存在时优先，未写新段的老配置沿用 [ui] 同名键。
+        let mut playback = app.playback.clone().unwrap_or_else(|| PlaybackConfig::from_ui(&ui));
+        playback.sanitize();
+        playback.apply_to_ui(&mut ui);
+        let mut network = app.network.clone().unwrap_or_else(|| NetworkConfig::from_ui(&ui));
+        network.sanitize();
+        network.apply_to_ui(&mut ui);
+        let window = app.window.clone().unwrap_or_else(|| WindowConfig::from_ui(&ui));
+        window.apply_to_ui(&mut ui);
         ui.sanitize();
+        // 归一化后再回写一次，保证 Config.ui 与三组新段在内存里始终一致。
+        playback.apply_to_ui(&mut ui);
+        network.apply_to_ui(&mut ui);
+        window.apply_to_ui(&mut ui);
+        let mut import = app.import.clone();
+        import.sanitize();
+        // v0.17.3：老配置无 convert_dir 键（serde default 为空）时，从曲库根推导
+        // `<曲库根>/.mt/convert`；app_data 同理兜底。这样老库加载后中转目录自动归位，
+        // 无需物理迁移（用户内测阶段已清空曲库）。
+        let mut paths = lib.paths.clone();
+        if paths.convert_dir.as_os_str().is_empty() && !paths.download_root.as_os_str().is_empty() {
+            paths.convert_dir = paths.app_data.join("convert");
+            if paths.convert_dir.as_os_str().is_empty() {
+                paths.convert_dir = paths.download_root.join(".mt").join("convert");
+            }
+        }
         Config {
             last_library_dir: app.last_library_dir.clone(),
-            paths: lib.paths.clone(),
+            paths,
             netease: app.netease.clone(),
             ncm: app.ncm.clone(),
             scanner: app.scanner.clone(),
-            import: app.import.clone(),
+            import,
             library: lib.library.clone(),
             server: app.server.clone(),
             logging: app.logging.clone(),
             ui,
+            playback,
+            network,
+            window,
             sources: app.sources.clone(),
         }
     }
@@ -1295,6 +1547,9 @@ impl Config {
                 server: self.server.clone(),
                 logging: self.logging.clone(),
                 ui: self.ui.clone(),
+                playback: Some(self.playback.clone()),
+                network: Some(self.network.clone()),
+                window: Some(self.window.clone()),
                 sources: self.sources.clone(),
             },
             LibrarySettings {
@@ -1310,16 +1565,13 @@ impl Config {
         self.paths.app_data.join("app.log")
     }
 
-    /// 确保运行时目录（app_data / download_root / download 体系 / ncm 归档）存在。
+    /// 确保运行时目录（app_data / 曲库根 / .mt/convert 转换中转 / plugin）存在。
+    /// v0.17.3 起不再创建 download / download/ing / ncm 归档 / pendingNcm（中间态收敛到 convert_dir）。
     pub fn ensure_dirs(&self) -> Result<()> {
-        let pending = self.paths.pending_ncm_dir();
         let plugin = plugin_dir();
         for d in [&self.paths.app_data,
                   &self.paths.download_root,
-                  &self.paths.download_dir,
-                  &self.paths.download_ing_dir,
-                  &self.paths.ncm_raw_dir,
-                  &pending,
+                  &self.paths.convert_dir,
                   &plugin] {
             std::fs::create_dir_all(d)?;
         }
@@ -1541,29 +1793,36 @@ pub fn read_ui_tray_flags(path: &Path) -> (bool, bool) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return (false, false);
     };
-    let mut close_to_tray = false;
-    let mut minimize_to_tray = false;
-    let mut in_ui = false;
-    for line in text.lines() {
-        let t = line.trim();
-        if t == "[ui]" {
-            in_ui = true;
-            continue;
+    fn scan_section(text: &str, header: &str) -> Option<(bool, bool)> {
+        let mut close = false;
+        let mut minimize = false;
+        let mut in_section = false;
+        let mut seen = false;
+        for line in text.lines() {
+            let t = line.trim();
+            if t == header {
+                in_section = true;
+                continue;
+            }
+            if in_section && t.starts_with('[') {
+                break;
+            }
+            if !in_section {
+                continue;
+            }
+            let Some((k, v)) = t.split_once('=') else { continue };
+            match k.trim() {
+                "close_to_tray" => { close = v.trim() == "true"; seen = true; }
+                "minimize_to_tray" => { minimize = v.trim() == "true"; seen = true; }
+                _ => {}
+            }
         }
-        if in_ui && t.starts_with('[') {
-            break; // 进入下一个表头，[ui] 段结束
-        }
-        if !in_ui {
-            continue;
-        }
-        let Some((k, v)) = t.split_once('=') else { continue };
-        match k.trim() {
-            "close_to_tray" => close_to_tray = v.trim() == "true",
-            "minimize_to_tray" => minimize_to_tray = v.trim() == "true",
-            _ => {}
-        }
+        if seen { Some((close, minimize)) } else { None }
     }
-    (close_to_tray, minimize_to_tray)
+    // v0.16.18：新 [window] 段优先；老配置仍留在 [ui] 段时兜底。
+    scan_section(&text, "[window]")
+        .or_else(|| scan_section(&text, "[ui]"))
+        .unwrap_or((false, false))
 }
 
 /// 计算一行 TOML 中未闭合的括号深度（忽略字符串字面量与行注释内的括号）。
@@ -1602,36 +1861,26 @@ fn toml_bracket_depth(line: &str) -> i32 {
     depth
 }
 
-/// 就地更新配置文件中的 `[ui]` 段（显示列 / 布局风格 / 列宽比例）。
-///
-/// **只改 `[ui]` 段内的已知键**：段内注释、未知键、既有键序原样保留
-/// （与 `inject_meta` 同一策略——运行时改界面偏好不应破坏用户手写的内容）。
-/// 缺失的键追加到段尾；若原文没有 `[ui]` 段，则在文件末尾追加整段。
-pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
-    // 序列化为「键 → 单行 TOML 值」，便于逐键替换。
-    let table: toml::Table = toml::Value::try_from(ui)
-        .ok()
-        .and_then(|v| v.as_table().cloned())
-        .unwrap_or_default();
+/// 通用就地更新：只改指定段内的已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
+pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &toml::Table) -> String {
     let mut new_line_for: std::collections::BTreeMap<String, String> = Default::default();
-    for f in UI_FIELD_ORDER {
-        if let Some(v) = table.get(f) {
+    for f in field_order {
+        if let Some(v) = table.get(*f) {
             new_line_for.insert(f.to_string(), format!("{} = {}", f, v.to_string()));
         }
     }
-
+    let header = format!("[{section}]");
     let mut out: Vec<String> = Vec::new();
     let mut lines = text.lines().peekable();
     let mut found = false;
     let mut written: std::collections::BTreeSet<String> = Default::default();
     while let Some(line) = lines.next() {
-        if line.trim() == "[ui]" {
+        if line.trim() == header {
             found = true;
-            out.push("[ui]".to_string());
-            // 逐行处理 [ui] 段：已知键 → 替换为新值；注释 / 未知键 → 原样保留。
+            out.push(header.clone());
             while let Some(l) = lines.peek() {
                 if l.trim_start().starts_with('[') {
-                    break; // 下一个表头 → [ui] 段结束
+                    break;
                 }
                 let l = lines.next().unwrap();
                 let key = l.split('=').next().unwrap_or("").trim().to_string();
@@ -1642,8 +1891,6 @@ pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
                 } else {
                     out.push(l.to_string());
                 }
-                // 多行值（多行数组 / 内联表）的续行不参与键匹配：
-                // 已知键被替换时丢弃旧续行，未知键则原样保留。
                 let mut depth = toml_bracket_depth(&l);
                 while depth > 0 {
                     let nl = match lines.peek() {
@@ -1656,10 +1903,9 @@ pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
                     depth += toml_bracket_depth(&nl);
                 }
             }
-            // 补齐本段缺失的已知键（追加到段尾，保持既有键序不变）。
-            for f in UI_FIELD_ORDER {
-                if !written.contains(f) {
-                    if let Some(line) = new_line_for.get(f) {
+            for f in field_order {
+                if !written.contains(*f) {
+                    if let Some(line) = new_line_for.get(*f) {
                         out.push(line.clone());
                     }
                 }
@@ -1668,15 +1914,13 @@ pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
         }
         out.push(line.to_string());
     }
-    if found {
-        // 已在 [ui] 段内补齐，无需额外处理。
-    } else {
+    if !found {
         if !out.is_empty() && !out.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
             out.push(String::new());
         }
-        out.push("[ui]".to_string());
-        for f in UI_FIELD_ORDER {
-            if let Some(line) = new_line_for.get(f) {
+        out.push(header);
+        for f in field_order {
+            if let Some(line) = new_line_for.get(*f) {
                 out.push(line.clone());
             }
         }
@@ -1688,12 +1932,96 @@ pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
     s
 }
 
+fn table_of<T: serde::Serialize>(value: &T) -> toml::Table {
+    toml::Value::try_from(value)
+        .ok()
+        .and_then(|v| v.as_table().cloned())
+        .unwrap_or_default()
+}
+
+/// 就地更新配置文件中的 `[ui]` 段（显示列 / 布局风格 / 列宽比例）。
+pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
+    upsert_section(text, "ui", &UI_FIELD_ORDER, &table_of(ui))
+}
+
 /// 把界面偏好写回 app 配置文件（就地更新 `[ui]` 段，并同步 `[meta]` 版本信息）。
 pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
     let mut normalized = ui.clone();
     normalized.sanitize();
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let new_text = inject_meta(&upsert_ui_section(&text, &normalized), &ConfigMeta::current());
+    std::fs::write(path, new_text)?;
+    Ok(())
+}
+
+const IMPORT_FIELD_ORDER: [&str; 4] = [
+    "default_mode",
+    "min_size_kb",
+    "min_duration_sec",
+    "auto_update_sources_on_start",
+];
+
+/// 就地更新配置文件中的 `[import]` 段（歌曲筛选设置）。
+/// 与 `[ui]` 段同策略：只替换已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
+pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
+    upsert_section(text, "import", &IMPORT_FIELD_ORDER, &table_of(import))
+}
+
+const PLAYBACK_FIELD_ORDER: [&str; 3] = ["auto_playlist_count", "volume", "muted"];
+const NETWORK_FIELD_ORDER: [&str; 4] = [
+    "network_enabled",
+    "update_check_enabled",
+    "update_source",
+    "update_check_interval",
+];
+const WINDOW_FIELD_ORDER: [&str; 2] = ["close_to_tray", "minimize_to_tray"];
+
+pub fn upsert_playback_section(text: &str, pref: &PlaybackConfig) -> String {
+    upsert_section(text, "playback", &PLAYBACK_FIELD_ORDER, &table_of(pref))
+}
+
+pub fn upsert_network_section(text: &str, pref: &NetworkConfig) -> String {
+    upsert_section(text, "network", &NETWORK_FIELD_ORDER, &table_of(pref))
+}
+
+pub fn upsert_window_section(text: &str, pref: &WindowConfig) -> String {
+    upsert_section(text, "window", &WINDOW_FIELD_ORDER, &table_of(pref))
+}
+
+fn write_section_pref(
+    path: &Path,
+    section: &str,
+    order: &[&str],
+    table: toml::Table,
+) -> Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let new_text = inject_meta(&upsert_section(&text, section, order, &table), &ConfigMeta::current());
+    std::fs::write(path, new_text)?;
+    Ok(())
+}
+
+pub fn save_playback_in_place(path: &Path, pref: &PlaybackConfig) -> Result<()> {
+    let mut normalized = pref.clone();
+    normalized.sanitize();
+    write_section_pref(path, "playback", &PLAYBACK_FIELD_ORDER, table_of(&normalized))
+}
+
+pub fn save_network_in_place(path: &Path, pref: &NetworkConfig) -> Result<()> {
+    let mut normalized = pref.clone();
+    normalized.sanitize();
+    write_section_pref(path, "network", &NETWORK_FIELD_ORDER, table_of(&normalized))
+}
+
+pub fn save_window_in_place(path: &Path, pref: &WindowConfig) -> Result<()> {
+    write_section_pref(path, "window", &WINDOW_FIELD_ORDER, table_of(pref))
+}
+
+/// 把歌曲筛选设置写回 app 配置文件（就地更新 `[import]` 段 + 盖 `[meta]` 版本）。
+pub fn save_import_in_place(path: &Path, import: &ImportConfig) -> Result<()> {
+    let mut normalized = import.clone();
+    normalized.sanitize();
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let new_text = inject_meta(&upsert_import_section(&text, &normalized), &ConfigMeta::current());
     std::fs::write(path, new_text)?;
     Ok(())
 }
@@ -2310,9 +2638,7 @@ pub fn load_startup() -> Result<LoadedConfig> {
                 paths: PathsConfig {
                     app_data: guest.clone(),
                     download_root: guest.clone(),
-                    download_dir: guest.join("download"),
-                    download_ing_dir: guest.join("download").join("ing"),
-                    ncm_raw_dir: guest.join("download").join("ncm"),
+                    convert_dir: guest.join("convert"),
                 },
                 library: LibraryConfig {
                     file_scheme: "artist_album".into(),
@@ -2361,7 +2687,7 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
         // 限制长度，避免极端输入影响 UI / 配置可读性。
         trimmed.chars().take(120).collect()
     };
-    // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 暂存 pendingNcm）。
+    // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 跳过留源目录）。
     let detected = detect_ncm_tool().unwrap_or_else(PathBuf::new);
 
     // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 导入源 / 界面偏好等），曲库级用新建的。
@@ -2382,7 +2708,7 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
     app.last_library_dir = Some(library_dir.to_path_buf());
 
     let cfg = Config::merge(&app, &lib);
-    cfg.ensure_dirs()?; // 建 app_data/download/download_ing/ncm/pendingNcm/tools
+    cfg.ensure_dirs()?; // 建 app_data / 曲库根 / .mt/convert 转换中转 / plugin
     cfg.save_library(&library_config_path(library_dir))?;
     cfg.save_app(&app_path)?;
     std::fs::write(mt.join("README.txt"), README_TEXT)?;
@@ -2398,9 +2724,7 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     let mt = library_dir.join(".mt");
     cfg.paths.app_data = mt.clone();
     cfg.paths.download_root = library_dir.to_path_buf();
-    cfg.paths.download_dir = library_dir.join("download");
-    cfg.paths.download_ing_dir = library_dir.join("download").join("ing");
-    cfg.paths.ncm_raw_dir = library_dir.join("download").join("ncm");
+    cfg.paths.convert_dir = mt.join("convert");
     if LibraryConfig::is_valid_scheme(scheme) {
         cfg.library.file_scheme = scheme.to_string();
     }
@@ -2475,13 +2799,6 @@ const README_TEXT: &str = r#"K music 曲库数据目录
 - 如需使用 NCM 解密功能，请把 ncmdump.exe 放入 tools/ 目录
   （或在应用内「指定 NCM 工具」，应用会自动复制到此目录）。
 "#;
-
-impl PathsConfig {
-    /// 无 ncm 工具时待转换 .ncm 的暂存目录（= download_dir/pendingNcm）。
-    pub fn pending_ncm_dir(&self) -> PathBuf {
-        self.download_dir.join("pendingNcm")
-    }
-}
 
 /// 清洗文件名组件：去除路径分隔符、控制字符，压缩空白，避免越界或空名。
 fn sanitize_component(s: &str) -> String {
@@ -3048,6 +3365,46 @@ track_columns = ["name", "artist"]
     }
 
     #[test]
+    fn import_filter_prefs_defaults_clamp_and_roundtrip() {
+        let d = ImportConfig::default();
+        assert_eq!(d.min_size_kb, MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(d.min_duration_sec, MIN_IMPORT_DURATION_SEC_DEFAULT);
+        assert!(!d.auto_update_sources_on_start, "启动自动更新默认必须关闭");
+        assert!(d.passes_filter(500 * 1024, Some(30_000)));
+        assert!(!d.passes_filter(500 * 1024 - 1, Some(30_000)));
+        assert!(!d.passes_filter(500 * 1024, Some(29_999)));
+        assert!(!d.passes_filter(500 * 1024, None));
+
+        let mut off = ImportConfig::default();
+        off.min_size_kb = 0;
+        off.min_duration_sec = 0;
+        assert!(off.passes_filter(1, Some(1)));
+
+        assert_eq!(clamp_min_size_kb(f64::NAN), MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(clamp_min_size_kb(-1.0), MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(clamp_min_size_kb(999_999.0), MIN_IMPORT_SIZE_KB_DEFAULT);
+        assert_eq!(clamp_min_duration_sec(99.0), 99);
+        assert_eq!(clamp_min_duration_sec(9_999.0), MIN_IMPORT_DURATION_SEC_DEFAULT);
+
+        let mut changed = ImportConfig::default();
+        changed.min_size_kb = 700;
+        changed.min_duration_sec = 45;
+        let text = upsert_import_section("# 用户注释\n[import]\ndefault_mode = \"move\"\nunknown = 1\n", &changed);
+        assert!(text.contains("# 用户注释"));
+        assert!(text.contains("unknown = 1"));
+        assert!(text.contains("min_size_kb = 700"));
+        assert!(text.contains("min_duration_sec = 45"));
+        let back: ImportConfig = {
+            let doc: toml::Value = toml::from_str(&text).unwrap();
+            doc["import"].clone().try_into().unwrap()
+        };
+        // 已知键以程序状态为准：输入里的 move 被默认 copy 覆盖，未知键与注释保留。
+        assert_eq!(back.default_mode, "copy");
+        assert_eq!(back.min_size_kb, 700);
+        assert_eq!(back.min_duration_sec, 45);
+    }
+
+    #[test]
     fn ui_set_layout_rejects_invalid_values() {
         let mut ui = UiConfig::default();
         assert!(ui.set_layout("library", LAYOUT_STYLE_VERTICAL));
@@ -3190,6 +3547,63 @@ my_own_key = 42
         assert_eq!(back.layout_for("albums"), LAYOUT_STYLE_VERTICAL);
         let sum: f64 = all_track_column_keys().iter().map(|k| back.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "落盘后占比之和应为 100，实为 {sum}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_prefs_new_sections_take_priority_and_legacy_fallback() {
+        let lib = default_library_settings(std::path::Path::new("D:/lib"));
+        let mut app = default_app_settings();
+        app.ui.auto_playlist_count = 11;
+        app.ui.volume = 42;
+        app.ui.muted = true;
+        app.ui.network_enabled = true;
+        app.ui.update_check_interval = "weekly".into();
+        app.ui.close_to_tray = true;
+        app.playback = None;
+        app.network = None;
+        app.window = None;
+        let cfg = Config::merge(&app, &lib);
+        assert_eq!(cfg.playback.auto_playlist_count, 11);
+        assert_eq!(cfg.playback.volume, 42);
+        assert!(cfg.playback.muted);
+        assert!(cfg.network.network_enabled);
+        assert_eq!(cfg.network.update_check_interval, "weekly");
+        assert!(cfg.window.close_to_tray);
+
+        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false });
+        app.network = Some(NetworkConfig { network_enabled: false, ..NetworkConfig::default() });
+        app.window = Some(WindowConfig { close_to_tray: false, minimize_to_tray: true });
+        let cfg = Config::merge(&app, &lib);
+        assert_eq!(cfg.playback.auto_playlist_count, 33);
+        assert_eq!(cfg.ui.auto_playlist_count, 33, "运行期 ui 必须与新段同步");
+        assert!(!cfg.network.network_enabled);
+        assert!(cfg.window.minimize_to_tray);
+        assert!(cfg.ui.minimize_to_tray);
+    }
+
+    #[test]
+    fn save_split_prefs_preserves_comments_and_ui_section() {
+        let dir = std::env::temp_dir().join("kqk_split_prefs_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("应能建临时目录");
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, "# 用户注释\n[ui]\ntheme = \"dark\"\nvolume = 9\n").unwrap();
+        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true }).unwrap();
+        save_network_in_place(&path, &NetworkConfig { network_enabled: true, update_check_enabled: true, ..NetworkConfig::default() }).unwrap();
+        save_window_in_place(&path, &WindowConfig { close_to_tray: true, minimize_to_tray: false }).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# 用户注释"));
+        assert!(text.contains("[ui]\ntheme = \"dark\"\nvolume = 9"), "旧 [ui] 键不应被新段写入改动");
+        let doc: toml::Table = toml::from_str(&text).unwrap();
+        let p: PlaybackConfig = doc["playback"].clone().try_into().unwrap();
+        assert_eq!(p.auto_playlist_count, 55);
+        assert_eq!(p.volume, 66);
+        let n: NetworkConfig = doc["network"].clone().try_into().unwrap();
+        assert!(n.network_enabled && n.update_check_enabled);
+        let w: WindowConfig = doc["window"].clone().try_into().unwrap();
+        assert!(w.close_to_tray && !w.minimize_to_tray);
+        assert_eq!(read_ui_tray_flags(&path), (true, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

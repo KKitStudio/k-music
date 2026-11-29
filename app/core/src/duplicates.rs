@@ -34,7 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Origin {
     /// GUI `/api/import-netease` + CLI `import-netease`：整目录 Copy 增量合并。
     NeteaseSync,
-    /// `/api/ncm-tool` 指定工具后的 pendingNcm 批量回补（含散落 .ncm 整理）。
+    /// 散落 .ncm 整理 / 历史回补（v0.17.3：原件不删不挪，有工具转换入库、无工具跳过）。
     NcmBackfill,
     /// GUI `/api/import` + CLI `import`（Copy / Move 均算）。
     Manual,
@@ -152,6 +152,107 @@ pub fn quality_equivalent(
     }
 }
 
+fn quality_tier_rank(tier: &str) -> u8 {
+    match tier {
+        "hires" => 5,
+        "lossless" => 4,
+        "exhigh" => 3,
+        "higher" => 2,
+        "standard" => 1,
+        _ => 0,
+    }
+}
+
+/// v0.16.19：有方向的质量比较。保守判定：只有能明确分出好坏时才给方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QualityDirection {
+    Better,
+    Equivalent,
+    Worse,
+    Unknown,
+}
+
+/// 先比格式（不同则不可比），再比码率档（相对差 ≤12% 视为等价），
+/// 码率缺失时退化为 quality_tier 档位比较；都不可判定则 Unknown。
+pub fn quality_direction(c: &Candidate, e: &Existing) -> QualityDirection {
+    let ef = e.format.as_deref().unwrap_or("").to_ascii_lowercase();
+    if ef != c.format.to_ascii_lowercase() {
+        return QualityDirection::Unknown;
+    }
+    if let (Some(a), Some(b)) = (c.bitrate, e.bitrate) {
+        if a <= 0 || b <= 0 {
+            return QualityDirection::Unknown;
+        }
+        let hi = a.max(b);
+        let lo = a.min(b);
+        if (hi - lo) as f64 / hi as f64 <= 0.12 {
+            return QualityDirection::Equivalent;
+        }
+        return if a > b { QualityDirection::Better } else { QualityDirection::Worse };
+    }
+    let cr = quality_tier_rank(&c.quality_tier);
+    let er = quality_tier_rank(e.quality_tier.as_deref().unwrap_or(""));
+    if cr == 0 || er == 0 {
+        return QualityDirection::Unknown;
+    }
+    if cr > er {
+        QualityDirection::Better
+    } else if cr < er {
+        QualityDirection::Worse
+    } else {
+        QualityDirection::Equivalent
+    }
+}
+
+/// 源内自身重复：同批 + 同 `source_id` + 同身份 + 质量等价时才自动选优。
+/// 选优键 `quality_tier → bitrate → size`，最后以路径字典序兜底，保证确定性；
+/// 质量不同返回 None，保留原有 Hold 让用户对比决策。
+pub fn plan_intra_source_winner(candidates: &[Candidate], idxs: &[usize]) -> Option<usize> {
+    if idxs.len() < 2 {
+        return None;
+    }
+    let first = &candidates[idxs[0]];
+    let Some(sid) = first.source_id.as_deref() else { return None };
+    if sid.is_empty() {
+        return None;
+    }
+    if !idxs
+        .iter()
+        .all(|&i| candidates[i].source_id.as_deref() == Some(sid))
+    {
+        return None;
+    }
+    if !idxs.iter().all(|&i| {
+        let c = &candidates[i];
+        quality_equivalent(
+            &first.format,
+            first.bitrate,
+            &first.quality_tier,
+            Some(c.format.as_str()),
+            c.bitrate,
+            Some(c.quality_tier.as_str()),
+        )
+    }) {
+        return None;
+    }
+    idxs.iter()
+        .min_by(|&&a, &&b| {
+            let ka = (
+                quality_tier_rank(&candidates[a].quality_tier),
+                candidates[a].bitrate.unwrap_or(0),
+                candidates[a].size,
+            );
+            let kb = (
+                quality_tier_rank(&candidates[b].quality_tier),
+                candidates[b].bitrate.unwrap_or(0),
+                candidates[b].size,
+            );
+            kb.cmp(&ka)
+                .then_with(|| candidates[a].source.cmp(&candidates[b].source))
+        })
+        .copied()
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -228,6 +329,11 @@ pub struct Candidate {
     /// 仅 NCM 转换候选携带 Some，其它来源为 None。serde(default) 兼容旧 pending JSON。
     #[serde(default)]
     pub ncm_origin: Option<(String, String)>,
+    /// v0.17.5：原始 .ncm 源文件大小（字节），与 ncm_origin 共同构成短路三元组。
+    /// 落库写入 download_records.ncm_original_size。同名高清版覆盖时 size 变大 →
+    /// 短路不命中 → 重新转换入库。serde(default) 兼容旧 pending JSON。
+    #[serde(default)]
+    pub ncm_source_size: Option<i64>,
 }
 
 impl Candidate {
@@ -261,6 +367,9 @@ pub struct Existing {
     pub quality_tier: Option<String>,
     pub file_size: i64,
     pub file_mtime: Option<i64>,
+    /// v0.17.7：该记录当前是否不可访问（曲源重导时走原位恢复分支）。
+    #[serde(default)]
+    pub unavailable: bool,
 }
 
 /// 一个未决重复组（P4 的 cluster）。
@@ -320,6 +429,25 @@ pub fn write_store(cfg: &Config, store: &PendingStore) -> Result<()> {
     std::fs::write(&tmp, body)?;
     std::fs::rename(&tmp, &path)
         .with_context(|| format!("写入挂起组失败：{}", path.display()))?;
+    Ok(())
+}
+
+/// 身份键随标签修正变化时，丢弃仍引用该路径的未决组；
+/// 决策历史按组 key 匹配，key 变化后自然失效，无需改写 JSONL。
+pub fn forget_pending_groups_for_path(cfg: &Config, path: &str) -> Result<()> {
+    let mut store = read_store(cfg);
+    let before = store.groups.len();
+    store.groups.retain(|g| {
+        let hit_candidate = g.candidates.iter().any(|c| c.source == path);
+        let hit_existing = g
+            .existing
+            .as_ref()
+            .is_some_and(|e| e.file_path == path);
+        !hit_candidate && !hit_existing
+    });
+    if store.groups.len() != before {
+        write_store(cfg, &store)?;
+    }
     Ok(())
 }
 
@@ -555,6 +683,7 @@ pub fn candidate_from_audio(
         source_id: None,
         // NCM 来源由 import.rs 转换后在候选上显式覆盖；其它来源保持 None。
         ncm_origin: None,
+        ncm_source_size: None,
     })
 }
 
@@ -575,13 +704,13 @@ pub fn existing_for(
     };
     let sql = format!(
         "SELECT local_id, name, artist, format, sample_rate, bit_depth, bitrate, channels,
-                duration_ms, quality_tier, file_size, file_path, file_mtime
+                duration_ms, quality_tier, file_size, file_path, file_mtime, unavailable
          FROM download_records
          WHERE status='downloaded' AND file_path IS NOT NULL
            AND lower(COALESCE(artist,''))=lower(?1)
            AND lower(COALESCE(name,''))=lower(?2)
            AND {dur_sql}
-         ORDER BY local_id ASC LIMIT 32"
+         ORDER BY unavailable DESC, local_id ASC LIMIT 32"
     );
     let mut stmt = conn.prepare(&sql)?;
     let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Existing> {
@@ -599,6 +728,7 @@ pub fn existing_for(
             file_size: r.get(10)?,
             file_path: r.get(11)?,
             file_mtime: r.get(12)?,
+            unavailable: r.get::<_, i64>(13)? != 0,
         })
     };
     let rows: Vec<Existing> = if dur_bucket < 0 {
@@ -664,6 +794,14 @@ pub enum Disposition {
     Imported,
     Updated,
     Skipped,
+    /// 同源质量等价的自身重复：已确定性选优，其余静默跳过（不建待决策组）。
+    IntraSourceSkipped,
+    /// 新文件质量明确更好：已自动替换库内旧版本（旧文件进回收站）。
+    Upgraded,
+    /// 新文件质量明确更差：静默忽略，不建组、不提示、源文件保留。
+    LowerQualityIgnored,
+    /// v0.17.7：曲源重导命中不可访问记录，原位写回新文件路径并清标（保留 local_id）。
+    Restored,
     Held,
     Failed(String),
 }
@@ -674,6 +812,11 @@ pub struct BatchOutcome {
     pub imported: u32,
     pub updated: u32,
     pub skipped: u32,
+    pub intra_source_skipped: u32,
+    pub upgraded: u32,
+    pub lower_quality_ignored: u32,
+    /// v0.17.7：原位恢复（曲源重导命中不可访问记录）的曲目数。
+    pub restored: u32,
     pub held: u32,
     pub failed: u32,
 }
@@ -681,6 +824,25 @@ pub struct BatchOutcome {
 // ============================================================
 // 阶段②：批次结束统一判定 + 落地
 // ============================================================
+
+/// 为自动升级构造一个内存中的单候选重复组，复用 `apply_one()` 的成熟替换流程：
+/// 旧文件与 .lrc 进回收站、新文件归位、DB 原地 UPDATE 保留播放列表引用。
+fn auto_upgrade_group(c: &Candidate, e: &Existing) -> DuplicateGroup {
+    let now = now_ms();
+    DuplicateGroup {
+        id: format!("auto-upgrade-{}-{now}", c.id),
+        key: format!("auto-upgrade|{}|{}|{}", e.local_id, c.source, c.size),
+        artist: c.artist.clone(),
+        title: c.name.clone(),
+        format: c.format.clone(),
+        origin: c.origin,
+        created_at: now,
+        existing: Some(e.clone()),
+        candidates: vec![c.clone()],
+        suggested: None,
+        last_choice: None,
+    }
+}
 
 /// 批次钩子：让调用方在「每首开始归位 / 每首结果落定」时实时上报进度，
 /// 并在分桶循环之间协作式检查停止请求。
@@ -733,7 +895,16 @@ pub fn finalize_with_hook(
             break;
         }
         let exclude: Vec<String> = idxs.iter().map(|&i| candidates[i].source.clone()).collect();
-        let first = &candidates[idxs[0]];
+        // 源内自身重复且质量等价：确定性选优，其余仅静默结算，不进查重判定树。
+        let winner = plan_intra_source_winner(candidates, &idxs);
+        let (effective, intra_skipped): (Vec<usize>, Vec<usize>) = match winner {
+            Some(w) => (
+                vec![w],
+                idxs.iter().copied().filter(|&i| i != w).collect(),
+            ),
+            None => (idxs.clone(), Vec::new()),
+        };
+        let first = &candidates[effective[0]];
         let existing = existing_for(
             conn,
             &first.artist,
@@ -741,6 +912,45 @@ pub fn finalize_with_hook(
             duration_bucket(first.duration_ms),
             &exclude,
         )?;
+        // v0.17.7：曲源重导命中不可访问记录 → 原位恢复（保留 local_id、清标），
+        // 跳过质量判定（旧文件已不在，无从比较）。Scan 路径不在此处理 —— 文件放回原路径
+        // 由 scan_library 的 reconcile_unavailable 清标；这里只认非 Scan 的新文件导入。
+        let mut restored = false;
+        if effective.len() == 1
+            && first.mode != FileMode::Scan
+            && existing.as_ref().is_some_and(|e| e.unavailable)
+            && Path::new(&first.source).is_file()
+        {
+            let i = effective[0];
+            if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+            let e = existing.as_ref().unwrap();
+            match restore_candidate(conn, &candidates[i], e) {
+                Ok(_) => {
+                    out.restored += 1;
+                    out.dispositions[i] = Disposition::Restored;
+                    log_for_candidate(cfg, "restore", &candidates[i], "ok", Some("曲源重导：已原位恢复不可访问曲目"));
+                }
+                Err(err) => {
+                    out.failed += 1;
+                    out.dispositions[i] = Disposition::Failed(err.to_string());
+                    log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&err.to_string()));
+                }
+            }
+            if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+            settled[i] = true;
+            restored = true;
+        }
+        if restored {
+            // 恢复分支跳过主判定，但同源落选副本仍需结算，保证进度/计数收敛。
+            for i in intra_skipped {
+                if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                out.intra_source_skipped += 1;
+                out.dispositions[i] = Disposition::IntraSourceSkipped;
+                if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                settled[i] = true;
+            }
+            continue;
+        }
         let target_same_size = Path::new(&first.target)
             .metadata()
             .map(|m| m.len() as i64 == first.size)
@@ -757,14 +967,54 @@ pub fn finalize_with_hook(
             )
         });
         let plan = plan_bucket(
-            idxs.len(),
+            effective.len(),
             existing.is_some(),
             quality_equiv,
             target_same_size,
         );
+        // v0.16.19：有方向的质量处置，只在「批次内单候选 + 命中库内版本」时启用。
+        let direction = existing
+            .as_ref()
+            .map(|e| quality_direction(&candidates[effective[0]], e));
+        let mut auto_handled = false;
+        if effective.len() == 1 && existing.is_some() {
+            let i = effective[0];
+            match direction {
+                Some(QualityDirection::Better) => {
+                    if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                    let group = auto_upgrade_group(&candidates[i], existing.as_ref().unwrap());
+                    match apply_one(cfg, conn, &group, &candidates[i].id) {
+                        Ok(()) => {
+                            out.upgraded += 1;
+                            out.dispositions[i] = Disposition::Upgraded;
+                            log_for_candidate(cfg, "upgrade", &candidates[i], "ok", Some("质量更好，已自动替换旧版本"));
+                        }
+                        Err(e) => {
+                            out.failed += 1;
+                            out.dispositions[i] = Disposition::Failed(e.to_string());
+                            log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
+                        }
+                    }
+                    if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                    settled[i] = true;
+                    auto_handled = true;
+                }
+                Some(QualityDirection::Worse) => {
+                    if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                    out.lower_quality_ignored += 1;
+                    out.dispositions[i] = Disposition::LowerQualityIgnored;
+                    log_for_candidate(cfg, "lower_quality", &candidates[i], "ok", Some("质量低于库内版本，静默忽略"));
+                    if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                    settled[i] = true;
+                    auto_handled = true;
+                }
+                _ => {}
+            }
+        }
+        if !auto_handled {
         match plan {
             BucketPlan::Import => {
-                let i = idxs[0];
+                let i = effective[0];
                 if let Some(h) = hook {
                     h.on_begin(i, &candidates[i]);
                 }
@@ -791,7 +1041,7 @@ pub fn finalize_with_hook(
                 settled[i] = true;
             }
             BucketPlan::Skip => {
-                let i = idxs[0];
+                let i = effective[0];
                 if let Some(h) = hook {
                     h.on_begin(i, &candidates[i]);
                 }
@@ -804,14 +1054,14 @@ pub fn finalize_with_hook(
                 settled[i] = true;
             }
             BucketPlan::Hold => {
-                for &i in &idxs {
+                for &i in &effective {
                     if let Some(h) = hook {
                         h.on_begin(i, &candidates[i]);
                     }
                 }
-                match register_group(cfg, &candidates, &idxs, existing, &mut store) {
+                match register_group(cfg, &candidates, &effective, existing, &mut store) {
                     Ok(_) => {
-                        for &i in &idxs {
+                        for &i in &effective {
                             out.held += 1;
                             out.dispositions[i] = Disposition::Held;
                             log_for_candidate(cfg, "hold", &candidates[i], "ok", Some("重复组待决策"));
@@ -819,20 +1069,34 @@ pub fn finalize_with_hook(
                         dirty = true;
                     }
                     Err(e) => {
-                        for &i in &idxs {
+                        for &i in &effective {
                             out.failed += 1;
                             out.dispositions[i] = Disposition::Failed(e.to_string());
                             log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
                         }
                     }
                 }
-                for &i in &idxs {
+                for &i in &effective {
                     if let Some(h) = hook {
                         h.on_settled(i, &candidates[i], &out.dispositions[i]);
                     }
                     settled[i] = true;
                 }
             }
+        }
+        }
+        // 同源质量等价的落选副本：逐首结算进度，但不建组、不 toast、不搬文件。
+        for i in intra_skipped {
+            if let Some(h) = hook {
+                h.on_begin(i, &candidates[i]);
+            }
+            out.intra_source_skipped += 1;
+            out.dispositions[i] = Disposition::IntraSourceSkipped;
+            log_for_candidate(cfg, "intra_skip", &candidates[i], "ok", Some("同源质量等价重复，已自动选优"));
+            if let Some(h) = hook {
+                h.on_settled(i, &candidates[i], &out.dispositions[i]);
+            }
+            settled[i] = true;
         }
     }
     // 补结算：取消跳过的桶 / 任何未被上面覆盖的索引，按预填的 Skipped 收敛。
@@ -925,6 +1189,52 @@ fn stage_candidate_into_pending(cfg: &Config, c: &mut Candidate) -> Result<()> {
 }
 
 /// 正常入库：ImportMode 决定 copy / move，Scan 原地不动只刷新元数据；随后 upsert（幂等键 = file_path）。
+/// v0.17.7：曲源重导的原位恢复 —— 把新文件搬到旧记录路径并清标写回元数据，
+/// 保留原 local_id → 播放列表 / 收藏引用全保留。返回旧记录的 local_id。
+fn restore_candidate(conn: &Connection, c: &Candidate, e: &Existing) -> Result<i64> {
+    let src = Path::new(&c.source);
+    let target = PathBuf::from(&e.file_path);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if c.mode != FileMode::Scan && src != target.as_path() {
+        match c.mode {
+            FileMode::Copy => { std::fs::copy(src, &target)?; }
+            FileMode::Move => { std::fs::rename(src, &target)?; }
+            FileMode::Scan => {}
+        }
+    }
+    if let Some(lrc) = &c.source_lrc {
+        let lp = PathBuf::from(lrc);
+        if lp.is_file() && c.mode != FileMode::Scan {
+            let dst = target.with_extension("lrc");
+            if c.mode == FileMode::Move {
+                if std::fs::rename(&lp, &dst).is_err() { let _ = std::fs::copy(&lp, &dst); }
+            } else {
+                let _ = std::fs::copy(&lp, &dst);
+            }
+        }
+    }
+    let md = std::fs::metadata(&target)?;
+    db::restore_unavailable_record(
+        conn,
+        e.local_id,
+        &target.to_string_lossy(),
+        md.len() as i64,
+        mtime_secs(&md),
+        Some(&c.format),
+        c.sample_rate,
+        c.bit_depth,
+        c.bitrate,
+        c.channels,
+        c.duration_ms,
+        Some(&c.quality_tier),
+        c.genre.as_deref(),
+        c.year,
+    )?;
+    Ok(e.local_id)
+}
+
 fn import_candidate(_cfg: &Config, conn: &Connection, c: &Candidate) -> Result<bool> {
     let src = Path::new(&c.source);
     let target = PathBuf::from(&c.target);
@@ -978,6 +1288,7 @@ fn import_candidate(_cfg: &Config, conn: &Connection, c: &Candidate) -> Result<b
         c.year,
         c.source_id.as_deref(),
         c.ncm_origin.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+        c.ncm_source_size,
     )?;
     Ok(inserted)
 }
@@ -1147,6 +1458,7 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
         chosen.year,
         Some(source_id),
         chosen.ncm_origin.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+        chosen.ncm_source_size,
     )?;
     Ok(())
 }
@@ -1279,6 +1591,35 @@ mod tests {
     }
 
     #[test]
+    fn quality_direction_distinguishes_better_worse_and_unknown() {
+        fn c(bitrate: Option<i64>, tier: &str, format: &str) -> Candidate {
+            Candidate {
+                id: "c".into(), source: "s".into(), source_lrc: None, target: "t".into(),
+                name: "T".into(), artist: "A".into(), album: None, format: format.into(),
+                size: 100, mtime: 0, sample_rate: None, bit_depth: None, bitrate,
+                channels: None, duration_ms: None, quality_tier: tier.into(), genre: None,
+                year: None, mode: FileMode::Copy, origin: Origin::Manual, is_temp: false,
+                source_id: None, ncm_origin: None, ncm_source_size: None,
+            }
+        }
+        fn e(bitrate: Option<i64>, tier: &str, format: &str) -> Existing {
+            Existing {
+                local_id: 1, file_path: "lib".into(), name: "T".into(),
+                artist: Some("A".into()), format: Some(format.into()), sample_rate: None,
+                bit_depth: None, bitrate, channels: None, duration_ms: None,
+                quality_tier: Some(tier.into()), file_size: 100, file_mtime: None,
+                unavailable: false,
+            }
+        }
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(128), "standard", "mp3")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(Some(128), "standard", "mp3"), &e(Some(320), "exhigh", "mp3")), QualityDirection::Worse);
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(330), "exhigh", "mp3")), QualityDirection::Equivalent);
+        assert_eq!(quality_direction(&c(None, "lossless", "flac"), &e(None, "standard", "flac")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(1000), "lossless", "flac")), QualityDirection::Unknown);
+        assert_eq!(quality_direction(&c(None, "", "flac"), &e(None, "", "flac")), QualityDirection::Unknown);
+    }
+
+    #[test]
     fn candidate_id_is_stable_and_distinguishes_size() {
         let p = Path::new("D:/music/Faded.flac");
         assert_eq!(candidate_id(p, 100), candidate_id(p, 100));
@@ -1369,6 +1710,7 @@ mod tests {
                 quality_tier: None,
                 file_size: 100,
                 file_mtime: Some(7),
+                unavailable: false,
             }),
             candidates: vec![
                 Candidate {
@@ -1378,7 +1720,7 @@ mod tests {
                     channels: None, duration_ms: None, quality_tier: "lossless".into(),
                     genre: None, year: None,
                     mode: FileMode::Copy, origin: Origin::Manual, is_temp: false, source_id: None,
-                    ncm_origin: None,
+                    ncm_origin: None, ncm_source_size: None,
                 },
                 Candidate {
                     id: "cand-3".into(), source: "y".into(), source_lrc: None, target: "t".into(),
@@ -1387,7 +1729,7 @@ mod tests {
                     channels: None, duration_ms: None, quality_tier: "lossless".into(),
                     genre: None, year: None,
                     mode: FileMode::Copy, origin: Origin::Manual, is_temp: false, source_id: None,
-                    ncm_origin: None,
+                    ncm_origin: None, ncm_source_size: None,
                 },
             ],
             suggested: None,
@@ -1433,9 +1775,32 @@ mod tests {
             mode: FileMode::Copy,
             origin: Origin::Manual,
             is_temp: false,
-            source_id: Some("src-a".into()),
+            source_id: None,
             ncm_origin: None,
+            ncm_source_size: None,
         }
+    }
+
+    #[test]
+    fn intra_source_winner_requires_same_source_and_equivalent_quality() {
+        let mut a = hook_candidate("T", "a.flac");
+        let mut b = hook_candidate("T", "b.flac");
+        a.source_id = Some("src-a".into());
+        b.source_id = Some("src-a".into());
+        b.size = 200;
+        assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), Some(1));
+
+        b.source_id = Some("src-b".into());
+        assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), None);
+
+        b.source_id = a.source_id.clone();
+        b.quality_tier = "standard".into();
+        assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), None);
+
+        a.bitrate = Some(320);
+        b.bitrate = Some(128);
+        b.quality_tier = "lossless".into();
+        assert_eq!(plan_intra_source_winner(&[a, b], &[0, 1]), None);
     }
 
     struct RecordingHook {

@@ -25,6 +25,8 @@ pub fn scan_library(cfg: &Config, conn: &Connection) -> Result<db::ScanStats> {
         inserted: 0,
         updated: 0,
         removed: 0,
+        marked: 0,
+        recovered: 0,
         held: 0,
         loose_ncm: Vec::new(),
     };
@@ -34,8 +36,10 @@ pub fn scan_library(cfg: &Config, conn: &Connection) -> Result<db::ScanStats> {
     stats.inserted += outcome.imported;
     stats.updated += outcome.updated;
     stats.held = outcome.held;
-    // 双向对账：删掉磁盘上已不存在的本地文件记录（用户在工具外删除/移动）。
-    stats.removed = db::prune_missing(conn)?;
+    // v0.17.7 第三段：不可访问打标 / 复核恢复 / 真删后的孤儿清理（不自动删库）。
+    let (marked, recovered) = db::reconcile_unavailable(conn)?;
+    stats.marked = marked;
+    stats.recovered = recovered;
     Ok(stats)
 }
 
@@ -175,7 +179,6 @@ fn is_excluded_dir(name: &OsStr) -> bool {
             | Some("_ncm_raw")
             | Some("ing")
             | Some("ncm")
-            | Some("pendingNcm")
             | Some("pending-duplicates")
             | Some("trash")
     )
@@ -199,8 +202,8 @@ fn scan_dir(
         } else if is_playable_audio(&path) {
             scan_file(&path, cfg, conn, stats, batch)?;
         } else if path.extension().and_then(|e| e.to_str()) == Some("ncm") {
-            // 散落 .ncm（不在 ing/ncm/pendingNcm 暂存目录内）：不作为音频入库，仅记录路径，
-            // 由前端扫描完成后弹窗询问是否移入 download 按下载逻辑处理。
+            // 散落 .ncm（不在旧 ing/ncm 暂存目录内）：不作为音频入库，仅记录路径，
+            // 由前端扫描完成后弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库）。
             stats.loose_ncm.push(path.to_string_lossy().to_string());
         }
     }
@@ -222,7 +225,8 @@ fn scan_file(
     let path_s = path.to_string_lossy().to_string();
     // 增量门控：已有记录且 (file_size, file_mtime) 均未变 → 跳过 lofty 抽取（省去主要 I/O）。
     // mtime 不可得（0）或缓存为 NULL 时视为「未缓存」，下探抽取。
-    if let Some((cached_size, cached_mtime)) = db::get_cached_file_info(conn, &path_s)? {
+    let cached = db::get_cached_file_info(conn, &path_s)?;
+    if let Some((cached_size, cached_mtime)) = cached {
         if cached_size == size && cached_mtime == Some(mtime) && mtime != 0 {
             // 文件未变：仍校正「文件创建时间」。旧库迁移时该列回填的是 file_mtime 近似值，
             // 这里趁扫描把它换成真实 birth time；值没变化则 refresh 内部不会产生写入。
@@ -238,9 +242,47 @@ fn scan_file(
         }
     }
     match duplicates::candidate_from_audio(cfg, path, FileMode::Scan, Origin::Scan) {
+        Ok(c) if cached.is_some() => {
+            // 已有路径只刷新元数据，不参与查重、不搬文件：外部改 tag 后不再因撞身份被 Skip/Hold。
+            refresh_existing_metadata(cfg, conn, &c, path)?;
+            stats.updated += 1;
+        }
         Ok(c) => batch.push(c),
         Err(e) => eprintln!("扫描抽取元数据失败 {}: {e}", path.display()),
     }
+    Ok(())
+}
+
+/// 扫描时按文件标签就地刷新库内已有记录；source_kind / ncm 来源传 None 由 upsert 保留原值。
+fn refresh_existing_metadata(
+    cfg: &Config,
+    conn: &rusqlite::Connection,
+    c: &Candidate,
+    path: &Path,
+) -> Result<()> {
+    duplicates::forget_pending_groups_for_path(cfg, &c.source)?;
+    db::upsert_local_record_with_source(
+        conn,
+        &c.source,
+        &c.name,
+        Some(&c.artist),
+        c.album.as_deref(),
+        c.duration_ms,
+        Some(&c.format),
+        c.sample_rate,
+        c.bit_depth,
+        c.bitrate,
+        c.channels,
+        Some(&c.quality_tier),
+        c.size,
+        c.mtime,
+        file_created_ms(path),
+        c.genre.as_deref(),
+        c.year,
+        None,
+        None,
+        None,
+    )?;
     Ok(())
 }
 
@@ -387,7 +429,6 @@ mod trash_tests {
             "_ncm_raw",
             "ing",
             "ncm",
-            "pendingNcm",
         ] {
             assert!(is_excluded_dir(OsStr::new(n)), "{n} 必须跳过扫描");
         }

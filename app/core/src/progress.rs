@@ -32,7 +32,7 @@ pub enum ImportAction {
     Move,
     /// 调用 NCM 工具转换（解密转码）。
     Convert,
-    /// 无 NCM 工具，暂存到 `download/pendingNcm/`。
+    /// 阶段处置（当前用于重复文件挂起等待对比决策）。
     Stage,
     /// 目标已存在且大小一致，跳过。
     Skip,
@@ -57,10 +57,10 @@ impl ImportAction {
 pub enum EntryStatus {
     /// 已入库。
     Imported,
+    /// v0.17.4：阶段① .ncm 转换成功、等待阶段（流式归位）入库；**不是已入库**。
+    Converted,
     /// 已存在，跳过。
     Skipped,
-    /// 待转换（无 NCM 工具，暂存 pendingNcm）。
-    Pending,
     /// 重复文件已挂起，等待批量对比决策。
     Held,
     /// 处理失败。
@@ -87,6 +87,16 @@ pub struct ProgressEntry {
     pub message: String,
 }
 
+/// 随进度快照带回的「本次新入库曲目」，供前端在导入过程中分批刷新歌曲列表。
+/// `track` 摊平进 JSON，前端拿到的对象可直接当作普通曲目行使用（多一个 seq 字段无碍）。
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportedTrack {
+    /// 单调递增序号，与动作日志共用同一 seq，供前端精确取增量、不重不漏。
+    pub seq: u64,
+    #[serde(flatten)]
+    pub track: crate::db::TrackView,
+}
+
 /// 导入进度快照（可直接 JSON 序列化返回给前端）。
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ImportProgress {
@@ -102,18 +112,23 @@ pub struct ImportProgress {
     pub current_file: String,
     /// 当前动作。
     pub current_action: Option<ImportAction>,
+    /// 结果计数：已转换成功、等待归位入库的 .ncm 数（阶段①解码）。
+    /// 与 `imported` 并列，供进度面板「已转换待入库 / 已入库」两行展示；**非进度分子**，
+    /// v0.17.4 流式下逐首归位，`processed / total` 仍按源文件单一口径。
+    pub converted: u32,
     /// 结果计数：入库。
     pub imported: u32,
     /// 结果计数：跳过。
     pub skipped: u32,
-    /// 结果计数：待转换。
-    pub pending: u32,
     /// 结果计数：重复挂起（等待对比决策）。
     pub held: u32,
     /// 结果计数：失败。
     pub failed: u32,
     /// 最近的动作日志（新的在前，最多保留 100 条）。
     pub recent: Vec<ProgressEntry>,
+    /// 本次导入新入库的曲目（按 seq 升序，最多保留 500 条）。前端据 seq 增量追加到列表。
+    /// 与 `recent` 分开：日志含全部动作，这里只含真正入库、可直接渲染成列表行的曲目。
+    pub new_imports: Vec<ImportedTrack>,
     /// 已分配的最大日志序号。消费方记录此值后，用 `seq > last_seq` 精确取增量。
     pub latest_seq: u64,
     /// 最近一次错误描述。
@@ -126,6 +141,8 @@ pub struct ImportProgress {
 
 /// 日志保留上限（防止长时间导入导致内存与响应体无限膨胀）。
 const RECENT_LIMIT: usize = 100;
+/// 新入库曲目明细保留上限（与日志同理，防止快照响应体无限膨胀）。
+const NEW_IMPORTS_LIMIT: usize = 500;
 
 /// 进度跟踪器：可克隆的共享状态句柄。
 #[derive(Clone)]
@@ -308,6 +325,11 @@ impl ProgressTracker {
             if g.recent.len() > RECENT_LIMIT {
                 g.recent.truncate(RECENT_LIMIT);
             }
+            // v0.17.4：转换成功的独立结果计数（非进度分子），供前端「已转换 N 首（待入库）」展示。
+            // 阶段①转换成功记 Convert+Converted（**不是已入库**）；真正入库由阶段②的 Imported 日志体现。
+            if action == ImportAction::Convert && status == EntryStatus::Converted {
+                g.converted += 1;
+            }
             if status == EntryStatus::Failed && !message.is_empty() {
                 g.last_error = message.to_string();
             }
@@ -333,6 +355,26 @@ impl ProgressTracker {
         v
     }
 
+    /// 追加一首新入库曲目到增量缓冲。分配单调递增 seq（与动作日志共用计数器），
+    /// 前端按 seq 增量消费，避免漏/重；超出上限时丢弃最旧的条目。
+    pub fn push_import(&self, track: crate::db::TrackView) {
+        let seq = {
+            let mut s = self.seq.lock().unwrap();
+            *s += 1;
+            *s
+        };
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.new_imports.push(ImportedTrack { seq, track });
+            if g.new_imports.len() > NEW_IMPORTS_LIMIT {
+                let drop = g.new_imports.len() - NEW_IMPORTS_LIMIT;
+                g.new_imports.drain(..drop);
+            }
+            g.latest_seq = seq;
+        }
+        self.emit();
+    }
+
     /// 推进进度分子：源文件进入处理流水线即 +1（阶段①收集完一个文件就调用）。
     /// 这样耗时最长的收集/转换阶段也能实时显示 progress，不再卡在 0/N。
     pub fn advance(&self) {
@@ -350,8 +392,9 @@ impl ProgressTracker {
             let mut g = self.inner.lock().unwrap();
             match status {
                 EntryStatus::Imported => g.imported += 1,
+                // v0.17.4：Converted 是阶段①转换日志状态，不是最终归宿；不参与 end_file 结果结算。
+                EntryStatus::Converted => {}
                 EntryStatus::Skipped => g.skipped += 1,
-                EntryStatus::Pending => g.pending += 1,
                 EntryStatus::Held => g.held += 1,
                 EntryStatus::Failed => g.failed += 1,
             }
@@ -430,6 +473,64 @@ mod tests {
         t.start("x");
         t.log(ImportAction::Convert, "x.ncm", EntryStatus::Failed, "转换超时");
         assert_eq!(t.snapshot().last_error, "转换超时");
+    }
+
+    #[test]
+    fn converted_counts_only_successful_conversion_logs() {
+        let t = ProgressTracker::new();
+        t.start("x");
+        // v0.17.4：阶段①转换成功记 Convert+Converted（待入库），真入库是 Move/Copy+Imported，不重复计数。
+        t.log(ImportAction::Convert, "a.ncm", EntryStatus::Converted, "转换完成");
+        t.log(ImportAction::Move, "a.mp3", EntryStatus::Imported, "已入库");
+        t.log(ImportAction::Convert, "b.ncm", EntryStatus::Failed, "转换超时");
+        t.log(ImportAction::Copy, "c.mp3", EntryStatus::Imported, "");
+        assert_eq!(t.snapshot().converted, 1, "只有 Convert+Converted 计入转换成功数，Imported 不重复计");
+        // 新一轮导入必须清零。
+        t.start("y");
+        assert_eq!(t.snapshot().converted, 0);
+    }
+
+    fn dummy_track(id: i64) -> crate::db::TrackView {
+        crate::db::TrackView {
+            local_id: id,
+            song_id: None,
+            name: format!("曲目{id}"),
+            artist: Some("艺人".into()),
+            album: None,
+            format: Some("mp3".into()),
+            sample_rate: None,
+            bit_depth: None,
+            bitrate: None,
+            channels: None,
+            duration_ms: Some(180000),
+            quality_tier: Some("lossy".into()),
+            file_size: 1024,
+            file_path: format!("D:/lib/{id}.mp3"),
+            imported_at: None,
+            created_at: None,
+            favorite: false,
+            genre: None,
+            year: None,
+            has_lyrics: false,
+            unavailable: false,
+        }
+    }
+
+    #[test]
+    fn imported_tracks_carry_monotonic_seq_and_are_capped() {
+        let t = ProgressTracker::new();
+        t.start("x");
+        for i in 1..=3 {
+            t.push_import(dummy_track(i));
+        }
+        let s = t.snapshot();
+        assert_eq!(s.new_imports.len(), 3);
+        assert!(s.new_imports[0].seq < s.new_imports[1].seq);
+        assert!(s.new_imports[1].seq < s.new_imports[2].seq);
+        assert_eq!(s.new_imports[2].track.local_id, 3);
+        // 新一轮导入必须清空上一批明细。
+        t.start("y");
+        assert!(t.snapshot().new_imports.is_empty());
     }
 
     #[test]

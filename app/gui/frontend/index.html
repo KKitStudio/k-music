@@ -130,7 +130,10 @@
        DOM 保留：initStageTitle() / switchTab() 仍写 data-title，窗口拖拽委托仍认 .toolbar。 -->
   <section class="toolbar"></section>
 
-  <div id="hint" class="hint-bar"></div>
+  <div class="hint-wrap" id="hint-wrap" hidden>
+    <div id="hint" class="hint-bar"></div>
+    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" title="关闭提示">×</button>
+  </div>
 
   <!-- FR-30：主界面非阻塞更新提示条。仅「下载链接」由用户自行点击，程序绝不下载 / 安装 / 写盘。
        「稍后」只在本次会话隐藏；重启后按缓存结果重现（A6）。无「跳过此版本」。 -->
@@ -158,6 +161,11 @@
               aria-label="关闭进度面板">×</button>
     </div>
     <div class="pp-bar"><div class="pp-bar-fill" id="pp-bar-fill"></div></div>
+    <!-- v0.17.4：两行分类计数（已转换待入库 / 已入库），流式逐首入库下全程实时增长 -->
+    <div class="pp-split" id="pp-split">
+      <span class="pp-split-item" title="阶段①已解码成功、等待归位入库的 .ncm 数">已转换待入库 <b id="pp-converted">0</b> 首</span>
+      <span class="pp-split-item" title="本次已归位入库的曲目数">已入库 <b id="pp-imported">0</b> 首</span>
+    </div>
     <div class="pp-current" id="pp-current"></div>
     <div class="pp-time" id="pp-time"></div>
     <ul class="pp-log" id="pp-log"></ul>
@@ -199,6 +207,9 @@
           <button class="md-btn sm filter-chip" type="button" data-quality="lossless" aria-pressed="false">仅无损</button>
           <button class="md-btn sm filter-chip" type="button" data-quality="hires" aria-pressed="false">仅高解析</button>
           <button class="md-btn sm filter-chip" type="button" data-quality="lossless_up" aria-pressed="false">无损及以上</button>
+        </div>
+        <div class="filter-chips" id="filter-unavailable" role="group" aria-label="可访问性筛选">
+          <button class="md-btn sm filter-chip" type="button" data-unavailable="true" aria-pressed="false">仅看不可访问</button>
         </div>
       </div>
       <!-- #31：收藏独立智能列表视图条（仅收藏视图显示，届时上面的筛选条隐藏）。
@@ -485,20 +496,26 @@
       <!-- 通用来源目录（可选）：不再是专门「导入网易云曲库」的界面，选完由后端自动检测类型 -->
       <div class="wizard-step" data-step="3" hidden>
         <h4>来源目录（可选）</h4>
-        <p class="modal-hint">可指定一个本地歌曲目录作为导入源；选定后自动检测它是否为网易云曲库、是否含 .ncm 文件（没有会跳过）。</p>
+        <p class="modal-hint">可指定一个本地歌曲目录作为导入源；选定后会自动检测是否含 .ncm 文件。不填则只初始化曲库，不导入来源。</p>
         <div class="directory-picker">
           <input id="wiz-netease-input" type="text" autocomplete="off" placeholder="来源目录（可选）" />
           <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
         </div>
-        <div id="wiz-netease-status" class="ncm-status"></div>
+        <div id="wiz-netease-status" class="ncm-status" aria-live="polite"></div>
+        <label class="copy-opt" id="wiz-netease-row"><input type="checkbox" id="wiz-netease" /> 这是网易云曲库（按探测结果预填，可手动更正）</label>
+        <p class="wiz-mode-note" id="wiz-mode-note">导入方式在底部选择：复制导入保留源文件，只把副本加入曲库；移动导入会把源文件移入曲库，原位置不再保留。</p>
       </div>
 
-      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。插件化后不再填路径，统一到 设置→插件 安装。 -->
+      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。可直接在本步安装插件，无需跳到设置页。 -->
       <div class="wizard-step" data-step="4" hidden id="wiz-ncm-step">
         <h4>NCM 转换器插件（可选）</h4>
-        <p class="modal-hint">检测到网易云曲库或 .ncm 文件。如需转换加密歌曲，请在初始化完成后到「设置 → 插件」安装 NCM 转换器；没有可跳过，之后也能随时补装。</p>
+        <p class="modal-hint">检测到网易云曲库或 .ncm 文件。如需转换加密歌曲，可直接在下方安装 NCM 转换器插件；也可跳过，之后随时到「设置 → 插件」补装。</p>
+        <p class="modal-hint">导入时的文件处理：只有正常音频文件会作为歌曲入库，同名 .lrc 歌词随音频一起搬运；.ncm 加密文件本身不作为歌曲复制——未安装插件时跳过并留在源目录（下次更新曲源会重新扫描），安装插件后转换出的音频入库、原始 .ncm 文件归档到曲库归档目录。</p>
+        <div class="wiz-ncm-row">
+          <div id="wiz-ncm-status" class="ncm-status">插件状态：未安装</div>
+          <button id="wiz-ncm-install" class="md-btn primary" type="button">安装插件</button>
+        </div>
         <p class="modal-hint">请注意，转换加密音乐文件的行为本身可能涉及版权问题。请确保你转换的音乐是已购买或拥有合法使用权限的，仅供自己方便使用，不要用于传播。</p>
-        <div id="wiz-ncm-status" class="ncm-status">插件状态：未安装</div>
       </div>
       </div><!-- /wizard-body -->
 
@@ -506,7 +523,8 @@
         <button id="wiz-prev" class="md-btn" type="button" hidden>上一步</button>
         <button id="wiz-next" class="md-btn primary" type="button">下一步</button>
         <button id="wiz-skip" class="md-btn" type="button" hidden>跳过此步</button>
-        <button id="wiz-finish" class="md-btn primary" type="button" hidden>完成</button>
+        <button id="wiz-finish-move" class="md-btn" type="button" hidden title="源文件移入曲库，原位置不再保留">移动导入</button>
+        <button id="wiz-finish-copy" class="md-btn primary" type="button" hidden title="保留源文件，只把副本加入曲库">复制导入</button>
       </div>
     </div>
   </div>
@@ -650,30 +668,29 @@
           </div><!-- /pane: appearance -->
 
           <div class="settings-pane" data-pane="library">
-            <div class="settings-pane-head"><h4>曲库</h4></div>
 
-      <!-- v0.15.6：三块按曲源总览风格改为左右两栏（左内容 / 右竖排按钮），id/data-* 与事件绑定不变。 -->
-      <div class="settings-section lib-block">
-        <div class="lib-block-main">
-          <h4>曲库位置</h4>
-          <div id="set-library-path" class="settings-value"></div>
-        </div>
-        <div class="lib-block-actions">
-          <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
-        </div>
-      </div>
-
-      <div class="settings-section lib-block">
-        <div class="lib-block-main">
-          <h4>曲库名称</h4>
-          <p class="modal-hint">用于标识本曲库，便于在多曲库 / 多用户场景下区分。修改后写入本曲库的 .mt/config.toml。</p>
-          <div id="set-library-name" class="settings-value"></div>
-          <div class="directory-picker">
-            <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
+      <!-- v0.16.14：曲库位置与名称并入「曲库信息」块，两行左标签 + 控件 / 右按钮同行对齐；id/data-* 与事件绑定不变。 -->
+      <div class="settings-section lib-block lib-info-block">
+        <h4>曲库信息</h4>
+        <div class="lib-info-row">
+          <div class="lib-info-main">
+            <label class="lib-info-label" for="set-name-input">曲库名称 <small class="lib-block-hint">多曲库时用于区分</small></label>
+            <div class="directory-picker">
+              <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
+            </div>
+          </div>
+          <div class="lib-info-actions">
+            <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
           </div>
         </div>
-        <div class="lib-block-actions">
-          <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
+        <div class="lib-info-row">
+          <div class="lib-info-main">
+            <span class="lib-info-label">曲库位置</span>
+            <div id="set-library-path" class="settings-value"></div>
+          </div>
+          <div class="lib-info-actions">
+            <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
+          </div>
         </div>
       </div>
 
@@ -686,10 +703,10 @@
             <label><input type="radio" name="set-scheme" value="artist" /> 艺人 / 曲目</label>
             <label><input type="radio" name="set-scheme" value="flat" /> 平铺（曲名 - 艺人）</label>
           </div>
-          <p class="modal-hint warn">切换方案会按新结构整体移动 / 重命名文件，目录结构将大幅变化；建议先确认媒体播放器已退出本曲库。重组中可暂停或结束，结束会整体回滚到原结构。</p>
         </div>
         <div class="lib-block-actions">
           <button id="set-apply-scheme" class="md-btn primary" type="button">应用并重排</button>
+          <p class="modal-hint warn lib-warn-hint">整体移动 / 重命名文件，重组可暂停或回滚</p>
         </div>
       </div>
           </div><!-- /pane: library -->
@@ -702,12 +719,26 @@
               </h4>
             </div>
 
-            <!-- 1. 曲源信息：并入原「汇总」块（已完成字样 + 导入全部/添加曲源）。
-                 左栏：summary + 曲源列表 + 点选树形展开详情；右栏：全局按钮 + 复制/移动 + 浏览 + 保存/导入/删除。
-                 .src-split 类名保留作既有断言锚点；src-*/ov-* id 一律不变。 -->
+            <!-- v0.16.11：曲源总览——三项统计横排（曲源 / 已启用 / 歌曲）+ 右栏「全部更新」组内唯一 primary -->
+            <div class="settings-section src-pane-block src-block" id="src-overview-block">
+              <div class="src-block-main">
+                <h4>曲源总览</h4>
+                <div class="src-overview-stats">
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
+                </div>
+                <label class="copy-opt"><input type="checkbox" id="ov-auto-update-on-start" /> 启动扫描后自动更新启用曲源</label>
+              </div>
+              <div class="src-block-actions">
+                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">全部更新</button>
+              </div>
+            </div>
+
+            <!-- v0.16.11：曲源信息——左栏 summary + 列表 + 点选树形展开详情（含导入方式）；
+                 右栏：添加曲源 + 保存/更新/删除。.src-split 保留作断言锚点；src-*/ov-* id 一律不变。 -->
             <div class="settings-section src-pane-block src-block src-split" id="src-info-block">
               <div class="src-block-main">
-                <h4>曲源信息 <small class="src-block-hint">点左侧曲源，向下展开详情</small></h4>
                 <!-- v0.16.2：汇总行仅作操作反馈，空闲态隐藏；由 renderSourceSummary() 控制显隐与 2.5s 自动收起 -->
                 <span id="ov-summary" class="ov-summary" hidden>已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
@@ -722,38 +753,54 @@
                   <label class="src-label" for="src-path">曲源目录</label>
                   <div class="directory-picker">
                     <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
+                    <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
                   </div>
                   <div id="src-probe" class="ncm-status"></div>
                   <label class="copy-opt" id="src-netease-row"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
                   <label class="copy-opt"><input type="checkbox" id="src-enabled" checked /> 启用此曲源</label>
+                  <div class="src-mode-wrap">
+                    <span class="src-label">导入方式</span>
+                    <div class="scheme-options imp-options" id="src-mode-options">
+                      <label class="imp-option" title="保留源文件，把副本加入曲库">
+                        <input type="radio" name="src-mode" value="copy" checked />
+                        <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span></span>
+                      </label>
+                      <label class="imp-option" title="源文件移入曲库，原位置不再保留">
+                        <input type="radio" name="src-mode" value="move" />
+                        <span class="imp-option-body"><span class="imp-option-title">移动</span></span>
+                      </label>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="src-block-actions">
                 <!-- 全局按钮：始终可见，不受 no-selection / is-builtin 隐藏（那两态只隐藏下面的曲源相关动作） -->
                 <div class="ov-toolbar src-global-actions">
-                  <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">导入全部曲源</button>
                   <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
                 </div>
-                <div class="scheme-options imp-options" id="src-mode-options">
-                  <label class="imp-option">
-                    <input type="radio" name="src-mode" value="copy" checked />
-                    <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span><span class="imp-option-desc">保留源文件，把副本加入曲库</span></span>
-                  </label>
-                  <label class="imp-option">
-                    <input type="radio" name="src-mode" value="move" />
-                    <span class="imp-option-body"><span class="imp-option-title">移动</span><span class="imp-option-desc">源文件移入曲库，原位置不再保留</span></span>
-                  </label>
-                </div>
-                <button id="src-browse" class="md-btn" type="button">浏览…</button>
                 <div class="modal-actions src-actions">
                   <button id="src-save" class="md-btn" type="button">保存设置</button>
-                  <button id="src-import" class="md-btn primary" type="button" data-i18n="sources.import_once">导入此曲源</button>
+                  <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新</button>
                   <button id="src-delete" class="md-btn" type="button">删除曲源</button>
                 </div>
               </div>
             </div>
 
-            <!-- 2. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
+            <!-- 2. 歌曲筛选设置：入库复制的大小 / 时长阈值（0 = 不启用） -->
+            <div class="settings-section src-pane-block src-block" id="src-filter-block">
+              <div class="src-block-main">
+                <h4>歌曲筛选设置</h4>
+                <label class="src-label" for="set-min-size">最小文件大小（KB）</label>
+                <div class="directory-picker"><input id="set-min-size" type="number" min="0" max="102400" step="1" title="0 表示不启用" /></div>
+                <label class="src-label" for="set-min-duration">最短时长（秒）</label>
+                <div class="directory-picker"><input id="set-min-duration" type="number" min="0" max="3600" step="1" title="0 表示不启用" /></div>
+              </div>
+              <div class="src-block-actions">
+                <button id="set-apply-filter" class="md-btn" type="button">应用</button>
+              </div>
+            </div>
+
+            <!-- 3. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
             <div class="settings-section src-pane-block src-block" id="src-dup-section">
               <div class="src-block-main">
                 <h4><span>导入状态</span>
@@ -770,7 +817,7 @@
               </div>
             </div>
 
-            <!-- 3. 同步 / 导入历史：v0.16.1 拆为独立块，清除按钮进右栏，与其余两块风格一致；折叠摘要与 id/事件不变 -->
+            <!-- 4. 同步 / 导入历史：v0.16.1 拆为独立块，清除按钮进右栏，与其余两块风格一致；折叠摘要与 id/事件不变 -->
             <div class="settings-section src-pane-block src-block" id="src-history-section">
               <div class="src-block-main">
                 <h4>同步 / 导入历史</h4>
@@ -844,20 +891,23 @@
 
           <!-- 插件管理页（L1 伪插件）：左栏插件列表 + 右栏竖排按钮；当前仅 NCM 转换器一项。 -->
           <div class="settings-pane" data-pane="plugins">
-            <div class="settings-pane-head"><h4>插件</h4></div>
+            <div class="settings-pane-head">
+              <h4>插件</h4>
+            </div>
+
+            <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
+            <div class="plugin-global-actions" id="plugin-global-actions">
+              <button id="plugin-install" class="md-btn primary" type="button">安装插件</button>
+              <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
+              <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
+            </div>
 
             <div class="settings-section plugin-block" id="plugin-block">
               <div class="plugin-block-main">
-                <h5 class="dup-sub-title">已安装插件</h5>
-                <p class="modal-hint">插件存放于应用目录 <code id="plugin-dir-text">plugin/</code>，不随程序分发。请选择已购买或拥有合法使用权限的音乐，仅供自己方便使用，不要传播。</p>
                 <div id="plugin-list" class="plugin-list"></div>
               </div>
               <div class="plugin-block-actions">
-                <button id="plugin-install" class="md-btn primary" type="button">安装插件…</button>
-                <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
-                <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
                 <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
-                <button id="plugin-organize" class="md-btn" type="button" hidden>转换积压 .ncm</button>
                 <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>
               </div>
             </div>
@@ -1009,8 +1059,8 @@
       </div>
 
       <div class="ncm-body">
-        <p class="modal-hint ncm-hint">扫描发现以下 .ncm 文件不在 download 体系内。建议移入 download 并按下载逻辑处理：
-          有 NCM 工具时自动转换入库（原始 .ncm 归档到 download/ncm），无工具时暂存到 download/pendingNcm。</p>
+        <p class="modal-hint ncm-hint">扫描发现以下 .ncm 文件。原始文件不会被移动或删除：
+          有 NCM 工具时自动转换入库，无工具时跳过、原件留在原目录。</p>
         <div class="ncm-list-wrap">
           <div class="ncm-list-count" id="ncm-organize-count"></div>
           <ul id="ncm-organize-list" class="ncm-list"></ul>

@@ -220,6 +220,17 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
 /* v0.12.3：工具栏隐藏后，空提示条不再常驻 26px 淡黄带，内容区真正变大；
    有提示内容时行为不变（setHint('') 只写空 textContent，:empty 恰好覆盖）。 */
 #hint.hint-bar:empty { display: none; }
+/* v0.16.9：提示条可关闭 + 成功反馈定时收起；容器只做定位，外观仍在 .hint-bar */
+.hint-wrap { position: relative; }
+.hint-wrap[hidden] { display: none; }
+.hint-bar { padding-right: 44px; }
+.hint-close {
+  position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
+  width: var(--btn-h-xs); height: var(--btn-h-xs); line-height: var(--btn-h-xs);
+  padding: 0; border: 0; border-radius: 4px; background: transparent;
+  color: var(--text-soft); font-size: 16px; text-align: center; cursor: pointer;
+}
+.hint-close:hover { background: color-mix(in srgb, var(--text-soft) 18%, transparent); color: var(--text); }
 
 /* ---------- 导入进度面板（右下角浮层） ---------- */
 .progress-panel {
@@ -265,6 +276,11 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
 }
 @media (prefers-reduced-motion: reduce) { .pp-bar.indeterminate .pp-bar-fill { animation: none; width: 100%; } }
 
+/* v0.17.2：转换 / 导入两行分类计数（仅展示，非独立进度条） */
+.pp-split { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-soft); }
+.pp-split-item { font-variant-numeric: tabular-nums; }
+.pp-split-item b { color: var(--text); font-weight: 600; }
+
 /* v0.15.1：重组已用 / 预计剩余时间（空串不占位） */
 .pp-time {
   font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums;
@@ -299,7 +315,7 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   white-space: normal; overflow: visible; text-overflow: clip;
   word-break: break-word; line-height: 1.45; color: var(--text-soft);
 }
-/* 状态着色：失败红、待转换橙、跳过灰 */
+/* 状态着色：失败红、挂起橙、跳过灰（v0.17.3：待转换状态已删，st-pending 规则保留兼容旧快照不误伤） */
 .pp-log-item.st-failed .pp-log-status { color: #d32f2f; font-weight: 600; }
 .pp-log-item.st-pending .pp-log-status { color: var(--warn-text); font-weight: 600; }
 .pp-log-item.st-skipped .pp-log-status { color: var(--text-soft); }
@@ -508,6 +524,14 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   cursor: default; user-select: none;
 }
 .play-mark svg { width: 100%; height: 100%; fill: currentColor; display: block; }
+
+/* 文件不可访问（v0.17.7）：与播放音符同位置、同尺寸档，暖色警示。 */
+.unavailable-mark {
+  flex: none; width: 11px; height: 11px; margin-right: 6px;
+  color: #e0a028; display: grid; place-items: center;
+  font-size: 12px; line-height: 1;
+  cursor: pointer; user-select: none;
+}
 
 /* 有歌词：纯字，无底块。 */
 .lyric-mark {
@@ -1329,8 +1353,9 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .settings-head {
   flex: none; display: flex; align-items: center; gap: 16px;
   padding: 18px 24px; border-bottom: 1px solid var(--divider);
-  background: var(--surface-2);
+  background: var(--surface-2); cursor: move;
 }
+#settings-modal .settings-head button { cursor: pointer; }
 #settings-modal .settings-head-text { flex: 1; min-width: 0; }
 #settings-modal .settings-head h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; }
 #settings-modal .settings-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
@@ -1390,30 +1415,42 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
   margin: 0 0 12px; font-size: 12px; color: var(--text-soft); line-height: 1.65;
 }
 #settings-modal .modal-hint.warn { margin: 12px 0 0; }
+/* 只读值：纯文字展示，不加编辑框式边框/底色；用常规字号与正文色区别于灰色说明文字 */
 #settings-modal .settings-value {
-  margin: 0 0 10px; padding: 9px 11px; border-radius: 8px;
-  border: 1px solid var(--divider); background: var(--surface-2);
-  font-size: 12px; color: var(--text-soft); word-break: break-all;
+  margin: 0 0 10px; font-size: 13px; color: var(--text); word-break: break-all;
 }
 /* 控件统一：按钮成行、输入框高度/圆角一致、单选卡片化 */
 #settings-modal .settings-section > .md-btn { margin: 10px 8px 0 0; }
-/* v0.15.2：设置子界面「专属功能按钮」宽度统一 120px（与曲源总览右栏 AK11 对齐）。
+/* v0.15.2：设置子界面「专属功能按钮」宽度统一（v0.16.14 由 120px 缩至 100px、高度取紧凑档 28px）。
    仅下列 ID 命中；关闭 / 确认 / 取消 / 稍后处理等全局通用按钮、.src-history-summary 专用折叠控件
-   不在此列，保持自适应；清除历史按钮 v0.16.1 起进右栏，由 .src-block-actions .md-btn 规则统一 120px。 */
+   不在此列，保持自适应；清除历史按钮 v0.16.1 起进右栏，由 .src-block-actions .md-btn 规则同口径统一。 */
 #settings-modal #ap-skin-pick, #settings-modal #ap-skin-clear,
 #settings-modal #set-change-library, #settings-modal #set-name-apply, #settings-modal #set-apply-scheme,
 #settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
 #settings-modal #set-apply-playback, #settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
-#settings-modal #src-browse, #settings-modal #src-save, #settings-modal #src-import,
+#settings-modal #src-save, #settings-modal #src-import,
 #settings-modal #src-delete, #settings-modal #src-dup-apply,
+#settings-modal #set-apply-filter,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh,
-#settings-modal #plugin-toggle, #settings-modal #plugin-organize, #settings-modal #plugin-remove {
-  width: 120px; text-align: center; padding: 0 10px;
+#settings-modal #plugin-toggle, #settings-modal #plugin-remove {
+  width: 100px; height: var(--btn-h-sm); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
 #settings-modal .directory-picker input { height: 38px; font-size: 13px; }
 #settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
+/* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */
+#settings-modal .directory-picker .src-pick-btn {
+  flex: none; width: 38px; height: 38px; padding: 0; line-height: 1;
+  font-size: 16px; letter-spacing: 1px; color: var(--text-soft);
+  background: var(--surface-2); border: 0.5px solid var(--divider); border-radius: 8px;
+  cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out;
+}
+#settings-modal .directory-picker .src-pick-btn:hover,
+#settings-modal .directory-picker .src-pick-btn:focus-visible {
+  color: var(--primary); border-color: var(--primary); outline: none;
+}
+#settings-modal .directory-picker .src-pick-btn:disabled { opacity: .5; cursor: not-allowed; }
 #settings-modal .copy-opt {
   display: flex; align-items: center; gap: 8px; margin: 12px 0 0;
   font-size: 13px; color: var(--text-soft); cursor: pointer;
@@ -1514,11 +1551,13 @@ body.skin-active .init-wizard .scheme-options label { background: var(--surface-
   display: block; margin: 10px 0 6px;
   font-size: 13px; font-weight: 600; color: var(--text-soft);
 }
-/* 状态提示：非空时呈轻卡片，与上方说明文字分层；空状态不占位 */
-.init-wizard .ncm-status:not(:empty) {
-  padding: 8px 11px; margin: 0 0 10px; border-radius: 8px;
-  background: var(--surface-2); border: 1px solid var(--divider);
-}
+/* 向导状态提示：纯说明文字，不套类编辑框卡片；与输入框、勾选项保持呼吸感，空态不占位 */
+.init-wizard .ncm-status:not(:empty) { margin: 8px 0 0; }
+/* 向导第 4 步：插件状态与安装按钮同行，按钮靠右（v0.17.1 纯布局微调，不缩按钮档位） */
+.init-wizard .wiz-ncm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.init-wizard .wiz-ncm-row .ncm-status { margin: 0; }
+/* 导入方式说明：跟随底部双按钮语义，常驻浅色小字 */
+.init-wizard .wiz-mode-note { margin: 6px 0 0; font-size: 12px; color: var(--text-soft); line-height: 1.6; }
 
 /* 初始化向导：与 ncm / import 弹框同一套「头部 + 可滚动内容 + 固定底栏」结构，
    保证任意窗口尺寸下「上一步 / 下一步 / 完成」始终完整可见。 */
@@ -1939,17 +1978,27 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
 #settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
+/* v0.16.11：曲源信息块标题行已删除，首控件为列表；取消 28px 标题偏移使右栏按钮与列表顶部对齐 */
+#settings-modal .src-pane #src-info-block .src-block-actions { margin-top: 0; }
+/* v0.16.11 曲源总览：三项统计横排紧凑、无边框，靠间距与字重层级表达（规范第 2/10 条） */
+#settings-modal .src-pane #src-overview-block h4 { margin: 0 0 10px; }
+#settings-modal .src-pane .src-overview-stats { display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
+#settings-modal .src-pane .src-stat { display: inline-flex; align-items: baseline; gap: 6px; }
+#settings-modal .src-pane .src-stat-value {
+  font-size: 20px; font-weight: 600; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums;
+}
+#settings-modal .src-pane .src-stat-label { font-size: 12px; color: var(--text-soft); }
 #settings-modal .src-pane .src-block .src-block-actions {
   display: flex; flex-direction: row; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
   /* v0.16.1：按钮顶部与标题下首个内容控件对齐（h4 行高 20 + 块内 margin-bottom 8） */
   margin-top: 28px;
 }
 #settings-modal .src-pane .src-block .src-block-actions .modal-actions { margin-top: 0; }
-/* v0.14.12：右栏按钮统一固定 120px、文字居中（原 v0.14.11 的 width:auto 按文字长短撑宽导致大小不一）。
-   作用域为曲源总览三块的 .src-block-actions 内按钮；v0.16.1 起历史清除按钮也进该右栏并统一 120px，
-   高度另按 28px 紧凑档覆盖；其它弹窗不受影响。 */
+/* v0.14.12：右栏按钮统一固定宽度、文字居中（原 v0.14.11 的 width:auto 按文字长短撑宽导致大小不一）。
+   作用域为曲源总览三块的 .src-block-actions 内按钮；v0.16.1 起历史清除按钮也进该右栏统一，
+   v0.16.14 起宽度 120→100px、高度统一 28px 紧凑档；其它弹窗不受影响。 */
 #settings-modal .src-pane .src-block .src-block-actions .md-btn {
-  width: 120px; flex: none; text-align: center; padding: 0 10px;
+  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px;
 }
 /* v0.14.11：竖排时按钮保持原生宽度、整体右对齐（不再 stretch 拉满 240px） */
 #settings-modal .src-pane .src-block.side-actions .src-block-actions {
@@ -1991,8 +2040,8 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #settings-modal .src-pane #src-dup-groups { max-height: 40vh; overflow-y: auto; }
 #settings-modal .src-pane .dup-sub-title { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-soft); }
-/* v0.16.2：历史清除按钮高度统一为标准档 38px（删除原 28px 覆盖，继承 .md-btn）；
-   宽度仍由 .src-block-actions .md-btn 规则统一 120px。 */
+/* 历史清除按钮：v0.16.2 曾统一标准档 38px；v0.16.14 设置页整体缩档后随组改为 28px，
+   宽度由 .src-block-actions .md-btn 规则统一 100px，与同组按钮保持一致。 */
 #settings-modal .src-pane .src-history-summary {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
   margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; background: var(--surface-2);
@@ -2015,7 +2064,8 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
 #settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
 #settings-modal .src-pane #src-form.is-builtin #src-netease-row { display: none; }
-/* v0.14.11：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（导入全部/添加曲源）始终可见 */
+/* v0.14.11（v0.16.11 文案更新）：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（添加曲源）始终可见；
+   曲源总览块的「全部更新」独立在总览块右栏，不受这两态影响 */
 #settings-modal .src-pane #src-info-block.no-selection #src-mode-options,
 #settings-modal .src-pane #src-info-block.no-selection #src-browse,
 #settings-modal .src-pane #src-info-block.no-selection .src-actions { display: none; }
@@ -2064,7 +2114,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* v0.14.9：树形展开/收缩 chevron —— 纯 ::before（不增 DOM、不动 .src-row > strong + .src-state 结构）。
    未展开 ▸、展开（.active）旋转 90° 成 ▾ 并染主色，150ms ease-out。 */
 #settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row::before {
-  content: '▸'; flex: none; width: 10px; text-align: center; font-size: 10px; line-height: 1;
+  content: '▸'; flex: none; width: 14px; text-align: center; font-size: 14px; line-height: 1;
   color: var(--text-muted); transform: rotate(0deg);
   transition: transform .15s ease-out, color .15s ease-out;
 }
@@ -2111,7 +2161,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 
 /* ---------- v0.15.6 设置→曲库子页按曲源总览风格改左右两栏 + 右栏竖排按钮（只追加） ----------
    作用域严格限于设置弹窗的 library 子页 .lib-block，不动曲源总览、其它子页与主界面。
-   modern.css 经 @import 继承本段；每块各 1 个按钮，故固定竖排、无需 JS 高度仲裁。 */
+   modern.css 经 @import 继承本段；v0.16.14 起曲库信息块内两行各自左右对齐，方案块仍固定竖排，无需 JS 高度仲裁。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-block {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
@@ -2123,8 +2173,34 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   margin-top: 32px;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
-  width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
+/* v0.16.12：标题旁小字说明（与曲源总览 src-block-hint 同款，正文栈 12px 下限） */
+#settings-modal .settings-pane[data-pane="library"] .lib-block-hint {
+  margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft);
+}
+/* v0.16.12：黄提示缩短后移入右栏，保留轻量警告卡片外观（缩小 padding） */
+#settings-modal .settings-pane[data-pane="library"] .lib-warn-hint {
+  width: 100px; box-sizing: border-box; margin: 0; padding: 7px 8px;
+  font-size: 12px; line-height: 1.5; text-align: center;
+}
+/* v0.16.14：曲库信息块 —— 标题「曲库信息」+ 两行左标签/控件、右按钮同行对齐 */
+#settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block { display: block; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4 { margin: 0 0 12px; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px;
+  align-items: center; margin-bottom: 12px;
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-info-row:last-child { margin-bottom: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-main { min-width: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-label {
+  display: block; margin: 0 0 6px; font-size: 12px; color: var(--text-soft);
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-info-label .lib-block-hint { margin-left: 8px; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-actions {
+  display: flex; justify-content: flex-end;
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; }
 /* 窄屏退回单栏、按钮横排块底（宽屏保持右栏 160px） */
 @media (max-width: 1000px) {
   #settings-modal .settings-pane[data-pane="library"] .lib-block {
@@ -2133,23 +2209,35 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
     flex-direction: row; align-items: center; justify-content: flex-end; margin-top: 10px;
   }
+  #settings-modal .settings-pane[data-pane="library"] .lib-info-row { grid-template-columns: minmax(0, 1fr); }
+  #settings-modal .settings-pane[data-pane="library"] .lib-info-actions { margin-top: 8px; }
 }
 
 /* ---------- v0.16.0 设置→插件子页：左栏插件列表 + 右栏竖排按钮(160px) ----------
    风格对齐曲源总览 / 曲库子页；固定竖排，无需 JS 高度仲裁；窄屏单栏回退。 */
+/* 通用插件操作条：面向整个插件体系（非 NCM 单项），刻意不放进阴影卡片，避免视觉绑定。
+   无 border / 无 box-shadow / 透明背景；按钮沿用设置子页 100×28 规范。 */
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 8px; margin: 0 0 14px;
+}
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions .md-btn {
+  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
+}
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main { min-width: 0; }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
   display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 8px;
-  /* v0.16.1：插件块标题用默认 h5 边距（上 .83em + 行高 + 下 .83em ≈ 61px），
-     按钮下移与该标题下的说明文字顶部对齐；曲库/曲源块用 h4 规范，偏移 28/32px。 */
-  margin-top: 61px;
+  /* v0.16.15：删「已安装插件」栏标题、目录说明移主标题旁后，按钮与左栏
+     #plugin-list 顶部对齐（列表自身 10px 上边距，故此处同取 10px）。 */
+  margin-top: 10px;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
-  width: 120px; flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
+/* v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 链路取消）。 */
 #settings-modal .plugin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 #settings-modal .plugin-item {
   border: 1px solid var(--divider); border-radius: 8px; padding: 10px 12px;

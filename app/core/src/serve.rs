@@ -27,6 +27,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 struct AppState {
     cfg: Arc<Mutex<Config>>,
     conn: Arc<Mutex<Connection>>,
+    /// 只读连接：纯读 handler 走它，WAL 下与写连接并发，导入/重组期间不再阻塞读请求。
+    read_conn: Arc<Mutex<Connection>>,
     /// 前端磁盘目录：入口 HTML 需按当前 `[ui]` 外观内联注入首屏主题（见 index_handler）。
     frontend_dir: PathBuf,
     /// 当前曲库是否已初始化（.mt 已建）。驱动前端「初始化向导 / 主界面」两态。
@@ -54,6 +56,8 @@ struct TracksQuery {
     quality: Option<String>,
     /// 仅看已收藏。axum 的 Query 反序列化支持 bool（?favorite=true）。
     favorite: Option<bool>,
+    /// v0.17.7：仅看不可访问曲目（?unavailable=true），默认 false = 全部含 ⚠ 标记项。
+    unavailable: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -92,14 +96,55 @@ where
 /// 失败仅告警，不阻断服务启动。散落 .ncm 结果写入共享列表，供前端加载时弹窗询问。
 fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mutex<Vec<String>>>) {
     tokio::spawn(async move {
+        let scan_cfg = cfg.clone();
+        let scan_conn = conn.clone();
         match blocking(move || {
-            let c = conn.lock().unwrap();
-            library::scan_library(&cfg, &c)
+            let c = scan_conn.lock().unwrap();
+            library::scan_library(&scan_cfg, &c)
         })
         .await
         {
             Ok(stats) => {
                 *ncm_found.lock().unwrap() = stats.loose_ncm;
+                // v0.16.19：开关开启时，扫描结束后串行导入所有启用曲源（静默，不抢占 UI 进度面板）。
+                if cfg.import.auto_update_sources_on_start {
+                    let sources: Vec<config::SourceEntry> = cfg
+                        .sources
+                        .iter()
+                        .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
+                        .cloned()
+                        .collect();
+                    for s in sources {
+                        let name = s.name.clone();
+                        let c_cfg = cfg.clone();
+                        let c_conn = conn.clone();
+                        let path = PathBuf::from(&s.path);
+                        let is_netease = s.is_netease;
+                        let mode = if s.mode == "move" && !s.is_netease {
+                            ImportMode::Move
+                        } else {
+                            ImportMode::Copy
+                        };
+                        let source_id = s.id.clone();
+                        let tracker = crate::progress::ProgressTracker::new();
+                        let t = tracker.clone();
+                        match blocking(move || {
+                            let c = c_conn.lock().unwrap();
+                            import::import_source_with_progress(
+                                &c_cfg, &c, &path, is_netease, mode, &source_id, &t,
+                            )
+                        })
+                        .await
+                        {
+                            Ok(r) => eprintln!(
+                                "启动自动导入曲源 {}：入库 {}，跳过 {}，筛选 {}，同源跳过 {}，升级 {}，低质忽略 {}，挂起 {}",
+                                name, r.imported, r.skipped, r.filtered, r.intra_source_skipped,
+                                r.upgraded, r.lower_quality_ignored, r.held
+                            ),
+                            Err(e) => eprintln!("启动自动导入曲源 {} 失败：{e}", name),
+                        }
+                    }
+                }
             }
             Err(e) => eprintln!("启动自动扫描失败：{e}"),
         }
@@ -283,6 +328,7 @@ pub fn resolve_frontend_dir(exe_dir: Option<&Path>, cwd: Option<&Path>) -> PathB
 pub fn run_server_blocking(
     cfg: Config,
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
     frontend_dir: PathBuf,
     config_path: PathBuf,
     app_config_path: PathBuf,
@@ -302,7 +348,7 @@ pub fn run_server_blocking(
         let local = listener.local_addr()?;
         println!("musicMT 服务已启动：http://{}/", local);
         crate::log::event(&cfg, "serve", &format!("started http://{}/", local));
-        let app = build_router(cfg, conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
+        let app = build_router(cfg, conn, read_conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
         axum::serve::serve(listener, app)
             .with_graceful_shutdown(async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -317,6 +363,7 @@ pub fn spawn_server(
     port_tx: std::sync::mpsc::Sender<u16>,
     cfg: Config,
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
     frontend_dir: PathBuf,
     config_path: PathBuf,
     app_config_path: PathBuf,
@@ -353,7 +400,7 @@ pub fn spawn_server(
             let _ = port_tx.send(local.port());
             crate::log::event(&cfg, "gui-serve", &format!("started http://{}/", local));
             let log_path = cfg.log_path();
-            let app = build_router(cfg, conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
+            let app = build_router(cfg, conn, read_conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
             if let Err(e) = axum::serve::serve(listener, app).await {
                 eprintln!("服务错误：{e}");
                 crate::log::write_to(&log_path, "gui-serve", &format!("error: {e}"));
@@ -365,6 +412,7 @@ pub fn spawn_server(
 fn build_router(
     cfg: Config,
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
     frontend_dir: PathBuf,
     config_path: PathBuf,
     app_config_path: PathBuf,
@@ -378,6 +426,7 @@ fn build_router(
     let state = AppState {
         cfg: Arc::new(Mutex::new(cfg)),
         conn,
+        read_conn,
         frontend_dir: frontend_dir.clone(),
         library_configured: Arc::new(Mutex::new(library_configured)),
         config_path: Arc::new(Mutex::new(config_path)),
@@ -392,6 +441,7 @@ fn build_router(
         .route("/api/favorites", get(favorites_handler))
         .route("/api/window/control", post(window_control_handler))
         .route("/api/tracks/:id/favorite", post(track_favorite_handler))
+        .route("/api/tracks/:id/verify", post(track_verify_handler))
         .route("/api/tracks/delete", post(track_delete_handler))
         .route("/api/tracks/reveal", post(track_reveal_handler))
         .route("/api/track/:id", get(track_handler))
@@ -414,11 +464,16 @@ fn build_router(
         // 插件（L1 伪插件：当前仅 NCM 转换器一项）
         .route("/api/plugins", get(plugins_list_handler))
         .route("/api/plugins/install", post(plugin_install_handler))
+        .route("/api/plugins/open-dir", post(plugin_open_dir_handler))
         .route("/api/plugins/toggle", post(plugin_toggle_handler))
         .route("/api/plugins/remove", post(plugin_remove_handler))
         .route("/api/reorganize", post(reorganize_handler))
         .route("/api/columns", get(columns_get_handler).post(columns_post_handler))
         .route("/api/ui-prefs", get(ui_prefs_get_handler).post(ui_prefs_post_handler))
+        .route("/api/import-prefs", get(import_prefs_get_handler).post(import_prefs_post_handler))
+        .route("/api/playback-prefs", get(playback_prefs_get_handler).post(playback_prefs_post_handler))
+        .route("/api/network-prefs", get(network_prefs_get_handler).post(network_prefs_post_handler))
+        .route("/api/window-prefs", get(window_prefs_get_handler).post(window_prefs_post_handler))
         .route("/api/import", post(import_handler))
         .route("/api/import-netease", post(import_netease_handler))
         .route("/api/import-progress", get(import_progress_handler))
@@ -573,6 +628,9 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let ncm_ready = cfg_guard.ncm.tool_ready();
     let ncm_enabled = cfg_guard.ncm.enabled;
     let ncm_tool = cfg_guard.ncm.tool_path.to_string_lossy().to_string();
+    let min_size_kb = cfg_guard.import.min_size_kb;
+    let min_duration_sec = cfg_guard.import.min_duration_sec;
+    let auto_update_sources_on_start = cfg_guard.import.auto_update_sources_on_start;
     let track_columns = cfg_guard.ui.track_columns.clone();
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
     // 布局风格（4 视图各自独立）与歌曲列表列宽占比（%）。
@@ -608,7 +666,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     });
     // 本地网易云曲库目录（导入源）：空 = 未设置。
     let netease_library_dir = cfg_guard.netease.library_dir.to_string_lossy().to_string();
-    let pending_dir = cfg_guard.paths.pending_ncm_dir();
     // FR-22 W15：角标只读当前曲库的未决组数（换库不汇总、不自动清理）。
     let pending_duplicates = duplicates::pending_count(&cfg_guard);
     let pending_duplicates_dir = duplicates::pending_dir(&cfg_guard)
@@ -617,14 +674,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     drop(cfg_guard);
     // 配置文件版本状态（生成版本 / 最低兼容版本 / 兼容判定 / 冲突原因）。
     let cs = st.config_status.lock().unwrap().clone();
-    // 轻量只读目录，直接在异步上下文中执行（read_dir 代价可忽略，避免引入额外future导致Handler推断失败）。
-    let pending_ncm = std::fs::read_dir(&pending_dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("ncm"))
-                .count()
-        })
-        .unwrap_or(0);
     axum::Json(
         serde_json::json!({
             "tray_available": TRAY_AVAILABLE_STATUS.get().copied().unwrap_or(false),
@@ -637,12 +686,14 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "ncm_ready": ncm_ready,
             "ncm_enabled": ncm_enabled,
             "ncm_tool": ncm_tool,
-            "pending_ncm": pending_ncm,
             "loose_ncm": loose_ncm,
             "pending_duplicates": pending_duplicates,
             "pending_duplicates_dir": pending_duplicates_dir,
             "track_columns": track_columns,
             "track_columns_saved": track_columns_saved,
+            "min_size_kb": min_size_kb,
+            "min_duration_sec": min_duration_sec,
+            "auto_update_sources_on_start": auto_update_sources_on_start,
             "layout_styles": layout_styles,
             "column_widths": column_widths,
             "appearance": appearance,
@@ -736,7 +787,7 @@ async fn playlist_export_handler(
     if body.dir.trim().is_empty() {
         return err_json("导出目录不能为空");
     }
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let cfg = st.cfg.clone();
     let res = blocking(move || -> Result<serde_json::Value> {
         let c = conn.lock().unwrap();
@@ -867,13 +918,14 @@ async fn tracks_handler(
     State(st): State<AppState>,
     Query(q): Query<TracksQuery>,
 ) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let kw = q.q.clone();
     let quality = q.quality.clone();
     let fav = q.favorite.unwrap_or(false);
+    let unavailable_only = q.unavailable.unwrap_or(false);
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
-        db::list_tracks(&c, kw.as_deref(), quality.as_deref(), fav)
+        db::list_tracks(&c, kw.as_deref(), quality.as_deref(), fav, unavailable_only)
     })
     .await
     .unwrap_or_default();
@@ -883,10 +935,10 @@ async fn tracks_handler(
 /// 「喜爱」独立智能列表（第 5 个一级视图）：实时从 download_records 推导收藏集合。
 /// 与 FR-23 一致——只读、不写 playlists 表、不建有名列表；前端拿到的是 local_id[] 快照来源。
 async fn favorites_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
-        db::list_tracks(&c, None, None, true)
+        db::list_tracks(&c, None, None, true, false)
     })
     .await
     .unwrap_or_default();
@@ -894,7 +946,7 @@ async fn favorites_handler(State(st): State<AppState>) -> Response {
 }
 
 async fn track_handler(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let row = blocking(move || {
         let c = conn.lock().unwrap();
         db::get_track_by_local_id(&c, id)
@@ -908,6 +960,47 @@ async fn track_handler(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) 
 #[derive(Deserialize)]
 struct TrackFavoriteReq {
     favorite: bool,
+}
+
+/// v0.17.7：单点复核曲目文件是否恢复可访问（双击失效曲目时调用）。
+/// 判定口径与扫描端一致：metadata 成功且文件非空。可访问且当前已标记则清标。
+/// 返回 `{accessible: bool}`；前端据此决定自动播放或保持标记。
+async fn track_verify_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Response {
+    if id <= 0 {
+        return err_json("local_id 无效");
+    }
+    // v0.17.8：判定走读连接（WAL 下与导入并发），绝不因导入持写锁而卡住前端双击。
+    // 写标只做 try_lock：导入长事务占用写连接时跳过，标记交给下次扫描对账补齐，
+    // 前端按返回的 accessible 自行更新 UI —— 本接口永不阻塞等待写锁。
+    let read_conn = st.read_conn.clone();
+    let write_conn = st.conn.clone();
+    let res = blocking(move || -> crate::Result<bool> {
+        let accessible = {
+            let rc = read_conn.lock().unwrap();
+            let Some(path) = db::lookup_path_by_local_id(&rc, id)? else {
+                return Ok(false);
+            };
+            drop(rc);
+            std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false)
+        };
+        if let Ok(wc) = write_conn.try_lock() {
+            if accessible {
+                let _ = db::clear_unavailable(&wc, id);
+            } else {
+                let _ = db::mark_unavailable(&wc, id);
+            }
+        }
+        Ok(accessible)
+    })
+    .await;
+    match res {
+        Ok(accessible) => axum::Json(serde_json::json!({ "id": id, "accessible": accessible }))
+            .into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
 }
 
 /// 切换某曲目的收藏标记（按 local_id，路径参数）。只写 download_records.favorite。
@@ -1018,7 +1111,7 @@ async fn track_reveal_handler(
         return err_json("local_id 无效");
     }
     let cfg = st.cfg.lock().unwrap().clone();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let res = blocking(move || -> crate::Result<PathBuf> {
         let c = conn.lock().unwrap();
         let path = db::lookup_path_by_local_id(&c, body.local_id)
@@ -1056,7 +1149,7 @@ async fn track_reveal_handler(
 /// 歌词：按 local_id 取曲目文件路径 → 优先同名 `.lrc`，其次音频内嵌歌词。
 /// 返回 `{ok, source, text, timed}`；无歌词时 `ok=true, text=""`（前端显示「暂无歌词」）。
 async fn lyrics_handler(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let result = blocking(move || {
         let c = conn.lock().unwrap();
         db::lookup_path_by_local_id(&c, id).ok().flatten()
@@ -1171,7 +1264,7 @@ async fn audio_handler(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let result = blocking(move || -> Option<AudioChunk> {
         let c = conn.lock().unwrap();
         let path = db::lookup_path_by_local_id(&c, local_id).ok().flatten()?;
@@ -1184,7 +1277,7 @@ async fn audio_handler(
 
 /// 专辑封面：优先内嵌封面（lofty 提取），无则 204。按 local_id 检索。
 async fn cover_handler(State(st): State<AppState>, AxumPath(local_id): AxumPath<i64>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let path_opt = blocking(move || {
         let c = conn.lock().unwrap();
         db::lookup_path_by_local_id(&c, local_id).ok().flatten()
@@ -1227,6 +1320,7 @@ async fn scan_handler(State(st): State<AppState>) -> Response {
             axum::Json(serde_json::json!({
                 "ok": true, "scanned": stats.scanned,
                 "inserted": stats.inserted, "updated": stats.updated, "removed": stats.removed,
+                "marked": stats.marked, "recovered": stats.recovered,
                 "held": stats.held,
                 "pending_duplicates": duplicates::pending_count(&cfg_for_count),
                 "ncm_found": stats.loose_ncm
@@ -1335,6 +1429,7 @@ async fn library_directory_handler(
 
     let cfg_arc = st.cfg.clone();
     let conn_arc = st.conn.clone();
+    let read_conn_arc = st.read_conn.clone();
     let cp_arc = st.config_path.clone();
     let st_library_configured = st.library_configured.clone();
 
@@ -1354,11 +1449,14 @@ async fn library_directory_handler(
         // 初始化曲库：建 .mt / config.toml / library.db / README / download 体系 / launcher 记忆。
         let new_cfg = config::init_library(&library_dir, &scheme, &body.library_name)?;
         let new_conn = db::open(&new_cfg)?;
+        let new_read_conn = db::open_read(&new_cfg)?;
 
-        // 换库：更新运行态（cfg / conn / config_path / 已初始化标志）。
+        // 换库：更新运行态（cfg / conn / read_conn / config_path / 已初始化标志）。
+        // 固定替换顺序：先 cfg 与路径，再读连接，最后写连接，缩小读写指向不同库的窗口。
         *cfg_arc.lock().unwrap() = new_cfg.clone();
-        *conn_arc.lock().unwrap() = new_conn;
         *cp_arc.lock().unwrap() = library_dir.join(".mt").join("config.toml");
+        *read_conn_arc.lock().unwrap() = new_read_conn;
+        *conn_arc.lock().unwrap() = new_conn;
         *st_library_configured.lock().unwrap() = true;
 
         Ok((library_dir, new_cfg.library.name.clone()))
@@ -1420,30 +1518,12 @@ async fn ncm_tool_handler(
     }
     *st.cfg.lock().unwrap() = cfg.clone();
 
-    // 指定了工具即自动转换：处理 pendingNcm 积压（此前无工具时暂存的 .ncm）。
-    // 批量转换会逐首调用外部工具 → 接入进度上报，前端可显示「正在转换第 N 首」。
-    let conn = st.conn.clone();
-    let tracker = st.import_progress.clone();
-    tracker.start("NCM 积压转换");
-    let t = tracker.clone();
-    let backlog = blocking(move || {
-        let c = conn.lock().unwrap();
-        import::process_pending_ncm_with_progress(&cfg, &c, &t)
-    })
-    .await;
-    tracker.finish();
-
+    // v0.17.3：指定工具只保存配置，不再自动回补积压（pendingNcm 已删除）。
+    // 原始 .ncm 留在源曲源，用户通过「更新曲源」或「处理散落 .ncm」显式转换入库。
     axum::Json(serde_json::json!({
         "ok": true,
         "tool_path": final_path.to_string_lossy(),
-        "tool_ready": true,
-        "backlog": {
-            "imported": backlog.imported,
-            "skipped": backlog.skipped,
-            "pending": backlog.pending,
-            "failed": backlog.failed,
-            "held": backlog.held
-        }
+        "tool_ready": true
     }))
     .into_response()
 }
@@ -1479,36 +1559,140 @@ async fn pick_ncm_tool_handler(State(st): State<AppState>) -> Response {
     resp
 }
 
-/// 插件管理列表（L1 伪插件：当前仅 NCM 转换器一项）。
-/// installed = 工具文件存在于 plugin 目录；enabled = 用户开关；ready = 两者皆真。
+/// 插件静态描述表（轻量通用化）。新增插件只需在此登记一项，并在下方 `plugin_*` 分支补配置读写。
+struct PluginDescriptor {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    /// 原生选文件对话框标题。
+    pick_title: &'static str,
+    /// 文件过滤器：（显示名, 扩展名列表）。
+    file_filter: (&'static str, &'static [&'static str]),
+}
+
+/// 当前已登记的插件（仅 NCM 转换器一项；将来加插件在此追加）。
+const PLUGIN_DESCRIPTORS: &[PluginDescriptor] = &[PluginDescriptor {
+    id: "ncm",
+    name: "NCM 转换器",
+    description: "将网易云 .ncm 加密文件还原为原始音频（调用外部 ncmdump 工具）",
+    pick_title: "选择 NCM 解密工具（ncmdump.exe）",
+    file_filter: ("可执行文件", &["exe"]),
+}];
+
+/// 按 id 查插件描述；未知 id 返回 None。
+fn find_plugin(id: &str) -> Option<&'static PluginDescriptor> {
+    PLUGIN_DESCRIPTORS.iter().find(|p| p.id == id)
+}
+
+// 插件配置读写按 id 分派（轻量通用化：当前仅 ncm 分支；不改配置结构、无迁移）。
+fn plugin_path(cfg: &Config, id: &str) -> Option<PathBuf> {
+    match id { "ncm" => Some(cfg.ncm.tool_path.clone()), _ => None }
+}
+fn plugin_enabled(cfg: &Config, id: &str) -> Option<bool> {
+    match id { "ncm" => Some(cfg.ncm.enabled), _ => None }
+}
+fn plugin_apply_install(cfg: &mut Config, id: &str, path: &Path) -> bool {
+    match id {
+        "ncm" => { cfg.ncm.tool_path = path.to_path_buf(); cfg.ncm.enabled = true; true }
+        _ => false,
+    }
+}
+fn plugin_apply_enabled(cfg: &mut Config, id: &str, enabled: bool) -> bool {
+    match id { "ncm" => { cfg.ncm.enabled = enabled; true }, _ => false }
+}
+fn plugin_apply_remove(cfg: &mut Config, id: &str) -> bool {
+    match id { "ncm" => { cfg.ncm.tool_path = PathBuf::new(); true }, _ => false }
+}
+
+/// 重扫命中的工具路径写回配置（仅路径，不碰 enabled，避免重新打开用户手动关闭的插件）。
+/// 返回是否实际写入，供调用方决定是否落盘。
+fn plugin_apply_detected(cfg: &mut Config, id: &str, path: &Path) -> bool {
+    match id {
+        "ncm" if cfg.ncm.tool_path != path => { cfg.ncm.tool_path = path.to_path_buf(); true }
+        _ => false,
+    }
+}
+
+/// 工具文件是否位于 plugin_dir 内（直接子文件，或 canonicalize 后仍在目录内）。
+/// 列表 installed 判定与删除前置校验共用此口径，根除「删除按钮可见但必失败」。
+fn plugin_file_in_dir(tool: &Path, dir: &Path) -> bool {
+    if tool.as_os_str().is_empty() { return false; }
+    tool.parent().map(|p| p == dir).unwrap_or(false)
+        || tool.canonicalize().ok()
+            .and_then(|c| c.parent().map(|p| p == dir))
+            .unwrap_or(false)
+}
+
+/// 从工具文件名提取版本（如 ncmdump-1.5.1.exe → 1.5.1），失败留空由前端显示「—」。
+fn plugin_version_from_path(tool: &Path) -> String {
+    let stem = tool.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let digits: String = stem.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+    let parts: Vec<&str> = digits.split('.').filter(|s| !s.is_empty()).collect();
+    if (2..=4).contains(&parts.len()) { digits } else { String::new() }
+}
+
+/// 插件管理列表（按 id 分派；当前仅 NCM 转换器一项）。
+/// 每次查询对 plugin 目录做一次真实重扫：探测到工具即更新 cfg.tool_path 并落盘
+/// （只改路径、不碰 enabled，避免把用户手动关闭的插件重新打开），使「重新检测」闭环。
+/// installed = 工具文件存在且位于 plugin 目录；enabled = 用户开关；ready = 两者皆真。
 async fn plugins_list_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.lock().unwrap().clone();
-    let tool = cfg.ncm.tool_path.clone();
-    let installed = tool.is_file();
-    let enabled = cfg.ncm.enabled;
-    let version = {
-        // 从工具文件名提取版本（如 ncmdump-1.5.1.exe → 1.5.1），失败则留空由前端显示「—」。
-        let stem = tool.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        let digits: String = stem
-            .chars()
-            .filter(|c| c.is_ascii_digit() || *c == '.')
-            .collect();
-        let parts: Vec<&str> = digits.split('.').filter(|s| !s.is_empty()).collect();
-        if (2..=4).contains(&parts.len()) { digits } else { String::new() }
-    };
+    let mut cfg = st.cfg.lock().unwrap().clone();
+    let dir = crate::config::plugin_dir();
+    if let Some(ref found) = crate::config::detect_ncm_tool() {
+        if plugin_apply_detected(&mut cfg, "ncm", found) {
+            let app_cp = st.app_config_path.lock().unwrap().clone();
+            if let Err(e) = cfg.save_app(&app_cp) {
+                return err_json(&format!("保存插件探测结果失败：{e}"));
+            }
+            *st.cfg.lock().unwrap() = cfg.clone();
+        }
+    }
+    let plugins: Vec<serde_json::Value> = PLUGIN_DESCRIPTORS
+        .iter()
+        .map(|spec| {
+            let tool = plugin_path(&cfg, spec.id).unwrap_or_default();
+            let installed = tool.is_file() && plugin_file_in_dir(&tool, &dir);
+            let enabled = plugin_enabled(&cfg, spec.id).unwrap_or(false);
+            serde_json::json!({
+                "id": spec.id,
+                "name": spec.name,
+                "description": spec.description,
+                "installed": installed,
+                "enabled": enabled,
+                "ready": installed && enabled,
+                "version": plugin_version_from_path(&tool),
+                "path": tool.to_string_lossy(),
+                "dir": crate::config::plugin_dir().to_string_lossy(),
+            })
+        })
+        .collect();
+    axum::Json(serde_json::json!({ "ok": true, "plugins": plugins })).into_response()
+}
+
+/// 打开插件目录（资源管理器）：与 `/api/tracks/reveal` 同范式，走本地 REST + explorer.exe，
+/// 不依赖前端 Tauri IPC `plugin:shell|open`（该路径传本地目录曾静默无反应）。
+/// 路径由后端 `config::plugin_dir()` 权威给出，忽略前端输入，天然防路径穿越。
+async fn plugin_open_dir_handler() -> Response {
+    let dir = crate::config::plugin_dir();
+    // 目录通常不存在时先创建（首次安装前用户也可能想查看位置）。
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return err_json(&format!("无法创建插件目录：{e}"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = crate::silent_command("explorer.exe");
+        // 引号只包路径，兼容带空格的目录（与 reveal_explorer_arg 同一约定）。
+        cmd.raw_arg(format!("\"{}\"", dir.display()));
+        if let Err(e) = cmd.spawn() {
+            return err_json(&format!("无法打开资源管理器：{e}"));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = &dir;
     axum::Json(serde_json::json!({
         "ok": true,
-        "plugins": [{
-            "id": "ncm",
-            "name": "NCM 转换器",
-            "description": "将网易云 .ncm 加密文件还原为原始音频（调用外部 ncmdump 工具）",
-            "installed": installed,
-            "enabled": enabled,
-            "ready": installed && enabled,
-            "version": version,
-            "path": tool.to_string_lossy(),
-            "dir": crate::config::plugin_dir().to_string_lossy(),
-        }]
+        "path": dir.to_string_lossy(),
     }))
     .into_response()
 }
@@ -1524,11 +1708,13 @@ async fn plugin_toggle_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<PluginToggleRequest>,
 ) -> Response {
-    if body.id != "ncm" {
+    if find_plugin(&body.id).is_none() {
         return err_json("未知插件");
     }
     let mut cfg = st.cfg.lock().unwrap().clone();
-    cfg.ncm.enabled = body.enabled;
+    if !plugin_apply_enabled(&mut cfg, &body.id, body.enabled) {
+        return err_json("未知插件");
+    }
     let app_cp = st.app_config_path.lock().unwrap().clone();
     if let Err(e) = cfg.save_app(&app_cp) {
         return err_json(&format!("保存配置失败：{e}"));
@@ -1548,22 +1734,22 @@ async fn plugin_remove_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<PluginRemoveRequest>,
 ) -> Response {
-    if body.id != "ncm" {
+    if find_plugin(&body.id).is_none() {
         return err_json("未知插件");
     }
     let mut cfg = st.cfg.lock().unwrap().clone();
-    let tool = cfg.ncm.tool_path.clone();
+    let tool = plugin_path(&cfg, &body.id).unwrap_or_default();
     let dir = crate::config::plugin_dir();
-    // 校验：路径必须是 plugin_dir 的直接子文件（canonicalize 后仍在 plugin_dir 内）。
-    let in_dir = tool.parent().map(|p| p == dir.as_path()).unwrap_or(false)
-        || tool.canonicalize().ok().and_then(|c| c.parent().map(|p| p == dir.as_path())).unwrap_or(false);
-    if tool.as_os_str().is_empty() || !in_dir {
+    // 校验：与列表 installed 同口径，必须是 plugin_dir 内的工具文件。
+    if !plugin_file_in_dir(&tool, &dir) {
         return err_json("插件工具路径不在 plugin 目录内，未执行删除");
     }
     if let Err(e) = std::fs::remove_file(&tool) {
         return err_json(&format!("删除插件文件失败：{e}"));
     }
-    cfg.ncm.tool_path = PathBuf::new();
+    if !plugin_apply_remove(&mut cfg, &body.id) {
+        return err_json("未知插件");
+    }
     let app_cp = st.app_config_path.lock().unwrap().clone();
     if let Err(e) = cfg.save_app(&app_cp) {
         return err_json(&format!("保存配置失败：{e}"));
@@ -1572,15 +1758,33 @@ async fn plugin_remove_handler(
     axum::Json(serde_json::json!({ "ok": true })).into_response()
 }
 
-/// 安装插件（当前仅 NCM）：原生选文件 → 复制到 `<exe目录>/plugin/` → 写配置并启用 → 回补积压 .ncm。
-/// 复制是必然动作，前端无需也不应指定路径。
-async fn plugin_install_handler(State(st): State<AppState>) -> Response {
+#[derive(Deserialize)]
+struct PluginInstallRequest {
+    /// 要安装的插件 id；缺省 ncm，兼容旧前端无 body 的 POST。
+    #[serde(default = "default_plugin_id")]
+    id: String,
+}
+fn default_plugin_id() -> String { "ncm".to_string() }
+
+/// 安装插件（按 id 分派）：原生选文件 → 复制到 `<exe目录>/plugin/` → 写配置并启用。
+/// 复制是必然动作，前端无需也不应指定路径。**安装不触发任何转换**（积压由显式端点处理）。
+async fn plugin_install_handler(
+    State(st): State<AppState>,
+    body: Option<axum::Json<PluginInstallRequest>>,
+) -> Response {
+    let id = body.map(|axum::Json(b)| b.id).unwrap_or_else(default_plugin_id);
+    let Some(spec) = find_plugin(&id) else {
+        return err_json("未知插件");
+    };
     let init_dir = crate::config::app_dir();
+    let pick_title = spec.pick_title.to_string();
+    let (filter_label, filter_exts) = spec.file_filter;
+    let filter_exts: Vec<&str> = filter_exts.to_vec();
     let picked = blocking(move || {
         rfd::FileDialog::new()
-            .set_title("选择 NCM 解密工具（ncmdump.exe）")
+            .set_title(&pick_title)
             .set_directory(init_dir)
-            .add_filter("可执行文件", &["exe"])
+            .add_filter(filter_label, &filter_exts)
             .pick_file()
     })
     .await;
@@ -1602,37 +1806,21 @@ async fn plugin_install_handler(State(st): State<AppState>) -> Response {
     restore_focus_after_dialog();
 
     let mut cfg = st.cfg.lock().unwrap().clone();
-    cfg.ncm.tool_path = dst.clone();
-    cfg.ncm.enabled = true;
+    if !plugin_apply_install(&mut cfg, spec.id, &dst) {
+        return err_json("未知插件");
+    }
     let app_cp = st.app_config_path.lock().unwrap().clone();
     if let Err(e) = cfg.save_app(&app_cp) {
         return err_json(&format!("保存配置失败：{e}"));
     }
-    *st.cfg.lock().unwrap() = cfg.clone();
+    *st.cfg.lock().unwrap() = cfg;
 
-    // 安装后自动处理 pendingNcm 积压（同 ncm_tool_handler 的既有语义）。
-    let conn = st.conn.clone();
-    let tracker = st.import_progress.clone();
-    tracker.start("NCM 积压转换");
-    let t = tracker.clone();
-    let backlog = blocking(move || {
-        let c = conn.lock().unwrap();
-        import::process_pending_ncm_with_progress(&cfg, &c, &t)
-    })
-    .await;
-    tracker.finish();
-
+    // 安装只负责安装：不扫描、不转换、不上报进度。积压由 /api/ncm/backlog 显式触发。
     axum::Json(serde_json::json!({
         "ok": true,
+        "id": spec.id,
         "tool_path": dst.to_string_lossy(),
-        "tool_ready": true,
-        "backlog": {
-            "imported": backlog.imported,
-            "skipped": backlog.skipped,
-            "pending": backlog.pending,
-            "failed": backlog.failed,
-            "held": backlog.held
-        }
+        "tool_ready": true
     }))
     .into_response()
 }
@@ -1644,9 +1832,9 @@ struct NcmOrganizeRequest {
     paths: Vec<String>,
 }
 
-/// 处理扫描发现的散落 .ncm：移入 download 体系并按下载逻辑处理
-/// （有工具：转换 → 原始归档 download/ncm/ → 音频入库；无工具：暂存 download/pendingNcm/）。
-/// 处理完成后清空共享散件列表；失败的文件仍在磁盘上，下次扫描会再次发现。
+/// 处理扫描发现的散落 .ncm（v0.17.3 新语义）：原始 .ncm 一律不删不挪。
+/// 有工具：复制一份到 .mt/convert 转换 → 音频按结构归位入库 → 清理中转副本，原件留原地；
+/// 无工具：跳过、原件留原地。处理完成后清空共享散件列表；失败文件下次扫描会再次发现。
 async fn ncm_organize_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<NcmOrganizeRequest>,
@@ -1674,11 +1862,12 @@ async fn ncm_organize_handler(
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
             t.begin_file(&fname);
+            // v0.17.3：Copy 强制不删挪原始 .ncm（用户规则：原件留源曲源）。
             match import::import_ncm_with_progress(
                 &cfg,
                 &c,
                 &pb,
-                import::ImportMode::Move,
+                import::ImportMode::Copy,
                 Origin::NcmBackfill,
                 &t,
             ) {
@@ -1690,14 +1879,10 @@ async fn ncm_organize_handler(
                     r.skipped += 1;
                     t.end_file(crate::progress::EntryStatus::Skipped);
                 }
-                Ok(import::ImportOutcome::Pending) => {
-                    r.pending += 1;
-                    t.end_file(crate::progress::EntryStatus::Pending);
-                }
                 Ok(import::ImportOutcome::Held) => {
                     // 重复已挂起：落盘等 GUI 批量对比，不就地默认保留第一个（W7–W13）。
                     r.held += 1;
-                    t.end_file(crate::progress::EntryStatus::Pending);
+                    t.end_file(crate::progress::EntryStatus::Held);
                 }
                 Err(e) => {
                     eprintln!("散落 ncm 处理失败 {}: {}", pb.display(), e);
@@ -1723,7 +1908,6 @@ async fn ncm_organize_handler(
         "imported": res.imported,
         "skipped": res.skipped,
         "ncm_skipped": res.ncm_skipped,
-        "pending": res.pending,
         "failed": res.failed,
         "held": res.held
     }))
@@ -1764,7 +1948,7 @@ async fn reorganize_handler(
 
     match blocking(move || -> Result<serde_json::Value> {
         let c = conn.lock().unwrap();
-        let rows = db::list_tracks(&c, None, None, false)?;
+        let rows = db::list_tracks(&c, None, None, false, false)?;
         let mut cfg = cfg;
         cfg.library.file_scheme = scheme_inner;
         t.set_total(rows.len() as u32);
@@ -1773,7 +1957,8 @@ async fn reorganize_handler(
         let mut mapping: Vec<ReorgMove> = Vec::new();
         let mut pruned: u32 = 0;
         let root = cfg.paths.download_root.clone();
-        let protected = cfg.paths.download_dir.clone();
+        // v0.17.3：转换中转在 .mt/convert（被 .mt 排除规则覆盖），重组时保护该目录。
+        let protected = cfg.paths.convert_dir.clone();
         let mut cancelled = false;
 
         for item in rows {
@@ -2243,11 +2428,26 @@ async fn ui_prefs_post_handler(
     }
     ui.sanitize();
 
+    // v0.16.18 兼容：老端点若带了拆分出去的键，同步写到新段，避免重启后新段优先把改动吞掉。
+    let playback = config::PlaybackConfig::from_ui(&ui);
+    let network = config::NetworkConfig::from_ui(&ui);
+    let window = config::WindowConfig::from_ui(&ui);
+    if let Err(e) = config::save_playback_in_place(&app_cp, &playback)
+        .and_then(|_| config::save_network_in_place(&app_cp, &network))
+        .and_then(|_| config::save_window_in_place(&app_cp, &window))
+    {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
+            .into_response();
+    }
+
     // 写盘（就地更新 [ui] 段）→ 失败则不污染内存状态。
     if let Err(e) = config::save_ui_in_place(&app_cp, &ui) {
         return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
             .into_response();
     }
+    g.playback = playback;
+    g.network = network;
+    g.window = window;
     g.ui = ui.clone();
     axum::Json(serde_json::json!({
         "ok": true,
@@ -2276,6 +2476,176 @@ async fn ui_prefs_post_handler(
         "minimize_to_tray": ui.minimize_to_tray,
     }))
     .into_response()
+}
+
+/// 歌曲筛选设置（[import] 段）：与 UI 偏好分离，独立读写。
+fn import_prefs_json(import: &config::ImportConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "default_mode": import.default_mode,
+        "min_size_kb": import.min_size_kb,
+        "min_duration_sec": import.min_duration_sec,
+        "auto_update_sources_on_start": import.auto_update_sources_on_start,
+    })
+}
+
+async fn import_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let import = st.cfg.lock().unwrap().import.clone();
+    axum::Json(import_prefs_json(&import)).into_response()
+}
+
+async fn import_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut import = g.import.clone();
+    if let Some(v) = body.get("default_mode").and_then(|v| v.as_str()) {
+        if matches!(v, "copy" | "move") {
+            import.default_mode = v.to_string();
+        }
+    }
+    if let Some(v) = body.get("min_size_kb") {
+        let n = match v {
+            serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+            serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+            _ => f64::NAN,
+        };
+        import.min_size_kb = config::clamp_min_size_kb(n);
+    }
+    if let Some(v) = body.get("min_duration_sec") {
+        let n = match v {
+            serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+            serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+            _ => f64::NAN,
+        };
+        import.min_duration_sec = config::clamp_min_duration_sec(n);
+    }
+    if let Some(v) = body.get("auto_update_sources_on_start").and_then(|v| v.as_bool()) {
+        import.auto_update_sources_on_start = v;
+    }
+    import.sanitize();
+    if let Err(e) = config::save_import_in_place(&app_cp, &import) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
+            .into_response();
+    }
+    g.import = import.clone();
+    axum::Json(import_prefs_json(&import)).into_response()
+}
+
+// ---------- v0.16.18：从 [ui] 拆出的三组偏好 ----------
+
+fn num_or_nan(v: &serde_json::Value) -> f64 {
+    match v {
+        serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+        _ => f64::NAN,
+    }
+}
+
+fn playback_prefs_json(p: &config::PlaybackConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "auto_playlist_count": p.auto_playlist_count,
+        "volume": p.volume,
+        "muted": p.muted,
+    })
+}
+
+async fn playback_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let pref = st.cfg.lock().unwrap().playback.clone();
+    axum::Json(playback_prefs_json(&pref)).into_response()
+}
+
+async fn playback_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut pref = g.playback.clone();
+    if let Some(v) = body.get("auto_playlist_count") {
+        pref.auto_playlist_count = config::clamp_auto_playlist_count(num_or_nan(v));
+    }
+    if let Some(v) = body.get("volume") {
+        pref.volume = config::clamp_volume(num_or_nan(v));
+    }
+    if let Some(v) = body.get("muted").and_then(|v| v.as_bool()) {
+        pref.muted = v;
+    }
+    pref.sanitize();
+    if let Err(e) = config::save_playback_in_place(&app_cp, &pref) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") })).into_response();
+    }
+    pref.apply_to_ui(&mut g.ui);
+    g.playback = pref.clone();
+    axum::Json(playback_prefs_json(&pref)).into_response()
+}
+
+fn network_prefs_json(p: &config::NetworkConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "network_enabled": p.network_enabled,
+        "update_check_enabled": p.update_check_enabled,
+        "update_source": p.update_source,
+        "update_check_interval": p.update_check_interval,
+    })
+}
+
+async fn network_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let pref = st.cfg.lock().unwrap().network.clone();
+    axum::Json(network_prefs_json(&pref)).into_response()
+}
+
+async fn network_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut pref = g.network.clone();
+    if let Some(v) = body.get("network_enabled").and_then(|v| v.as_bool()) { pref.network_enabled = v; }
+    if let Some(v) = body.get("update_check_enabled").and_then(|v| v.as_bool()) { pref.update_check_enabled = v; }
+    if let Some(v) = body.get("update_source").and_then(|v| v.as_str()) { pref.update_source = config::clamp_update_source(v); }
+    if let Some(v) = body.get("update_check_interval").and_then(|v| v.as_str()) { pref.update_check_interval = config::clamp_update_interval(v); }
+    pref.sanitize();
+    if let Err(e) = config::save_network_in_place(&app_cp, &pref) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") })).into_response();
+    }
+    pref.apply_to_ui(&mut g.ui);
+    g.network = pref.clone();
+    axum::Json(network_prefs_json(&pref)).into_response()
+}
+
+fn window_prefs_json(p: &config::WindowConfig) -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "close_to_tray": p.close_to_tray,
+        "minimize_to_tray": p.minimize_to_tray,
+    })
+}
+
+async fn window_prefs_get_handler(State(st): State<AppState>) -> Response {
+    let pref = st.cfg.lock().unwrap().window.clone();
+    axum::Json(window_prefs_json(&pref)).into_response()
+}
+
+async fn window_prefs_post_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let mut g = st.cfg.lock().unwrap();
+    let mut pref = g.window.clone();
+    if let Some(v) = body.get("close_to_tray").and_then(|v| v.as_bool()) { pref.close_to_tray = v; }
+    if let Some(v) = body.get("minimize_to_tray").and_then(|v| v.as_bool()) { pref.minimize_to_tray = v; }
+    if let Err(e) = config::save_window_in_place(&app_cp, &pref) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") })).into_response();
+    }
+    pref.apply_to_ui(&mut g.ui);
+    g.window = pref.clone();
+    axum::Json(window_prefs_json(&pref)).into_response()
 }
 
 // ---------- 下载管理（队列控制）----------
@@ -2440,9 +2810,12 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "imported": r.imported,
             "skipped": r.skipped,
             "ncm_skipped": r.ncm_skipped,
-            "pending": r.pending,
             "failed": r.failed,
-            "held": r.held
+            "held": r.held,
+            "filtered": r.filtered,
+            "intra_source_skipped": r.intra_source_skipped,
+            "upgraded": r.upgraded,
+            "lower_quality_ignored": r.lower_quality_ignored
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -2784,9 +3157,12 @@ async fn sources_import_handler(
             "imported": r.imported,
             "skipped": r.skipped,
             "ncm_skipped": r.ncm_skipped,
-            "pending": r.pending,
             "failed": r.failed,
-            "held": r.held
+            "held": r.held,
+            "filtered": r.filtered,
+            "intra_source_skipped": r.intra_source_skipped,
+            "upgraded": r.upgraded,
+            "lower_quality_ignored": r.lower_quality_ignored
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -2812,7 +3188,7 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
         .filter(|s| s.watch && s.enabled)
         .cloned()
         .collect();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let (results, total) = blocking(move || {
         let c = conn.lock().unwrap();
         let counts = db::source_counts(&c).unwrap_or_default();
@@ -2848,7 +3224,7 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
 /// 只返回统计，不批量 UPDATE；曲源被删后其歌曲自动落入内置组。
 async fn sources_groups_handler(State(st): State<AppState>) -> Response {
     let sources: Vec<config::SourceEntry> = st.cfg.lock().unwrap().sources.clone();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let counts = blocking(move || {
         let c = conn.lock().unwrap();
         db::source_counts(&c).unwrap_or_default()
@@ -2917,7 +3293,7 @@ async fn sources_tracks_handler(
         .iter()
         .map(|s| s.id.clone())
         .collect();
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
         db::get_tracks_by_source(&c, &id, &known)
@@ -2966,7 +3342,9 @@ async fn import_handler(
     match res {
         Ok(r) => axum::Json(serde_json::json!({
             "ok": true, "imported": r.imported, "skipped": r.skipped,
-            "pending": r.pending, "failed": r.failed, "held": r.held
+            "failed": r.failed, "held": r.held,
+            "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
+            "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -2986,7 +3364,7 @@ fn fname_of_path(p: &str) -> String {
 
 /// 列出全部播放列表（含各自曲目数）。
 async fn playlists_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
         db::list_playlists(&c)
@@ -3047,7 +3425,7 @@ async fn playlist_tracks_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
         db::get_playlist_tracks(&c, id)
@@ -3157,7 +3535,7 @@ async fn playlist_move_handler(
 
 /// 列出全部专辑（含各专辑曲目数）。
 async fn albums_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
         db::list_albums(&c)
@@ -3169,7 +3547,7 @@ async fn albums_handler(State(st): State<AppState>) -> Response {
 
 /// 列出全部歌手（含各歌手曲目数）。
 async fn artists_handler(State(st): State<AppState>) -> Response {
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
         db::list_artists(&c)
@@ -3187,7 +3565,7 @@ async fn album_tracks_handler(
     if q.name.trim().is_empty() {
         return err_json("专辑名称不能为空");
     }
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let name = q.name.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();
@@ -3206,7 +3584,7 @@ async fn artist_tracks_handler(
     if q.name.trim().is_empty() {
         return err_json("歌手名称不能为空");
     }
-    let conn = st.conn.clone();
+    let conn = st.read_conn.clone();
     let name = q.name.clone();
     let rows = blocking(move || {
         let c = conn.lock().unwrap();

@@ -968,7 +968,67 @@ impl UiConfig {
 
 // ---- v0.16.18：从 [ui] 拆出的非界面偏好（双读兼容：新段优先，旧 [ui] 键兜底）----
 
-/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音。
+/// v0.18.0 b 级：图示均衡器偏好（app 级 `[playback].eq`）。
+/// 10 段增益单位 dB；`gains` 恒为 10 项，`preset` 为内置预设 id（未知值回退 flat）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EqConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub auto_by_genre: bool,
+    #[serde(default = "default_eq_preset")]
+    pub preset: String,
+    #[serde(default)]
+    pub preamp: f64,
+    #[serde(default = "default_eq_gains")]
+    pub gains: Vec<f64>,
+}
+
+pub const EQ_BAND_COUNT: usize = 10;
+pub const EQ_GAIN_MIN: f64 = -12.0;
+pub const EQ_GAIN_MAX: f64 = 12.0;
+pub const EQ_PREAMP_MIN: f64 = -6.0;
+pub const EQ_PREAMP_MAX: f64 = 6.0;
+/// 与前端 `EQ_PRESETS` 的 key 对齐；未知 id 一律回退 flat。
+pub const EQ_PRESET_IDS: [&str; 9] = [
+    "flat", "pop", "rock", "jazz", "classical", "electronic", "vocal", "bass", "treble",
+];
+
+fn default_eq_preset() -> String { "flat".to_string() }
+fn default_eq_gains() -> Vec<f64> { vec![0.0; EQ_BAND_COUNT] }
+
+impl Default for EqConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_by_genre: false,
+            preset: default_eq_preset(),
+            preamp: 0.0,
+            gains: default_eq_gains(),
+        }
+    }
+}
+
+impl EqConfig {
+    /// 宽容归一化：坏值（NaN / 无穷 / 长度错误 / 未知预设）一律回退默认或钳制，
+    /// 避免手改配置或脏接口数据让前端 Web Audio 节点收到非法 gain。
+    pub fn sanitize(&mut self) {
+        if !EQ_PRESET_IDS.contains(&self.preset.as_str()) {
+            self.preset = default_eq_preset();
+        }
+        if !self.preamp.is_finite() { self.preamp = 0.0; }
+        self.preamp = self.preamp.clamp(EQ_PREAMP_MIN, EQ_PREAMP_MAX);
+        if self.gains.len() != EQ_BAND_COUNT {
+            self.gains = default_eq_gains();
+        }
+        for g in &mut self.gains {
+            if !g.is_finite() { *g = 0.0; }
+            *g = g.clamp(EQ_GAIN_MIN, EQ_GAIN_MAX);
+        }
+    }
+}
+
+/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音 + v0.18.0 均衡器。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybackConfig {
     #[serde(default = "default_auto_playlist_count", deserialize_with = "de_auto_playlist_count")]
@@ -977,6 +1037,9 @@ pub struct PlaybackConfig {
     pub volume: u32,
     #[serde(default)]
     pub muted: bool,
+    /// v0.18.0：老配置无 `eq` 键时回退全平坦 / 全关，无需迁移。
+    #[serde(default)]
+    pub eq: EqConfig,
 }
 
 impl Default for PlaybackConfig {
@@ -985,23 +1048,32 @@ impl Default for PlaybackConfig {
             auto_playlist_count: default_auto_playlist_count(),
             volume: default_volume(),
             muted: false,
+            eq: EqConfig::default(),
         }
     }
 }
 
 impl PlaybackConfig {
     pub fn from_ui(ui: &UiConfig) -> Self {
-        Self { auto_playlist_count: ui.auto_playlist_count, volume: ui.volume, muted: ui.muted }
+        // EQ 无旧 `[ui]` 同名键可继承，老配置首次读取即出厂平坦。
+        Self {
+            auto_playlist_count: ui.auto_playlist_count,
+            volume: ui.volume,
+            muted: ui.muted,
+            eq: EqConfig::default(),
+        }
     }
-    /// 与 `UiConfig::sanitize()` 对这三项的规则保持一致。
+    /// 与 `UiConfig::sanitize()` 对这三项的规则保持一致；EQ 独立钳制。
     pub fn sanitize(&mut self) {
         self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX).max(AUTO_PLAYLIST_COUNT_MIN);
         self.volume = self.volume.min(100);
+        self.eq.sanitize();
     }
     pub fn apply_to_ui(&self, ui: &mut UiConfig) {
         ui.auto_playlist_count = self.auto_playlist_count;
         ui.volume = self.volume;
         ui.muted = self.muted;
+        // EQ 只存 `[playback].eq`，不回写 `[ui]`（保持 UI_FIELD_ORDER 38 不变）。
     }
 }
 
@@ -1967,7 +2039,8 @@ pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
     upsert_section(text, "import", &IMPORT_FIELD_ORDER, &table_of(import))
 }
 
-const PLAYBACK_FIELD_ORDER: [&str; 3] = ["auto_playlist_count", "volume", "muted"];
+/// v0.18.0：`eq` 追加到段尾，保持既有三键位置不变。
+const PLAYBACK_FIELD_ORDER: [&str; 4] = ["auto_playlist_count", "volume", "muted", "eq"];
 const NETWORK_FIELD_ORDER: [&str; 4] = [
     "network_enabled",
     "update_check_enabled",
@@ -3571,7 +3644,7 @@ my_own_key = 42
         assert_eq!(cfg.network.update_check_interval, "weekly");
         assert!(cfg.window.close_to_tray);
 
-        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false });
+        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false, eq: EqConfig::default() });
         app.network = Some(NetworkConfig { network_enabled: false, ..NetworkConfig::default() });
         app.window = Some(WindowConfig { close_to_tray: false, minimize_to_tray: true });
         let cfg = Config::merge(&app, &lib);
@@ -3589,7 +3662,7 @@ my_own_key = 42
         std::fs::create_dir_all(&dir).expect("应能建临时目录");
         let path = dir.join("kqk-app.toml");
         std::fs::write(&path, "# 用户注释\n[ui]\ntheme = \"dark\"\nvolume = 9\n").unwrap();
-        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true }).unwrap();
+        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true, eq: EqConfig::default() }).unwrap();
         save_network_in_place(&path, &NetworkConfig { network_enabled: true, update_check_enabled: true, ..NetworkConfig::default() }).unwrap();
         save_window_in_place(&path, &WindowConfig { close_to_tray: true, minimize_to_tray: false }).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -3604,6 +3677,47 @@ my_own_key = 42
         let w: WindowConfig = doc["window"].clone().try_into().unwrap();
         assert!(w.close_to_tray && !w.minimize_to_tray);
         assert_eq!(read_ui_tray_flags(&path), (true, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn eq_config_defaults_clamps_and_roundtrips_in_place() {
+        let mut eq = EqConfig::default();
+        assert!(!eq.enabled && !eq.auto_by_genre);
+        assert_eq!(eq.preset, "flat");
+        assert_eq!(eq.gains.len(), EQ_BAND_COUNT);
+        assert!(eq.gains.iter().all(|g| *g == 0.0));
+
+        eq.gains = vec![99.0, -99.0, f64::NAN]; // 长度错 + 越界 + NaN
+        eq.preamp = f64::INFINITY;
+        eq.preset = "unknown".to_string();
+        eq.enabled = true;
+        eq.auto_by_genre = true;
+        eq.sanitize();
+        assert_eq!(eq.gains.len(), EQ_BAND_COUNT);
+        assert!(eq.gains.iter().all(|g| *g == 0.0));
+        assert_eq!(eq.preamp, 0.0);
+        assert_eq!(eq.preset, "flat");
+        assert!(eq.enabled && eq.auto_by_genre, "布尔开关不被归一化误关");
+
+        let dir = std::env::temp_dir().join("kqk_eq_prefs_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, "# 注释\n[playback]\nauto_playlist_count = 7\n").unwrap();
+        let mut pref = PlaybackConfig::default();
+        pref.eq.enabled = true;
+        pref.eq.preset = "pop".to_string();
+        pref.eq.gains[0] = 3.5;
+        save_playback_in_place(&path, &pref).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# 注释"));
+        let doc: toml::Table = toml::from_str(&text).unwrap();
+        let back: PlaybackConfig = doc["playback"].clone().try_into().unwrap();
+        assert!(back.eq.enabled);
+        assert_eq!(back.eq.preset, "pop");
+        assert!((back.eq.gains[0] - 3.5).abs() < 1e-9);
+        assert_eq!(back.eq.gains.len(), EQ_BAND_COUNT);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

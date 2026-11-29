@@ -163,6 +163,8 @@ const state = {
   groupCollapsed: false,
   volume: 100,
   muted: false,
+  // v0.18.0：均衡器偏好（app 级 [playback].eq，由 /api/status 读回；缺省出厂平坦 / 全关）。
+  eq: { enabled: false, auto_by_genre: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   // FR-25：歌曲信息栏（含封面）收起态，app 级 [ui] 偏好。
   detailCollapsed: false,
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
@@ -1071,6 +1073,20 @@ async function refreshStatus() {
     if (typeof data.group_collapsed === 'boolean') state.groupCollapsed = data.group_collapsed;
     if (data.volume !== undefined) state.volume = Math.min(100, Math.max(0, Number(data.volume) || 0));
     if (typeof data.muted === 'boolean') state.muted = data.muted;
+    // v0.18.0：均衡器偏好回显（老配置 / mock 无 eq 时保持出厂平坦，不影响既有断言）。
+    if (data.eq && typeof data.eq === 'object') {
+      const e = data.eq;
+      state.eq = {
+        enabled: !!e.enabled,
+        auto_by_genre: !!e.auto_by_genre,
+        preset: EQ_PRESETS[e.preset] ? e.preset : 'flat',
+        preamp: Number(e.preamp) || 0,
+        gains: Array.isArray(e.gains) && e.gains.length === EQ_BANDS.length
+          ? e.gains.map((g) => Number(g) || 0) : EQ_PRESETS.flat.slice(),
+      };
+      renderEqUI();
+      applyEqGains();
+    }
     // 交互增强 b 级：托盘最小化 / 关闭行为开关（app 级 [ui]）。
     state.closeToTray = typeof data.close_to_tray === 'boolean' ? data.close_to_tray : false;
     state.minimizeToTray = typeof data.minimize_to_tray === 'boolean' ? data.minimize_to_tray : false;
@@ -2082,6 +2098,272 @@ async function selectTrack(t, tr) {
 //   3. 「仅选中、不播放」不切换队列；换来源播放一律重建当前队列。
 // ==========================================================================
 
+// ---------- v0.18.0 b 级：10 段图示均衡器（Web Audio，零 Rust 依赖）----------
+const EQ_BANDS = [60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000];
+const EQ_BAND_LABELS = ['60', '170', '310', '600', '1k', '3k', '6k', '12k', '14k', '16k'];
+const EQ_PRESETS = {
+  flat:      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  pop:       [2, 3, 3, 1, 0, -1, -1, 1, 2, 2],
+  rock:      [4, 3, 1, -1, -2, 1, 3, 4, 4, 3],
+  jazz:      [3, 2, 1, 2, -1, -1, 0, 2, 3, 3],
+  classical: [3, 2, 1, 0, -1, -1, 0, 2, 3, 3],
+  electronic:[4, 3, 1, 0, -1, 1, 3, 4, 4, 3],
+  vocal:     [-2, -1, 0, 2, 4, 4, 2, 0, -1, -2],
+  bass:      [6, 5, 3, 1, 0, -1, -2, -2, -2, -2],
+  treble:    [-2, -2, -1, 0, 1, 3, 5, 6, 6, 5],
+};
+const EQ_PRESET_LABELS = {
+  flat: '平坦', pop: '流行', rock: '摇滚', jazz: '爵士', classical: '古典',
+  electronic: '电子', vocal: '人声', bass: '低音增强', treble: '高音增强',
+};
+// 曲风标签归一化后走别名表；未知曲风保持平坦（不猜）。
+const GENRE_ALIASES = {
+  pop: 'pop', '流行': 'pop', '华语流行': 'pop', '欧美流行': 'pop',
+  rock: 'rock', '摇滚': 'rock', '摇滚乐': 'rock', '硬摇滚': 'rock', metal: 'rock', '金属': 'rock',
+  jazz: 'jazz', '爵士': 'jazz', blues: 'jazz', '蓝调': 'jazz',
+  classical: 'classical', '古典': 'classical', '古典音乐': 'classical', '交响': 'classical',
+  instrumental: 'classical', '纯音乐': 'classical',
+  electronic: 'electronic', '电子': 'electronic', '电音': 'electronic', edm: 'electronic',
+  dance: 'electronic', '舞曲': 'electronic',
+  'hip-hop': 'bass', hiphop: 'bass', '嘻哈': 'bass', '说唱': 'bass', rap: 'bass',
+  folk: 'vocal', '民谣': 'vocal', acoustic: 'vocal', '轻音乐': 'vocal', '原声': 'vocal',
+  'r&b': 'vocal', rnb: 'vocal', '节奏布鲁斯': 'vocal', soul: 'vocal',
+  country: 'vocal', '乡村': 'vocal',
+};
+
+function normalizeGenre(raw) {
+  if (!raw) return '';
+  let s = String(raw).toLowerCase().trim();
+  s = s.replace(/[、,，;；/|\\&+（）()\[\]【】]/g, ' ');
+  s = s.replace(/(华语|欧美|中文|英语|日语|韩语|国语|粤语|音乐|歌曲|经典)/g, ' ');
+  return s.replace(/\s+/g, ' ').trim();
+}
+function eqPresetForGenre(raw) {
+  const s = normalizeGenre(raw);
+  if (!s) return '';
+  if (GENRE_ALIASES[s]) return GENRE_ALIASES[s];
+  const parts = s.split(' ');
+  for (const part of parts) {
+    if (GENRE_ALIASES[part]) return GENRE_ALIASES[part];
+  }
+  for (const part of parts) {
+    for (const key of Object.keys(GENRE_ALIASES)) {
+      if (key.length >= 2 && part.indexOf(key) >= 0) return GENRE_ALIASES[key];
+    }
+  }
+  return '';
+}
+function eqDefaultState() {
+  return { enabled: false, auto_by_genre: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
+}
+
+// 音频图懒建：createMediaElementSource 每个元素只能调用一次，换歌只改 audio.src。
+let eqNodes = null;
+let eqPointerBound = false;
+function ensureEqGraph() {
+  if (eqNodes) return eqNodes;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor || !audio) return null;
+  try {
+    const ctx = new Ctor();
+    const src = ctx.createMediaElementSource(audio);
+    const preamp = ctx.createGain();
+    const filters = EQ_BANDS.map((freq, i) => {
+      const f = ctx.createBiquadFilter();
+      f.type = i === 0 ? 'lowshelf' : (i === EQ_BANDS.length - 1 ? 'highshelf' : 'peaking');
+      f.frequency.value = freq;
+      if (f.type === 'peaking') f.Q.value = 1.0;
+      f.gain.value = 0;
+      return f;
+    });
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    src.connect(preamp);
+    let tail = preamp;
+    filters.forEach((f) => { tail.connect(f); tail = f; });
+    tail.connect(out);
+    out.connect(ctx.destination);
+    eqNodes = { ctx, src, preamp, filters, out };
+    if (!eqPointerBound) {
+      eqPointerBound = true;
+      window.addEventListener('pointerdown', () => {
+        if (eqNodes && eqNodes.ctx.state === 'suspended') eqNodes.ctx.resume().catch(() => {});
+      }, { once: true });
+    }
+    return eqNodes;
+  } catch (e) {
+    eqNodes = null;
+    return null;
+  }
+}
+function applyEqGains() {
+  // 关闭状态只把已建图归零；未开启时不主动建图，保持原生 <audio> 播放链路不变。
+  if (!eqNodes) return;
+  const eq = state.eq || eqDefaultState();
+  const on = !!eq.enabled;
+  const now = eqNodes.ctx.currentTime || 0;
+  const gains = on ? eq.gains : EQ_PRESETS.flat;
+  const preamp = on ? (Number(eq.preamp) || 0) : 0;
+  eqNodes.filters.forEach((f, i) => {
+    const g = Number(gains[i]) || 0;
+    if (f.gain.setTargetAtTime) f.gain.setTargetAtTime(g, now, 0.01);
+    else f.gain.value = g;
+  });
+  if (eqNodes.preamp.gain.setTargetAtTime) eqNodes.preamp.gain.setTargetAtTime(Math.pow(10, preamp / 20), now, 0.01);
+  else eqNodes.preamp.gain.value = Math.pow(10, preamp / 20);
+}
+function applyEqForCurrentTrack() {
+  const eq = state.eq;
+  if (!eq || !eq.enabled || !eq.auto_by_genre) return;
+  const pb = state.playback;
+  const id = pb && pb.queue ? pb.queue[pb.index] : undefined;
+  let genre = (id !== undefined && pb.meta) ? (pb.meta[id] || {}).genre : '';
+  if (!genre && id !== undefined) {
+    const hit = (state.tracks || []).find((x) => Number(x.local_id) === Number(id));
+    genre = hit ? hit.genre : '';
+  }
+  // E2：未知 / 空曲风一律回平坦，不沿用上一首的曲线。
+  const preset = eqPresetForGenre(genre);
+  const target = preset && EQ_PRESETS[preset] ? preset : 'flat';
+  eq.preset = target;
+  eq.gains = EQ_PRESETS[target].slice();
+  applyEqGains();
+  renderEqUI();
+}
+
+let eqSaveTimer = null;
+function saveEqPrefs(immediate) {
+  const eq = state.eq || eqDefaultState();
+  const payload = {
+    enabled: !!eq.enabled, auto_by_genre: !!eq.auto_by_genre,
+    preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
+    preamp: Number(eq.preamp) || 0, gains: eq.gains.slice(0, EQ_BANDS.length),
+  };
+  if (eqSaveTimer) { clearTimeout(eqSaveTimer); eqSaveTimer = null; }
+  if (immediate) {
+    savePanePrefs({ eq: payload });
+    if (typeof setHintOk === 'function') setHintOk('均衡器设置已保存');
+    return;
+  }
+  eqSaveTimer = setTimeout(() => savePanePrefs({ eq: payload }), 150);
+}
+function renderEqValues() {
+  EQ_BANDS.forEach((_, i) => {
+    const s = $('eq-band-' + i);
+    if (!s) return;
+    const v = Number((state.eq.gains || [])[i]) || 0;
+    s.value = String(v);
+    const t = $('eq-gain-' + i + '-text');
+    if (t) t.textContent = (v > 0 ? '+' : '') + v;
+  });
+  const pre = $('eq-preamp');
+  if (pre) {
+    const v = Number(state.eq.preamp) || 0;
+    pre.value = String(v);
+    const t = $('eq-preamp-value');
+    if (t) t.textContent = (v > 0 ? '+' : '') + v + ' dB';
+  }
+  const sel = $('eq-preset');
+  if (sel) sel.value = state.eq.preset || 'flat';
+  const en = $('eq-enabled');
+  if (en) en.checked = !!state.eq.enabled;
+  const au = $('eq-auto');
+  if (au) au.checked = !!state.eq.auto_by_genre;
+  const sec = $('eq-section');
+  if (sec) sec.classList.toggle('eq-disabled', !state.eq.enabled);
+}
+function renderEqUI() {
+  const box = $('eq-bands');
+  if (box && !box.children.length) {
+    box.innerHTML = EQ_BANDS.map((f, i) =>
+      '<div class="eq-band"><span class="eq-gain" id="eq-gain-' + i + '-text">0</span>' +
+      '<input class="eq-band-slider" id="eq-band-' + i + '" type="range" min="-12" max="12" step="0.5" value="0" aria-label="' +
+      EQ_BAND_LABELS[i] + ' Hz" />' +
+      '<span class="eq-freq">' + EQ_BAND_LABELS[i] + '</span></div>').join('');
+    EQ_BANDS.forEach((_, i) => {
+      const s = $('eq-band-' + i);
+      if (!s) return;
+      s.addEventListener('input', () => {
+        state.eq.gains[i] = Number(s.value) || 0;
+        // E3：手动拖动即退出自动模式，保留当前曲线，无隐藏覆盖态。
+        state.eq.auto_by_genre = false;
+        const au = $('eq-auto');
+        if (au) au.checked = false;
+        applyEqGains();
+        renderEqValues();
+        renderEqUI();
+        saveEqPrefs();
+      });
+    });
+  }
+  renderEqValues();
+  const g = $('eq-current-genre');
+  if (g) {
+    g.textContent = (state.eq.enabled && state.eq.auto_by_genre && state.eq.preset && state.eq.preset !== 'flat')
+      ? '当前：' + (EQ_PRESET_LABELS[state.eq.preset] || state.eq.preset) + '（自动）' : '';
+  }
+}
+function setupEq() {
+  const sel = $('eq-preset');
+  if (sel && !sel.children.length) {
+    sel.innerHTML = Object.keys(EQ_PRESETS).map((k) =>
+      '<option value="' + k + '">' + EQ_PRESET_LABELS[k] + '</option>').join('');
+  }
+  renderEqUI();
+  const en = $('eq-enabled'), au = $('eq-auto');
+  [en, au].forEach((el) => {
+    if (!el) return;
+    el.addEventListener('change', () => {
+      state.eq.enabled = !!(en && en.checked);
+      state.eq.auto_by_genre = !!(au && au.checked);
+      if (state.eq.enabled) {
+        const nodes = ensureEqGraph();
+        if (nodes && nodes.ctx.state === 'suspended') nodes.ctx.resume().catch(() => {});
+        if (state.eq.auto_by_genre) applyEqForCurrentTrack();
+      }
+      applyEqGains();
+      renderEqUI();
+      saveEqPrefs();
+    });
+  });
+  if (sel) {
+    sel.addEventListener('change', () => {
+      if (!EQ_PRESETS[sel.value]) return;
+      state.eq.preset = sel.value;
+      state.eq.gains = EQ_PRESETS[sel.value].slice();
+      state.eq.auto_by_genre = false;
+      if (au) au.checked = false;
+      applyEqGains();
+      renderEqUI();
+      saveEqPrefs();
+    });
+  }
+  const pre = $('eq-preamp');
+  if (pre) {
+    pre.addEventListener('input', () => {
+      state.eq.preamp = Number(pre.value) || 0;
+      renderEqValues();
+      applyEqGains();
+      saveEqPrefs();
+    });
+  }
+  const apply = $('eq-apply');
+  if (apply) apply.addEventListener('click', () => saveEqPrefs(true));
+  const reset = $('eq-reset');
+  if (reset) {
+    reset.addEventListener('click', () => {
+      state.eq.preset = 'flat';
+      state.eq.gains = EQ_PRESETS.flat.slice();
+      state.eq.preamp = 0;
+      state.eq.auto_by_genre = false;
+      if (au) au.checked = false;
+      applyEqGains();
+      renderEqUI();
+      saveEqPrefs(true);
+    });
+  }
+}
+
 function freshPlayback() {
   return {
     queue: [],            // 实际播放顺序（洗牌后可能不同于界面顺序）
@@ -2242,7 +2524,7 @@ function startPlayback(t, view, opts) {
   const meta = {};
   sourceTracks(v).forEach((x) => {
     const id = Number(x.local_id);
-    if (id > 0) meta[id] = { name: x.name || '', artist: x.artist || '' };
+    if (id > 0) meta[id] = { name: x.name || '', artist: x.artist || '', genre: x.genre || '' };
   });
   const pb = freshPlayback();
   pb.shuffle = state.playback.shuffle;   // 模式是全局偏好，跨队列保留
@@ -2315,6 +2597,14 @@ function playCurrent() {
   const id = pb.queue[pb.index];
   if (!id) { setHint('播放列表已空'); return; }
   const m = pb.meta[id] || {};
+  // v0.18.0：仅开启 EQ 时才建图（用户手势内 resume，避免 AudioContext 挂起无声），
+  // 关闭时保持原生 <audio> 链路，音量 / 静音 / 媒体键语义不变。
+  if (state.eq && state.eq.enabled) {
+    const nodes = ensureEqGraph();
+    if (nodes && nodes.ctx.state === 'suspended') nodes.ctx.resume().catch(() => {});
+    applyEqForCurrentTrack();
+    applyEqGains();
+  }
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
@@ -2356,11 +2646,11 @@ function ensureQueueMeta(pb, id, view) {
   for (const v of views) {
     const hit = sourceTracks(v).find((x) => Number(x.local_id) === id);
     if (hit) {
-      pb.meta[id] = { name: hit.name || '', artist: hit.artist || '' };
+      pb.meta[id] = { name: hit.name || '', artist: hit.artist || '', genre: hit.genre || '' };
       return;
     }
   }
-  pb.meta[id] = { name: '', artist: '' };
+  pb.meta[id] = { name: '', artist: '', genre: '' };
 }
 
 // 「下一首播放」插播（工具栏 / 队列面板 / 右键菜单共用）。
@@ -6481,7 +6771,7 @@ function applyPaneLayout() {
   updatePaneHandleArrows();
 }
 // v0.16.18：非 UI 偏好已从 [ui] 拆出，按 patch 键路由到专用端点；真 UI 仍走 /api/ui-prefs。
-const PLAYBACK_PREF_KEYS = new Set(['auto_playlist_count', 'volume', 'muted']);
+const PLAYBACK_PREF_KEYS = new Set(['auto_playlist_count', 'volume', 'muted', 'eq']);
 const WINDOW_PREF_KEYS = new Set(['close_to_tray', 'minimize_to_tray']);
 function postPrefs(path, patch) {
   return api(path, {
@@ -6991,6 +7281,7 @@ window.KQK.boot = function boot() {
   // FR-24：侧栏 / 音量交互绑定与初始状态（refreshStatus 读回配置后会再投射一次）。
   setupPaneResize();
   setupVolume();
+  setupEq();
   bindGroupDoubleClick('pl-list', 'playlists');
   bindGroupDoubleClick('al-list', 'albums');
   bindGroupDoubleClick('ar-list', 'artists');

@@ -644,6 +644,8 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let group_collapsed = cfg_guard.ui.group_collapsed;
     let volume = cfg_guard.ui.volume;
     let muted = cfg_guard.ui.muted;
+    // v0.18.0：均衡器偏好由 [playback].eq 权威给出，启动回显供前端还原面板。
+    let eq = cfg_guard.playback.eq.clone();
     // FR-25：歌曲信息栏收起态（与侧栏 / 音量同属 app 级 [ui]）。
     let detail_collapsed = cfg_guard.ui.detail_collapsed;
     // FR-30：联网总闸 / 版本检测（默认全关；前端 refreshStatus() 据此决定是否发起唯一一次外部 GET）。
@@ -704,6 +706,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "group_collapsed": group_collapsed,
             "volume": volume,
             "muted": muted,
+            "eq": eq,
             "detail_collapsed": detail_collapsed,
             "network_enabled": network_enabled,
             "update_check_enabled": update_check_enabled,
@@ -2550,6 +2553,8 @@ fn playback_prefs_json(p: &config::PlaybackConfig) -> serde_json::Value {
         "auto_playlist_count": p.auto_playlist_count,
         "volume": p.volume,
         "muted": p.muted,
+        // v0.18.0：均衡器偏好随播放偏好一起读回（老配置回退全平坦 / 全关）。
+        "eq": p.eq,
     })
 }
 
@@ -2573,6 +2578,19 @@ async fn playback_prefs_post_handler(
     }
     if let Some(v) = body.get("muted").and_then(|v| v.as_bool()) {
         pref.muted = v;
+    }
+    // v0.18.0：eq 为部分更新（字段缺省沿用当前值），坏值忽略、不破坏既有偏好。
+    if let Some(obj) = body.get("eq").and_then(|v| v.as_object()) {
+        if let Ok(cur) = serde_json::to_value(&pref.eq) {
+            if let Some(mut merged) = cur.as_object().cloned() {
+                for (k, val) in obj {
+                    merged.insert(k.clone(), val.clone());
+                }
+                if let Ok(eq) = serde_json::from_value::<config::EqConfig>(serde_json::Value::Object(merged)) {
+                    pref.eq = eq;
+                }
+            }
+        }
     }
     pref.sanitize();
     if let Err(e) = config::save_playback_in_place(&app_cp, &pref) {

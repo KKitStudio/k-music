@@ -887,6 +887,29 @@
         </div>
         <p class="modal-hint" id="set-auto-count-hint"></p>
       </div>
+
+      <div class="settings-section" id="eq-section">
+        <h4>均衡器</h4>
+        <div class="eq-switches">
+          <label class="copy-opt"><input id="eq-enabled" type="checkbox" /> 启用均衡器</label>
+          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
+        </div>
+        <div class="eq-preset-row">
+          <label for="eq-preset">预设</label>
+          <select id="eq-preset" class="eq-select"></select>
+          <span id="eq-current-genre" class="eq-current"></span>
+        </div>
+        <div class="eq-bands" id="eq-bands"></div>
+        <div class="eq-preamp-row">
+          <label for="eq-preamp">前级</label>
+          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" title="前级增益" />
+          <span id="eq-preamp-value">0 dB</span>
+        </div>
+        <div class="eq-actions">
+          <button id="eq-apply" class="md-btn primary" type="button">应用</button>
+          <button id="eq-reset" class="md-btn" type="button">重置平坦</button>
+        </div>
+      </div>
           </div><!-- /pane: playback -->
 
           <!-- 插件管理页（L1 伪插件）：左栏插件列表 + 右栏竖排按钮；当前仅 NCM 转换器一项。 -->

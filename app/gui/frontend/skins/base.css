@@ -1185,6 +1185,36 @@ input[type="radio"], input[type="checkbox"] {
 }
 .playback-count-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
 
+/* v0.18.0 b 级：设置 → 播放 → 均衡器（10 段图示 EQ，全部走现有 CSS 令牌） */
+.eq-switches { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.eq-switches .copy-opt { margin: 0; }
+.eq-preset-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; }
+.eq-preset-row label { color: var(--text-soft); }
+.eq-select {
+  height: 30px; padding: 0 8px; font-size: 13px;
+  border: 1px solid var(--divider); border-radius: 8px;
+  background: var(--surface); color: var(--text);
+}
+.eq-current { font-size: 12px; color: var(--text-soft); }
+.eq-bands {
+  display: grid; grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px; margin-top: 14px; padding: 10px 6px 6px;
+  border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-2);
+}
+.eq-band { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.eq-gain, .eq-freq { font-size: 11px; color: var(--text-soft); white-space: nowrap; }
+.eq-band input[type="range"] {
+  writing-mode: vertical-lr; direction: rtl;
+  width: 18px; height: 104px; margin: 0;
+  accent-color: var(--primary); cursor: pointer;
+}
+.eq-preamp-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; }
+.eq-preamp-row label { color: var(--text-soft); }
+.eq-preamp-row input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--primary); }
+.eq-preamp-row span { min-width: 42px; text-align: right; color: var(--text-soft); font-size: 12px; }
+.eq-actions { display: flex; gap: 8px; margin-top: 12px; }
+.eq-disabled .eq-bands, .eq-disabled .eq-preset-row, .eq-disabled .eq-preamp-row { opacity: .45; pointer-events: none; }
+
 /* ---------- 布局风格选择 ---------- */
 /* 每个页面一行：页面名 + 「横向 / 纵向」分段控件。 */
 .layout-style-list { display: flex; flex-direction: column; gap: 10px; }
@@ -1432,7 +1462,8 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal #ap-skin-pick, #settings-modal #ap-skin-clear,
 #settings-modal #set-change-library, #settings-modal #set-name-apply, #settings-modal #set-apply-scheme,
 #settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
-#settings-modal #set-apply-playback, #settings-modal #set-update-check-now,
+#settings-modal #set-apply-playback, #settings-modal #eq-apply, #settings-modal #eq-reset,
+#settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
 #settings-modal #src-save, #settings-modal #src-import,
 #settings-modal #src-delete, #settings-modal #src-dup-apply,

@@ -6,6 +6,7 @@ REM  Usage: double-click this file, or run  tools\package_gui.bat
 REM
 REM  WHAT IT DOES
 REM    [1/3] cargo build --release -p mt-gui -p mt-cli
+REM    [1.5/3] prune stale cargo target artifacts older than 30 days (cargo sweep)
 REM    [2/3] copy target\release\mt-gui.exe -> dist\k_music.exe (GUI entry)
 REM          copy target\release\mt-cli.exe -> dist\ + README
 REM    [3/3] sync app\gui\frontend -> dist\frontend via robocopy (incremental-build fallback)
@@ -51,6 +52,15 @@ if errorlevel 1 (
   echo [ERR] Build failed. Make sure the Rust toolchain 'cargo' is installed
   echo       and that you are running this script from the project root.
   exit /b 1
+)
+
+echo [1.5/3] Pruning stale cargo target artifacts (older than 30 days) ...
+where cargo-sweep >nul 2>&1
+if errorlevel 1 (
+  echo [WARN] cargo-sweep not installed, skip target cleanup. Install: cargo install cargo-sweep --locked
+) else (
+  cargo sweep --time 30
+  if errorlevel 1 echo [WARN] cargo sweep failed, packaging continues.
 )
 
 echo [2/3] Copying exe / README into dist\ ...

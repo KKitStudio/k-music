@@ -444,7 +444,12 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   padding: 14px 18px; font-size: 15px; font-weight: 600; color: var(--text);
   border-bottom: 1px solid var(--divider); background: var(--surface-2);
 }
-.pl-head-actions { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+/* v0.17.9：选中播放列表后头部出现长提示 + 5 枚按钮。原先 .pl-head-actions 为 flex:none，
+   固定 688px 固有宽度会连同 pane/ .pl-main 的 min-width:auto 把整块顶出 .layout，
+   右端按钮被 .pl-main 的 overflow:hidden 裁掉。允许收缩/换行，标题超长才省略。 */
+#playlists-pane, #playlists-pane .pl-main { min-width: 0; }
+#pl-main-head > #pl-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-head-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
 .pl-head-actions .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 13px; }
 /* FR-25 第五轮·表头真机反馈：去掉顶部内边距，让 sticky 表头直接顶到详情条 / 标题栏下沿，
    滚动时歌曲行不会从表头上方的留白区露出；空态占位文字单独补回上边距。 */

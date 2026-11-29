@@ -9,15 +9,19 @@ REM    [1/3] cargo build --release -p mt-gui -p mt-cli
 REM    [1.5/3] prune stale cargo target artifacts older than 30 days (cargo sweep)
 REM    [2/3] copy target\release\mt-gui.exe -> dist\k_music.exe (GUI entry)
 REM          copy target\release\mt-cli.exe -> dist\ + README
-REM    [3/3] sync app\gui\frontend -> dist\frontend via robocopy (incremental-build fallback)
+REM    [3/3] mirror app\gui\frontend -> dist\frontend via robocopy /MIR (incremental-build fallback)
 REM          create dist\plugin (empty + README); user-placed plugin tools are preserved
 REM
 REM  The frontend static assets are normally copied by app/gui/build.rs at compile
 REM    time, but build.rs only re-runs when frontend SOURCES change (rerun-if-changed).
 REM    On an incremental build after dist was wiped, build.rs is skipped and
 REM    dist\frontend is NOT restored. This script therefore ALSO syncs frontend
-REM    explicitly via robocopy as an idempotent fallback (build.rs and this step are
-REM    equivalent: a plain recursive copy of app\gui\frontend -> dist\frontend).
+REM    explicitly via robocopy as an idempotent fallback. /MIR mirrors the source
+REM    tree (recursive copy + purge of stale files), so files removed from the
+REM    frontend source (e.g. classic.css in v0.15.0) do not linger in dist\frontend
+REM    and get shipped in the release zip / installer. Only dist\frontend is
+REM    mirrored; runtime config under dist\ (kqk-app.toml, .guest\, library.db,
+REM    app.log) and dist\plugin\ are never touched.
 REM
 REM  *** RUNTIME CONFIG FILES ARE NEVER DELETED OR OVERWRITTEN ***
 REM    Everything under dist\ that is produced at runtime is preserved:
@@ -78,9 +82,9 @@ if errorlevel 1 (
 if exist dist\mt-gui.exe del /f /q dist\mt-gui.exe >nul 2>&1
 if exist tools\dist_readme.md copy /Y tools\dist_readme.md dist\README.md >nul
 
-echo [3/3] Syncing frontend into dist\frontend (robocopy; fallback when incremental build skips build.rs) ...
+echo [3/3] Mirroring frontend into dist\frontend (robocopy /MIR; fallback when incremental build skips build.rs) ...
 if not exist dist\frontend mkdir dist\frontend
-robocopy app\gui\frontend dist\frontend /E
+robocopy app\gui\frontend dist\frontend /MIR
 if errorlevel 8 (
   echo [ERR] Frontend sync failed, robocopy exit code %errorlevel%
   exit /b 1

@@ -569,7 +569,25 @@ fn escape_for_inline_script(json: &str) -> String {
 
 #[cfg(test)]
 mod boot_appearance_tests {
-    use super::escape_for_inline_script;
+    use super::{escape_for_inline_script, find_source_by_path, source_path_key};
+    use crate::config::SourceEntry;
+
+    #[test]
+    fn source_path_key_normalizes_separator_case_and_trailing_slash() {
+        assert_eq!(source_path_key(r"E:\CloudMusic"), source_path_key("e:/cloudmusic/"));
+        assert_ne!(source_path_key(r"E:\CloudMusic"), source_path_key(r"E:\CloudMusic2"));
+    }
+
+    #[test]
+    fn find_source_by_path_matches_normalized_path() {
+        let mk = |id: &str, path: &str| SourceEntry {
+            id: id.into(), name: "CloudMusic".into(), path: path.into(),
+            is_netease: true, mode: "copy".into(), enabled: true, watch: false,
+        };
+        let list = vec![mk("src-a", r"E:\CloudMusic"), mk("src-b", r"D:\Other")];
+        assert_eq!(find_source_by_path(&list, "e:/cloudmusic/").unwrap().id, "src-a");
+        assert!(find_source_by_path(&list, r"F:\CloudMusic").is_none());
+    }
 
     #[test]
     fn script_terminator_is_escaped() {
@@ -2870,6 +2888,22 @@ async fn import_resume_handler(State(st): State<AppState>) -> Response {
 // 曲库来源管理（app 级 [[sources]]，就地写入，旧字段 / 旧端点全部保留）
 // ============================================================
 
+/// 曲源路径去重键：统一分隔符 + 去尾部斜杠 + ASCII 小写（Windows 路径大小写不敏感）。
+fn source_path_key(path: &str) -> String {
+    path.replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// 按规范化路径找已存在的曲源（新增时的幂等判重，避免同名同路径重复堆积）。
+fn find_source_by_path<'a>(
+    sources: &'a [config::SourceEntry],
+    path: &str,
+) -> Option<&'a config::SourceEntry> {
+    let key = source_path_key(path);
+    sources.iter().find(|s| source_path_key(&s.path) == key)
+}
+
 /// 单条来源的 JSON 形态（前端列表 / 详情共用）。
 fn source_json(s: &config::SourceEntry) -> serde_json::Value {
     serde_json::json!({
@@ -3015,6 +3049,17 @@ async fn sources_create_handler(
         .unwrap_or(true);
 
     let current = st.cfg.lock().unwrap().sources.clone();
+    // v0.18.1：同路径已存在则直接返回那条，不新增、不写盘；typo 大小写 / 尾斜杠视为同一路径。
+    if let Some(existing) = find_source_by_path(&current, &path) {
+        return axum::Json(serde_json::json!({
+            "ok": true,
+            "duplicated": true,
+            "source": source_json(existing),
+            "sources": current.iter().map(source_json).collect::<Vec<_>>(),
+            "ncm_found": probe.ncm_found
+        }))
+        .into_response();
+    }
     let watch = body
         .get("watch")
         .and_then(|v| v.as_bool())
@@ -3034,6 +3079,7 @@ async fn sources_create_handler(
     match persist_sources(&st, &next) {
         Ok(list) => axum::Json(serde_json::json!({
             "ok": true,
+            "duplicated": false,
             "source": source_json(&entry),
             "sources": list.iter().map(source_json).collect::<Vec<_>>(),
             "ncm_found": probe.ncm_found

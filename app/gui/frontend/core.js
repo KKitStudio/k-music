@@ -5463,10 +5463,11 @@ async function saveAddSource() {
     body: JSON.stringify(payload),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
+  const duplicated = !!data.duplicated;
   state.sources = data.sources || state.sources;
   state.sourcesCurrentId = (data.source && data.source.id) || '';
   closeSourceAddModal();
-  setHintOk('来源已添加');
+  setHintOk(duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
   renderSourcesList();
   renderSourceForm();
   if (state.activeTab === 'sources') loadSourceGroups();

@@ -65,7 +65,7 @@ struct NameQuery {
     name: String,
 }
 
-/// `POST /api/scan?force=1`：强制忽略快速扫描缓存、全量枚举并重写目录指纹。
+/// `POST /api/scan?force=true`：强制忽略快速扫描缓存、全量枚举并重写目录指纹。
 #[derive(Deserialize)]
 struct ScanQuery {
     #[serde(default)]

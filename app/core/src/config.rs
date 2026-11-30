@@ -217,8 +217,8 @@ pub struct ImportConfig {
     #[serde(default)]
     pub auto_update_sources_on_start: bool,
     /// v0.18.11：曲库快速扫描（目录 mtime + 子项数指纹快筛）。
-    /// 默认关闭：每次仍全量枚举文件，保证内容改写即时发现；开启后未变目录整棵跳过，
-    /// 内容改写延迟到启动扫描 / 强制全量时才发现。
+    /// v0.18.12 起默认开启：未变目录整棵跳过；原地内容改写只在「立即全量」/ `?force=true` 时发现，
+    /// 关闭后恢复每次全量枚举、内容改写即时发现。
     #[serde(default)]
     pub fast_scan: bool,
 }
@@ -230,7 +230,7 @@ impl Default for ImportConfig {
             min_size_kb: default_min_size_kb(),
             min_duration_sec: default_min_duration_sec(),
             auto_update_sources_on_start: false,
-            fast_scan: false,
+            fast_scan: true,
         }
     }
 }
@@ -1479,7 +1479,7 @@ pub fn default_app_settings() -> AppSettings {
             min_size_kb: default_min_size_kb(),
             min_duration_sec: default_min_duration_sec(),
             auto_update_sources_on_start: false,
-            fast_scan: false,
+            fast_scan: true,
         },
         server: ServerConfig {
             host: "127.0.0.1".into(),
@@ -3489,7 +3489,7 @@ track_columns = ["name", "artist"]
         assert_eq!(back.min_size_kb, 700);
         assert_eq!(back.min_duration_sec, 45);
         assert!(back.fast_scan, "fast_scan 必须随 [import] 段回读");
-        assert!(!ImportConfig::default().fast_scan, "快速扫描默认关闭");
+        assert!(ImportConfig::default().fast_scan, "v0.18.12 起快速扫描默认开启");
     }
 
     #[test]

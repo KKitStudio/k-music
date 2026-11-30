@@ -5220,7 +5220,7 @@ function clampImportPref(raw, max, fallback) {
   const full = $('ov-full-scan');
   if (full) full.addEventListener('click', async () => {
     setHint('全量扫描中…');
-    const { data } = await api('/api/scan?force=1', { method: 'POST' });
+    const { data } = await api('/api/scan?force=true', { method: 'POST' });
     if (!data || !data.ok) {
       setHint((data && data.error) || '全量扫描失败');
       return;

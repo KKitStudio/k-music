@@ -255,7 +255,13 @@ fn scan_dir(
     // 但仍递归到缓存记录的子目录（子目录内新增文件会改它自己的 mtime）。
     if ctx.fast && !ctx.force {
         if let Some(cached) = ctx.dir_cache.get(&path_s) {
-            if dir_mtime != 0 && cached.mtime_secs == dir_mtime {
+            // 目录 mtime 只取秒，密集操作时同一秒内的增删可能被漏掉；补一次轻量 read_dir
+            // 计数比对（不逐文件 stat / 不查库），命中才真正跳过整棵子树。
+            let child_count_now = std::fs::read_dir(root).ok().map(|rd| rd.count() as i64);
+            if dir_mtime != 0
+                && cached.mtime_secs == dir_mtime
+                && child_count_now == Some(cached.child_count)
+            {
                 stats.scanned = stats.scanned.saturating_add(cached.audio_count);
                 if let Some(files) = ctx.paths_by_dir.get(&path_s) {
                     for (p, size) in files {

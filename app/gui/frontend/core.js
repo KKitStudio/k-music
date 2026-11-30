@@ -387,6 +387,9 @@ const progressState = {
   // 轮询连续失败次数 + 最近一次快照（面板隐藏时供胶囊读取）。
   failStreak: 0,
   lastSnapshot: null,
+  // v0.18.5：在途轮询守卫（防慢响应叠加占满 WebView 连接池）+ 列表重绘节流时间戳。
+  pollInFlight: false,
+  lastListRenderAt: 0,
   // 胶囊状态：updating / paused / stopped / done / error。
   pillMode: 'updating',
   // v0.15.1：任务种类（import=导入 / reorg=曲库重组）与重组计时。
@@ -439,6 +442,7 @@ function showProgressPanel(title, kind) {
   progressState.startedAt = Date.now();
   progressState.pausedAt = 0;
   progressState.pausedMs = 0;
+  progressState.lastListRenderAt = 0;
   const stopBtn = $('pp-stop');
   if (stopBtn) {
     stopBtn.textContent = progressState.kind === 'reorg' ? '结束' : t('progress.stop', { _fallback: '停止' });
@@ -543,11 +547,24 @@ function stopProgressPolling() {
 }
 
 async function pollProgress() {
-  // v0.12.7：轮询请求带 3s 超时；连续失败 3 次才降级提示，避免偶发抖动刷屏。
-  const { ok, data } = await api('/api/import-progress', { timeoutMs: 3000 });
+  // v0.18.5：400ms 定频下若单帧响应变慢，旧写法会叠加多个在途请求占满 WebView 连接池；
+  // 在途守卫让慢帧自然跳过，下一帧再拉，任务结束靠 finishProgressTask 补最终快照。
+  if (progressState.pollInFlight) return;
+  progressState.pollInFlight = true;
+  try {
+    await pollProgressOnce();
+  } finally {
+    progressState.pollInFlight = false;
+  }
+}
+
+async function pollProgressOnce() {
+  // v0.18.5：超时 3s→8s（大列表重绘拖住主线程时 3s 极易误判断连）；
+  // 任务仍在跑时连续失败只静默重试，不弹「连接异常」；恢复后自动清零并退出 error 态。
+  const { ok, data } = await api('/api/import-progress', { timeoutMs: 8000 });
   if (!ok || !data) {
     progressState.failStreak += 1;
-    if (progressState.failStreak === 3) {
+    if (progressState.failStreak === 5 && !progressState.taskActive) {
       setProgressPillMode('error');
       setHint(t('progress.conn_error', { _fallback: '连接异常，进度刷新暂不可用' }));
     }
@@ -582,13 +599,19 @@ function consumeImportTracks(p, force) {
       progressState.pendingImports.push(...fresh);
     }
     // 每攒够 10 首刷一次；导入已收敛或 finish 强制时把剩余全部刷出（不遗漏尾批）。
+    // v0.18.5：全量重建表格在大曲库下很重，非收敛帧至少间隔 1s 才重绘一次；
+    // 未刷的曲目继续留在 pendingImports，收敛 / force 时一次性 flush，不丢数据。
     const settled = !!force || (!p.running && p.total > 0 && p.processed >= p.total);
     if (progressState.pendingImports.length >= 10 || (settled && progressState.pendingImports.length)) {
-      for (const t of progressState.pendingImports) {
-        if (!state.tracks.some((x) => Number(x.local_id) === Number(t.local_id))) state.tracks.push(t);
+      const now = Date.now();
+      if (settled || now - progressState.lastListRenderAt >= 1000) {
+        for (const t of progressState.pendingImports) {
+          if (!state.tracks.some((x) => Number(x.local_id) === Number(t.local_id))) state.tracks.push(t);
+        }
+        progressState.pendingImports = [];
+        progressState.lastListRenderAt = now;
+        renderTracks();
       }
-      progressState.pendingImports = [];
-      renderTracks();
     }
   }
 }

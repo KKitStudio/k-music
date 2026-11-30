@@ -747,14 +747,11 @@ async fn status_handler(State(st): State<AppState>) -> Response {
 
 /// 读取播放状态（跨重启恢复队列与位置）。失效 id → 后端返回 `state: null`，前端按「无队列」处理。
 async fn playstate_get_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.clone();
-    let conn = st.conn.clone();
-    let state = blocking(move || {
-        let g = cfg.lock().unwrap();
-        let c = conn.lock().unwrap();
-        crate::playstate::load(&g, &c)
-    })
-    .await;
+    // v0.18.5：配置在 async 侧 clone 后即释放 guard，且校验只读 → 走 WAL 读连接。
+    // 旧写法在 blocking 线程持 cfg 等写库锁，导入整批持锁时会拖住所有同步等 cfg 的 handler。
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.read_conn.clone();
+    let state = blocking(move || crate::playstate::load(&cfg, &conn.lock().unwrap())).await;
     axum::Json(serde_json::json!({ "ok": true, "state": state })).into_response()
 }
 
@@ -765,25 +762,18 @@ async fn playstate_post_handler(
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
     if body.get("clear").and_then(|v| v.as_bool()) == Some(true) {
-        let cfg = st.cfg.clone();
-        let res = blocking(move || {
-            let g = cfg.lock().unwrap();
-            crate::playstate::clear(&g)
-        })
-        .await;
+        let cfg = st.cfg.lock().unwrap().clone();
+        let res = blocking(move || crate::playstate::clear(&cfg)).await;
         return match res {
             Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
             Err(e) => err_json(&format!("清空播放状态失败：{e}")),
         };
     }
-    let cfg = st.cfg.clone();
-    let conn = st.conn.clone();
-    let res = blocking(move || {
-        let g = cfg.lock().unwrap();
-        let c = conn.lock().unwrap();
-        crate::playstate::save(&g, &c, &body)
-    })
-    .await;
+    // v0.18.5：同上——cfg 先 clone 再进 blocking，校验走 WAL 读连接；
+    // 点随机 / 循环触发的 savePlaystate 不再持 cfg 等导入的写库锁。
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.read_conn.clone();
+    let res = blocking(move || crate::playstate::save(&cfg, &conn.lock().unwrap(), &body)).await;
     match res {
         Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => err_json(&format!("保存播放状态失败：{e}")),
@@ -808,17 +798,17 @@ async fn playlist_export_handler(
     if body.dir.trim().is_empty() {
         return err_json("导出目录不能为空");
     }
+    // v0.18.5：cfg 在 async 侧 clone 后释放，避免 blocking 线程持 cfg 等读连接（锁序归一）。
+    let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.read_conn.clone();
-    let cfg = st.cfg.clone();
     let res = blocking(move || -> Result<serde_json::Value> {
         let c = conn.lock().unwrap();
-        let g = cfg.lock().unwrap();
         let name: String = c
             .query_row("SELECT name FROM playlists WHERE id=?1", rusqlite::params![id], |r| r.get(0))
             .map_err(|_| anyhow::anyhow!("播放列表不存在或已被删除"))?;
         let tracks = db::get_playlist_tracks(&c, id)?;
-        let root = g.paths.download_root.clone();
-        let lib_name = g.library.name.clone();
+        let root = cfg.paths.download_root.clone();
+        let lib_name = cfg.library.name.clone();
         let backup = crate::playlist_io::build_backup(&name, &lib_name, &root, &tracks);
         let json_text = serde_json::to_string_pretty(&backup)?;
         let m3u8_text = crate::playlist_io::build_m3u8(&name, &tracks, &root);
@@ -857,13 +847,13 @@ async fn playlist_import_handler(
 ) -> Response {
     let file = PathBuf::from(body.file.trim());
     let name_override = body.name.trim().to_string();
+    // v0.18.5：锁序统一为「先 clone cfg 释放，再拿连接」，消除与 playstate 旧写法的 ABBA 隐患。
+    let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
-    let cfg = st.cfg.clone();
     let res = blocking(move || -> Result<serde_json::Value> {
         let parsed = crate::playlist_io::parse_file(&file)?;
         let c = conn.lock().unwrap();
-        let g = cfg.lock().unwrap();
-        let root = g.paths.download_root.clone();
+        let root = cfg.paths.download_root.clone();
         let resolved = crate::playlist_io::resolve(&c, &root, &parsed)?;
         if resolved.local_ids.is_empty() {
             anyhow::bail!("没有匹配到任何本地曲目，未创建播放列表");

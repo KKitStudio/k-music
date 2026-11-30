@@ -2279,16 +2279,29 @@ function applyEqGains() {
   if (eqNodes.preamp.gain.setTargetAtTime) eqNodes.preamp.gain.setTargetAtTime(pre, now, 0.01);
   else eqNodes.preamp.gain.value = pre;
 }
+// v0.18.13：曲风解析只留一处，自动套曲与浮窗回显共用，避免两处口径漂移。
+function currentTrackGenre() {
+  const pb = state.playback;
+  const id = pb && pb.queue ? pb.queue[pb.index] : undefined;
+  if (id === undefined) return '';
+  let genre = (pb.meta && pb.meta[id] && pb.meta[id].genre) || '';
+  if (!genre) {
+    const hit = (state.tracks || []).find((x) => Number(x.local_id) === Number(id));
+    genre = hit ? (hit.genre || '') : '';
+  }
+  return genre;
+}
+function eqCurrentText() {
+  if (!state.eq.auto_by_genre) return '';
+  const raw = currentTrackGenre();
+  if (!raw || !eqPresetForGenre(raw)) return '当前：平坦（自动）';
+  const name = EQ_PRESET_LABELS[state.eq.preset] || state.eq.preset || '平坦';
+  return '当前：' + name + '（自动 · 流派：' + raw + '）';
+}
 function applyEqForCurrentTrack() {
   const eq = state.eq;
   if (!eq || !eq.auto_by_genre) return;
-  const pb = state.playback;
-  const id = pb && pb.queue ? pb.queue[pb.index] : undefined;
-  let genre = (id !== undefined && pb.meta) ? (pb.meta[id] || {}).genre : '';
-  if (!genre && id !== undefined) {
-    const hit = (state.tracks || []).find((x) => Number(x.local_id) === Number(id));
-    genre = hit ? hit.genre : '';
-  }
+  const genre = currentTrackGenre();
   // E2：未知 / 空曲风一律回平坦，不沿用上一首的曲线。
   const preset = eqPresetForGenre(genre);
   const target = preset && EQ_PRESETS[preset] ? preset : 'flat';
@@ -2347,6 +2360,15 @@ function renderEqValues() {
     const box = $(id);
     if (box) box.classList.toggle('eq-auto-on', autoOn);
   });
+  // v0.18.13：浮窗互斥两态 —— 自动开显示回显、藏预设；自动关恢复预设、清回显。
+  const quickPreset = $('eq-quick-preset-row');
+  const quickCurrent = $('eq-quick-current-genre');
+  if (quickPreset) quickPreset.hidden = autoOn;
+  if (quickCurrent) {
+    quickCurrent.hidden = !autoOn;
+    if (autoOn) quickCurrent.textContent = eqCurrentText();
+    else quickCurrent.textContent = '';
+  }
 }
 function eqBandHtml(prefix, i) {
   return '<div class="eq-band"><span class="eq-gain" id="' + prefix + 'gain-' + i + '-text">0</span>' +
@@ -2425,12 +2447,8 @@ function renderEqUI() {
       });
     }
   });
+  // v0.18.13：设置页是全局偏好，不展示随单曲变化的自动套用回显；浮窗回显由 renderEqValues 投射。
   renderEqValues();
-  const g = $('eq-current-genre');
-  if (g) {
-    g.textContent = (state.eq.auto_by_genre && state.eq.preset && state.eq.preset !== 'flat')
-      ? '当前：' + (EQ_PRESET_LABELS[state.eq.preset] || state.eq.preset) + '（自动）' : '';
-  }
 }
 function setupEq() {
   const options = Object.keys(EQ_PRESETS).map((k) =>

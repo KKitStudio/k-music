@@ -1197,6 +1197,7 @@ input[type="radio"], input[type="checkbox"] {
 .eq-switches { display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: space-between; align-items: center; }
 .eq-switches .copy-opt { margin: 0; }
 .eq-preset-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; font-size: 13px; }
+.eq-preset-row[hidden] { display: none; }
 .eq-preset-row label { color: var(--text-soft); }
 .eq-select {
   height: 30px; padding: 0 8px; font-size: 13px;
@@ -1207,6 +1208,8 @@ input[type="radio"], input[type="checkbox"] {
 /* v0.18.4：自动态下标签 + 下拉整行灰显（设置页与浮窗容器都投射 eq-auto-on）。 */
 .eq-auto-on .eq-preset-row { opacity: .45; }
 .eq-current { display: block; margin-top: 6px; font-size: 12px; color: var(--text-soft); }
+.eq-current[hidden] { display: none; }
+.eq-quick-body .eq-current { margin: 8px 0 0; line-height: 1.4; }
 .eq-bands {
   display: grid; grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 6px; margin-top: 14px; padding: 10px 6px 6px;

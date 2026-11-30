@@ -455,13 +455,14 @@
       <div class="eq-switches">
         <div class="eq-quick-left">
           <label class="copy-opt"><input id="eq-quick-auto" type="checkbox" /> 按曲风自动套用</label>
-          <div class="eq-preset-row">
+          <div class="eq-preset-row" id="eq-quick-preset-row">
             <label for="eq-quick-preset">预设</label>
             <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
           </div>
         </div>
         <button id="eq-quick-reset" class="md-btn sm" type="button">重置</button>
       </div>
+      <div id="eq-quick-current-genre" class="eq-current" hidden></div>
       <div class="eq-bands" id="eq-quick-bands"></div>
     </div>
   </div>
@@ -930,7 +931,6 @@
             <select id="eq-preset" class="eq-select"></select>
           </div>
         </div>
-        <div id="eq-current-genre" class="eq-current"></div>
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
           <label for="eq-preamp">前级</label>

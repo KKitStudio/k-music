@@ -154,6 +154,8 @@ const state = {
   columnWidths: { name: 24, artist: 16, album: 18, quality_tier: 6, duration_ms: 6, file_size: 8, imported_at: 11, created_at: 11 },
   // 自动播放列表上限（由 /api/status 读回；设置 → 播放 可改）。
   autoPlaylistCount: 20,
+  // v0.18.10：启动后自动播放上次歌曲（app 级 [playback]，默认关，由 /api/status 读回）。
+  autoPlayOnStart: false,
   // 歌曲筛选设置（app 级 [import]；0 = 不启用）。
   importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false },
   // FR-24：侧栏宽度（px）/ 收缩态 / 播放器音量，均为 app 级 [ui] 偏好（换曲库不变）。
@@ -1041,6 +1043,10 @@ async function refreshStatus() {
     // 自动播放列表上限 n（app 级设置，换曲库不变）。
     if (data.auto_playlist_count !== undefined) {
       state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
+    }
+    // v0.18.10：启动自动播放开关（默认关）。
+    if (data.auto_play_on_start !== undefined) {
+      state.autoPlayOnStart = !!data.auto_play_on_start;
     }
     // 歌曲筛选阈值（app 级 [import]，坏值由后端 sanitize；这里再兜一层）。
     if (data.min_size_kb !== undefined) {
@@ -2359,6 +2365,24 @@ function closeEqQuick() {
   const btn = $('btn-eq');
   if (btn) btn.classList.remove('is-active');
 }
+// v0.18.10：四个浮层统一互斥——打开任一浮层前关掉其余三个。
+// 同步 hidden / 按钮 is-active / 全屏层会话态，避免关掉全屏后露出底层抽屉。
+const FLOATING_PANELS = [
+  ['now-view', 'btn-now-view', 'nowViewOpen'],
+  ['lyrics-drawer', 'btn-lyrics', null],
+  ['eq-quick', 'btn-eq', null],
+  ['queue-drawer', 'btn-queue', null],
+];
+function closeFloatingPanels(exceptId) {
+  FLOATING_PANELS.forEach(([boxId, btnId, flag]) => {
+    if (boxId === exceptId) return;
+    const box = $(boxId);
+    if (box) box.hidden = true;
+    const btn = $(btnId);
+    if (btn) btn.classList.remove('is-active');
+    if (flag) state[flag] = false;
+  });
+}
 function renderEqUI() {
   [['eq-bands', 'eq-'], ['eq-quick-bands', 'eq-quick-']].forEach((pair) => {
     const box = $(pair[0]);
@@ -2413,10 +2437,7 @@ function setupEq() {
   if (btnEq && box) {
     btnEq.addEventListener('click', () => {
       const opening = box.hidden;
-      const lyrics = $('lyrics-drawer');
-      if (lyrics) lyrics.hidden = true;
-      const btnLyrics = $('btn-lyrics');
-      if (btnLyrics) btnLyrics.classList.remove('is-active');
+      if (opening) closeFloatingPanels('eq-quick');
       box.hidden = !opening;
       btnEq.classList.toggle('is-active', opening);
       if (opening) renderEqUI();
@@ -2914,6 +2935,9 @@ async function restorePlaystate() {
   if (id) loadLyrics(id);
   renderQueueUI();
   syncPlayingMark();
+  // v0.18.10：开启「启动后自动播放」时，恢复完队列即从当前曲开头播。
+  // playCurrent() 内部 audio.play().catch(() => {}) 静默降级，不打扰用户。
+  if (state.autoPlayOnStart && id) playCurrent();
 }
 
 // ---------- 播放列表通用对话框（替代 prompt / confirm，避免原生对话框抢焦点）----------
@@ -3327,8 +3351,8 @@ function syncLyrics() {
 
 // 歌词面板开关（按钮激活态与抽屉显示态同步）；与 EQ 快捷抽屉互斥。
 $('btn-lyrics').addEventListener('click', () => {
-  if (typeof closeEqQuick === 'function') closeEqQuick();
   const drawer = $('lyrics-drawer');
+  if (drawer.hidden) closeFloatingPanels('lyrics-drawer');
   drawer.hidden = !drawer.hidden;
   $('btn-lyrics').classList.toggle('is-active', !drawer.hidden);
   if (!drawer.hidden) {
@@ -3404,7 +3428,7 @@ function closeNowView() {
 
 $('btn-now-view').addEventListener('click', () => {
   if (state.nowViewOpen) closeNowView();
-  else openNowView();
+  else { closeFloatingPanels('now-view'); openNowView(); }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.nowViewOpen) closeNowView();
@@ -3566,8 +3590,11 @@ $('btn-mode').addEventListener('click', () => {
 });
 $('btn-queue').addEventListener('click', () => {
   const box = $('queue-drawer');
-  box.hidden = !box.hidden;
-  if (!box.hidden) renderQueueUI();
+  const opening = box.hidden;
+  if (opening) closeFloatingPanels('queue-drawer');
+  box.hidden = !opening;
+  $('btn-queue').classList.toggle('is-active', opening);
+  if (opening) renderQueueUI();
 });
 $('queue-clear').addEventListener('click', () => clearQueue());
 $('queue-list').addEventListener('click', (e) => {
@@ -4744,6 +4771,8 @@ function openSettings() {
   renderAppearanceUI();
   renderAbout();
   renderConfigStatus();
+  const autoPlayBox = $('set-auto-play-on-start');
+  if (autoPlayBox) autoPlayBox.checked = !!state.autoPlayOnStart;
   $('set-auto-count').value = String(state.autoPlaylistCount);
   $('set-auto-count-hint').textContent = (typeof window.KQK.t === 'function')
     ? window.KQK.t('settings.playback.auto_count', {
@@ -4921,6 +4950,26 @@ $('set-apply-playback').addEventListener('click', async () => {
     '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
   setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
 });
+
+// v0.18.10：启动自动播放开关，change 即写 [playback]；失败回滚勾选。
+{
+  const box = $('set-auto-play-on-start');
+  if (box) box.addEventListener('change', async () => {
+    const { data } = await api('/api/playback-prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto_play_on_start: box.checked }),
+    });
+    if (!data || !data.ok) {
+      setHint((data && data.error) || '保存启动自动播放设置失败');
+      box.checked = !!state.autoPlayOnStart;
+      return;
+    }
+    state.autoPlayOnStart = !!data.auto_play_on_start;
+    box.checked = state.autoPlayOnStart;
+    setHintOk(state.autoPlayOnStart ? '已开启启动后自动播放' : '已关闭启动后自动播放');
+  });
+}
 
 $('library-dir-cancel').addEventListener('click', () => {
   $('library-dir-modal').hidden = true;

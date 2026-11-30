@@ -664,6 +664,8 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let muted = cfg_guard.ui.muted;
     // v0.18.0：均衡器偏好由 [playback].eq 权威给出，启动回显供前端还原面板。
     let eq = cfg_guard.playback.eq.clone();
+    // v0.18.10：启动自动播放开关（app 级 [playback]，默认关）。
+    let auto_play_on_start = cfg_guard.playback.auto_play_on_start;
     // FR-25：歌曲信息栏收起态（与侧栏 / 音量同属 app 级 [ui]）。
     let detail_collapsed = cfg_guard.ui.detail_collapsed;
     // FR-30：联网总闸 / 版本检测（默认全关；前端 refreshStatus() 据此决定是否发起唯一一次外部 GET）。
@@ -725,6 +727,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "volume": volume,
             "muted": muted,
             "eq": eq,
+            "auto_play_on_start": auto_play_on_start,
             "detail_collapsed": detail_collapsed,
             "network_enabled": network_enabled,
             "update_check_enabled": update_check_enabled,
@@ -2563,6 +2566,8 @@ fn playback_prefs_json(p: &config::PlaybackConfig) -> serde_json::Value {
         "muted": p.muted,
         // v0.18.0：均衡器偏好随播放偏好一起读回（老配置回退全平坦 / 全关）。
         "eq": p.eq,
+        // v0.18.10：启动自动播放开关（老配置回退 false）。
+        "auto_play_on_start": p.auto_play_on_start,
     })
 }
 
@@ -2586,6 +2591,9 @@ async fn playback_prefs_post_handler(
     }
     if let Some(v) = body.get("muted").and_then(|v| v.as_bool()) {
         pref.muted = v;
+    }
+    if let Some(v) = body.get("auto_play_on_start").and_then(|v| v.as_bool()) {
+        pref.auto_play_on_start = v;
     }
     // v0.18.0：eq 为部分更新（字段缺省沿用当前值），坏值忽略、不破坏既有偏好。
     if let Some(obj) = body.get("eq").and_then(|v| v.as_object()) {

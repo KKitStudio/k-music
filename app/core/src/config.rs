@@ -1026,7 +1026,7 @@ impl EqConfig {
     }
 }
 
-/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音 + v0.18.0 均衡器。
+/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音 + v0.18.0 均衡器 + v0.18.10 启动自动播放。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybackConfig {
     #[serde(default = "default_auto_playlist_count", deserialize_with = "de_auto_playlist_count")]
@@ -1038,6 +1038,9 @@ pub struct PlaybackConfig {
     /// v0.18.0：老配置无 `eq` 键时回退全平坦 / 全关，无需迁移。
     #[serde(default)]
     pub eq: EqConfig,
+    /// v0.18.10：启动后自动播放恢复的上次歌曲（默认关，老配置无键回退 false）。
+    #[serde(default)]
+    pub auto_play_on_start: bool,
 }
 
 impl Default for PlaybackConfig {
@@ -1047,6 +1050,7 @@ impl Default for PlaybackConfig {
             volume: default_volume(),
             muted: false,
             eq: EqConfig::default(),
+            auto_play_on_start: false,
         }
     }
 }
@@ -1059,6 +1063,7 @@ impl PlaybackConfig {
             volume: ui.volume,
             muted: ui.muted,
             eq: EqConfig::default(),
+            auto_play_on_start: false,
         }
     }
     /// 与 `UiConfig::sanitize()` 对这三项的规则保持一致；EQ 独立钳制。
@@ -2037,8 +2042,8 @@ pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
     upsert_section(text, "import", &IMPORT_FIELD_ORDER, &table_of(import))
 }
 
-/// v0.18.0：`eq` 追加到段尾，保持既有三键位置不变。
-const PLAYBACK_FIELD_ORDER: [&str; 4] = ["auto_playlist_count", "volume", "muted", "eq"];
+/// v0.18.0 起 `eq` 追加到段尾；v0.18.10 再追加 `auto_play_on_start`，保持既有键位置不变。
+const PLAYBACK_FIELD_ORDER: [&str; 5] = ["auto_playlist_count", "volume", "muted", "eq", "auto_play_on_start"];
 const NETWORK_FIELD_ORDER: [&str; 4] = [
     "network_enabled",
     "update_check_enabled",
@@ -3642,7 +3647,7 @@ my_own_key = 42
         assert_eq!(cfg.network.update_check_interval, "weekly");
         assert!(cfg.window.close_to_tray);
 
-        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false, eq: EqConfig::default() });
+        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false, eq: EqConfig::default(), auto_play_on_start: false });
         app.network = Some(NetworkConfig { network_enabled: false, ..NetworkConfig::default() });
         app.window = Some(WindowConfig { close_to_tray: false, minimize_to_tray: true });
         let cfg = Config::merge(&app, &lib);
@@ -3660,7 +3665,7 @@ my_own_key = 42
         std::fs::create_dir_all(&dir).expect("应能建临时目录");
         let path = dir.join("kqk-app.toml");
         std::fs::write(&path, "# 用户注释\n[ui]\ntheme = \"dark\"\nvolume = 9\n").unwrap();
-        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true, eq: EqConfig::default() }).unwrap();
+        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true, eq: EqConfig::default(), auto_play_on_start: true }).unwrap();
         save_network_in_place(&path, &NetworkConfig { network_enabled: true, update_check_enabled: true, ..NetworkConfig::default() }).unwrap();
         save_window_in_place(&path, &WindowConfig { close_to_tray: true, minimize_to_tray: false }).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -3670,6 +3675,7 @@ my_own_key = 42
         let p: PlaybackConfig = doc["playback"].clone().try_into().unwrap();
         assert_eq!(p.auto_playlist_count, 55);
         assert_eq!(p.volume, 66);
+        assert!(p.auto_play_on_start, "v0.18.10 新键应写盘并可回读");
         let n: NetworkConfig = doc["network"].clone().try_into().unwrap();
         assert!(n.network_enabled && n.update_check_enabled);
         let w: WindowConfig = doc["window"].clone().try_into().unwrap();

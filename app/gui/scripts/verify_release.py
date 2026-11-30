@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""K music 交付验证：一条命令跑完全套检查，输出 ASCII 汇总表 + 退出码。
+
+用法（项目根目录）：
+    python app/gui/scripts/verify_release.py            # 全套（含 package_gui.bat 重建）
+    python app/gui/scripts/verify_release.py --skip-build  # 跳过打包（前端/exe 已就绪时）
+
+设计约定：
+- 所有子进程输出用 UTF-8 捕获（PYTHONIOENCODING/PYTHONUTF8），解码用 errors=replace；
+  汇总表只用 ASCII 标签，规避 Windows 控制台 GBK/UTF-8 乱码与 PowerShell 管道坑。
+- 路径全部相对项目根（由本文件位置推导），不硬编码机器路径。
+- md5 对数动态生成（遍历前端目录），不写死 11 对。
+- 任一项 FAIL 则整体 exit 1；不含任何联网 / 发版动作。
+"""
+
+import argparse
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+ENV = dict(os.environ)
+ENV["PYTHONIOENCODING"] = "utf-8"
+ENV["PYTHONUTF8"] = "1"
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except AttributeError:
+    pass
+
+RESULTS = []
+
+
+def run(cmd, timeout=900):
+    """返回 (returncode, stdout+stderr 文本)，文本一律 UTF-8 安全解码。"""
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, env=ENV, capture_output=True, timeout=timeout)
+        text = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
+        return p.returncode, text
+    except subprocess.TimeoutExpired as e:
+        return -1, f"TIMEOUT after {timeout}s"
+    except OSError as e:
+        return -1, str(e)
+
+
+def md5(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def record(name, ok, detail):
+    RESULTS.append((name, bool(ok), detail))
+    flag = "PASS" if ok else "FAIL"
+    print(f"  {name:<34} {flag}  {detail}")
+
+
+def check_versions():
+    text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+    cargo = m.group(1) if m else ""
+    text = (ROOT / "app/gui/tauri.conf.json").read_text(encoding="utf-8")
+    m = re.search(r'"version"\s*:\s*"([^"]+)"', text)
+    tauri = m.group(1) if m else ""
+    text = (ROOT / "VERSION.md").read_text(encoding="utf-8")
+    m = re.search(r"\|\s*当前版本\s*\|\s*\*\*v?([0-9.]+)\*\*", text)
+    doc = m.group(1) if m else ""
+    rc, out = run([str(ROOT / "dist/mt-cli.exe"), "--version"])
+    cli = ""
+    m = re.search(r"v?(\d+\.\d+\.\d+)", out)
+    if m:
+        cli = m.group(1)
+    ok = bool(cargo) and cargo == tauri == doc == cli
+    record("version consistency", ok,
+           f"Cargo={cargo} tauri={tauri} VERSION={doc} CLI={cli}")
+    return cargo
+
+
+def check_cargo_test():
+    rc, out = run(["cargo", "test", "-p", "mt-core", "-p", "mt-gui"])
+    counts = [int(n) for n in re.findall(r"test result: ok\. (\d+) passed", out)]
+    nonzero = [n for n in counts if n]
+    failed = bool(re.search(r"test result: FAILED", out)) or rc != 0
+    ok = not failed and bool(nonzero)
+    detail = " + ".join(str(n) for n in nonzero[:2]) if nonzero else "no tests parsed"
+    record("cargo test (mt-core + mt-gui)", ok, f"{detail} passed")
+
+
+def check_syntax():
+    js = [ROOT / "app/gui/frontend" / n for n in ("core.js", "app.js", "radix.js")]
+    for f in js:
+        rc, out = run(["node", "--check", str(f)])
+        if rc != 0:
+            record(f"node --check {f.name}", False, out.strip()[:120])
+            return
+    rc, out = run([sys.executable, "-m", "py_compile",
+                   str(ROOT / "demo/tools/gen_preview.py")])
+    record("node --check x3 + py_compile", rc == 0,
+           "3 JS files + gen_preview.py OK" if rc == 0 else out.strip()[:120])
+
+
+def check_i18n():
+    rc, out = run([sys.executable, str(ROOT / "app/gui/scripts/check_i18n.py")])
+    ok = rc == 0 and "RESULT PASS" in out
+    m = re.search(r"(\d+) 条", out)
+    record("i18n check", ok, f"{m.group(1) if m else '?'} keys" if ok else out.strip()[:120])
+
+
+def check_build(skip):
+    if skip:
+        record("package_gui.bat", True, "SKIPPED (--skip-build)")
+        return
+    rc, out = run(["cmd.exe", "/c", str(ROOT / "tools/package_gui.bat")])
+    ok = rc == 0 and "Done." in out
+    record("package_gui.bat", ok, "build + copy + mirror Done" if ok else out.strip()[:160])
+
+
+def check_demo():
+    rc, out = run([sys.executable, str(ROOT / "demo/run_all.py"), "--all"])
+    cases = re.findall(r"^\s{2}(\S+)\s+(OK|FAIL)\s*$", out, re.M)
+    fails = [name for name, status in cases if status == "FAIL"]
+    ok = rc == 0 and bool(cases) and not fails
+    detail = f"{len(cases)} cases OK / 0 FAIL" if ok else f"FAIL: {','.join(fails) or 'parse error'}"
+    record("demo/run_all.py --all", ok, detail)
+
+
+def check_preview():
+    rc, out = run([sys.executable, str(ROOT / "demo/tools/run_preview.py")])
+    npass = out.count("PASS |")
+    nfail = out.count("FAIL |")
+    sizes = re.findall(r"窗口尺寸 (\d+x\d+)", out)
+    ok = rc == 0 and npass > 0 and nfail == 0 and "ALL PASS" in out
+    detail = f"{npass} PASS / {nfail} FAIL; sizes={','.join(sizes) if sizes else '?'}"
+    record("run_preview.py (3 sizes)", ok, detail)
+
+
+def check_md5():
+    src = ROOT / "app/gui/frontend"
+    dst = ROOT / "dist/frontend"
+    pairs = []
+    for f in sorted(src.rglob("*")):
+        if f.is_file():
+            rel = f.relative_to(src)
+            target = dst / rel
+            if target.exists():
+                pairs.append((f, target, str(rel).replace("\\", "/")))
+    pairs += [
+        (ROOT / "target/release/mt-gui.exe", ROOT / "dist/k_music.exe", "mt-gui.exe->k_music.exe"),
+        (ROOT / "target/release/mt-cli.exe", ROOT / "dist/mt-cli.exe", "mt-cli.exe"),
+        (ROOT / "tools/dist_readme.md", ROOT / "dist/README.md", "dist_readme.md->README.md"),
+    ]
+    bad = []
+    for a, b, label in pairs:
+        try:
+            if md5(a) != md5(b):
+                bad.append(label)
+        except OSError:
+            bad.append(label)
+    ok = bool(pairs) and not bad
+    record("md5 pairs (dynamic)", ok,
+           f"{len(pairs) - len(bad)}/{len(pairs)} pairs" if ok else f"MISMATCH: {','.join(bad)}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="K music release verification")
+    ap.add_argument("--skip-build", action="store_true",
+                    help="skip package_gui.bat (use when exe/frontend already built)")
+    args = ap.parse_args()
+
+    print("=" * 62)
+    print("K music release verification   (all checks local, no publish)")
+    print("=" * 62)
+    check_versions()
+    check_cargo_test()
+    check_syntax()
+    check_i18n()
+    check_build(args.skip_build)
+    check_demo()
+    check_preview()
+    check_md5()
+    passed = sum(1 for _, ok, _ in RESULTS if ok)
+    print("-" * 62)
+    print(f"RESULT: {'PASS' if passed == len(RESULTS) else 'FAIL'}  ({passed}/{len(RESULTS)} checks)")
+    return 0 if passed == len(RESULTS) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

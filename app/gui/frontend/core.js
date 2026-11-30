@@ -2274,14 +2274,17 @@ function renderEqValues() {
     const t = $('eq-preamp-value');
     if (t) t.textContent = (v > 0 ? '+' : '') + v + ' dB';
   }
+  const autoOn = !!state.eq.auto_by_genre;
   ['eq-preset', 'eq-quick-preset'].forEach((id) => {
     const el = $(id);
-    if (el) el.value = state.eq.preset || 'flat';
+    if (el) { el.value = state.eq.preset || 'flat'; el.disabled = autoOn; }
   });
   ['eq-auto', 'eq-quick-auto'].forEach((id) => {
     const el = $(id);
-    if (el) el.checked = !!state.eq.auto_by_genre;
+    if (el) el.checked = autoOn;
   });
+  const sec = $('eq-section');
+  if (sec) sec.classList.toggle('eq-auto-on', autoOn);
 }
 function eqBandHtml(prefix, i) {
   return '<div class="eq-band"><span class="eq-gain" id="' + prefix + 'gain-' + i + '-text">0</span>' +

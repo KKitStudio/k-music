@@ -453,12 +453,14 @@
     </div>
     <div class="eq-quick-body">
       <div class="eq-switches">
-        <label class="copy-opt"><input id="eq-quick-auto" type="checkbox" /> 按曲风自动套用</label>
+        <div class="eq-quick-left">
+          <label class="copy-opt"><input id="eq-quick-auto" type="checkbox" /> 按曲风自动套用</label>
+          <div class="eq-preset-row">
+            <label for="eq-quick-preset">预设</label>
+            <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
+          </div>
+        </div>
         <button id="eq-quick-reset" class="md-btn sm" type="button">重置平坦</button>
-      </div>
-      <div class="eq-preset-row">
-        <label for="eq-quick-preset">预设</label>
-        <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
       </div>
       <div class="eq-bands" id="eq-quick-bands"></div>
     </div>

@@ -2283,8 +2283,10 @@ function renderEqValues() {
     const el = $(id);
     if (el) el.checked = autoOn;
   });
-  const sec = $('eq-section');
-  if (sec) sec.classList.toggle('eq-auto-on', autoOn);
+  ['eq-section', 'eq-quick'].forEach((id) => {
+    const box = $(id);
+    if (box) box.classList.toggle('eq-auto-on', autoOn);
+  });
 }
 function eqBandHtml(prefix, i) {
   return '<div class="eq-band"><span class="eq-gain" id="' + prefix + 'gain-' + i + '-text">0</span>' +

@@ -970,10 +970,9 @@ impl UiConfig {
 
 /// v0.18.0 b 级：图示均衡器偏好（app 级 `[playback].eq`）。
 /// 10 段增益单位 dB；`gains` 恒为 10 项，`preset` 为内置预设 id（未知值回退 flat）。
+/// v0.18.2：删除冗余的 `enabled` 开关 —— 全 0dB 即平坦 = 关闭；老配置里的键由 serde 忽略。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EqConfig {
-    #[serde(default)]
-    pub enabled: bool,
     #[serde(default)]
     pub auto_by_genre: bool,
     #[serde(default = "default_eq_preset")]
@@ -1000,7 +999,6 @@ fn default_eq_gains() -> Vec<f64> { vec![0.0; EQ_BAND_COUNT] }
 impl Default for EqConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
             auto_by_genre: false,
             preset: default_eq_preset(),
             preamp: 0.0,
@@ -3683,7 +3681,7 @@ my_own_key = 42
     #[test]
     fn eq_config_defaults_clamps_and_roundtrips_in_place() {
         let mut eq = EqConfig::default();
-        assert!(!eq.enabled && !eq.auto_by_genre);
+        assert!(!eq.auto_by_genre);
         assert_eq!(eq.preset, "flat");
         assert_eq!(eq.gains.len(), EQ_BAND_COUNT);
         assert!(eq.gains.iter().all(|g| *g == 0.0));
@@ -3691,14 +3689,16 @@ my_own_key = 42
         eq.gains = vec![99.0, -99.0, f64::NAN]; // 长度错 + 越界 + NaN
         eq.preamp = f64::INFINITY;
         eq.preset = "unknown".to_string();
-        eq.enabled = true;
         eq.auto_by_genre = true;
         eq.sanitize();
         assert_eq!(eq.gains.len(), EQ_BAND_COUNT);
         assert!(eq.gains.iter().all(|g| *g == 0.0));
         assert_eq!(eq.preamp, 0.0);
         assert_eq!(eq.preset, "flat");
-        assert!(eq.enabled && eq.auto_by_genre, "布尔开关不被归一化误关");
+        assert!(eq.auto_by_genre, "布尔开关不被归一化误关");
+        // v0.18.2：老配置里的 enabled 键被 serde 忽略，不再成为独立开关。
+        let legacy: EqConfig = toml::from_str("enabled = true\nauto_by_genre = true\n").unwrap();
+        assert!(legacy.auto_by_genre);
 
         let dir = std::env::temp_dir().join("kqk_eq_prefs_test");
         let _ = std::fs::remove_dir_all(&dir);
@@ -3706,7 +3706,6 @@ my_own_key = 42
         let path = dir.join("kqk-app.toml");
         std::fs::write(&path, "# 注释\n[playback]\nauto_playlist_count = 7\n").unwrap();
         let mut pref = PlaybackConfig::default();
-        pref.eq.enabled = true;
         pref.eq.preset = "pop".to_string();
         pref.eq.gains[0] = 3.5;
         save_playback_in_place(&path, &pref).unwrap();
@@ -3714,7 +3713,7 @@ my_own_key = 42
         assert!(text.contains("# 注释"));
         let doc: toml::Table = toml::from_str(&text).unwrap();
         let back: PlaybackConfig = doc["playback"].clone().try_into().unwrap();
-        assert!(back.eq.enabled);
+        assert!(!text.contains("enabled"), "v0.18.2 起不再写 enabled 冗余开关");
         assert_eq!(back.eq.preset, "pop");
         assert!((back.eq.gains[0] - 3.5).abs() < 1e-9);
         assert_eq!(back.eq.gains.len(), EQ_BAND_COUNT);

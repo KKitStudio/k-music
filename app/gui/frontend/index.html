@@ -405,6 +405,7 @@
     <div class="player-extras">
       <button id="btn-queue" class="md-btn sm" type="button" title="播放列表" aria-label="播放列表">☰</button>
       <button id="btn-lyrics" class="md-btn sm" type="button" title="显示歌词" aria-label="显示歌词"><span class="ch">词</span></button>
+      <button id="btn-eq" class="md-btn sm" type="button" title="均衡器" aria-label="均衡器"><span class="ch">EQ</span></button>
       <!-- #29：全屏「正在播放 / 歌词」覆盖层入口；抽屉「词」按钮保持原行为不变。 -->
       <button id="btn-now-view" class="md-btn sm" type="button" title="全屏歌词" aria-label="全屏歌词"><svg viewBox="0 0 14 14"><path d="M5 2H2v3M9 2h3v3M5 12H2V9M9 12h3V9"/></svg></button>
       <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" title="静音 / 恢复" aria-label="静音 / 恢复">🔊</button>
@@ -441,6 +442,24 @@
     </div>
     <div class="lyrics-body" id="lyrics-body">
       <div class="placeholder">暂无歌词</div>
+    </div>
+  </div>
+
+  <!-- v0.18.2：均衡器快捷面板；与歌词抽屉互斥，共用 --lyrics-alpha 半透明规则 -->
+  <div class="eq-drawer" id="eq-quick" hidden>
+    <div class="lyrics-head">
+      <span class="lyrics-title">均衡器</span>
+      <button id="eq-quick-close" class="md-btn sm" type="button">关闭</button>
+    </div>
+    <div class="eq-quick-body">
+      <div class="eq-switches">
+        <label class="copy-opt"><input id="eq-quick-auto" type="checkbox" /> 按曲风自动套用</label>
+        <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
+      </div>
+      <div class="eq-bands" id="eq-quick-bands"></div>
+      <div class="eq-actions">
+        <button id="eq-quick-reset" class="md-btn sm" type="button">重置平坦</button>
+      </div>
     </div>
   </div>
 
@@ -630,12 +649,12 @@
         </div>
         <!-- FR-29：两个数值滑块都落 app 级 [ui]，走既有的 appearance 200ms 防抖链路。 -->
         <div class="appearance-block">
-          <div class="ap-label">歌词面板不透明度</div>
+          <div class="ap-label">歌词 / 均衡器面板不透明度</div>
           <div class="ap-range-row">
             <input id="ap-lyrics-opacity" type="range" min="40" max="100" step="5" value="82" />
             <output id="ap-lyrics-opacity-value" class="ap-range-value" for="ap-lyrics-opacity">82%</output>
           </div>
-          <div class="ap-subhint">只调整歌词面板底色，文字始终不透明；40% 最透、100% 完全不透明。</div>
+          <div class="ap-subhint">只调整歌词与均衡器快捷面板底色，文字始终不透明；40% 最透、100% 完全不透明。</div>
         </div>
         <div class="appearance-block">
           <div class="ap-label">皮肤背景模糊</div>
@@ -891,7 +910,6 @@
       <div class="settings-section" id="eq-section">
         <h4>均衡器</h4>
         <div class="eq-switches">
-          <label class="copy-opt"><input id="eq-enabled" type="checkbox" /> 启用均衡器</label>
           <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
         </div>
         <div class="eq-preset-row">

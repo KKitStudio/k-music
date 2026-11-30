@@ -164,7 +164,7 @@ const state = {
   volume: 100,
   muted: false,
   // v0.18.0：均衡器偏好（app 级 [playback].eq，由 /api/status 读回；缺省出厂平坦 / 全关）。
-  eq: { enabled: false, auto_by_genre: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  eq: { auto_by_genre: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   // FR-25：歌曲信息栏（含封面）收起态，app 级 [ui] 偏好。
   detailCollapsed: false,
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
@@ -1077,7 +1077,6 @@ async function refreshStatus() {
     if (data.eq && typeof data.eq === 'object') {
       const e = data.eq;
       state.eq = {
-        enabled: !!e.enabled,
         auto_by_genre: !!e.auto_by_genre,
         preset: EQ_PRESETS[e.preset] ? e.preset : 'flat',
         preamp: Number(e.preamp) || 0,
@@ -2154,7 +2153,17 @@ function eqPresetForGenre(raw) {
   return '';
 }
 function eqDefaultState() {
-  return { enabled: false, auto_by_genre: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
+  return { auto_by_genre: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
+}
+// v0.18.2：平坦即关闭，不再有独立启用开关。
+function eqIsFlat() {
+  const eq = state.eq || eqDefaultState();
+  return (eq.gains || []).every((g) => Number(g) === 0) && Number(eq.preamp || 0) === 0;
+}
+function eqEnsureActive() {
+  const nodes = ensureEqGraph();
+  if (nodes && nodes.ctx.state === 'suspended') nodes.ctx.resume().catch(() => {});
+  return nodes;
 }
 
 // 音频图懒建：createMediaElementSource 每个元素只能调用一次，换歌只改 audio.src。
@@ -2197,24 +2206,22 @@ function ensureEqGraph() {
   }
 }
 function applyEqGains() {
-  // 关闭状态只把已建图归零；未开启时不主动建图，保持原生 <audio> 播放链路不变。
+  // 未建图时保持原生 <audio> 链路；已建图则平坦 = 全 0dB 恒等，无需开关。
   if (!eqNodes) return;
   const eq = state.eq || eqDefaultState();
-  const on = !!eq.enabled;
   const now = eqNodes.ctx.currentTime || 0;
-  const gains = on ? eq.gains : EQ_PRESETS.flat;
-  const preamp = on ? (Number(eq.preamp) || 0) : 0;
   eqNodes.filters.forEach((f, i) => {
-    const g = Number(gains[i]) || 0;
+    const g = Number((eq.gains || [])[i]) || 0;
     if (f.gain.setTargetAtTime) f.gain.setTargetAtTime(g, now, 0.01);
     else f.gain.value = g;
   });
-  if (eqNodes.preamp.gain.setTargetAtTime) eqNodes.preamp.gain.setTargetAtTime(Math.pow(10, preamp / 20), now, 0.01);
-  else eqNodes.preamp.gain.value = Math.pow(10, preamp / 20);
+  const pre = Math.pow(10, (Number(eq.preamp) || 0) / 20);
+  if (eqNodes.preamp.gain.setTargetAtTime) eqNodes.preamp.gain.setTargetAtTime(pre, now, 0.01);
+  else eqNodes.preamp.gain.value = pre;
 }
 function applyEqForCurrentTrack() {
   const eq = state.eq;
-  if (!eq || !eq.enabled || !eq.auto_by_genre) return;
+  if (!eq || !eq.auto_by_genre) return;
   const pb = state.playback;
   const id = pb && pb.queue ? pb.queue[pb.index] : undefined;
   let genre = (id !== undefined && pb.meta) ? (pb.meta[id] || {}).genre : '';
@@ -2227,6 +2234,7 @@ function applyEqForCurrentTrack() {
   const target = preset && EQ_PRESETS[preset] ? preset : 'flat';
   eq.preset = target;
   eq.gains = EQ_PRESETS[target].slice();
+  if (!eqIsFlat()) eqEnsureActive();
   applyEqGains();
   renderEqUI();
 }
@@ -2235,7 +2243,7 @@ let eqSaveTimer = null;
 function saveEqPrefs(immediate) {
   const eq = state.eq || eqDefaultState();
   const payload = {
-    enabled: !!eq.enabled, auto_by_genre: !!eq.auto_by_genre,
+    auto_by_genre: !!eq.auto_by_genre,
     preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
     preamp: Number(eq.preamp) || 0, gains: eq.gains.slice(0, EQ_BANDS.length),
   };
@@ -2248,13 +2256,16 @@ function saveEqPrefs(immediate) {
   eqSaveTimer = setTimeout(() => savePanePrefs({ eq: payload }), 150);
 }
 function renderEqValues() {
-  EQ_BANDS.forEach((_, i) => {
-    const s = $('eq-band-' + i);
-    if (!s) return;
-    const v = Number((state.eq.gains || [])[i]) || 0;
-    s.value = String(v);
-    const t = $('eq-gain-' + i + '-text');
-    if (t) t.textContent = (v > 0 ? '+' : '') + v;
+  // 设置页与快捷抽屉共用同一份状态，两处滑块 / 读数同步投射。
+  [['eq-band-', 'eq-gain-'], ['eq-quick-band-', 'eq-quick-gain-']].forEach((pair) => {
+    EQ_BANDS.forEach((_, i) => {
+      const s = $(pair[0] + i);
+      if (!s) return;
+      const v = Number((state.eq.gains || [])[i]) || 0;
+      s.value = String(v);
+      const t = $(pair[1] + i + '-text');
+      if (t) t.textContent = (v > 0 ? '+' : '') + v;
+    });
   });
   const pre = $('eq-preamp');
   if (pre) {
@@ -2263,85 +2274,100 @@ function renderEqValues() {
     const t = $('eq-preamp-value');
     if (t) t.textContent = (v > 0 ? '+' : '') + v + ' dB';
   }
-  const sel = $('eq-preset');
-  if (sel) sel.value = state.eq.preset || 'flat';
-  const en = $('eq-enabled');
-  if (en) en.checked = !!state.eq.enabled;
-  const au = $('eq-auto');
-  if (au) au.checked = !!state.eq.auto_by_genre;
-  const sec = $('eq-section');
-  if (sec) sec.classList.toggle('eq-disabled', !state.eq.enabled);
+  ['eq-preset', 'eq-quick-preset'].forEach((id) => {
+    const el = $(id);
+    if (el) el.value = state.eq.preset || 'flat';
+  });
+  ['eq-auto', 'eq-quick-auto'].forEach((id) => {
+    const el = $(id);
+    if (el) el.checked = !!state.eq.auto_by_genre;
+  });
+}
+function eqBandHtml(prefix, i) {
+  return '<div class="eq-band"><span class="eq-gain" id="' + prefix + 'gain-' + i + '-text">0</span>' +
+    '<input class="eq-band-slider" id="' + prefix + 'band-' + i +
+    '" type="range" min="-12" max="12" step="0.5" value="0" aria-label="' + EQ_BAND_LABELS[i] + ' Hz" />' +
+    '<span class="eq-freq">' + EQ_BAND_LABELS[i] + '</span></div>';
+}
+function setEqAuto(on, doSave) {
+  state.eq.auto_by_genre = !!on;
+  ['eq-auto', 'eq-quick-auto'].forEach((id) => { const el = $(id); if (el) el.checked = !!on; });
+  if (on) applyEqForCurrentTrack();
+  if (doSave !== false) saveEqPrefs();
+}
+function setEqBand(i, value) {
+  state.eq.gains[i] = Number(value) || 0;
+  // E3：手动拖动即退出自动模式，保留当前曲线，无隐藏覆盖态。
+  setEqAuto(false, false);
+  if (!eqIsFlat()) eqEnsureActive();
+  applyEqGains();
+  renderEqUI();
+  saveEqPrefs();
+}
+function setEqPreset(p, immediate) {
+  if (!EQ_PRESETS[p]) return;
+  state.eq.preset = p;
+  state.eq.gains = EQ_PRESETS[p].slice();
+  setEqAuto(false, false);
+  if (!eqIsFlat()) eqEnsureActive();
+  applyEqGains();
+  renderEqUI();
+  saveEqPrefs(!!immediate);
+}
+function resetEqFlat() {
+  state.eq.preset = 'flat';
+  state.eq.gains = EQ_PRESETS.flat.slice();
+  state.eq.preamp = 0;
+  setEqAuto(false, false);
+  applyEqGains();
+  renderEqUI();
+  saveEqPrefs(true);
+}
+function closeEqQuick() {
+  const box = $('eq-quick');
+  if (box) box.hidden = true;
+  const btn = $('btn-eq');
+  if (btn) btn.classList.remove('is-active');
 }
 function renderEqUI() {
-  const box = $('eq-bands');
-  if (box && !box.children.length) {
-    box.innerHTML = EQ_BANDS.map((f, i) =>
-      '<div class="eq-band"><span class="eq-gain" id="eq-gain-' + i + '-text">0</span>' +
-      '<input class="eq-band-slider" id="eq-band-' + i + '" type="range" min="-12" max="12" step="0.5" value="0" aria-label="' +
-      EQ_BAND_LABELS[i] + ' Hz" />' +
-      '<span class="eq-freq">' + EQ_BAND_LABELS[i] + '</span></div>').join('');
-    EQ_BANDS.forEach((_, i) => {
-      const s = $('eq-band-' + i);
-      if (!s) return;
-      s.addEventListener('input', () => {
-        state.eq.gains[i] = Number(s.value) || 0;
-        // E3：手动拖动即退出自动模式，保留当前曲线，无隐藏覆盖态。
-        state.eq.auto_by_genre = false;
-        const au = $('eq-auto');
-        if (au) au.checked = false;
-        applyEqGains();
-        renderEqValues();
-        renderEqUI();
-        saveEqPrefs();
+  [['eq-bands', 'eq-'], ['eq-quick-bands', 'eq-quick-']].forEach((pair) => {
+    const box = $(pair[0]);
+    if (box && !box.children.length) {
+      box.innerHTML = EQ_BANDS.map((_, i) => eqBandHtml(pair[1], i)).join('');
+      EQ_BANDS.forEach((_, i) => {
+        const s = $(pair[1] + 'band-' + i);
+        if (s) s.addEventListener('input', () => setEqBand(i, s.value));
       });
-    });
-  }
+    }
+  });
   renderEqValues();
   const g = $('eq-current-genre');
   if (g) {
-    g.textContent = (state.eq.enabled && state.eq.auto_by_genre && state.eq.preset && state.eq.preset !== 'flat')
+    g.textContent = (state.eq.auto_by_genre && state.eq.preset && state.eq.preset !== 'flat')
       ? '当前：' + (EQ_PRESET_LABELS[state.eq.preset] || state.eq.preset) + '（自动）' : '';
   }
 }
 function setupEq() {
-  const sel = $('eq-preset');
-  if (sel && !sel.children.length) {
-    sel.innerHTML = Object.keys(EQ_PRESETS).map((k) =>
-      '<option value="' + k + '">' + EQ_PRESET_LABELS[k] + '</option>').join('');
-  }
-  renderEqUI();
-  const en = $('eq-enabled'), au = $('eq-auto');
-  [en, au].forEach((el) => {
-    if (!el) return;
-    el.addEventListener('change', () => {
-      state.eq.enabled = !!(en && en.checked);
-      state.eq.auto_by_genre = !!(au && au.checked);
-      if (state.eq.enabled) {
-        const nodes = ensureEqGraph();
-        if (nodes && nodes.ctx.state === 'suspended') nodes.ctx.resume().catch(() => {});
-        if (state.eq.auto_by_genre) applyEqForCurrentTrack();
-      }
-      applyEqGains();
-      renderEqUI();
-      saveEqPrefs();
-    });
+  const options = Object.keys(EQ_PRESETS).map((k) =>
+    '<option value="' + k + '">' + EQ_PRESET_LABELS[k] + '</option>').join('');
+  ['eq-preset', 'eq-quick-preset'].forEach((id) => {
+    const el = $(id);
+    if (el && !el.children.length) el.innerHTML = options;
   });
-  if (sel) {
-    sel.addEventListener('change', () => {
-      if (!EQ_PRESETS[sel.value]) return;
-      state.eq.preset = sel.value;
-      state.eq.gains = EQ_PRESETS[sel.value].slice();
-      state.eq.auto_by_genre = false;
-      if (au) au.checked = false;
-      applyEqGains();
-      renderEqUI();
-      saveEqPrefs();
-    });
-  }
+  renderEqUI();
+  ['eq-auto', 'eq-quick-auto'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('change', () => setEqAuto(el.checked));
+  });
+  ['eq-preset', 'eq-quick-preset'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('change', () => setEqPreset(el.value));
+  });
   const pre = $('eq-preamp');
   if (pre) {
     pre.addEventListener('input', () => {
       state.eq.preamp = Number(pre.value) || 0;
+      if (!eqIsFlat()) eqEnsureActive();
       renderEqValues();
       applyEqGains();
       saveEqPrefs();
@@ -2349,19 +2375,25 @@ function setupEq() {
   }
   const apply = $('eq-apply');
   if (apply) apply.addEventListener('click', () => saveEqPrefs(true));
-  const reset = $('eq-reset');
-  if (reset) {
-    reset.addEventListener('click', () => {
-      state.eq.preset = 'flat';
-      state.eq.gains = EQ_PRESETS.flat.slice();
-      state.eq.preamp = 0;
-      state.eq.auto_by_genre = false;
-      if (au) au.checked = false;
-      applyEqGains();
-      renderEqUI();
-      saveEqPrefs(true);
+  ['eq-reset', 'eq-quick-reset'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('click', resetEqFlat);
+  });
+  const btnEq = $('btn-eq'), box = $('eq-quick');
+  if (btnEq && box) {
+    btnEq.addEventListener('click', () => {
+      const opening = box.hidden;
+      const lyrics = $('lyrics-drawer');
+      if (lyrics) lyrics.hidden = true;
+      const btnLyrics = $('btn-lyrics');
+      if (btnLyrics) btnLyrics.classList.remove('is-active');
+      box.hidden = !opening;
+      btnEq.classList.toggle('is-active', opening);
+      if (opening) renderEqUI();
     });
   }
+  const qClose = $('eq-quick-close');
+  if (qClose) qClose.addEventListener('click', closeEqQuick);
 }
 
 function freshPlayback() {
@@ -2597,13 +2629,10 @@ function playCurrent() {
   const id = pb.queue[pb.index];
   if (!id) { setHint('播放列表已空'); return; }
   const m = pb.meta[id] || {};
-  // v0.18.0：仅开启 EQ 时才建图（用户手势内 resume，避免 AudioContext 挂起无声），
-  // 关闭时保持原生 <audio> 链路，音量 / 静音 / 媒体键语义不变。
-  if (state.eq && state.eq.enabled) {
-    const nodes = ensureEqGraph();
-    if (nodes && nodes.ctx.state === 'suspended') nodes.ctx.resume().catch(() => {});
-    applyEqForCurrentTrack();
-    applyEqGains();
+  // v0.18.2：平坦 = 关闭，不建图、保持原生 <audio> 链路；自动套出非平坦曲线时才在手势内建图。
+  if (state.eq) {
+    if (state.eq.auto_by_genre) applyEqForCurrentTrack();
+    if (!eqIsFlat()) { eqEnsureActive(); applyEqGains(); }
   }
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
@@ -3232,8 +3261,9 @@ function syncLyrics() {
   });
 }
 
-// 歌词面板开关（按钮激活态与抽屉显示态同步）。
+// 歌词面板开关（按钮激活态与抽屉显示态同步）；与 EQ 快捷抽屉互斥。
 $('btn-lyrics').addEventListener('click', () => {
+  if (typeof closeEqQuick === 'function') closeEqQuick();
   const drawer = $('lyrics-drawer');
   drawer.hidden = !drawer.hidden;
   $('btn-lyrics').classList.toggle('is-active', !drawer.hidden);

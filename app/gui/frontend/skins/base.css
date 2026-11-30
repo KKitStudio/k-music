@@ -842,8 +842,8 @@ body.col-resizing * { cursor: col-resize !important; }
   overflow-y: auto; border: 1px solid var(--divider); border-radius: 8px; font-size: 12px; }
 .pl-dialog-report li { padding: 3px 0; color: var(--text-soft); }
 
-/* ---------- 歌词面板（播放器上方浮层） ---------- */
-.lyrics-drawer {
+/* ---------- 歌词 / 均衡器面板（播放器上方浮层，共用 --lyrics-alpha 半透明规则） ---------- */
+.lyrics-drawer, .eq-drawer {
   position: fixed; right: 18px; bottom: 86px; z-index: 40;
   width: min(420px, calc(100vw - 36px)); max-height: 46vh;
   display: flex; flex-direction: column; overflow: hidden;
@@ -856,7 +856,7 @@ body.col-resizing * { cursor: col-resize !important; }
   border: 1px solid var(--divider);
   border-radius: var(--radius); box-shadow: var(--shadow-lg);
 }
-.lyrics-drawer[hidden] { display: none; }
+.lyrics-drawer[hidden], .eq-drawer[hidden] { display: none; }
 .lyrics-head {
   display: flex; align-items: center; gap: 10px;
   padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--divider);
@@ -1213,7 +1213,14 @@ input[type="radio"], input[type="checkbox"] {
 .eq-preamp-row input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--primary); }
 .eq-preamp-row span { min-width: 42px; text-align: right; color: var(--text-soft); font-size: 12px; }
 .eq-actions { display: flex; gap: 8px; margin-top: 12px; }
-.eq-disabled .eq-bands, .eq-disabled .eq-preset-row, .eq-disabled .eq-preamp-row { opacity: .45; pointer-events: none; }
+/* v0.18.2：播放栏「EQ」快捷抽屉（精简版，前级增益只在设置页） */
+.eq-drawer { width: min(380px, calc(100vw - 36px)); max-height: min(300px, 60vh); }
+.eq-quick-body { padding: 10px 12px 12px; overflow-y: auto; min-height: 0; }
+.eq-quick-body .eq-switches { gap: 8px; }
+.eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; }
+.eq-quick-body .eq-band input[type="range"] { height: 80px; }
+.eq-quick-body .eq-actions { justify-content: flex-end; margin-top: 8px; }
+#btn-eq.is-active, #btn-lyrics.is-active { color: var(--primary); }
 
 /* ---------- 布局风格选择 ---------- */
 /* 每个页面一行：页面名 + 「横向 / 纵向」分段控件。 */

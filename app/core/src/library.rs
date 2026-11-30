@@ -11,7 +11,9 @@ use crate::Result;
 use crate::is_playable_audio;
 use anyhow::{anyhow, bail};
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::fs::Metadata;
 use std::path::{Component, Path, PathBuf};
 
 /// 递归扫描曲库目录，写入 download_records，并清理磁盘上已不存在的孤儿记录。
@@ -20,6 +22,16 @@ use std::path::{Component, Path, PathBuf};
 /// 阶段② 由 `duplicates::finalize()` 按三元组分桶统一判定「正常入库 / 静默跳过 / 挂起成重复组」。
 /// 启动 boot scan 只静默登记挂起组（P1①），不弹窗；角标由 `/api/status` 读当前曲库的未决组数。
 pub fn scan_library(cfg: &Config, conn: &Connection) -> Result<db::ScanStats> {
+    scan_library_with_options(cfg, conn, false)
+}
+
+/// v0.18.11：`force=true` 忽略快速扫描缓存、强制全量枚举并重写目录指纹。
+/// 默认路径仍是全量枚举，但每个文件只取一次 `Metadata`、DB 清单一次读入。
+pub fn scan_library_with_options(
+    cfg: &Config,
+    conn: &Connection,
+    force: bool,
+) -> Result<db::ScanStats> {
     let mut stats = db::ScanStats {
         scanned: 0,
         inserted: 0,
@@ -30,17 +42,59 @@ pub fn scan_library(cfg: &Config, conn: &Connection) -> Result<db::ScanStats> {
         held: 0,
         loose_ncm: Vec::new(),
     };
+    let index = db::load_scan_index(conn)?;
+    let mut paths_by_dir: HashMap<String, Vec<(String, i64)>> = HashMap::new();
+    for (path, entry) in &index {
+        if let Some(parent) = Path::new(path).parent() {
+            paths_by_dir
+                .entry(parent.to_string_lossy().into_owned())
+                .or_default()
+                .push((path.clone(), entry.size));
+        }
+    }
+    let fast = cfg.import.fast_scan;
+    let mut ctx = ScanCtx {
+        cfg,
+        conn,
+        index: &index,
+        paths_by_dir,
+        dir_cache: if fast { db::load_dir_cache(conn)? } else { HashMap::new() },
+        fixes: Vec::new(),
+        seen: HashMap::new(),
+        fast,
+        force,
+    };
     let mut batch: Vec<Candidate> = Vec::new();
-    scan_dir(&cfg.paths.download_root, cfg, conn, &mut stats, &mut batch)?;
+    scan_dir(&cfg.paths.download_root, &mut ctx, None, &mut stats, &mut batch)?;
+    db::apply_created_at_fixes(conn, &ctx.fixes)?;
     let outcome = duplicates::finalize(cfg, conn, &batch)?;
     stats.inserted += outcome.imported;
     stats.updated += outcome.updated;
     stats.held = outcome.held;
     // v0.17.7 第三段：不可访问打标 / 复核恢复 / 真删后的孤儿清理（不自动删库）。
-    let (marked, recovered) = db::reconcile_unavailable(conn)?;
+    // v0.18.11：枚举过的文件复用 size 判定，跳过时按缓存清单填充，避免二次 stat。
+    let (marked, recovered) = db::reconcile_unavailable_with_seen(conn, Some(&ctx.seen))?;
     stats.marked = marked;
     stats.recovered = recovered;
+    if ctx.fast {
+        db::replace_dir_cache(conn, &ctx.dir_cache)?;
+    }
     Ok(stats)
+}
+
+/// 一次扫描的共享状态：文件级清单只读，写缓冲（创建时间校正 / 已见文件 / 目录指纹）
+/// 在末尾分别批量落库，避免逐文件 SQLite 语句。
+struct ScanCtx<'a> {
+    cfg: &'a Config,
+    conn: &'a Connection,
+    index: &'a db::ScanIndex,
+    /// 目录 → 该目录下已入库文件的 `(path, size)`，快筛跳过时用它填充 seen。
+    paths_by_dir: HashMap<String, Vec<(String, i64)>>,
+    dir_cache: HashMap<String, db::DirCacheRow>,
+    fixes: Vec<db::CreatedAtFix>,
+    seen: HashMap<String, i64>,
+    fast: bool,
+    force: bool,
 }
 
 /// 「删除歌曲」的结果摘要（对应 docs/01 FR-21）。
@@ -186,65 +240,120 @@ fn is_excluded_dir(name: &OsStr) -> bool {
 
 fn scan_dir(
     root: &Path,
-    cfg: &Config,
-    conn: &Connection,
+    ctx: &mut ScanCtx,
+    parent_md: Option<&Metadata>,
     stats: &mut db::ScanStats,
     batch: &mut Vec<Candidate>,
 ) -> Result<()> {
+    let path_s = root.to_string_lossy().into_owned();
+    let md = match parent_md {
+        Some(m) => Some(m.clone()),
+        None => std::fs::metadata(root).ok(),
+    };
+    let dir_mtime = md.as_ref().map(metadata_mtime_secs).unwrap_or(0);
+    // v0.18.11 A：目录 mtime + 子项数命中缓存 → 不枚举该目录文件，
+    // 但仍递归到缓存记录的子目录（子目录内新增文件会改它自己的 mtime）。
+    if ctx.fast && !ctx.force {
+        if let Some(cached) = ctx.dir_cache.get(&path_s) {
+            if dir_mtime != 0 && cached.mtime_secs == dir_mtime {
+                stats.scanned = stats.scanned.saturating_add(cached.audio_count);
+                if let Some(files) = ctx.paths_by_dir.get(&path_s) {
+                    for (p, size) in files {
+                        ctx.seen.insert(p.clone(), *size);
+                    }
+                }
+                let children = cached.child_dirs.clone();
+                for child in children {
+                    scan_dir(Path::new(&child), ctx, None, stats, batch)?;
+                }
+                return Ok(());
+            }
+        }
+    }
+    let mut child_count = 0i64;
+    let mut audio_count = 0u32;
+    let mut child_dirs = Vec::new();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
+        child_count += 1;
         let path = entry.path();
-        if path.is_dir() {
+        let ft = entry.file_type()?;
+        if ft.is_dir() {
             if path.file_name().map(is_excluded_dir).unwrap_or(false) {
                 continue; // 暂存 / 元数据 / 回收站 / 挂起目录不参与可播放曲库扫描
             }
-            scan_dir(&path, cfg, conn, stats, batch)?;
-        } else if is_playable_audio(&path) {
-            scan_file(&path, cfg, conn, stats, batch)?;
-        } else if path.extension().and_then(|e| e.to_str()) == Some("ncm") {
+            let child_md = entry.metadata().ok();
+            child_dirs.push(path.to_string_lossy().into_owned());
+            scan_dir(&path, ctx, child_md.as_ref(), stats, batch)?;
+        } else if ft.is_file() && is_playable_audio(&path) {
+            audio_count += 1;
+            let file_md = entry.metadata()?;
+            scan_file(&path, ctx, &file_md, stats, batch)?;
+        } else if ft.is_file()
+            && path.extension().and_then(|e| e.to_str()) == Some("ncm")
+        {
             // 散落 .ncm（不在旧 ing/ncm 暂存目录内）：不作为音频入库，仅记录路径，
             // 由前端扫描完成后弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库）。
             stats.loose_ncm.push(path.to_string_lossy().to_string());
         }
     }
+    if ctx.fast {
+        ctx.dir_cache.insert(
+            path_s.clone(),
+            db::DirCacheRow {
+                dir_path: path_s,
+                mtime_secs: dir_mtime,
+                child_count,
+                audio_count,
+                child_dirs,
+            },
+        );
+    }
     Ok(())
 }
 
 /// 阶段①：只收集候选，不写 DB、不搬文件。判重与入库统一在批次结束后做（P4 / W3-A′）。
+/// v0.18.11：`md` 由 `DirEntry::metadata()` 一次取得（Windows 上随目录枚举返回，无额外 stat）。
 fn scan_file(
     path: &Path,
-    cfg: &Config,
-    conn: &Connection,
+    ctx: &mut ScanCtx,
+    md: &Metadata,
     stats: &mut db::ScanStats,
     batch: &mut Vec<Candidate>,
 ) -> Result<()> {
     stats.scanned += 1;
-    let size = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
-    let mtime = mtime_secs(path);
-    let created_ms = file_created_ms(path);
+    let size = md.len() as i64;
+    let mtime = metadata_mtime_secs(md);
+    let created_ms = metadata_created_ms(md);
     let path_s = path.to_string_lossy().to_string();
+    ctx.seen.insert(path_s.clone(), size);
     // 增量门控：已有记录且 (file_size, file_mtime) 均未变 → 跳过 lofty 抽取（省去主要 I/O）。
     // mtime 不可得（0）或缓存为 NULL 时视为「未缓存」，下探抽取。
-    let cached = db::get_cached_file_info(conn, &path_s)?;
-    if let Some((cached_size, cached_mtime)) = cached {
-        if cached_size == size && cached_mtime == Some(mtime) && mtime != 0 {
+    let cached = ctx.index.get(&path_s);
+    if let Some(entry) = cached {
+        if entry.size == size && entry.mtime == Some(mtime) && mtime != 0 {
             // 文件未变：仍校正「文件创建时间」。旧库迁移时该列回填的是 file_mtime 近似值，
-            // 这里趁扫描把它换成真实 birth time；值没变化则 refresh 内部不会产生写入。
+            // 这里先缓冲，扫描末尾按同一条件单事务批量写；值没变化则不产生写入。
             if let Some(ms) = created_ms {
-                db::refresh_created_at(conn, &path_s, ms)?;
+                if entry.created_at != Some(ms) {
+                    ctx.fixes.push(db::CreatedAtFix {
+                        path: path_s.clone(),
+                        created_ms: ms,
+                    });
+                }
             }
             // #28（用户拍板）：genre IS NULL 的旧记录仍下探抽取一次，回填流派 / 年份。
             // 抽取后即使文件没有这些标签，genre 也会落空串标记为「已尝试」，
             // 因此这次额外 I/O 只发生一次，后续扫描恢复原有零 lofty 抽取的性能。
-            if db::tags_extracted(conn, &path_s)? {
+            if entry.tags_extracted {
                 return Ok(()); // 未变更且标签已抽取，无需重抽
             }
         }
     }
-    match duplicates::candidate_from_audio(cfg, path, FileMode::Scan, Origin::Scan) {
+    match duplicates::candidate_from_audio(ctx.cfg, path, FileMode::Scan, Origin::Scan) {
         Ok(c) if cached.is_some() => {
             // 已有路径只刷新元数据，不参与查重、不搬文件：外部改 tag 后不再因撞身份被 Skip/Hold。
-            refresh_existing_metadata(cfg, conn, &c, path)?;
+            refresh_existing_metadata(ctx.cfg, ctx.conn, &c, path)?;
             stats.updated += 1;
         }
         Ok(c) => batch.push(c),
@@ -286,15 +395,23 @@ fn refresh_existing_metadata(
     Ok(())
 }
 
-/// 取文件修改时间（秒，UNIX 纪元）。不可得时返回 0（调用方据此跳过门控、下探抽取）。
-fn mtime_secs(path: &Path) -> i64 {
+/// 从已取得的 `Metadata` 取修改时间（秒，UNIX 纪元）。不可得返回 0（视为未缓存）。
+fn metadata_mtime_secs(md: &Metadata) -> i64 {
     use std::time::UNIX_EPOCH;
-    std::fs::metadata(path)
+    md.modified()
         .ok()
-        .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// 从已取得的 `Metadata` 取创建时间（UNIX 毫秒），不可用时退化为修改时间。
+fn metadata_created_ms(md: &Metadata) -> Option<i64> {
+    use std::time::UNIX_EPOCH;
+    let t = md.created().ok().or_else(|| md.modified().ok())?;
+    t.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as i64)
 }
 
 /// 取音频文件的**文件系统创建时间**（UNIX 毫秒），供列表「创建时间」列显示。

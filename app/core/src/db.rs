@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 /// 再导出连接类型，便于 CLI/GUI 在不直接依赖 rusqlite 的情况下引用。
 pub use rusqlite::Connection as SqliteConnection;
 use serde::Serialize;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TrackView {
@@ -57,6 +58,36 @@ pub struct ScanStats {
     /// 扫描发现的散落 .ncm 文件（不在旧 ing/ncm 暂存目录 / .mt 内）。
     /// 由前端弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库、无工具跳过）。
     pub loose_ncm: Vec<String>,
+}
+
+/// 扫描时一次读入内存的文件级增量清单（替代逐文件 `get_cached_file_info` 查询）。
+#[derive(Debug, Clone)]
+pub struct ScanIndexEntry {
+    pub size: i64,
+    pub mtime: Option<i64>,
+    pub created_at: Option<i64>,
+    /// `genre IS NOT NULL` 视为已尝试抽取（空串=尝试过但无标签）。
+    pub tags_extracted: bool,
+}
+
+pub type ScanIndex = HashMap<String, ScanIndexEntry>;
+
+/// 未变更文件需要校正的文件系统创建时间（扫描末尾单事务批量写）。
+#[derive(Debug, Clone)]
+pub struct CreatedAtFix {
+    pub path: String,
+    pub created_ms: i64,
+}
+
+/// 快速扫描的目录指纹：mtime + 子项数命中时整棵子树跳过文件枚举，
+/// 仅按 `child_dirs` 递归到各子目录继续做指纹比对。
+#[derive(Debug, Clone, Serialize)]
+pub struct DirCacheRow {
+    pub dir_path: String,
+    pub mtime_secs: i64,
+    pub child_count: i64,
+    pub audio_count: u32,
+    pub child_dirs: Vec<String>,
 }
 
 /// 连接级 PRAGMA：外键约束 + WAL 读并发所需的 busy_timeout。
@@ -159,6 +190,15 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ncm_size INTEGER NOT NULL,
             processed_at INTEGER NOT NULL,
             PRIMARY KEY (source_key, ncm_name, ncm_size)
+        );
+        -- v0.18.11：可选快速扫描的目录指纹。仅在 [library].fast_scan 开启时读写；
+        -- audio_count 用于跳过目录时保持 scanned 计数语义，child_dirs 为 JSON 数组。
+        CREATE TABLE IF NOT EXISTS scan_dir_cache (
+            dir_path TEXT PRIMARY KEY,
+            mtime_secs INTEGER NOT NULL,
+            child_count INTEGER NOT NULL,
+            audio_count INTEGER NOT NULL,
+            child_dirs TEXT NOT NULL
         );
         "#,
     )?;
@@ -697,6 +737,15 @@ pub fn set_favorite(conn: &Connection, local_id: i64, favorite: bool) -> Result<
 /// - 孤儿清理只针对「真删记录」遗留的 playlist_items（trash_track 删索引后本会清，这里是历史兜底）。
 /// 返回 `(新标记数, 恢复数)`。
 pub fn reconcile_unavailable(conn: &Connection) -> Result<(u32, u32)> {
+    reconcile_unavailable_with_seen(conn, None)
+}
+
+/// `seen` 为本次扫描已枚举到的 `path -> file_size`：这些文件用枚举时的元数据判定，
+/// 不再二次 stat；未枚举到的记录（如曲库外的历史路径）仍逐条 stat。
+pub fn reconcile_unavailable_with_seen(
+    conn: &Connection,
+    seen: Option<&HashMap<String, i64>>,
+) -> Result<(u32, u32)> {
     let rows: Vec<(i64, String, i64)> = {
         let mut stmt = conn.prepare(
             "SELECT local_id, file_path, unavailable FROM download_records
@@ -718,7 +767,10 @@ pub fn reconcile_unavailable(conn: &Connection) -> Result<(u32, u32)> {
     let mut marked = 0u32;
     let mut recovered = 0u32;
     for (local_id, path, current) in rows {
-        let accessible = std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
+        let accessible = match seen.and_then(|m| m.get(&path)) {
+            Some(size) => *size > 0,
+            None => std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false),
+        };
         if !accessible && current == 0 {
             conn.execute(
                 "UPDATE download_records SET unavailable=1, unavailable_at=?1 WHERE local_id=?2",
@@ -864,6 +916,105 @@ pub fn tags_extracted(conn: &Connection, file_path: &str) -> Result<bool> {
         )
         .optional()?;
     Ok(!missing.unwrap_or(false))
+}
+
+/// 一次查询把扫描所需的 `(size, mtime, created_at, 是否已抽取标签)` 全部读进内存。
+/// 替代逐文件点查，旧库 `genre IS NULL` 的记录标记为未抽取，仍由扫描下探回填一次。
+pub fn load_scan_index(conn: &Connection) -> Result<ScanIndex> {
+    let mut stmt = conn.prepare(
+        "SELECT file_path, file_size, file_mtime, created_at, genre
+         FROM download_records WHERE status='downloaded' AND file_path IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+            r.get::<_, Option<i64>>(3)?,
+            r.get::<_, Option<String>>(4)?,
+        ))
+    })?;
+    let mut out = ScanIndex::new();
+    for row in rows {
+        let (path, size, mtime, created_at, genre) = row?;
+        out.insert(
+            path,
+            ScanIndexEntry {
+                size,
+                mtime,
+                created_at,
+                tags_extracted: genre.is_some(),
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// 扫描末尾把未变更文件的创建时间校正合并为一个事务，避免逐条 autocommit。
+pub fn apply_created_at_fixes(conn: &Connection, fixes: &[CreatedAtFix]) -> Result<()> {
+    if fixes.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    for fix in fixes {
+        tx.execute(
+            "UPDATE download_records SET created_at=?1
+             WHERE file_path=?2 AND status='downloaded'
+               AND (created_at IS NULL OR created_at<>?1)",
+            params![fix.created_ms, fix.path],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// 读取快速扫描的目录指纹表（表在 `init_schema` 中已建，旧库同样可用）。
+pub fn load_dir_cache(conn: &Connection) -> Result<HashMap<String, DirCacheRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT dir_path, mtime_secs, child_count, audio_count, child_dirs FROM scan_dir_cache",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let child_dirs: Vec<String> =
+            serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default();
+        Ok((
+            r.get::<_, String>(0)?,
+            DirCacheRow {
+                dir_path: String::new(),
+                mtime_secs: r.get::<_, i64>(1)?,
+                child_count: r.get::<_, i64>(2)?,
+                audio_count: r.get::<_, i64>(3)? as u32,
+                child_dirs,
+            },
+        ))
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (path, mut cached) = row?;
+        cached.dir_path = path.clone();
+        out.insert(path, cached);
+    }
+    Ok(out)
+}
+
+/// 事务化重写目录指纹表：只在 `fast_scan` 开启时调用，条目数为目录数量级。
+pub fn replace_dir_cache(conn: &Connection, rows: &HashMap<String, DirCacheRow>) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM scan_dir_cache", [])?;
+    for row in rows.values() {
+        tx.execute(
+            "INSERT INTO scan_dir_cache(dir_path,mtime_secs,child_count,audio_count,child_dirs)
+             VALUES(?1,?2,?3,?4,?5)",
+            params![
+                row.dir_path,
+                row.mtime_secs,
+                row.child_count,
+                row.audio_count as i64,
+                serde_json::to_string(&row.child_dirs)?,
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// 播放列表（本地曲库内用户自建，local_id 体系，与网易云同步无关）。
@@ -1276,6 +1427,75 @@ mod playlist_tests {
         c.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         init_schema(&c).unwrap();
         c
+    }
+
+    #[test]
+    fn scan_index_and_dir_cache_roundtrip() {
+        let c = test_conn();
+        c.execute_batch(
+            "INSERT INTO download_records(source_kind,status,file_path,name,file_size,file_mtime,genre,created_at)
+             VALUES('local_scan','downloaded','/x/a.flac','a',100,1000,'',700),
+                   ('local_scan','downloaded','/x/b.flac','b',200,NULL,NULL,NULL);",
+        )
+        .unwrap();
+        let idx = load_scan_index(&c).unwrap();
+        let a = idx.get("/x/a.flac").unwrap();
+        assert_eq!(a.size, 100);
+        assert_eq!(a.mtime, Some(1000));
+        assert!(a.tags_extracted, "genre='' 视为已尝试抽取");
+        assert!(!idx.get("/x/b.flac").unwrap().tags_extracted);
+
+        apply_created_at_fixes(
+            &c,
+            &[CreatedAtFix {
+                path: "/x/a.flac".into(),
+                created_ms: 900,
+            }],
+        )
+        .unwrap();
+        let created: Option<i64> = c
+            .query_row(
+                "SELECT created_at FROM download_records WHERE file_path='/x/a.flac'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap()
+            .flatten();
+        assert_eq!(created, Some(900));
+
+        let mut rows = HashMap::new();
+        rows.insert(
+            "/x".to_string(),
+            DirCacheRow {
+                dir_path: "/x".into(),
+                mtime_secs: 123,
+                child_count: 2,
+                audio_count: 2,
+                child_dirs: vec!["/x/sub".into()],
+            },
+        );
+        replace_dir_cache(&c, &rows).unwrap();
+        let loaded = load_dir_cache(&c).unwrap();
+        assert_eq!(loaded["/x"].mtime_secs, 123);
+        assert_eq!(loaded["/x"].audio_count, 2);
+        assert_eq!(loaded["/x"].child_dirs, vec!["/x/sub"]);
+    }
+
+    #[test]
+    fn reconcile_unavailable_reuses_seen_size() {
+        let c = test_conn();
+        c.execute_batch(
+            "INSERT INTO download_records(local_id,source_kind,status,file_path,name,file_size)
+             VALUES(1,'local_scan','downloaded','/nonexistent/a.flac','a',1);",
+        )
+        .unwrap();
+        let mut seen = HashMap::new();
+        seen.insert("/nonexistent/a.flac".to_string(), 100i64);
+        let (marked, recovered) = reconcile_unavailable_with_seen(&c, Some(&seen)).unwrap();
+        assert_eq!((marked, recovered), (0, 0), "已枚举文件不再二次 stat");
+        let (marked2, _) = reconcile_unavailable(&c).unwrap();
+        assert_eq!(marked2, 1, "未提供 seen 时仍按磁盘判定打标");
     }
 
     #[test]

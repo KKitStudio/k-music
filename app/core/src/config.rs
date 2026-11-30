@@ -216,6 +216,11 @@ pub struct ImportConfig {
     /// 启动扫描完成后是否自动更新所有启用的曲源。默认关闭，避免每次启动都产生 I/O。
     #[serde(default)]
     pub auto_update_sources_on_start: bool,
+    /// v0.18.11：曲库快速扫描（目录 mtime + 子项数指纹快筛）。
+    /// 默认关闭：每次仍全量枚举文件，保证内容改写即时发现；开启后未变目录整棵跳过，
+    /// 内容改写延迟到启动扫描 / 强制全量时才发现。
+    #[serde(default)]
+    pub fast_scan: bool,
 }
 
 impl Default for ImportConfig {
@@ -225,6 +230,7 @@ impl Default for ImportConfig {
             min_size_kb: default_min_size_kb(),
             min_duration_sec: default_min_duration_sec(),
             auto_update_sources_on_start: false,
+            fast_scan: false,
         }
     }
 }
@@ -1473,6 +1479,7 @@ pub fn default_app_settings() -> AppSettings {
             min_size_kb: default_min_size_kb(),
             min_duration_sec: default_min_duration_sec(),
             auto_update_sources_on_start: false,
+            fast_scan: false,
         },
         server: ServerConfig {
             host: "127.0.0.1".into(),
@@ -2029,11 +2036,12 @@ pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
     Ok(())
 }
 
-const IMPORT_FIELD_ORDER: [&str; 4] = [
+const IMPORT_FIELD_ORDER: [&str; 5] = [
     "default_mode",
     "min_size_kb",
     "min_duration_sec",
     "auto_update_sources_on_start",
+    "fast_scan",
 ];
 
 /// 就地更新配置文件中的 `[import]` 段（歌曲筛选设置）。
@@ -3465,11 +3473,13 @@ track_columns = ["name", "artist"]
         let mut changed = ImportConfig::default();
         changed.min_size_kb = 700;
         changed.min_duration_sec = 45;
+        changed.fast_scan = true;
         let text = upsert_import_section("# 用户注释\n[import]\ndefault_mode = \"move\"\nunknown = 1\n", &changed);
         assert!(text.contains("# 用户注释"));
         assert!(text.contains("unknown = 1"));
         assert!(text.contains("min_size_kb = 700"));
         assert!(text.contains("min_duration_sec = 45"));
+        assert!(text.contains("fast_scan = true"));
         let back: ImportConfig = {
             let doc: toml::Value = toml::from_str(&text).unwrap();
             doc["import"].clone().try_into().unwrap()
@@ -3478,6 +3488,8 @@ track_columns = ["name", "artist"]
         assert_eq!(back.default_mode, "copy");
         assert_eq!(back.min_size_kb, 700);
         assert_eq!(back.min_duration_sec, 45);
+        assert!(back.fast_scan, "fast_scan 必须随 [import] 段回读");
+        assert!(!ImportConfig::default().fast_scan, "快速扫描默认关闭");
     }
 
     #[test]

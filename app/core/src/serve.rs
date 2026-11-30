@@ -65,6 +65,13 @@ struct NameQuery {
     name: String,
 }
 
+/// `POST /api/scan?force=1`：强制忽略快速扫描缓存、全量枚举并重写目录指纹。
+#[derive(Deserialize)]
+struct ScanQuery {
+    #[serde(default)]
+    force: bool,
+}
+
 /// `GET /api/sources/tracks?id=...`：按曲源 id 取曲目（缺省 = 未指定来源）。
 #[derive(Deserialize)]
 struct SourceTracksQuery {
@@ -94,8 +101,28 @@ where
 
 /// 服务启动后异步跑一次扫描（含孤儿清理），使曲库与磁盘一致（档位②：启动自动扫描）。
 /// 失败仅告警，不阻断服务启动。散落 .ncm 结果写入共享列表，供前端加载时弹窗询问。
-fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mutex<Vec<String>>>) {
+fn spawn_boot_scan(
+    cfg: Config,
+    conn: Arc<Mutex<Connection>>,
+    ncm_found: Arc<Mutex<Vec<String>>>,
+    tracker: crate::progress::ProgressTracker,
+) {
     tokio::spawn(async move {
+        // v0.18.11：胶囊在启动扫描前就置位，前端首屏拉 status 时能立即看到 running+pill，
+        // 不必等 boot scan 结束再轮询，避免自动更新跑完了 UI 却从没出现。
+        let auto_sources: Vec<config::SourceEntry> = if cfg.import.auto_update_sources_on_start {
+            cfg.sources
+                .iter()
+                .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let auto_mode = !auto_sources.is_empty() && !tracker.snapshot().running;
+        if auto_mode {
+            tracker.start_with_mode("启动自动更新曲源", "pill");
+        }
         let scan_cfg = cfg.clone();
         let scan_conn = conn.clone();
         match blocking(move || {
@@ -106,15 +133,8 @@ fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mut
         {
             Ok(stats) => {
                 *ncm_found.lock().unwrap() = stats.loose_ncm;
-                // v0.16.19：开关开启时，扫描结束后串行导入所有启用曲源（静默，不抢占 UI 进度面板）。
-                if cfg.import.auto_update_sources_on_start {
-                    let sources: Vec<config::SourceEntry> = cfg
-                        .sources
-                        .iter()
-                        .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
-                        .cloned()
-                        .collect();
-                    for s in sources {
+                if auto_mode {
+                    for s in auto_sources {
                         let name = s.name.clone();
                         let c_cfg = cfg.clone();
                         let c_conn = conn.clone();
@@ -126,7 +146,7 @@ fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mut
                             ImportMode::Copy
                         };
                         let source_id = s.id.clone();
-                        let tracker = crate::progress::ProgressTracker::new();
+                        tracker.set_source(&format!("启动自动更新：{name}"));
                         let t = tracker.clone();
                         match blocking(move || {
                             let c = c_conn.lock().unwrap();
@@ -144,9 +164,15 @@ fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mut
                             Err(e) => eprintln!("启动自动导入曲源 {} 失败：{e}", name),
                         }
                     }
+                    tracker.finish();
                 }
             }
-            Err(e) => eprintln!("启动自动扫描失败：{e}"),
+            Err(e) => {
+                if auto_mode {
+                    tracker.finish();
+                }
+                eprintln!("启动自动扫描失败：{e}");
+            }
         }
     });
 }
@@ -421,8 +447,15 @@ fn build_router(
 ) -> Router {
     let downloads = Arc::new(DownloadManager::new(&config_path));
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
-    // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表。
-    spawn_boot_scan(cfg.clone(), conn.clone(), last_ncm_found.clone());
+    let import_progress = crate::progress::ProgressTracker::new();
+    // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
+    // 自动更新与手动导入共用一份 tracker，避免进度串台。
+    spawn_boot_scan(
+        cfg.clone(),
+        conn.clone(),
+        last_ncm_found.clone(),
+        import_progress.clone(),
+    );
     let state = AppState {
         cfg: Arc::new(Mutex::new(cfg)),
         conn,
@@ -434,7 +467,7 @@ fn build_router(
         config_status: Arc::new(Mutex::new(config_status)),
         downloads,
         last_ncm_found,
-        import_progress: crate::progress::ProgressTracker::new(),
+        import_progress,
     };
     Router::new()
         .route("/api/tracks", get(tracks_handler))
@@ -649,6 +682,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let min_size_kb = cfg_guard.import.min_size_kb;
     let min_duration_sec = cfg_guard.import.min_duration_sec;
     let auto_update_sources_on_start = cfg_guard.import.auto_update_sources_on_start;
+    let fast_scan = cfg_guard.import.fast_scan;
     let track_columns = cfg_guard.ui.track_columns.clone();
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
     // 布局风格（4 视图各自独立）与歌曲列表列宽占比（%）。
@@ -716,6 +750,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "min_size_kb": min_size_kb,
             "min_duration_sec": min_duration_sec,
             "auto_update_sources_on_start": auto_update_sources_on_start,
+            "fast_scan": fast_scan,
             "layout_styles": layout_styles,
             "column_widths": column_widths,
             "appearance": appearance,
@@ -1318,13 +1353,16 @@ async fn cover_handler(State(st): State<AppState>, AxumPath(local_id): AxumPath<
     }
 }
 
-async fn scan_handler(State(st): State<AppState>) -> Response {
+async fn scan_handler(
+    State(st): State<AppState>,
+    Query(query): Query<ScanQuery>,
+) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
     let cfg_for_count = cfg.clone();
     let conn = st.conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
-        library::scan_library(&cfg, &c)
+        library::scan_library_with_options(&cfg, &c, query.force)
     })
     .await;
     match res {
@@ -2500,6 +2538,7 @@ fn import_prefs_json(import: &config::ImportConfig) -> serde_json::Value {
         "min_size_kb": import.min_size_kb,
         "min_duration_sec": import.min_duration_sec,
         "auto_update_sources_on_start": import.auto_update_sources_on_start,
+        "fast_scan": import.fast_scan,
     })
 }
 
@@ -2538,6 +2577,9 @@ async fn import_prefs_post_handler(
     }
     if let Some(v) = body.get("auto_update_sources_on_start").and_then(|v| v.as_bool()) {
         import.auto_update_sources_on_start = v;
+    }
+    if let Some(v) = body.get("fast_scan").and_then(|v| v.as_bool()) {
+        import.fast_scan = v;
     }
     import.sanitize();
     if let Err(e) = config::save_import_in_place(&app_cp, &import) {

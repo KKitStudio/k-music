@@ -157,7 +157,7 @@ const state = {
   // v0.18.10：启动后自动播放上次歌曲（app 级 [playback]，默认关，由 /api/status 读回）。
   autoPlayOnStart: false,
   // 歌曲筛选设置（app 级 [import]；0 = 不启用）。
-  importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false },
+  importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false, fastScan: false },
   // FR-24：侧栏宽度（px）/ 收缩态 / 播放器音量，均为 app 级 [ui] 偏好（换曲库不变）。
   sidebarWidth: 144,
   groupWidth: 230,
@@ -584,6 +584,13 @@ async function pollProgressOnce() {
   else if (progressState.pillMode === 'paused') setProgressPillMode('updating');
   renderProgress(data);
   consumeImportTracks(data);
+  // v0.18.11：启动自动更新没有前端可 await 的请求，收敛后在这里主动收口
+  // （手动任务仍由 finishProgressTask 负责，避免两条路径重复刷列表）。
+  if (data.ui_mode === 'pill' && progressState.taskActive && !data.running) {
+    consumeImportTracks(data, true);
+    loadTracks($('search').value);
+    settleProgressDone();
+  }
   syncProgressButtons();
 }
 
@@ -897,6 +904,27 @@ function finishProgressTask() {
   });
 }
 
+/** v0.18.11：启动时若后端正在跑「启动自动更新」，只挂胶囊、不展开面板。
+ *  用户点胶囊仍走 expandProgressPanel() 展开完整明细。 */
+async function maybeAttachAutoUpdatePill() {
+  if (progressState.taskActive || progressState.dismissed) return;
+  const { data } = await api('/api/import-progress', { timeoutMs: 3000 });
+  if (!data || !data.running || data.ui_mode !== 'pill') return;
+  progressState.taskActive = true;
+  progressState.finished = false;
+  progressState.dismissed = false;
+  progressState.visible = false;
+  progressState.emptyMode = false;
+  progressState.kind = 'import';
+  progressState.lastSnapshot = data;
+  progressState.importSeq = 0;
+  progressState.pendingImports = [];
+  progressState.logSeq = 0;
+  setProgressPillMode('updating');
+  showProgressPill();
+  startProgressPolling();
+}
+
 /** 面板隐藏后重新展开：恢复轮询；暂停态以后端快照为准，不在此擅自清除。 */
 function expandProgressPanel() {
   const panel = $('progress-panel');
@@ -1060,6 +1088,7 @@ async function refreshStatus() {
     if (data.auto_update_sources_on_start !== undefined) {
       state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
     }
+    if (data.fast_scan !== undefined) state.importPrefs.fastScan = !!data.fast_scan;
     renderImportPrefs();
     // 解析歌曲列表显示列配置（持久化的是可见列有序列表；补齐缺失列并保留顺序）。
     // 后端 UiConfig::sanitize() 已做过旧配置迁移，这里再兜一层：
@@ -1122,6 +1151,8 @@ async function refreshStatus() {
     applyVolume();
     // 启动自动扫描 / 上次扫描发现的散落 .ncm：提示处理（用户已明确忽略的不重复弹）。
     maybeShowNcmOrganize(data.loose_ncm || [], false);
+    // v0.18.11：启动自动更新若在跑，只显示胶囊；手动任务在跑时自动跳过。
+    maybeAttachAutoUpdatePill();
   }
   updateChrome();
   updateLibraryName();
@@ -5119,6 +5150,8 @@ function renderImportPrefs() {
   }
   const auto = $('ov-auto-update-on-start');
   if (auto) auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
+  const fast = $('ov-fast-scan');
+  if (fast) fast.checked = !!state.importPrefs.fastScan;
 }
 
 function clampImportPref(raw, max, fallback) {
@@ -5164,6 +5197,37 @@ function clampImportPref(raw, max, fallback) {
     state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
     auto.checked = state.importPrefs.autoUpdateSourcesOnStart;
     setHintOk(auto.checked ? '已开启启动后自动更新曲源' : '已关闭启动后自动更新曲源');
+  });
+}
+
+{
+  const fast = $('ov-fast-scan');
+  if (fast) fast.addEventListener('change', async () => {
+    const { data } = await api('/api/import-prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fast_scan: fast.checked }),
+    });
+    if (!data || !data.ok) {
+      setHint((data && data.error) || '保存快速扫描设置失败');
+      fast.checked = !!state.importPrefs.fastScan;
+      return;
+    }
+    state.importPrefs.fastScan = !!data.fast_scan;
+    fast.checked = state.importPrefs.fastScan;
+    setHintOk(state.importPrefs.fastScan ? '已开启快速扫描（未变目录跳过检查）' : '已关闭快速扫描');
+  });
+  const full = $('ov-full-scan');
+  if (full) full.addEventListener('click', async () => {
+    setHint('全量扫描中…');
+    const { data } = await api('/api/scan?force=1', { method: 'POST' });
+    if (!data || !data.ok) {
+      setHint((data && data.error) || '全量扫描失败');
+      return;
+    }
+    setHintOk(`全量扫描完成：新增 ${data.inserted}，更新 ${data.updated}，移除 ${data.removed}`);
+    loadTracks($('search').value);
+    maybeShowNcmOrganize(data.ncm_found || [], true);
   });
 }
 

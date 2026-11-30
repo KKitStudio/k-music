@@ -2321,6 +2321,8 @@ function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
   ['eq-auto', 'eq-quick-auto'].forEach((id) => { const el = $(id); if (el) el.checked = !!on; });
   if (on) applyEqForCurrentTrack();
+  // v0.18.6：取消自动也必须重绘，否则两处预设的 disabled / eq-auto-on 会残留。
+  renderEqUI();
   if (doSave !== false) saveEqPrefs();
 }
 function setEqBand(i, value) {

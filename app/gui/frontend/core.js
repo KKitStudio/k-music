@@ -2422,8 +2422,6 @@ function setupEq() {
       if (opening) renderEqUI();
     });
   }
-  const qClose = $('eq-quick-close');
-  if (qClose) qClose.addEventListener('click', closeEqQuick);
 }
 
 function freshPlayback() {
@@ -3305,10 +3303,6 @@ $('btn-lyrics').addEventListener('click', () => {
     }
   }
 });
-$('lyrics-close').addEventListener('click', () => {
-  $('lyrics-drawer').hidden = true;
-  $('btn-lyrics').classList.remove('is-active');
-});
 
 // ---------- #29 正在播放 / 全屏歌词 ----------
 // 元数据只从内存取（播放队列 meta + 各视图已加载的曲目数组），零新增 API 端点。
@@ -3376,7 +3370,6 @@ $('btn-now-view').addEventListener('click', () => {
   if (state.nowViewOpen) closeNowView();
   else openNowView();
 });
-$('nv-close').addEventListener('click', closeNowView);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.nowViewOpen) closeNowView();
 });
@@ -3543,7 +3536,6 @@ $('btn-queue').addEventListener('click', () => {
   box.hidden = !box.hidden;
   if (!box.hidden) renderQueueUI();
 });
-$('queue-close').addEventListener('click', () => { $('queue-drawer').hidden = true; });
 $('queue-clear').addEventListener('click', () => clearQueue());
 $('queue-list').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]');

@@ -175,11 +175,12 @@ def main():
     print("=" * 62)
     print("K music release verification   (all checks local, no publish)")
     print("=" * 62)
+    # v0.18.7：先重建产物再校验版本，避免改号后首跑读到旧 dist/mt-cli.exe 假 FAIL。
+    check_build(args.skip_build)
     check_versions()
     check_cargo_test()
     check_syntax()
     check_i18n()
-    check_build(args.skip_build)
     check_demo()
     check_preview()
     check_md5()

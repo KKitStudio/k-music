@@ -746,7 +746,6 @@ body.col-resizing * { cursor: col-resize !important; }
   background: var(--primary); color: var(--on-primary, #fff);
 }
 .player .cbtns #btn-play:hover { background: var(--primary-dark, var(--primary)); color: var(--on-primary, #fff); }
-.player .cbtns .md-btn.is-active { background: transparent; color: var(--primary); border-color: transparent; }
 /* 进度条：3px 渐变轨道 + hover/focus 才显形的圆点；--p 由 timeupdate 顺带写入。 */
 #seek {
   flex: 1; min-width: 60px; height: 16px;
@@ -768,6 +767,14 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
 .player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
 .player-extras .md-btn.is-active { background: transparent; color: var(--primary); }
+/* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，常驻主色作为模式指示。
+   替代原 emoji 图标（CSS color 对彩色 emoji 无效，导致开/关图标无变化）。 */
+#btn-mode { color: var(--primary); }
+#btn-mode .mode-icon { width: 16px; height: 16px; display: none; }
+#btn-mode[data-mode="sequential"] .mode-seq,
+#btn-mode[data-mode="loop-all"] .mode-loop-all,
+#btn-mode[data-mode="loop-one"] .mode-loop-one,
+#btn-mode[data-mode="shuffle"] .mode-shuffle { display: block; }
 .player-extras .volume-mute-btn { width: 28px; height: 28px; padding: 0; font-size: 14px; flex: none; }
 
 /* ---------- 播放队列面板 ---------- */

@@ -2424,18 +2424,26 @@ function setupEq() {
   }
 }
 
+// v0.18.8：播放模式四态互斥，单按钮循环切换；替代旧 shuffle/repeat 两个正交布尔。
+const PLAY_MODES = ['sequential', 'loop-all', 'loop-one', 'shuffle'];
+const MODE_META = {
+  'sequential': { label: '顺序播放', hint: '顺序播放：到末尾停止' },
+  'loop-all':   { label: '列表循环', hint: '列表循环：播完回到第一首' },
+  'loop-one':   { label: '单曲循环', hint: '单曲循环：重复播放当前曲目' },
+  'shuffle':    { label: '随机播放', hint: '随机播放：每轮结束重新洗牌' },
+};
+
 function freshPlayback() {
   return {
     queue: [],            // 实际播放顺序（洗牌后可能不同于界面顺序）
-    originalQueue: [],    // 生成时的界面顺序快照（关闭随机时还原）
+    originalQueue: [],    // 生成时的界面顺序快照（离开随机时还原）
     meta: {},             // local_id → { name, artist } 显示摘要（副本，非引用）
     index: -1,
     source: '',
     title: '',
     named: false,         // true = 有名播放列表
     n: null,              // 生成队列时的 n；改 n 只影响下次生成
-    shuffle: false,
-    repeat: false,        // 列表循环
+    mode: 'sequential',   // sequential / loop-all / loop-one / shuffle
   };
 }
 
@@ -2560,6 +2568,20 @@ function applyShuffle() {
   pb.index = Math.max(0, pb.queue.indexOf(cur));
 }
 
+// v0.18.8：随机播完一轮后重新洗牌并从第一首播。
+// 与 applyShuffle 不同：applyShuffle 保持当前曲位置（切入随机时用），本函数强制 index=0。
+function reshuffleFromStart() {
+  const pb = state.playback;
+  if (pb.queue.length < 2) { pb.index = 0; return; }
+  for (let i = pb.queue.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = pb.queue[i];
+    pb.queue[i] = pb.queue[j];
+    pb.queue[j] = tmp;
+  }
+  pb.index = 0;
+}
+
 function restoreOriginalOrder() {
   const pb = state.playback;
   if (!pb.originalQueue.length) return;
@@ -2587,8 +2609,7 @@ function startPlayback(t, view, opts) {
     if (id > 0) meta[id] = { name: x.name || '', artist: x.artist || '', genre: x.genre || '' };
   });
   const pb = freshPlayback();
-  pb.shuffle = state.playback.shuffle;   // 模式是全局偏好，跨队列保留
-  pb.repeat = state.playback.repeat;
+  pb.mode = state.playback.mode;   // 模式是全局偏好，跨队列保留
   pb.originalQueue = built.queue.slice();
   pb.queue = built.queue.slice();
   pb.meta = meta;
@@ -2598,7 +2619,7 @@ function startPlayback(t, view, opts) {
   pb.title = queueTitle(v, named);
   pb.index = Math.max(0, pb.queue.indexOf(Number(t.local_id)));
   state.playback = pb;
-  if (pb.shuffle) applyShuffle();
+  if (pb.mode === 'shuffle') applyShuffle();
   renderQueueUI();
   playCurrent();
 }
@@ -2679,9 +2700,21 @@ function playCurrent() {
 function stepQueue(delta, auto) {
   const pb = state.playback;
   if (!pb.queue.length) { setHint('当前没有播放列表'); return; }
+  // v0.18.8：单曲循环只在自动播完时重播当前曲，手动切歌仍正常推进。
+  if (auto && pb.mode === 'loop-one') {
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+    return;
+  }
   let next = pb.index + delta;
   if (next < 0 || next >= pb.queue.length) {
-    if (!pb.repeat) {
+    // v0.18.8：随机播完一轮后重新洗牌并从第一首播；手动下一首不重洗（仅回绕）。
+    if (auto && pb.mode === 'shuffle') {
+      reshuffleFromStart();
+      playCurrent();
+      return;
+    }
+    if (pb.mode === 'sequential') {
       if (auto) {
         $('btn-play').textContent = '▶';
         setHint('播放结束');
@@ -2728,8 +2761,7 @@ function enqueueNext(id, view) {
     const ids = built && built.queue.length ? built.queue.slice() : [];
     if (ids.indexOf(n) < 0) ids.push(n);          // 追加到当前无名播放列表
     const fresh = freshPlayback();
-    fresh.shuffle = pb.shuffle;
-    fresh.repeat = pb.repeat;
+    fresh.mode = pb.mode;
     fresh.originalQueue = ids.slice();
     fresh.queue = ids.slice();
     fresh.meta = {};
@@ -2740,7 +2772,7 @@ function enqueueNext(id, view) {
     fresh.title = queueTitle(v, false);
     fresh.index = Math.max(0, ids.indexOf(n));
     state.playback = fresh;
-    if (fresh.shuffle) applyShuffle();
+    if (fresh.mode === 'shuffle') applyShuffle();
     renderQueueUI();
     playCurrent();                                // 内部会 savePlaystate()
     setHintOk('已建立自动播放列表，并把该曲加入其中');
@@ -2771,14 +2803,12 @@ function enqueueNext(id, view) {
 }
 
 function clearQueue() {
-  const shuffle = state.playback.shuffle;
-  const repeat = state.playback.repeat;
+  const mode = state.playback.mode;
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
   state.playback = freshPlayback();
-  state.playback.shuffle = shuffle;
-  state.playback.repeat = repeat;
+  state.playback.mode = mode;
   setNowPlayingTitle('未在播放');
   $('btn-play').textContent = '▶';
   renderQueueUI();
@@ -2797,8 +2827,14 @@ function renderQueueUI() {
   const total = pb.queue.length;
   $('queue-drawer-title').textContent = pb.title || '播放列表';
   $('queue-count').textContent = total ? ((pb.index + 1) + '/' + total) : '';
-  $('btn-shuffle').classList.toggle('is-active', pb.shuffle);
-  $('btn-repeat').classList.toggle('is-active', pb.repeat);
+  // v0.18.8：模式按钮靠 data-mode 投射四态，SVG 字形由 CSS 按 data-mode 显隐。
+  const modeBtn = $('btn-mode');
+  if (modeBtn) {
+    if (modeBtn.dataset.mode !== pb.mode) modeBtn.dataset.mode = pb.mode;
+    const meta = MODE_META[pb.mode] || MODE_META.sequential;
+    if (modeBtn.title !== meta.hint) modeBtn.title = meta.hint;
+    if (modeBtn.getAttribute('aria-label') !== meta.label) modeBtn.setAttribute('aria-label', meta.label);
+  }
   const WINDOW = 120;
   let from = 0;
   let to = total;
@@ -2837,8 +2873,7 @@ function savePlaystate() {
     title: pb.title,
     named: pb.named,
     n: pb.n,
-    shuffle: pb.shuffle,
-    repeat: pb.repeat,
+    mode: pb.mode,
   };
   clearTimeout(playstateTimer);
   playstateTimer = setTimeout(() => {
@@ -2866,8 +2901,9 @@ async function restorePlaystate() {
   pb.title = s.title || '播放列表';
   pb.named = !!s.named;
   pb.n = s.n == null ? null : Number(s.n);
-  pb.shuffle = !!s.shuffle;
-  pb.repeat = !!s.repeat;
+  // 老 playstate 兼容：无 mode 字段时按 shuffle/repeat 布尔推导。
+  pb.mode = PLAY_MODES.indexOf(s.mode) >= 0 ? s.mode
+    : (s.shuffle ? 'shuffle' : (s.repeat ? 'loop-all' : 'sequential'));
   state.playback = pb;
   const id = pb.queue[pb.index];
   const m = pb.meta[id] || {};
@@ -3516,20 +3552,17 @@ function setupMediaSession() {
 
 $('btn-prev').addEventListener('click', () => stepQueue(-1, false));
 $('btn-next').addEventListener('click', () => stepQueue(1, false));
-$('btn-shuffle').addEventListener('click', () => {
+// v0.18.8：四态互斥单按钮——顺序 → 列表循环 → 单曲循环 → 随机 → 顺序。
+$('btn-mode').addEventListener('click', () => {
   const pb = state.playback;
-  pb.shuffle = !pb.shuffle;
-  if (pb.shuffle) applyShuffle(); else restoreOriginalOrder();
+  const from = pb.mode;
+  const to = PLAY_MODES[(PLAY_MODES.indexOf(from) + 1) % PLAY_MODES.length];
+  pb.mode = to;
+  if (to === 'shuffle' && from !== 'shuffle') applyShuffle();
+  else if (from === 'shuffle' && to !== 'shuffle') restoreOriginalOrder();
   renderQueueUI();
   savePlaystate();
-  setHintOk(pb.shuffle ? '随机播放：已打乱当前播放列表并固定顺序' : '顺序播放：已恢复界面顺序');
-});
-$('btn-repeat').addEventListener('click', () => {
-  const pb = state.playback;
-  pb.repeat = !pb.repeat;
-  renderQueueUI();
-  savePlaystate();
-  setHintOk(pb.repeat ? '列表循环已开启' : '列表循环已关闭（顺序播放到末尾停止）');
+  setHintOk((MODE_META[to] || MODE_META.sequential).hint);
 });
 $('btn-queue').addEventListener('click', () => {
   const box = $('queue-drawer');

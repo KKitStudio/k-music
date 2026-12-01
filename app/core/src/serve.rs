@@ -740,16 +740,22 @@ fn enqueue_missing_eq_features(st: &AppState, priority_identity: Option<&str>) {
         return;
     }
     let (jobs, skipped) = build_eq_jobs(st, priority_identity);
-    st.eq_analysis.add_skipped(skipped);
+    st.eq_analysis.set_skipped(skipped);
     if !jobs.is_empty() {
         st.eq_analysis.enqueue(jobs, priority_identity.is_some());
     }
 }
 
+enum EqAnalysisWorkerOutcome {
+    Done,
+    Failed(String),
+    Stale,
+}
+
 fn spawn_eq_analysis_worker(st: AppState) {
     tokio::spawn(async move {
         loop {
-            let Some(job) = st.eq_analysis.begin() else {
+            let Some((job, generation)) = st.eq_analysis.begin() else {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 continue;
             };
@@ -758,27 +764,39 @@ fn spawn_eq_analysis_worker(st: AppState) {
             let queue = st.eq_analysis.clone();
             let identity = job.identity.clone();
             let short = identity.chars().take(8).collect::<String>();
+            let write_queue = queue.clone();
             let result = tokio::task::spawn_blocking(move || {
+                if !write_queue.is_current(generation) {
+                    return EqAnalysisWorkerOutcome::Stale;
+                }
                 match crate::eq_features::analyze_representative_segments(&job.file_path, job.duration_secs) {
-                    Ok(feature) => crate::eq_features::write_feature(&root, &job.identity, &feature),
+                    Ok(feature) => match crate::eq_features::write_feature(&root, &job.identity, &feature) {
+                        Ok(()) => EqAnalysisWorkerOutcome::Done,
+                        Err(e) => EqAnalysisWorkerOutcome::Failed(e.to_string()),
+                    },
                     Err(e) => {
-                        crate::eq_features::write_failure(&root, &job.identity, &e.to_string());
-                        Err(e)
+                        if write_queue.is_current(generation) {
+                            crate::eq_features::write_failure(&root, &job.identity, &e.to_string());
+                        }
+                        EqAnalysisWorkerOutcome::Failed(e.to_string())
                     }
                 }
             })
             .await;
             match result {
-                Ok(Ok(())) => {
-                    queue.finish(true);
+                Ok(EqAnalysisWorkerOutcome::Done) => {
+                    queue.finish(true, generation);
                     crate::log::event(&cfg, "eq-feature", &format!("done {short}"));
                 }
-                Ok(Err(e)) => {
-                    queue.finish(false);
+                Ok(EqAnalysisWorkerOutcome::Failed(e)) => {
+                    queue.finish(false, generation);
                     crate::log::event(&cfg, "eq-feature", &format!("failed {short}: {e}"));
                 }
+                Ok(EqAnalysisWorkerOutcome::Stale) => {
+                    crate::log::event(&cfg, "eq-feature", &format!("stale {short}"));
+                }
                 Err(e) => {
-                    queue.finish(false);
+                    queue.finish(false, generation);
                     crate::log::event(&cfg, "eq-feature", &format!("panic {short}: {e}"));
                 }
             }

@@ -1139,7 +1139,7 @@ async function refreshStatus() {
         auto_analyze_features: e.auto_analyze_features !== false,
         feature_active: false,
         preset: EQ_PRESETS[e.preset] ? e.preset : 'flat',
-        preamp: Number(e.preamp) || 0,
+        preamp: quantizePreamp(e.preamp),
         gains: Array.isArray(e.gains) && e.gains.length === EQ_BANDS.length
           ? e.gains.map((g) => Number(g) || 0) : EQ_PRESETS.flat.slice(),
       };
@@ -2267,14 +2267,20 @@ function ensureEqGraph() {
     return null;
   }
 }
-function quantizeEqGain(v) {
+function quantizeEqDb(v, min, max) {
   const n = Number(v);
   if (!Number.isFinite(n)) return 0;
-  return Math.max(-12, Math.min(12, Math.round(n * 2) / 2));
+  return Math.max(min, Math.min(max, Math.round(n * 2) / 2));
 }
+function quantizeEqGain(v) { return quantizeEqDb(v, -12, 12); }
+function quantizePreamp(v) { return quantizeEqDb(v, -6, 6); }
 function formatEqGain(v) {
   const n = quantizeEqGain(v);
   return (n > 0 ? '+' : '') + n;
+}
+function formatPreamp(v) {
+  const n = quantizePreamp(v);
+  return (n > 0 ? '+' : '') + n + ' dB';
 }
 function applyEqGains() {
   // 未建图时保持原生 <audio> 链路；已建图则平坦 = 全 0dB 恒等，无需开关。
@@ -2286,7 +2292,7 @@ function applyEqGains() {
     if (f.gain.setTargetAtTime) f.gain.setTargetAtTime(g, now, 0.01);
     else f.gain.value = g;
   });
-  const pre = Math.pow(10, (Number(eq.preamp) || 0) / 20);
+  const pre = Math.pow(10, quantizePreamp(eq.preamp) / 20);
   if (eqNodes.preamp.gain.setTargetAtTime) eqNodes.preamp.gain.setTargetAtTime(pre, now, 0.01);
   else eqNodes.preamp.gain.value = pre;
 }
@@ -2372,7 +2378,7 @@ function saveEqPrefs(immediate) {
     auto_by_genre: !!eq.auto_by_genre,
     auto_analyze_features: eq.auto_analyze_features !== false,
     preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
-    preamp: Number(eq.preamp) || 0,
+    preamp: quantizePreamp(eq.preamp),
     gains: (eq.gains || []).slice(0, EQ_BANDS.length).map((g) => quantizeEqGain(g)),
   };
   if (eqSaveTimer) { clearTimeout(eqSaveTimer); eqSaveTimer = null; }
@@ -2397,10 +2403,10 @@ function renderEqValues() {
   });
   const pre = $('eq-preamp');
   if (pre) {
-    const v = Number(state.eq.preamp) || 0;
+    const v = quantizePreamp(state.eq.preamp);
     pre.value = String(v);
     const t = $('eq-preamp-value');
-    if (t) t.textContent = (v > 0 ? '+' : '') + v + ' dB';
+    if (t) t.textContent = formatPreamp(v);
   }
   const autoOn = !!state.eq.auto_by_genre;
   ['eq-preset', 'eq-quick-preset'].forEach((id) => {
@@ -2534,7 +2540,7 @@ function setupEq() {
   const pre = $('eq-preamp');
   if (pre) {
     pre.addEventListener('input', () => {
-      state.eq.preamp = Number(pre.value) || 0;
+      state.eq.preamp = quantizePreamp(pre.value);
       if (!eqIsFlat()) eqEnsureActive();
       renderEqValues();
       applyEqGains();

@@ -997,6 +997,11 @@ pub const EQ_GAIN_MIN: f64 = -12.0;
 pub const EQ_GAIN_MAX: f64 = 12.0;
 pub const EQ_PREAMP_MIN: f64 = -6.0;
 pub const EQ_PREAMP_MAX: f64 = 6.0;
+/// v0.19.5：EQ 数值统一落在前端滑块的 0.5dB 网格，非有限值回 0。
+fn quantize_eq_db(v: f64, min: f64, max: f64) -> f64 {
+    if !v.is_finite() { return 0.0; }
+    (v.clamp(min, max) * 2.0).round() / 2.0
+}
 /// 与前端 `EQ_PRESETS` 的 key 对齐；未知 id 一律回退 flat。
 pub const EQ_PRESET_IDS: [&str; 9] = [
     "flat", "pop", "rock", "jazz", "classical", "electronic", "vocal", "bass", "treble",
@@ -1025,14 +1030,12 @@ impl EqConfig {
         if !EQ_PRESET_IDS.contains(&self.preset.as_str()) {
             self.preset = default_eq_preset();
         }
-        if !self.preamp.is_finite() { self.preamp = 0.0; }
-        self.preamp = self.preamp.clamp(EQ_PREAMP_MIN, EQ_PREAMP_MAX);
+        self.preamp = quantize_eq_db(self.preamp, EQ_PREAMP_MIN, EQ_PREAMP_MAX);
         if self.gains.len() != EQ_BAND_COUNT {
             self.gains = default_eq_gains();
         }
         for g in &mut self.gains {
-            if !g.is_finite() { *g = 0.0; }
-            *g = g.clamp(EQ_GAIN_MIN, EQ_GAIN_MAX);
+            *g = quantize_eq_db(*g, EQ_GAIN_MIN, EQ_GAIN_MAX);
         }
     }
 }
@@ -3930,5 +3933,23 @@ path = "E:/Music/Penny"
         );
         assert_eq!(saved.netease.library_dir, PathBuf::from("D:/CloudMusic"));
         assert_eq!(saved.ncm.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
+    }
+
+    #[test]
+    fn eq_sanitize_quantizes_preamp_and_gains_to_half_db() {
+        let mut eq = EqConfig {
+            auto_by_genre: false,
+            auto_analyze_features: true,
+            preset: "flat".to_string(),
+            preamp: 2.3,
+            gains: vec![0.376, -0.24, 99.0, f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        };
+        eq.sanitize();
+        assert_eq!(eq.preamp, 2.5);
+        assert_eq!(eq.gains[0], 0.5);
+        assert_eq!(eq.gains[1], 0.0);
+        assert_eq!(eq.gains[2], 12.0);
+        assert_eq!(eq.gains[3], 0.0);
+        assert!(eq.gains.iter().all(|g| ((g * 2.0) - (g * 2.0).round()).abs() < 1e-9));
     }
 }

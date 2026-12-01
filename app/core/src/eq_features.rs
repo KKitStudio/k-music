@@ -105,6 +105,10 @@ pub struct EqAnalysisJob {
 struct EqAnalysisInner {
     jobs: VecDeque<EqAnalysisJob>,
     status: EqAnalysisStatus,
+    /// 正在分析的身份：priority 入队据此跳过，避免重复分析。
+    current_identity: String,
+    /// reanalyze 代次：旧 worker 的 finish 不得污染新一轮计数。
+    generation: u64,
 }
 
 /// 后台分析队列：单 worker 消费，`begin/finish` 保证同时只有一首在分析。
@@ -114,43 +118,46 @@ pub struct EqAnalysisQueue {
 }
 
 impl EqAnalysisQueue {
-    /// 普通入队（用于导入/扫描/启动补漏）；已存在的 identity 不重复。
+    /// 入队：普通枚举只追加；priority 把已排队的同身份移到队首，正在分析的跳过。
     pub fn enqueue(&self, jobs: Vec<EqAnalysisJob>, priority: bool) {
         let mut inner = self.inner.lock().unwrap();
-        let existing: std::collections::HashSet<String> =
-            inner.jobs.iter().map(|j| j.identity.clone()).collect();
-        let mut fresh: Vec<EqAnalysisJob> = jobs
-            .into_iter()
-            .filter(|j| !existing.contains(&j.identity))
-            .collect();
-        if priority {
-            fresh.reverse();
-            for job in fresh {
-                inner.jobs.push_front(job);
+        let mut jobs = jobs;
+        if priority { jobs.reverse(); }
+        for job in jobs {
+            if job.identity == inner.current_identity {
+                continue;
             }
-        } else {
-            inner.jobs.extend(fresh);
+            if let Some(pos) = inner.jobs.iter().position(|j| j.identity == job.identity) {
+                let existing = inner.jobs.remove(pos).unwrap();
+                if priority { inner.jobs.push_front(existing); }
+                continue;
+            }
+            if priority { inner.jobs.push_front(job); }
+            else { inner.jobs.push_back(job); }
         }
+        inner.status.pending = inner.jobs.len();
     }
 
-    /// 「重新分析全部」：清空待办并重置计数。
+    /// 「重新分析全部」：递增代次、清空待办并重置计数。
     pub fn reset(&self, jobs: Vec<EqAnalysisJob>) {
         let mut inner = self.inner.lock().unwrap();
+        inner.generation = inner.generation.wrapping_add(1);
         inner.jobs = jobs.into_iter().collect();
         inner.status = EqAnalysisStatus::default();
+        inner.status.pending = inner.jobs.len();
+        inner.current_identity.clear();
     }
 
-    pub fn add_skipped(&self, n: u32) {
-        if n > 0 {
-            self.inner.lock().unwrap().status.skipped += n;
-        }
+    /// 每次启动/扫描/导入补漏时快照已有特征数，替代累加避免虚高。
+    pub fn set_skipped(&self, n: u32) {
+        self.inner.lock().unwrap().status.skipped = n;
     }
 
     pub fn has_pending(&self) -> bool {
         !self.inner.lock().unwrap().jobs.is_empty()
     }
 
-    pub fn begin(&self) -> Option<EqAnalysisJob> {
+    pub fn begin(&self) -> Option<(EqAnalysisJob, u64)> {
         let mut inner = self.inner.lock().unwrap();
         if inner.status.running {
             return None;
@@ -158,12 +165,17 @@ impl EqAnalysisQueue {
         let job = inner.jobs.pop_front()?;
         inner.status.running = true;
         inner.status.current = job.display.clone();
+        inner.current_identity = job.identity.clone();
         inner.status.pending = inner.jobs.len();
-        Some(job)
+        Some((job, inner.generation))
     }
 
-    pub fn finish(&self, ok: bool) {
+    /// 只有同代次 worker 的结果才计入；reanalyze 后旧任务直接丢弃。
+    pub fn finish(&self, ok: bool, generation: u64) {
         let mut inner = self.inner.lock().unwrap();
+        if generation != inner.generation {
+            return;
+        }
         if ok {
             inner.status.done += 1;
         } else {
@@ -171,7 +183,12 @@ impl EqAnalysisQueue {
         }
         inner.status.running = false;
         inner.status.current.clear();
+        inner.current_identity.clear();
         inner.status.pending = inner.jobs.len();
+    }
+
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.inner.lock().unwrap().generation == generation
     }
 
     pub fn status(&self) -> EqAnalysisStatus {
@@ -276,6 +293,10 @@ pub fn write_failure(library_root: &Path, identity: &str, reason: &str) {
 
 /// 由特征生成 10 段 EQ 增益：先减全局均值取相对倾斜，再与目标曲线求差、限幅 ±3dB。
 pub fn gains_from_feature(feature: &EqFeatureFile) -> Vec<f64> {
+    // 静音 / 不足一窗的音频频段全被钳到 -60dB，求差会误套目标倾斜；直接回平坦。
+    if !feature.rms.is_finite() || feature.rms < 1e-5 {
+        return vec![0.0; BAND_COUNT];
+    }
     let mean = feature.band_energy_db.iter().sum::<f32>() / BAND_COUNT as f32;
     (0..BAND_COUNT)
         .map(|i| {
@@ -570,6 +591,7 @@ mod tests {
     #[test]
     fn gains_are_quantized_to_half_db_and_clamped() {
         let mut invalid = EqFeatureFile::default();
+        invalid.rms = 0.1;
         invalid.band_energy_db[0] = f32::NAN;
         invalid.band_energy_db[1] = f32::INFINITY;
         let bad_gains = gains_from_feature(&invalid);
@@ -577,6 +599,7 @@ mod tests {
         assert!(bad_gains.iter().all(|g| *g == 0.0));
 
         let mut feature = EqFeatureFile::default();
+        feature.rms = 0.1;
         feature.band_energy_db = [
             0.376, -2.17, 7.31, -9.44, 1.05, -0.66, -99.0, 0.0, 42.0, 3.14,
         ];
@@ -586,6 +609,61 @@ mod tests {
         assert!(gains.iter().all(|g| g.abs() <= GAIN_LIMIT));
         assert!(gains.iter().all(|g| ((g * 2.0) - (g * 2.0).round()).abs() < 1e-9));
         assert!(gains.iter().any(|g| *g != 0.0 && *g != 3.0 && *g != -3.0));
+    }
+
+    fn test_job(id: &str) -> EqAnalysisJob {
+        EqAnalysisJob {
+            identity: id.to_string(),
+            file_path: PathBuf::from("test.mp3"),
+            duration_secs: Some(120),
+            display: id.to_string(),
+        }
+    }
+
+    #[test]
+    fn priority_moves_pending_to_front_and_skips_current() {
+        let q = EqAnalysisQueue::default();
+        q.enqueue(vec![test_job("a"), test_job("b")], false);
+        q.enqueue(vec![test_job("b")], true);
+        let (job, gen) = q.begin().unwrap();
+        assert_eq!(job.identity, "b");
+        q.finish(true, gen);
+
+        let (job, gen) = q.begin().unwrap();
+        assert_eq!(job.identity, "a");
+        q.enqueue(vec![test_job("a")], true);
+        assert_eq!(q.status().pending, 0);
+        q.finish(true, gen);
+    }
+
+    #[test]
+    fn stale_generation_finish_is_ignored() {
+        let q = EqAnalysisQueue::default();
+        q.enqueue(vec![test_job("a")], false);
+        let (_job, old_gen) = q.begin().unwrap();
+        q.reset(vec![test_job("c")]);
+        q.finish(true, old_gen);
+        assert_eq!(q.status().done, 0);
+        let (job, new_gen) = q.begin().unwrap();
+        assert_eq!(job.identity, "c");
+        q.finish(true, new_gen);
+        assert_eq!(q.status().done, 1);
+    }
+
+    #[test]
+    fn skipped_is_snapshot_not_cumulative() {
+        let q = EqAnalysisQueue::default();
+        q.set_skipped(5);
+        q.set_skipped(2);
+        assert_eq!(q.status().skipped, 2);
+    }
+
+    #[test]
+    fn silent_feature_yields_flat_gains() {
+        let mut feature = EqFeatureFile::default();
+        feature.band_energy_db = [-60.0; BAND_COUNT];
+        feature.rms = 0.0;
+        assert_eq!(gains_from_feature(&feature), vec![0.0; BAND_COUNT]);
     }
 
     #[test]

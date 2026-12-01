@@ -49,7 +49,8 @@ pub struct Config {
     pub network: NetworkConfig,
     #[serde(default)]
     pub window: WindowConfig,
-    /// 曲库来源（歌曲更新源）数组。app 级；旧配置缺失时回退空数组。
+    /// 曲库来源（歌曲更新源）数组。运行期视图；**曲库级**，由 `<曲库>/.mt/config.toml` 持久化。
+    /// 切库时随目标库加载，切回旧库自动恢复。
     #[serde(default)]
     pub sources: Vec<SourceEntry>,
 }
@@ -1382,13 +1383,6 @@ pub struct AppSettings {
     pub network: Option<NetworkConfig>,
     #[serde(default)]
     pub window: Option<WindowConfig>,
-    /// 曲库来源数组（`[[sources]]`）。缺失时回退空数组，兼容旧配置。
-    ///
-    /// 空数组时**不写出**该键：`toml::to_string_pretty` 对空 Vec 会生成顶层
-    /// `sources = []`，若之后又经 `save_sources_in_place` 追加 `[[sources]]`，
-    /// 同一键出现两次会让整份 TOML 解析失败（历史 bug：重启后误回首跑向导）。
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sources: Vec<SourceEntry>,
 }
 
 /// **曲库级配置**：存放到 `<曲库>/.mt/config.toml`。
@@ -1398,6 +1392,13 @@ pub struct LibrarySettings {
     pub paths: PathsConfig,
     #[serde(default)]
     pub library: LibraryConfig,
+    /// 曲库来源数组（`[[sources]]`），**随曲库走**：切库换清单，切回自动恢复。
+    ///
+    /// 空数组时**不写出**该键：`toml::to_string_pretty` 对空 Vec 会生成顶层
+    /// `sources = []`，若之后又经 `save_sources_in_place` 追加 `[[sources]]`，
+    /// 同一键出现两次会让整份 TOML 解析失败（历史 bug：重启后误回首跑向导）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceEntry>,
     /// 版本元信息（`[meta]` 段）。
     #[serde(default)]
     pub meta: ConfigMeta,
@@ -1437,6 +1438,15 @@ impl ConfigStatus {
             library_compat: l.library_compat.label().to_string(),
             library_conflict_reason: l.library_compat.reason().to_string(),
         }
+    }
+
+    /// 切库后按**目标库**配置重算曲库侧状态（app 侧字段不变）。
+    pub fn refresh_library_side(status: &mut Self, lib_path: &Path, library_dir: &Path) {
+        let (lib, compat, _) = load_library_settings_with_compat(lib_path, library_dir);
+        status.library_config_version = lib.meta.config_version;
+        status.library_min_compatible_version = lib.meta.min_compatible_version;
+        status.library_compat = compat.label().to_string();
+        status.library_conflict_reason = compat.reason().to_string();
     }
 }
 
@@ -1500,7 +1510,6 @@ pub fn default_app_settings() -> AppSettings {
         playback: Some(PlaybackConfig::default()),
         network: Some(NetworkConfig::default()),
         window: Some(WindowConfig::default()),
-        sources: Vec::new(),
     }
 }
 
@@ -1518,6 +1527,7 @@ pub fn default_library_settings(library_dir: &Path) -> LibrarySettings {
             file_scheme: "artist_album".into(),
             name: String::new(),
         },
+        sources: Vec::new(),
     }
 }
 
@@ -1617,7 +1627,7 @@ impl Config {
             playback,
             network,
             window,
-            sources: app.sources.clone(),
+            sources: lib.sources.clone(),
         }
     }
 
@@ -1640,11 +1650,11 @@ impl Config {
                 playback: Some(self.playback.clone()),
                 network: Some(self.network.clone()),
                 window: Some(self.window.clone()),
-                sources: self.sources.clone(),
             },
             LibrarySettings {
                 paths: self.paths.clone(),
                 library: self.library.clone(),
+                sources: self.sources.clone(),
                 meta: ConfigMeta::default(),
             },
         )
@@ -1953,8 +1963,21 @@ fn toml_bracket_depth(line: &str) -> i32 {
 
 /// 通用就地更新：只改指定段内的已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
 pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &toml::Table) -> String {
+    // v0.19.6：若配置已有 `[<section>.<field>]` 子表（如 `[playback.eq]`），
+    // 同名字段就只能用子表表示；再写内联 `eq = {...}` 会让 TOML 出现重复键、
+    // 下次启动被判冲突重建。子表存在时跳过内联键，并清掉历史遗留的内联行。
+    let nested: std::collections::BTreeSet<String> = text
+        .lines()
+        .map(|l| l.trim())
+        .filter_map(|l| l.strip_prefix('[').and_then(|r| r.strip_suffix(']')))
+        .filter_map(|h| h.strip_prefix(&format!("{section}.")))
+        .map(|s| s.to_string())
+        .collect();
     let mut new_line_for: std::collections::BTreeMap<String, String> = Default::default();
     for f in field_order {
+        if nested.contains(*f) {
+            continue;
+        }
         if let Some(v) = table.get(*f) {
             new_line_for.insert(f.to_string(), format!("{} = {}", f, v.to_string()));
         }
@@ -1974,11 +1997,12 @@ pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &t
                 }
                 let l = lines.next().unwrap();
                 let key = l.split('=').next().unwrap_or("").trim().to_string();
-                let known = !key.is_empty() && new_line_for.contains_key(&key);
+                let skip = nested.contains(&key);
+                let known = !skip && !key.is_empty() && new_line_for.contains_key(&key);
                 if known {
                     out.push(new_line_for[&key].clone());
                     written.insert(key);
-                } else {
+                } else if !skip {
                     out.push(l.to_string());
                 }
                 let mut depth = toml_bracket_depth(&l);
@@ -1987,7 +2011,7 @@ pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &t
                         Some(x) if !x.trim_start().starts_with('[') => lines.next().unwrap(),
                         _ => break,
                     };
-                    if !known {
+                    if !known && !skip {
                         out.push(nl.to_string());
                     }
                     depth += toml_bracket_depth(&nl);
@@ -2222,20 +2246,59 @@ pub fn save_sources_in_place(path: &Path, sources: &[SourceEntry]) -> Result<()>
     Ok(())
 }
 
-/// 旧版单值 `[netease].library_dir` → 来源数组的一次性兼容迁移（内存 + 就地写盘一次）。
+/// 一次性迁移：旧 app 级 `[[sources]]` → 当前曲库级 `<库>/.mt/config.toml`。
 ///
-/// 仅在「来源数组为空、配置文件尚无来源段痕迹、旧单值非空」时执行；旧字段本身保留，
-/// 供旧 `/api/import-netease` 与 `mt-cli import-netease` 继续兜底。写盘一次是为了让
-/// 「用户已删空来源」持久化，避免重启后旧来源复活。
-pub fn migrate_legacy_netease_source(app: &mut AppSettings, path: &Path) {
-    if !app.sources.is_empty() || app.netease.library_dir.as_os_str().is_empty() {
+/// v0.19.6 起曲源随库走。旧版本把清单写在 `kqk-app.toml`；升级后首次启动把
+/// **当前库的那份**搬进曲库配置，并从 app 配置就地清掉该段（留下 `[sources_meta]`
+/// 标记防重跑）。其它曲库的 config.toml 本来就没有这段，切过去自然是空清单。
+#[derive(Deserialize)]
+struct LegacyAppSources {
+    #[serde(default)]
+    sources: Vec<SourceEntry>,
+}
+
+pub fn migrate_app_sources_to_library(
+    app_path: &Path,
+    lib: &mut LibrarySettings,
+    lib_path: &Path,
+) {
+    if !lib.sources.is_empty() || !app_path.is_file() {
         return;
     }
-    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let app_text = std::fs::read_to_string(app_path).unwrap_or_default();
+    let legacy: LegacyAppSources = match toml::from_str(&app_text) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    if legacy.sources.is_empty() {
+        return;
+    }
+    lib.sources = legacy.sources;
+    if let Err(e) = save_sources_in_place(lib_path, &lib.sources) {
+        eprintln!("[config] 迁移曲源到曲库配置失败：{e}");
+        return;
+    }
+    // 清掉 app 级旧段；upsert 会保留 `[sources_meta]` 标记，避免下次再迁移。
+    let cleared = upsert_sources_section(&app_text, &[]);
+    if let Err(e) = std::fs::write(app_path, cleared) {
+        eprintln!("[config] 清理 app 级旧曲源段失败：{e}");
+    }
+}
+
+/// 旧版单值 `[netease].library_dir` → 来源数组的一次性兼容迁移（内存 + 就地写盘一次）。
+///
+/// 仅在「当前库来源数组为空、曲库配置尚无来源段痕迹、旧单值非空」时执行；旧字段本身保留，
+/// 供旧 `/api/import-netease` 与 `mt-cli import-netease` 继续兜底。写盘一次是为了让
+/// 「用户已删空来源」持久化，避免重启后旧来源复活。
+pub fn migrate_legacy_netease_source(app: &AppSettings, lib: &mut LibrarySettings, lib_path: &Path) {
+    if !lib.sources.is_empty() || app.netease.library_dir.as_os_str().is_empty() {
+        return;
+    }
+    let raw = std::fs::read_to_string(lib_path).unwrap_or_default();
     if has_sources_section(&raw) {
         return;
     }
-    app.sources.push(SourceEntry {
+    lib.sources.push(SourceEntry {
         id: LEGACY_NETEASE_SOURCE_ID.to_string(),
         name: "本地网易云音乐曲库".to_string(),
         path: app.netease.library_dir.to_string_lossy().to_string(),
@@ -2244,7 +2307,7 @@ pub fn migrate_legacy_netease_source(app: &mut AppSettings, path: &Path) {
         enabled: true,
         watch: false,
     });
-    if let Err(e) = save_sources_in_place(path, &app.sources) {
+    if let Err(e) = save_sources_in_place(lib_path, &lib.sources) {
         eprintln!("[config] 迁移本地网易云曲库来源失败：{e}");
     }
 }
@@ -2649,10 +2712,6 @@ pub fn load_startup() -> Result<LoadedConfig> {
             }
         }
     }
-    // 来源数组兼容迁移：旧版单值 [netease].library_dir → 一条「网易云曲库」来源。
-    // 放在 app 配置写盘决策之后，确保首次生成 / 冲突重建已完成，就地写盘不会被覆盖。
-    migrate_legacy_netease_source(&mut app, &app_path);
-
     // 迁移 1 补齐的曲库路径：就地写入顶层键，不重写整份文件。
     if app_existed && !had_last {
         if let Some(dir) = app.last_library_dir.clone() {
@@ -2674,8 +2733,12 @@ pub fn load_startup() -> Result<LoadedConfig> {
     match current {
         Some(dir) => {
             let lib_path = library_config_path(&dir);
-            let (lib, library_compat, lib_existed) =
+            let (mut lib, library_compat, lib_existed) =
                 load_library_settings_with_compat(&lib_path, &dir);
+            // v0.19.6：曲源随库走。先把旧 app 级 [[sources]] 搬到当前库，
+            // 再把旧单值 [netease].library_dir 兜底迁移到**曲库配置**（不是 app 配置）。
+            migrate_app_sources_to_library(&app_path, &mut lib, &lib_path);
+            migrate_legacy_netease_source(&app, &mut lib, &lib_path);
             let mut cfg = Config::merge(&app, &lib);
             cfg.last_library_dir = Some(dir.clone());
 
@@ -2736,6 +2799,7 @@ pub fn load_startup() -> Result<LoadedConfig> {
                     file_scheme: "artist_album".into(),
                     name: String::new(),
                 },
+                sources: Vec::new(),
                 meta: cur_meta.clone(),
             };
             let mut cfg = Config::merge(&app, &lib);
@@ -2762,27 +2826,45 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
     std::fs::create_dir_all(&mt)?;
     let _ = set_hidden(&mt);
 
-    // 曲库级设置：目录布局 + 名称 + 结构方案。
-    let mut lib = default_library_settings(library_dir);
-    if LibraryConfig::is_valid_scheme(scheme) {
-        lib.library.file_scheme = scheme.to_string();
-    }
-    // 曲库名称：用户指定则用之，否则回退到曲库目录名，保证每个曲库都有可读名称。
-    let trimmed = name.trim();
-    lib.library.name = if trimmed.is_empty() {
-        library_dir
+    // 曲库级设置：已有库**原样保留**（曲源、名称、结构方案都跟着库走）；新建库才用默认 + 参数。
+    let lib_path = library_config_path(library_dir);
+    let mut lib = if lib_path.is_file() {
+        let (existing, compat, _) = load_library_settings_with_compat(&lib_path, library_dir);
+        if compat.is_conflict() {
+            let _ = backup_conflict(&lib_path);
+            default_library_settings(library_dir)
+        } else {
+            existing
+        }
+    } else {
+        let mut fresh = default_library_settings(library_dir);
+        if LibraryConfig::is_valid_scheme(scheme) {
+            fresh.library.file_scheme = scheme.to_string();
+        }
+        let trimmed = name.trim();
+        fresh.library.name = if trimmed.is_empty() {
+            library_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("我的曲库")
+                .to_string()
+        } else {
+            trimmed.chars().take(120).collect()
+        };
+        fresh
+    };
+    // 新建库必须可读；已有库即使名字为空也不覆盖用户自定义名。
+    if lib.library.name.trim().is_empty() {
+        lib.library.name = library_dir
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("我的曲库")
-            .to_string()
-    } else {
-        // 限制长度，避免极端输入影响 UI / 配置可读性。
-        trimmed.chars().take(120).collect()
-    };
+            .to_string();
+    }
     // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 跳过留源目录）。
     let detected = detect_ncm_tool().unwrap_or_else(PathBuf::new);
 
-    // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 导入源 / 界面偏好等），曲库级用新建的。
+    // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 界面偏好等），曲级沿用目标库配置（含曲源）。
     // 用兼容感知加载：坏配置不再静默清空，而是先备份原文件再重建。
     let app_path = app_config_path();
     let (mut app, app_compat, _) = load_app_settings_with_compat(&app_path);
@@ -3778,18 +3860,19 @@ my_custom = "keep me"
         assert!(out.contains("is_netease = true"));
         assert!(out.contains("watch = true"), "监听开关必须落盘，否则重启丢失");
         // 旧 TOML（有 [[sources]] 但无 watch 键）必须解析为 false，不报错。
-        let legacy: AppSettings = toml::from_str(
+        let legacy: LibrarySettings = toml::from_str(
             "[[sources]]\nid = \"old\"\nname = \"旧\"\npath = \"D:/x\"\nenabled = true\n",
         )
         .expect("旧配置应仍可解析");
         assert_eq!(legacy.sources.len(), 1);
         assert!(!legacy.sources[0].watch, "缺少 watch 键时默认关闭");
         // [sources_meta] 属未知段，serde 应忽略；结果仍是可解析的合法 TOML。
-        let parsed: AppSettings = toml::from_str(&out).expect("应为合法 TOML");
+        let parsed: LibrarySettings = toml::from_str(&out).expect("应为合法 TOML");
         assert_eq!(parsed.sources.len(), 1);
         assert_eq!(parsed.sources[0].path, "D:/CloudMusic");
         assert!(parsed.sources[0].watch, "写盘后回读应保留 watch");
-        assert_eq!(parsed.netease.library_dir, PathBuf::from("D:/CloudMusic"));
+        let app: AppSettings = toml::from_str(&out).expect("app 段仍应独立可解析");
+        assert_eq!(app.netease.library_dir, PathBuf::from("D:/CloudMusic"));
     }
 
     #[test]
@@ -3810,7 +3893,7 @@ enabled = false
         assert_eq!(out.matches("[[sources]]").count(), 0, "空数组不应残留来源段");
         assert!(out.contains("[sources_meta]"), "空数组也要留下迁移标记");
         assert!(has_sources_section(&out), "空数组写入后不应再触发旧值迁移");
-        let parsed: AppSettings = toml::from_str(&out).expect("应为合法 TOML");
+        let parsed: LibrarySettings = toml::from_str(&out).expect("应为合法 TOML");
         assert!(parsed.sources.is_empty());
     }
 
@@ -3854,7 +3937,7 @@ enabled = false
         let text = std::fs::read_to_string(&path).expect("应能读回");
         assert!(text.contains("# 保留我"), "注释应保留");
         assert!(text.contains("[meta]"), "应写入 [meta] 段");
-        let back: AppSettings = toml::from_str(&text).expect("落盘文件应能解析");
+        let back: LibrarySettings = toml::from_str(&text).expect("落盘文件应能解析");
         assert_eq!(back.sources.len(), 1);
         assert_eq!(back.sources[0].mode, "copy", "网易云来源落盘时强制复制");
         assert!(!back.sources[0].enabled);
@@ -3891,22 +3974,98 @@ library_dir = "D:/CloudMusic"
             .count();
         assert_eq!(inline_count, 0, "顶层 inline sources = [] 必须被剥离");
         assert!(out.contains("last_library_dir = 'D:\\music\\lib'"), "曲库路径应保留");
-        let parsed: AppSettings = toml::from_str(&out).expect("修复后必须能被完整解析");
+        let parsed: LibrarySettings = toml::from_str(&out).expect("修复后必须能被完整解析");
         assert_eq!(parsed.sources.len(), 1);
-        assert_eq!(parsed.last_library_dir, Some(PathBuf::from("D:\\music\\lib")));
+        let app: AppSettings = toml::from_str(&out).expect("app 段仍应可解析");
+        assert_eq!(app.last_library_dir, Some(PathBuf::from("D:\\music\\lib")));
     }
 
     #[test]
     fn save_app_omits_empty_sources_key() {
         // 空 sources 时 skip_serializing_if 生效：整份写出不得含顶层 `sources = []`，
         // 从源头消除与 [[sources]] 的重复键冲突。
-        let mut app = default_app_settings();
-        app.sources.clear();
-        let text = toml::to_string_pretty(&app).expect("序列化应成功");
+        let lib = default_library_settings(Path::new("."));
+        let text = toml::to_string_pretty(&lib).expect("序列化应成功");
         assert!(
             !text.lines().any(|l| is_top_level_inline_sources(l.trim())),
             "空来源不应写出 sources = []（实得：\n{text}）"
         );
+    }
+
+    #[test]
+    fn sources_split_merge_follow_library_not_app() {
+        let app = default_app_settings();
+        let mut lib_a = default_library_settings(Path::new("A"));
+        lib_a.sources.push(SourceEntry {
+            id: "src-a".into(), name: "A库源".into(), path: "D:/A".into(),
+            is_netease: false, mode: "copy".into(), enabled: true, watch: false,
+        });
+        let lib_b = default_library_settings(Path::new("B"));
+        let cfg_a = Config::merge(&app, &lib_a);
+        let cfg_b = Config::merge(&app, &lib_b);
+        assert_eq!(cfg_a.sources.len(), 1, "A 库应带回自己的曲源");
+        assert!(cfg_b.sources.is_empty(), "B 库没有曲源就不该继承 A 库的");
+        let (split_app, split_lib) = cfg_a.split();
+        assert!(split_lib.sources.len() == 1, "split 后曲源必须落在曲库侧");
+        assert!(toml::to_string_pretty(&split_app)
+            .unwrap()
+            .lines()
+            .all(|l| !l.starts_with("[[sources]]")), "app 侧不得再写曲源段");
+    }
+
+    #[test]
+    fn migrate_app_sources_to_library_moves_and_clears_legacy_section() {
+        let dir = std::env::temp_dir().join(format!("kqk_libsource_migrate_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app_path = dir.join("kqk-app.toml");
+        let lib_path = dir.join("config.toml");
+        std::fs::write(&app_path, "last_library_dir = 'D:/lib'\n\n[[sources]]\nid = 'src-1'\nname = '旧来源'\npath = 'D:/Cloud'\nis_netease = false\nmode = 'copy'\nenabled = true\n").unwrap();
+        std::fs::write(&lib_path, "[library]\nname = '我的曲库'\n").unwrap();
+        let mut lib = load_library_settings(&lib_path).unwrap();
+        migrate_app_sources_to_library(&app_path, &mut lib, &lib_path);
+        assert_eq!(lib.sources.len(), 1, "旧 app 曲源应搬到当前曲库");
+        let app_text = std::fs::read_to_string(&app_path).unwrap();
+        assert!(!app_text.contains("[[sources]]"), "app 侧旧段应被清掉");
+        assert!(app_text.contains("[sources_meta]"), "应留标记防重跑");
+        let lib_text = std::fs::read_to_string(&lib_path).unwrap();
+        assert!(lib_text.contains("[[sources]]"), "曲库配置应落盘曲源");
+        // 再跑一次不应重复注入
+        migrate_app_sources_to_library(&app_path, &mut lib, &lib_path);
+        assert_eq!(lib.sources.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_netease_migration_never_resurrects_deleted_source() {
+        let dir = std::env::temp_dir().join(format!("kqk_netease_migrate_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib_path = dir.join("config.toml");
+        // [sources_meta] 是「用户删空来源」的持久标记
+        std::fs::write(&lib_path, "[sources_meta]\nmigrated = true\n").unwrap();
+        let mut app = default_app_settings();
+        app.netease.library_dir = PathBuf::from("D:/CloudMusic");
+        let mut lib = load_library_settings(&lib_path).unwrap();
+        migrate_legacy_netease_source(&app, &mut lib, &lib_path);
+        assert!(lib.sources.is_empty(), "用户删空后不得因旧单值复活");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_section_does_not_duplicate_existing_subtable() {
+        let orig = "[playback]\nvolume = 100\neq = { preset = \"old\" }\n\n[playback.eq]\npreset = \"flat\"\n";
+        let pref = PlaybackConfig {
+            auto_playlist_count: 20, volume: 66, muted: false,
+            eq: EqConfig::default(), auto_play_on_start: false,
+        };
+        let out = upsert_playback_section(orig, &pref);
+        assert!(out.contains("[playback.eq]"), "子表必须保留");
+        assert!(!out.lines().any(|l| l.trim_start().starts_with("eq = {")),
+                "已有子表时不得再写内联 eq（实得：\n{out}）");
+        let parsed: toml::Value = toml::from_str(&out).expect("不得出现重复键");
+        assert_eq!(parsed["playback"]["volume"].as_integer(), Some(66));
+        assert_eq!(parsed["playback"]["eq"]["preset"].as_str(), Some("flat"));
     }
 
     #[test]

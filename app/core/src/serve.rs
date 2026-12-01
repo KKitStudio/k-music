@@ -49,6 +49,8 @@ struct AppState {
     import_progress: crate::progress::ProgressTracker,
     /// v0.19.0：音频特征分析队列（独立状态，绝不复用导入进度 tracker）。
     eq_analysis: Arc<crate::eq_features::EqAnalysisQueue>,
+    /// v0.19.6：启动扫描的停止标志。切库时置位让 boot scan 在目录项边界停下（不是暂停）。
+    scan_cancel: Arc<AtomicBool>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +117,7 @@ fn spawn_boot_scan(
     conn: Arc<Mutex<Connection>>,
     ncm_found: Arc<Mutex<Vec<String>>>,
     tracker: crate::progress::ProgressTracker,
+    scan_cancel: Arc<AtomicBool>,
 ) {
     tokio::spawn(async move {
         // v0.18.11：胶囊在启动扫描前就置位，前端首屏拉 status 时能立即看到 running+pill，
@@ -134,16 +137,25 @@ fn spawn_boot_scan(
         }
         let scan_cfg = cfg.clone();
         let scan_conn = conn.clone();
+        let scan_cancel_block = scan_cancel.clone();
         match blocking(move || {
             let c = scan_conn.lock().unwrap();
-            library::scan_library(&scan_cfg, &c)
+            library::scan_library_with_cancel(&scan_cfg, &c, false, &scan_cancel_block)
         })
         .await
         {
             Ok(stats) => {
+                // v0.19.6：切库停止——不把旧库的散件/自动导入结果倒进新库 UI。
+                if scan_cancel.load(Ordering::Relaxed) {
+                    if auto_mode { tracker.finish(); }
+                    return;
+                }
                 *ncm_found.lock().unwrap() = stats.loose_ncm;
                 if auto_mode {
                     for s in auto_sources {
+                        if scan_cancel.load(Ordering::Relaxed) || tracker.is_cancelled() {
+                            break;
+                        }
                         let name = s.name.clone();
                         let c_cfg = cfg.clone();
                         let c_conn = conn.clone();
@@ -458,6 +470,7 @@ fn build_router(
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
     let import_progress = crate::progress::ProgressTracker::new();
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
+    let scan_cancel = Arc::new(AtomicBool::new(false));
     // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
     // 自动更新与手动导入共用一份 tracker，避免进度串台。
     spawn_boot_scan(
@@ -465,6 +478,7 @@ fn build_router(
         conn.clone(),
         last_ncm_found.clone(),
         import_progress.clone(),
+        scan_cancel.clone(),
     );
     let state = AppState {
         cfg: Arc::new(Mutex::new(cfg)),
@@ -479,6 +493,7 @@ fn build_router(
         last_ncm_found,
         import_progress,
         eq_analysis: eq_analysis.clone(),
+        scan_cancel,
     };
     // v0.19.0：启动时补算缺特征的旧曲目；低优先级 worker 与导入/扫描进度完全独立。
     enqueue_missing_eq_features(&state, None);
@@ -1703,6 +1718,13 @@ async fn library_directory_handler(
         return err_json(&format!("未知文件结构方案：{scheme}"));
     }
 
+    // v0.19.6：切库先**停止**（不是挂起）旧库后台任务：导入在下一首边界退出、
+    // EQ 分析队列递增代次丢弃在途任务、boot scan 置位在目录项边界停下。
+    st.import_progress.request_cancel();
+    st.eq_analysis.reset(Vec::new());
+    st.scan_cancel.store(true, Ordering::Relaxed);
+    st.last_ncm_found.lock().unwrap().clear();
+
     let cfg_arc = st.cfg.clone();
     let conn_arc = st.conn.clone();
     let read_conn_arc = st.read_conn.clone();
@@ -1739,12 +1761,20 @@ async fn library_directory_handler(
     })
     .await
     {
-        Ok((dir, name)) => axum::Json(serde_json::json!({
-            "ok": true,
-            "library_dir": dir.to_string_lossy(),
-            "library_name": name
-        }))
-        .into_response(),
+        Ok((dir, name)) => {
+            // 配置兼容状态是启动快照，切库后必须按目标库重算，否则设置页显示旧库信息。
+            let new_lib_path = dir.join(".mt").join("config.toml");
+            {
+                let mut cs = st.config_status.lock().unwrap();
+                config::ConfigStatus::refresh_library_side(&mut cs, &new_lib_path, &dir);
+            }
+            axum::Json(serde_json::json!({
+                "ok": true,
+                "library_dir": dir.to_string_lossy(),
+                "library_name": name
+            }))
+            .into_response()
+        }
         Err(e) => err_json(&e.to_string()),
     }
 }
@@ -3211,15 +3241,16 @@ fn normalized_sources(sources: &[config::SourceEntry]) -> Vec<config::SourceEntr
 }
 
 /// 「就地落盘 + 同步内存」公共范式（对齐 `ui_prefs_post_handler`）：
-/// 先写盘，成功后才同步运行期配置；失败不污染内存。**绝不调用 `save_app()`**
-/// （整份重写会抹掉注释 / 未知键 / `[sources_meta]` 迁移标记）。
+/// 先写盘，成功后才同步运行期配置；失败不污染内存。v0.19.6 起曲源**随库走**，
+/// 写 `<当前曲库>/.mt/config.toml`（`st.config_path`），切库即换清单、切回自动恢复。
+/// **绝不调用 `save_library()` / `save_app()`** 整份重写（抹注释 / 未知键 / 迁移标记）。
 fn persist_sources(
     st: &AppState,
     sources: &[config::SourceEntry],
 ) -> std::result::Result<Vec<config::SourceEntry>, String> {
-    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let lib_cp = st.config_path.lock().unwrap().clone();
     let normalized = normalized_sources(sources);
-    config::save_sources_in_place(&app_cp, &normalized)
+    config::save_sources_in_place(&lib_cp, &normalized)
         .map_err(|e| format!("保存失败：{e}"))?;
     st.cfg.lock().unwrap().sources = normalized.clone();
     Ok(normalized)

@@ -3049,7 +3049,7 @@ function savePlaystate() {
 
 // 启动恢复：队列与位置读回，但**不自动开始播放**（避免重启即出声）。
 // 失效 id 由后端校验并丢弃整份队列（返回 state:null）。
-async function restorePlaystate() {
+async function restorePlaystate(opts = {}) {
   const { data } = await api('/api/playstate');
   const s = data && data.state;
   if (!s || !Array.isArray(s.queue) || !s.queue.length) return;
@@ -3077,8 +3077,9 @@ async function restorePlaystate() {
   renderQueueUI();
   syncPlayingMark();
   // v0.18.10：开启「启动后自动播放」时，恢复完队列即从当前曲开头播。
+  // v0.19.6：切库恢复队列不算启动，传 noAutoPlay 避免切库后突然出声。
   // playCurrent() 内部 audio.play().catch(() => {}) 静默降级，不打扰用户。
-  if (state.autoPlayOnStart && id) playCurrent();
+  if (state.autoPlayOnStart && !opts.noAutoPlay && id) playCurrent();
 }
 
 // ---------- 播放列表通用对话框（替代 prompt / confirm，避免原生对话框抢焦点）----------
@@ -5130,6 +5131,36 @@ async function browseLibraryDirectory() {
   }
 }
 
+/**
+ * v0.19.6：切库后重置所有「库作用域」前端状态，再从目标库重载。
+ * 曲源 / 队列 / 播放列表 / 收藏 / 专辑 / 歌手 / 重复组 / 选中态都随库走；
+ * app 级偏好（列、布局、音量、主题、导入阈值、EQ）一律不动。
+ */
+async function resetLibraryScopedState() {
+  // 停旧库音频，队列与选中态归零，避免 local_id 撞号时显示成新库的另一首歌。
+  audio.pause();
+  audio.removeAttribute('src');
+  state.playback = freshPlayback();
+  state.current = null;
+  state.viewSelection = { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null };
+  state.detailShown = { library: false, playlists: false, albums: false, artists: false, favorites: false, sources: false };
+  state.favoriteTracks = []; state.favoriteCount = 0;
+  state.playlists = []; state.currentPlaylist = null; state.playlistTracks = [];
+  state.albums = []; state.currentAlbum = null; state.albumTracks = [];
+  state.artists = []; state.currentArtist = null; state.artistTracks = [];
+  state.sourceGroups = []; state.currentSource = null; state.sourceTracks = [];
+  state.sourceStatus = {}; state.sourceSummary = {};
+  state.sources = []; state.sourcesCurrentId = '';
+  state.duplicateGroups = []; state.duplicatesDir = ''; state.duplicatesLogPath = '';
+  state.ncmOrganizePaths = []; state.ncmDismissed.clear();
+  state.lyrics = null; state.lyricsIndex = -1; state.lyricsSource = ''; state.lyricsLocalId = null;
+  state.tracks = []; state.trackListState = 'loading'; state.trackListError = '';
+  state.tracksQuery = ''; state.trackFilters = { quality: '', unavailable: false };
+  renderQueueUI(); syncPlayingMark(); setNowPlayingTitle('');
+  // 目标库有自己的 playstate.json；切库恢复队列，但不触发「启动后自动播放」。
+  await restorePlaystate({ noAutoPlay: true });
+}
+
 async function saveLibraryDirectory() {
   const button = $('library-dir-save');
   button.disabled = true;
@@ -5147,6 +5178,9 @@ async function saveLibraryDirectory() {
 
   state.library_dir = data.library_dir;
   $('library-dir-modal').hidden = true;
+  // v0.19.6：后端已换库，先清旧库快照并拉新库曲源/队列，再扫描新库。
+  await resetLibraryScopedState();
+  await refreshSourcesPage();
   setHint('曲库目录已设置，正在扫描…');
   const scan = await api('/api/scan', { method: 'POST' });
   if (scan.data && scan.data.ok) {
@@ -6212,6 +6246,9 @@ async function finishInit(requestedMode = 'copy') {
   $('init-wizard').hidden = true;
   setHint('曲库已初始化，正在扫描…');
   await refreshStatus();
+  // v0.19.6：向导结束即完成换库，同样重置库作用域状态并拉新库曲源。
+  await resetLibraryScopedState();
+  await refreshSourcesPage();
   const scan = await api('/api/scan', { method: 'POST' });
   let scanText = '';
   if (scan.data && scan.data.ok) {

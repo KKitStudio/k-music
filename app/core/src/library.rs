@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 递归扫描曲库目录，写入 download_records，并清理磁盘上已不存在的孤儿记录。
 ///
@@ -31,6 +32,18 @@ pub fn scan_library_with_options(
     cfg: &Config,
     conn: &Connection,
     force: bool,
+) -> Result<db::ScanStats> {
+    static NEVER_CANCEL: AtomicBool = AtomicBool::new(false);
+    scan_library_with_cancel(cfg, conn, force, &NEVER_CANCEL)
+}
+
+/// v0.19.6：可被切库取消的扫描。取消只在目录项边界检查；阶段①只收集候选不写库，
+/// 所以置位后直接返回，绝不进入 finalize / 对账 / 缓存写盘，不留半份结果。
+pub fn scan_library_with_cancel(
+    cfg: &Config,
+    conn: &Connection,
+    force: bool,
+    cancel: &AtomicBool,
 ) -> Result<db::ScanStats> {
     let mut stats = db::ScanStats {
         scanned: 0,
@@ -63,9 +76,13 @@ pub fn scan_library_with_options(
         seen: HashMap::new(),
         fast,
         force,
+        cancel,
     };
     let mut batch: Vec<Candidate> = Vec::new();
     scan_dir(&cfg.paths.download_root, &mut ctx, None, &mut stats, &mut batch)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(stats); // 切库停止：不写库、不对账、不刷目录缓存
+    }
     db::apply_created_at_fixes(conn, &ctx.fixes)?;
     let outcome = duplicates::finalize(cfg, conn, &batch)?;
     stats.inserted += outcome.imported;
@@ -95,6 +112,7 @@ struct ScanCtx<'a> {
     seen: HashMap<String, i64>,
     fast: bool,
     force: bool,
+    cancel: &'a AtomicBool,
 }
 
 /// 「删除歌曲」的结果摘要（对应 docs/01 FR-21）。
@@ -245,6 +263,9 @@ fn scan_dir(
     stats: &mut db::ScanStats,
     batch: &mut Vec<Candidate>,
 ) -> Result<()> {
+    if ctx.cancel.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     let path_s = root.to_string_lossy().into_owned();
     let md = match parent_md {
         Some(m) => Some(m.clone()),
@@ -280,6 +301,9 @@ fn scan_dir(
     let mut audio_count = 0u32;
     let mut child_dirs = Vec::new();
     for entry in std::fs::read_dir(root)? {
+        if ctx.cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let entry = entry?;
         child_count += 1;
         let path = entry.path();

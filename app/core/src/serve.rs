@@ -518,6 +518,7 @@ fn build_router(
         .route("/api/duplicates/history/clear", post(duplicates_history_clear_handler))
         .route("/api/pick-library-directory", post(pick_library_directory_handler))
         .route("/api/library-directory", post(library_directory_handler))
+        .route("/api/library-history/remove", post(library_history_remove_handler))
         .route("/api/library-name", post(library_name_handler))
         .route("/api/pick-folder", post(pick_folder_handler))
         .route("/api/pick-ncm-tool", post(pick_ncm_tool_handler))
@@ -965,6 +966,21 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let pending_duplicates_dir = duplicates::pending_dir(&cfg_guard)
         .to_string_lossy()
         .to_string();
+    // v0.19.7：最近曲库仅下发仍然存在的库，避免点选后报错；当前库也在列表里（前端标记）。
+    let current_dir = cfg_guard.paths.download_root.clone();
+    let recent_libraries: Vec<serde_json::Value> = cfg_guard
+        .recent_libraries
+        .iter()
+        .filter(|e| e.path.is_dir() && config::library_config_path(&e.path).is_file())
+        .map(|e| {
+            serde_json::json!({
+                "path": e.path.to_string_lossy(),
+                "name": if e.name.trim().is_empty() { config::library_display_name(&e.path) } else { e.name.clone() },
+                "last_used": e.last_used,
+                "current": e.path == current_dir,
+            })
+        })
+        .collect();
     drop(cfg_guard);
     // 配置文件版本状态（生成版本 / 最低兼容版本 / 兼容判定 / 冲突原因）。
     let cs = st.config_status.lock().unwrap().clone();
@@ -975,6 +991,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "library_configured": library_configured,
             "library_dir": library_dir,
             "library_name": library_name,
+            "recent_libraries": recent_libraries,
             "netease_library_dir": netease_library_dir,
             "file_scheme": file_scheme,
             "ncm_ready": ncm_ready,
@@ -3051,6 +3068,63 @@ async fn pick_folder_handler(State(st): State<AppState>) -> Response {
     };
     restore_focus_after_dialog();
     resp
+}
+
+/// v0.19.7：从最近曲库移除一条。**只改 app 配置**，不删曲库文件夹、不切库、不动曲库级配置。
+async fn library_history_remove_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let raw = body
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if raw.is_empty() {
+        return axum::Json(serde_json::json!({
+            "ok": false, "error": "缺少曲库路径"
+        }))
+        .into_response();
+    }
+    let target = PathBuf::from(&raw);
+    {
+        let cfg = st.cfg.lock().unwrap();
+        if target == cfg.paths.download_root {
+            return axum::Json(serde_json::json!({
+                "ok": false, "error": "当前曲库不可移除"
+            }))
+            .into_response();
+        }
+    }
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    match blocking(move || config::remove_recent_library(&app_cp, &target)).await {
+        Ok(list) => {
+            let entries: Vec<serde_json::Value> = list
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "path": e.path.to_string_lossy(),
+                        "name": e.name,
+                        "last_used": e.last_used,
+                        "current": false,
+                    })
+                })
+                .collect();
+            {
+                let mut cfg = st.cfg.lock().unwrap();
+                cfg.recent_libraries = list;
+            }
+            axum::Json(serde_json::json!({
+                "ok": true,
+                "recent_libraries": entries
+            }))
+            .into_response()
+        }
+        Err(e) => axum::Json(serde_json::json!({
+            "ok": false, "error": e.to_string()
+        }))
+        .into_response(),
+    }
 }
 
 /// 修改曲库名称并写回 .mt/config.toml（多曲库 / 多用户场景下区分曲库，docs/05）。

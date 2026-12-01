@@ -476,6 +476,11 @@
         <input id="library-dir-input" type="text" autocomplete="off" />
         <button id="library-dir-browse" class="md-btn" type="button">浏览…</button>
       </div>
+      <!-- v0.19.7：最近曲库，点选回填上方路径再确认切换；主界面 ✎ 与设置页更改共用本弹窗 -->
+      <div class="library-history" id="library-dir-history" hidden>
+        <div class="library-history-title">最近曲库（点选后确认切换）</div>
+        <div class="library-history-list" id="library-dir-history-list"></div>
+      </div>
       <div class="modal-actions">
         <button id="library-dir-cancel" class="md-btn">取消</button>
         <button id="library-dir-save" class="md-btn primary">保存</button>
@@ -715,6 +720,14 @@
           <div class="lib-info-actions">
             <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
           </div>
+        </div>
+        <!-- v0.19.7：最近曲库；移除只删本列表记录，不删除曲库文件夹 -->
+        <div class="lib-info-row lib-history-row">
+          <div class="lib-info-main">
+            <span class="lib-info-label">最近曲库 <small class="lib-block-hint">点选切换；移除仅删记录，不删曲库文件夹</small></span>
+            <div id="set-library-history" class="library-history-list"></div>
+          </div>
+          <div class="lib-info-actions"></div>
         </div>
       </div>
 

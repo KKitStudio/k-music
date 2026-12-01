@@ -2263,6 +2263,29 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   display: flex; justify-content: flex-end;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; }
+/* v0.19.7：最近曲库列表（弹窗与设置页共用）。选中态沿用浅底描边，不用实心 primary。 */
+.library-history { margin: 0 0 12px; }
+.library-history-title { font-size: 12px; color: var(--text-soft); margin-bottom: 6px; }
+.library-history-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 104px; overflow-y: auto; }
+.library-history-item {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 4px 8px; border: 0.5px solid var(--divider); border-radius: 4px;
+  background: transparent; color: var(--text); font-size: 12px; cursor: pointer;
+}
+.library-history-item:hover { background: color-mix(in srgb, var(--text-soft) 12%, transparent); }
+.library-history-item.is-current {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border-color: var(--primary); color: var(--primary);
+}
+.library-history-name { font-weight: 600; flex: none; }
+.library-history-path { color: var(--text-soft); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-history-remove {
+  flex: none; border: 0; background: none; color: var(--text-soft);
+  font-size: 14px; line-height: 1; padding: 0 2px; cursor: pointer;
+}
+.library-history-remove:hover { color: var(--primary); }
+.library-history-empty { font-size: 12px; color: var(--text-soft); }
+#settings-modal .settings-pane[data-pane="library"] .lib-history-row .lib-info-main { min-width: 0; }
 /* 窄屏退回单栏、按钮横排块底（宽屏保持右栏 160px） */
 @media (max-width: 1000px) {
   #settings-modal .settings-pane[data-pane="library"] .lib-block {

@@ -13,6 +13,7 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// app 级配置文件名（位于 exe 所在目录）。
 pub const APP_CONFIG_FILE: &str = "kqk-app.toml";
@@ -53,6 +54,20 @@ pub struct Config {
     /// 切库时随目标库加载，切回旧库自动恢复。
     #[serde(default)]
     pub sources: Vec<SourceEntry>,
+    /// v0.19.7：最近使用的曲库（app 级入口记录，跨库共享；不随曲源走）。
+    #[serde(default)]
+    pub recent_libraries: Vec<LibraryHistoryEntry>,
+}
+
+/// 最近曲库条目。仅存入口信息；曲库文件夹本体永不被本功能删除。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LibraryHistoryEntry {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub name: String,
+    /// Unix 秒；仅用于排序展示，缺失时按 0 处理。
+    #[serde(default)]
+    pub last_used: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1359,6 +1374,9 @@ pub struct AppSettings {
     /// 当前曲库路径（app 级特例）。
     #[serde(default)]
     pub last_library_dir: Option<PathBuf>,
+    /// v0.19.7：最近曲库列表（app 级入口记录）。旧配置缺失时回退空数组。
+    #[serde(default)]
+    pub recent_libraries: Vec<LibraryHistoryEntry>,
     /// 版本元信息（`[meta]` 段）。旧配置没有该段时回退为空（判为 Legacy，内容仍沿用）。
     #[serde(default)]
     pub meta: ConfigMeta,
@@ -1479,6 +1497,7 @@ pub struct LoadedConfig {
 pub fn default_app_settings() -> AppSettings {
     AppSettings {
         last_library_dir: None,
+        recent_libraries: Vec::new(),
         meta: ConfigMeta::current(),
         netease: NeteaseConfig {
             library_dir: PathBuf::new(), // 未设置（向导或设置页指定后才写入）
@@ -1615,6 +1634,7 @@ impl Config {
         }
         Config {
             last_library_dir: app.last_library_dir.clone(),
+            recent_libraries: app.recent_libraries.clone(),
             paths,
             netease: app.netease.clone(),
             ncm: app.ncm.clone(),
@@ -1639,6 +1659,7 @@ impl Config {
         (
             AppSettings {
                 last_library_dir: self.last_library_dir.clone(),
+                recent_libraries: self.recent_libraries.clone(),
                 meta: ConfigMeta::default(),
                 netease: self.netease.clone(),
                 ncm: self.ncm.clone(),
@@ -2244,6 +2265,111 @@ pub fn save_sources_in_place(path: &Path, sources: &[SourceEntry]) -> Result<()>
     }
     std::fs::write(path, new_text)?;
     Ok(())
+}
+
+/// v0.19.7：把一次切库涉及的**旧库 + 新库**记入最近曲库（去重、最新在前、上限 10）。
+fn record_recent_library(
+    mut list: Vec<LibraryHistoryEntry>,
+    dir: &Path,
+    name: &str,
+) -> Vec<LibraryHistoryEntry> {
+    if dir.as_os_str().is_empty() {
+        return list;
+    }
+    let key = dir.to_string_lossy().into_owned();
+    list.retain(|e| e.path.to_string_lossy() != key);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    list.insert(
+        0,
+        LibraryHistoryEntry {
+            path: dir.to_path_buf(),
+            name: name.to_string(),
+            last_used: now,
+        },
+    );
+    list.truncate(10);
+    list
+}
+
+/// 历史条目的展示名：优先曲库配置里的名称，其次目录名。
+pub fn library_display_name(dir: &Path) -> String {
+    if dir.as_os_str().is_empty() {
+        return String::new();
+    }
+    let p = library_config_path(dir);
+    if p.is_file() {
+        let (lib, _, _) = load_library_settings_with_compat(&p, dir);
+        if !lib.library.name.trim().is_empty() {
+            return lib.library.name;
+        }
+    }
+    dir.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("我的曲库")
+        .to_string()
+}
+
+/// 就地替换 app 配置中的 `[[recent_libraries]]` 段；其余段 / 注释 / 未知键原样保留。
+/// 空清单时不写任何数组项，但保留段落注释，便于维护者识别该段由程序接管。
+pub fn upsert_recent_libraries_section(text: &str, entries: &[LibraryHistoryEntry]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed == "[[recent_libraries]]" {
+            while let Some(next) = lines.peek() {
+                if next.trim_start().starts_with('[') {
+                    break;
+                }
+                lines.next();
+            }
+            continue;
+        }
+        // 顶层空数组（serde 对空 Vec 的序列化形态）必须一并剥离，否则与表数组共存会解析失败。
+        if trimmed.starts_with("recent_libraries =") {
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    while out.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
+        out.pop();
+    }
+    if !out.is_empty() {
+        out.push(String::new());
+    }
+    out.push("# 最近曲库（由「更改曲库」维护；仅本段由程序就地重写）".to_string());
+    for e in entries {
+        out.push("[[recent_libraries]]".to_string());
+        out.push(format!(
+            "path = {}",
+            toml::Value::String(e.path.to_string_lossy().into_owned())
+        ));
+        out.push(format!("name = {}", toml::Value::String(e.name.clone())));
+        out.push(format!("last_used = {}", e.last_used));
+        out.push(String::new());
+    }
+    let mut result = out.join("\n");
+    if !result.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+/// 从最近曲库移除一条。**只改 app 配置，绝不删除 / 移动曲库文件夹。**
+pub fn remove_recent_library(app_path: &Path, path: &Path) -> Result<Vec<LibraryHistoryEntry>> {
+    let text = std::fs::read_to_string(app_path).unwrap_or_default();
+    let (mut app, _, _) = load_app_settings_with_compat(app_path);
+    let key = path.to_string_lossy();
+    app.recent_libraries.retain(|e| e.path.to_string_lossy() != key);
+    let new_text = upsert_recent_libraries_section(&text, &app.recent_libraries);
+    if let Some(parent) = app_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(app_path, new_text)?;
+    Ok(app.recent_libraries)
 }
 
 /// 一次性迁移：旧 app 级 `[[sources]]` → 当前曲库级 `<库>/.mt/config.toml`。
@@ -2879,6 +3005,22 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
     if !detected.as_os_str().is_empty() && !app.ncm.tool_ready() {
         app.ncm.tool_path = detected;
     }
+    // v0.19.7：切库时把旧库与目标库都记入最近曲库（旧库在前，目标库置顶）。
+    // 历史只是 app 级入口记录；曲库文件夹与曲库级配置均不改动。
+    let old_dir = app.last_library_dir.clone().unwrap_or_default();
+    if !old_dir.as_os_str().is_empty() {
+        let old_name = library_display_name(&old_dir);
+        app.recent_libraries = record_recent_library(
+            std::mem::take(&mut app.recent_libraries),
+            &old_dir,
+            &old_name,
+        );
+    }
+    app.recent_libraries = record_recent_library(
+        std::mem::take(&mut app.recent_libraries),
+        library_dir,
+        &lib.library.name,
+    );
     app.last_library_dir = Some(library_dir.to_path_buf());
 
     let cfg = Config::merge(&app, &lib);
@@ -4066,6 +4208,65 @@ library_dir = "D:/CloudMusic"
         let parsed: toml::Value = toml::from_str(&out).expect("不得出现重复键");
         assert_eq!(parsed["playback"]["volume"].as_integer(), Some(66));
         assert_eq!(parsed["playback"]["eq"]["preset"].as_str(), Some("flat"));
+    }
+
+    #[test]
+    fn upsert_recent_libraries_preserves_comments_and_unknown_keys() {
+        let orig = "# keep me\nlast_library_dir = \"D:/old\"\n[ui]\ntheme = \"dark\"\n# custom note\nunknown_key = 7\n\n[[recent_libraries]]\npath = \"D:/gone\"\nname = \"旧库\"\nlast_used = 1\n";
+        let entries = vec![LibraryHistoryEntry {
+            path: PathBuf::from("D:/new"),
+            name: "新库".into(),
+            last_used: 42,
+        }];
+        let out = upsert_recent_libraries_section(orig, &entries);
+        assert!(out.contains("# keep me") && out.contains("unknown_key = 7"));
+        assert!(!out.contains("D:/gone"));
+        assert!(out.contains("[[recent_libraries]]") && out.contains("D:/new"));
+        let parsed: toml::Value = toml::from_str(&out).expect("必须是合法 TOML");
+        assert_eq!(parsed["ui"]["theme"].as_str(), Some("dark"));
+        assert_eq!(parsed["recent_libraries"][0]["name"].as_str(), Some("新库"));
+    }
+
+    #[test]
+    fn remove_recent_library_keeps_library_folder_untouched() {
+        let dir = std::env::temp_dir().join(format!("kqk_lib_hist_remove_{}", std::process::id()));
+        let lib = dir.join("lib-a");
+        let mt = lib.join(".mt");
+        std::fs::create_dir_all(&mt).unwrap();
+        let marker = mt.join("config.toml");
+        std::fs::write(&marker, "[library]\nname = \"A\"\n").unwrap();
+        let app = dir.join("kqk-app.toml");
+        let fixture = format!(
+            "[ui]\ntheme = \"dark\"\n\n[[recent_libraries]]\npath = \"D:/keep\"\nname = \"保留\"\nlast_used = 2\n\n[[recent_libraries]]\npath = {}\nname = \"待移除\"\nlast_used = 1\n",
+            toml::Value::String(lib.to_string_lossy().into_owned())
+        );
+        std::fs::write(&app, fixture).unwrap();
+        let left = remove_recent_library(&app, &lib).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "保留");
+        let after = std::fs::read_to_string(&app).unwrap();
+        assert!(!after.contains(&lib.to_string_lossy().into_owned()));
+        assert!(after.contains("[ui]\ntheme = \"dark\""));
+        assert!(lib.is_dir() && marker.is_file(), "移除历史绝不能删曲库文件夹");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_recent_library_dedups_moves_to_front_and_caps_at_ten() {
+        let mut list: Vec<LibraryHistoryEntry> = (0..10)
+            .map(|i| LibraryHistoryEntry {
+                path: PathBuf::from(format!("D:/lib{i}")),
+                name: format!("库{i}"),
+                last_used: i as u64,
+            })
+            .collect();
+        list = record_recent_library(list, Path::new("D:/lib9"), "库9-改");
+        assert_eq!(list.len(), 10, "去重后仍保持上限");
+        assert_eq!(list[0].path, PathBuf::from("D:/lib9"));
+        assert_eq!(list[0].name, "库9-改");
+        assert_eq!(list.iter().filter(|e| e.path == PathBuf::from("D:/lib9")).count(), 1);
+        let before = list.len();
+        assert_eq!(record_recent_library(list, Path::new(""), "x").len(), before);
     }
 
     #[test]

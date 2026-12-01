@@ -62,6 +62,8 @@ const state = {
   library_configured: false,
   library_dir: '',
   library_name: '',
+  // v0.19.7：最近曲库（app 级入口记录；当前库也在列表里）
+  recent_libraries: [],
   // 应用元信息（来自 /api/about）：名称、版本号、作者、联系方式、许可证等。
   about: null,
   netease_library_dir: '',
@@ -1036,6 +1038,7 @@ async function refreshStatus() {
     state.library_configured = !!data.library_configured;
     state.library_dir = data.library_dir || '';
     state.library_name = data.library_name || '';
+    state.recent_libraries = Array.isArray(data.recent_libraries) ? data.recent_libraries : [];
     state.netease_library_dir = data.netease_library_dir || '';
     state.file_scheme = data.file_scheme || 'artist_album';
     state.ncm_ready = !!data.ncm_ready;
@@ -4827,18 +4830,88 @@ async function loadArtistTracks(name) {
 
 $('btn-settings').addEventListener('click', openSettings);
 $('settings-close').addEventListener('click', () => { $('settings-modal').hidden = true; });
+/**
+ * v0.19.7：渲染最近曲库。
+ * allowRemove=true（设置页）时非当前项带「×」；弹窗内只读选择、不显示移除。
+ */
+function renderLibraryHistory(container, allowRemove) {
+  if (!container) return;
+  container.replaceChildren();
+  const list = Array.isArray(state.recent_libraries) ? state.recent_libraries : [];
+  if (!list.length) {
+    const empty = document.createElement('span');
+    empty.className = 'library-history-empty';
+    empty.textContent = '暂无历史曲库';
+    container.appendChild(empty);
+    return;
+  }
+  for (const entry of list) {
+    const path = entry.path || '';
+    if (!path) continue;
+    const item = document.createElement('div');
+    item.className = 'library-history-item' + (entry.current ? ' is-current' : '');
+    item.setAttribute('role', 'button');
+    item.tabIndex = 0;
+    item.dataset.path = path;
+    item.title = path;
+    const name = document.createElement('span');
+    name.className = 'library-history-name';
+    name.textContent = entry.name || path.split(/[\\/]/).pop() || '曲库';
+    const p = document.createElement('span');
+    p.className = 'library-history-path';
+    p.textContent = path;
+    item.append(name, p);
+    // 点历史项只回填弹窗路径，用户仍需点「保存」确认切换。
+    item.addEventListener('click', () => {
+      $('library-dir-input').value = path;
+      $('library-dir-modal').hidden = false;
+      $('library-dir-input').focus();
+    });
+    item.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); item.click(); }
+    });
+    if (allowRemove && !entry.current) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'library-history-remove';
+      rm.title = '仅从列表移除，不删除曲库文件夹';
+      rm.textContent = '×';
+      rm.addEventListener('click', (ev) => { ev.stopPropagation(); removeLibraryHistory(path); });
+      item.appendChild(rm);
+    }
+    container.appendChild(item);
+  }
+}
+
+async function removeLibraryHistory(path) {
+  const { data } = await api('/api/library-history/remove', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+  if (!data || !data.ok) {
+    setHint((data && data.error) || '移除历史曲库失败');
+    return;
+  }
+  state.recent_libraries = Array.isArray(data.recent_libraries) ? data.recent_libraries : [];
+  renderLibraryHistory($('set-library-history'), true);
+  renderLibraryHistory($('library-dir-history-list'), false);
+  setHintOk('已从列表移除（曲库文件夹未删除）');
+}
+
 // 打开「更改 / 切换曲库」对话框（设置内按钮与顶栏 ✎ 共用同一流程）。
-function openChangeLibrary() {
+function openChangeLibrary(prefill) {
   $('settings-modal').hidden = true;
   $('library-dir-modal').hidden = false;
-  $('library-dir-input').value = state.library_dir;
+  $('library-dir-input').value = prefill || state.library_dir;
+  renderLibraryHistory($('library-dir-history-list'), false);
+  $('library-dir-history').hidden = !(Array.isArray(state.recent_libraries) && state.recent_libraries.length);
   $('library-dir-input').focus();
 }
-$('set-change-library').addEventListener('click', openChangeLibrary);
+$('set-change-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏 ✎：直接切换曲库（点击即可选择其它曲库目录）。
-$('btn-switch-library').addEventListener('click', openChangeLibrary);
+$('btn-switch-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏曲库名称也可点击触发切换。
-$('library-name').addEventListener('click', openChangeLibrary);
+$('library-name').addEventListener('click', () => openChangeLibrary());
 // 修改曲库名称：写回本曲库 .mt/config.toml（多曲库 / 多用户区分）。
 $('set-name-apply').addEventListener('click', async () => {
   const name = $('set-name-input').value.trim();
@@ -4902,6 +4975,7 @@ document.querySelectorAll('#set-scheme-options input').forEach((r) =>
 function openSettings() {
   $('settings-modal').hidden = false;
   $('set-library-path').textContent = state.library_dir || '（未设置）';
+  renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
   document.querySelectorAll('#set-scheme-options input').forEach((r) => {
     r.checked = (r.value === state.file_scheme);

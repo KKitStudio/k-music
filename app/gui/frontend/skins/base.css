@@ -1210,6 +1210,9 @@ input[type="radio"], input[type="checkbox"] {
 .eq-current { display: block; margin-top: 6px; font-size: 12px; color: var(--text-soft); }
 .eq-current[hidden] { display: none; }
 .eq-quick-body .eq-current { margin: 8px 0 0; line-height: 1.4; }
+/* v0.19.0：浮窗回显与自动勾选框同排；窄窗省略号截断，绝不换行。 */
+.eq-quick-left .eq-current { margin: 0; min-width: 0; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.eq-analysis-status { margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--text-soft); }
 .eq-bands {
   display: grid; grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 6px; margin-top: 14px; padding: 10px 6px 6px;
@@ -1485,7 +1488,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal #ap-skin-pick, #settings-modal #ap-skin-clear,
 #settings-modal #set-change-library, #settings-modal #set-name-apply, #settings-modal #set-apply-scheme,
 #settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
-#settings-modal #set-apply-playback, #settings-modal #eq-apply, #settings-modal #eq-reset,
+#settings-modal #set-apply-playback, #settings-modal #eq-apply, #settings-modal #eq-reset, #settings-modal #eq-reanalyze,
 #settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
 #settings-modal #src-save, #settings-modal #src-import,

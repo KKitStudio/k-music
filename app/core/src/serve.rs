@@ -47,6 +47,8 @@ struct AppState {
     last_ncm_found: Arc<Mutex<Vec<String>>>,
     /// 导入进度（共享状态）：导入在 blocking 线程执行，前端轮询 /api/import-progress 拉取。
     import_progress: crate::progress::ProgressTracker,
+    /// v0.19.0：音频特征分析队列（独立状态，绝不复用导入进度 tracker）。
+    eq_analysis: Arc<crate::eq_features::EqAnalysisQueue>,
 }
 
 #[derive(Deserialize)]
@@ -448,6 +450,7 @@ fn build_router(
     let downloads = Arc::new(DownloadManager::new(&config_path));
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
     let import_progress = crate::progress::ProgressTracker::new();
+    let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
     // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
     // 自动更新与手动导入共用一份 tracker，避免进度串台。
     spawn_boot_scan(
@@ -468,7 +471,11 @@ fn build_router(
         downloads,
         last_ncm_found,
         import_progress,
+        eq_analysis: eq_analysis.clone(),
     };
+    // v0.19.0：启动时补算缺特征的旧曲目；低优先级 worker 与导入/扫描进度完全独立。
+    enqueue_missing_eq_features(&state, None);
+    spawn_eq_analysis_worker(state.clone());
     Router::new()
         .route("/api/tracks", get(tracks_handler))
         .route("/api/favorites", get(favorites_handler))
@@ -538,6 +545,11 @@ fn build_router(
         .route("/api/artists", get(artists_handler))
         .route("/api/artists/tracks", get(artist_tracks_handler))
         .route("/api/status", get(status_handler))
+        // v0.19.0：音频特征分析（独立状态，不占用导入进度浮窗）。
+        .route("/api/eq-features/:local_id", get(eq_feature_handler))
+        .route("/api/eq-analysis/status", get(eq_analysis_status_handler))
+        .route("/api/eq-analysis/priority", post(eq_analysis_priority_handler))
+        .route("/api/eq-analysis/reanalyze", post(eq_analysis_reanalyze_handler))
         // FR-30：远程版本检测成功后写一行本地诊断日志（仅版本号，前端失败路径不发请求）。
         .route("/api/update-check/log", post(update_check_log_handler))
         .route("/api/playstate", get(playstate_get_handler).post(playstate_post_handler))
@@ -666,6 +678,192 @@ async fn tray_state_handler(
     };
     notify_tray_state(state);
     axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+// ---------- v0.19.0 音频特征后台分析（独立队列，不复用导入进度） ----------
+
+fn eq_analysis_enabled(cfg: &Config) -> bool {
+    cfg.playback.eq.auto_by_genre && cfg.playback.eq.auto_analyze_features
+}
+
+/// 枚举需要分析的曲目；已有特征文件或失败标记的计为 skipped，绝不为不同清晰度重复入队。
+fn build_eq_jobs(st: &AppState, only_identity: Option<&str>) -> (Vec<crate::eq_features::EqAnalysisJob>, u32) {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let root = cfg.paths.download_root.clone();
+    let tracks = {
+        let conn = st.read_conn.lock().unwrap();
+        crate::db::list_tracks(&conn, None, None, false, false).unwrap_or_default()
+    };
+    let mut jobs = Vec::new();
+    let mut skipped = 0u32;
+    for t in tracks {
+        let artist = t.artist.as_deref().unwrap_or("");
+        let identity = crate::eq_features::identity_hash(artist, &t.name, t.duration_ms);
+        if let Some(only) = only_identity {
+            if identity != only {
+                continue;
+            }
+        }
+        let path = std::path::PathBuf::from(&t.file_path);
+        if !path.exists() {
+            continue;
+        }
+        if crate::eq_features::feature_path(&root, &identity).exists()
+            || crate::eq_features::failure_path(&root, &identity).exists()
+        {
+            skipped += 1;
+            continue;
+        }
+        jobs.push(crate::eq_features::EqAnalysisJob {
+            identity,
+            file_path: path,
+            duration_secs: t.duration_ms.map(|ms| (ms.max(0) / 1000) as u64),
+            display: format!("{} - {}", artist, t.name),
+        });
+    }
+    (jobs, skipped)
+}
+
+fn enqueue_missing_eq_features(st: &AppState, priority_identity: Option<&str>) {
+    if !*st.library_configured.lock().unwrap() {
+        return;
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return;
+    }
+    let (jobs, skipped) = build_eq_jobs(st, priority_identity);
+    st.eq_analysis.add_skipped(skipped);
+    if !jobs.is_empty() {
+        st.eq_analysis.enqueue(jobs, priority_identity.is_some());
+    }
+}
+
+fn spawn_eq_analysis_worker(st: AppState) {
+    tokio::spawn(async move {
+        loop {
+            let Some(job) = st.eq_analysis.begin() else {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                continue;
+            };
+            let cfg = st.cfg.lock().unwrap().clone();
+            let root = cfg.paths.download_root.clone();
+            let queue = st.eq_analysis.clone();
+            let identity = job.identity.clone();
+            let short = identity.chars().take(8).collect::<String>();
+            let result = tokio::task::spawn_blocking(move || {
+                match crate::eq_features::analyze_representative_segments(&job.file_path, job.duration_secs) {
+                    Ok(feature) => crate::eq_features::write_feature(&root, &job.identity, &feature),
+                    Err(e) => {
+                        crate::eq_features::write_failure(&root, &job.identity, &e.to_string());
+                        Err(e)
+                    }
+                }
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {
+                    queue.finish(true);
+                    crate::log::event(&cfg, "eq-feature", &format!("done {short}"));
+                }
+                Ok(Err(e)) => {
+                    queue.finish(false);
+                    crate::log::event(&cfg, "eq-feature", &format!("failed {short}: {e}"));
+                }
+                Err(e) => {
+                    queue.finish(false);
+                    crate::log::event(&cfg, "eq-feature", &format!("panic {short}: {e}"));
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        }
+    });
+}
+
+/// 播放时查表：按 local_id 读特征文件，返回 10 段 gains；缺失返回 ok=false 由前端走兜底。
+async fn eq_feature_handler(
+    State(st): State<AppState>,
+    axum::extract::Path(local_id): axum::extract::Path<i64>,
+) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let root = cfg.paths.download_root.clone();
+    let track = {
+        let conn = st.read_conn.lock().unwrap();
+        crate::db::list_tracks(&conn, None, None, false, false)
+            .ok()
+            .and_then(|tracks| tracks.into_iter().find(|t| t.local_id == local_id))
+    };
+    let Some(track) = track else {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "not_found" })).into_response();
+    };
+    let identity = crate::eq_features::identity_hash(
+        track.artist.as_deref().unwrap_or(""),
+        &track.name,
+        track.duration_ms,
+    );
+    match crate::eq_features::read_feature(&root, &identity) {
+        Ok(feature) => axum::Json(serde_json::json!({
+            "ok": true,
+            "identity": identity,
+            "gains": crate::eq_features::gains_from_feature(&feature),
+            "variation": feature.variation
+        }))
+        .into_response(),
+        Err(_) => axum::Json(serde_json::json!({ "ok": false, "reason": "missing" })).into_response(),
+    }
+}
+
+async fn eq_analysis_status_handler(State(st): State<AppState>) -> Response {
+    axum::Json(st.eq_analysis.status()).into_response()
+}
+
+#[derive(Deserialize)]
+struct EqAnalysisPriorityRequest {
+    local_id: i64,
+}
+
+/// 播放时发现缺特征：先按曲风兜底开播，再把该曲插到分析队首。
+async fn eq_analysis_priority_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<EqAnalysisPriorityRequest>,
+) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "disabled" })).into_response();
+    }
+    let identity = {
+        let conn = st.read_conn.lock().unwrap();
+        crate::db::list_tracks(&conn, None, None, false, false)
+            .ok()
+            .and_then(|tracks| tracks.into_iter().find(|t| t.local_id == body.local_id))
+            .map(|t| crate::eq_features::identity_hash(t.artist.as_deref().unwrap_or(""), &t.name, t.duration_ms))
+    };
+    let Some(identity) = identity else {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "not_found" })).into_response();
+    };
+    enqueue_missing_eq_features(&st, Some(&identity));
+    axum::Json(serde_json::json!({ "ok": true, "status": st.eq_analysis.status() })).into_response()
+}
+
+/// 「重新分析全部」：清掉特征与失败标记后重跑，用于文件替换或怀疑特征过期。
+async fn eq_analysis_reanalyze_handler(State(st): State<AppState>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "disabled" })).into_response();
+    }
+    let dir = cfg.paths.download_root.join(".mt").join("eq-features");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()).map_or(false, |e| e == "bin" || e == "failed") {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    let (jobs, _) = build_eq_jobs(&st, None);
+    st.eq_analysis.reset(jobs);
+    crate::log::event(&cfg, "eq-feature", "reanalyze all requested");
+    axum::Json(serde_json::json!({ "ok": true, "status": st.eq_analysis.status() })).into_response()
 }
 
 async fn status_handler(State(st): State<AppState>) -> Response {
@@ -1369,6 +1567,7 @@ async fn scan_handler(
         Ok(stats) => {
             // 散落 .ncm 更新共享列表（覆盖旧值），供 status/前端弹窗使用。
             *st.last_ncm_found.lock().unwrap() = stats.loose_ncm.clone();
+            enqueue_missing_eq_features(&st, None);
             axum::Json(serde_json::json!({
                 "ok": true, "scanned": stats.scanned,
                 "inserted": stats.inserted, "updated": stats.updated, "removed": stats.removed,
@@ -3444,12 +3643,15 @@ async fn import_handler(
     .await;
     tracker.finish();
     match res {
-        Ok(r) => axum::Json(serde_json::json!({
-            "ok": true, "imported": r.imported, "skipped": r.skipped,
-            "failed": r.failed, "held": r.held,
-            "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
-            "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
-        }))
+        Ok(r) => {
+            enqueue_missing_eq_features(&st, None);
+            axum::Json(serde_json::json!({
+                "ok": true, "imported": r.imported, "skipped": r.skipped,
+                "failed": r.failed, "held": r.held,
+                "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
+                "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
+            }))
+        }
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
             .into_response(),

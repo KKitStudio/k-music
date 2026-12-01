@@ -459,10 +459,10 @@
             <label for="eq-quick-preset">预设</label>
             <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
           </div>
+          <div id="eq-quick-current-genre" class="eq-current" hidden></div>
         </div>
         <button id="eq-quick-reset" class="md-btn sm" type="button">重置</button>
       </div>
-      <div id="eq-quick-current-genre" class="eq-current" hidden></div>
       <div class="eq-bands" id="eq-quick-bands"></div>
     </div>
   </div>
@@ -503,6 +503,7 @@
         <div class="directory-picker">
           <input id="wiz-name-input" type="text" autocomplete="off" placeholder="给本曲库起个名字（便于区分多个曲库）" />
         </div>
+        <label class="copy-opt"><input id="wiz-eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
       </div>
 
       <div class="wizard-step" data-step="2" hidden>
@@ -931,6 +932,8 @@
             <select id="eq-preset" class="eq-select"></select>
           </div>
         </div>
+        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
+        <div id="eq-analysis-status" class="eq-analysis-status"></div>
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
           <label for="eq-preamp">前级</label>
@@ -940,6 +943,7 @@
         <div class="eq-actions">
           <button id="eq-apply" class="md-btn primary" type="button">应用</button>
           <button id="eq-reset" class="md-btn" type="button">重置</button>
+          <button id="eq-reanalyze" class="md-btn" type="button">重新分析全部</button>
         </div>
       </div>
           </div><!-- /pane: playback -->

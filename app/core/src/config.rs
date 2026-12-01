@@ -981,6 +981,9 @@ impl UiConfig {
 pub struct EqConfig {
     #[serde(default)]
     pub auto_by_genre: bool,
+    /// v0.19.0 b 级：允许后台低优先级分析音频特征以适配自动均衡器；老配置默认开启。
+    #[serde(default = "default_auto_analyze_features")]
+    pub auto_analyze_features: bool,
     #[serde(default = "default_eq_preset")]
     pub preset: String,
     #[serde(default)]
@@ -1001,11 +1004,13 @@ pub const EQ_PRESET_IDS: [&str; 9] = [
 
 fn default_eq_preset() -> String { "flat".to_string() }
 fn default_eq_gains() -> Vec<f64> { vec![0.0; EQ_BAND_COUNT] }
+fn default_auto_analyze_features() -> bool { true }
 
 impl Default for EqConfig {
     fn default() -> Self {
         Self {
             auto_by_genre: false,
+            auto_analyze_features: true,
             preset: default_eq_preset(),
             preamp: 0.0,
             gains: default_eq_gains(),
@@ -3700,6 +3705,7 @@ my_own_key = 42
     fn eq_config_defaults_clamps_and_roundtrips_in_place() {
         let mut eq = EqConfig::default();
         assert!(!eq.auto_by_genre);
+        assert!(eq.auto_analyze_features, "v0.19.0：后台特征分析默认开启");
         assert_eq!(eq.preset, "flat");
         assert_eq!(eq.gains.len(), EQ_BAND_COUNT);
         assert!(eq.gains.iter().all(|g| *g == 0.0));
@@ -3717,6 +3723,9 @@ my_own_key = 42
         // v0.18.2：老配置里的 enabled 键被 serde 忽略，不再成为独立开关。
         let legacy: EqConfig = toml::from_str("enabled = true\nauto_by_genre = true\n").unwrap();
         assert!(legacy.auto_by_genre);
+        assert!(legacy.auto_analyze_features, "老配置缺键时默认开启后台分析");
+        let disabled: EqConfig = toml::from_str("auto_analyze_features = false\n").unwrap();
+        assert!(!disabled.auto_analyze_features, "显式关闭必须保留");
 
         let dir = std::env::temp_dir().join("kqk_eq_prefs_test");
         let _ = std::fs::remove_dir_all(&dir);

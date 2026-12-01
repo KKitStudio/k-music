@@ -166,7 +166,7 @@ const state = {
   volume: 100,
   muted: false,
   // v0.18.0：均衡器偏好（app 级 [playback].eq，由 /api/status 读回；缺省出厂平坦 / 全关）。
-  eq: { auto_by_genre: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  eq: { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   // FR-25：歌曲信息栏（含封面）收起态，app 级 [ui] 偏好。
   detailCollapsed: false,
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
@@ -1136,6 +1136,8 @@ async function refreshStatus() {
       const e = data.eq;
       state.eq = {
         auto_by_genre: !!e.auto_by_genre,
+        auto_analyze_features: e.auto_analyze_features !== false,
+        feature_active: false,
         preset: EQ_PRESETS[e.preset] ? e.preset : 'flat',
         preamp: Number(e.preamp) || 0,
         gains: Array.isArray(e.gains) && e.gains.length === EQ_BANDS.length
@@ -2213,7 +2215,7 @@ function eqPresetForGenre(raw) {
   return '';
 }
 function eqDefaultState() {
-  return { auto_by_genre: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
+  return { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
 }
 // v0.18.2：平坦即关闭，不再有独立启用开关。
 function eqIsFlat() {
@@ -2293,15 +2295,41 @@ function currentTrackGenre() {
 }
 function eqCurrentText() {
   if (!state.eq.auto_by_genre) return '';
+  // v0.19.0：特征文件命中即显示「音频特征」；未命中才走曲风兜底 / 平坦。
+  if (state.eq.feature_active) return '当前：音频特征（自动）';
   const raw = currentTrackGenre();
   if (!raw || !eqPresetForGenre(raw)) return '当前：平坦（自动）';
   const name = EQ_PRESET_LABELS[state.eq.preset] || state.eq.preset || '平坦';
-  return '当前：' + name + '（自动 · 流派：' + raw + '）';
+  return '当前：' + name + '（自动 · 曲风兜底）';
+}
+/// v0.19.0：播放时不阻塞查表；命中特征则套 gains，缺失则插队后台补算。
+async function refreshEqFeatureForCurrentTrack(id) {
+  if (!state.eq || !state.eq.auto_by_genre || !id) return;
+  const pb = state.playback;
+  const current = pb && pb.queue ? pb.queue[pb.index] : undefined;
+  const { data } = await api('/api/eq-features/' + encodeURIComponent(id)).catch(() => ({ data: null }));
+  if (current !== id || !state.eq.auto_by_genre) return;
+  if (data && data.ok && Array.isArray(data.gains) && data.gains.length === EQ_BANDS.length) {
+    state.eq.gains = data.gains.map((g) => Number(g) || 0);
+    state.eq.feature_active = true;
+    if (!eqIsFlat()) eqEnsureActive();
+    applyEqGains();
+    renderEqUI();
+    return;
+  }
+  state.eq.feature_active = false;
+  renderEqUI();
+  await api('/api/eq-analysis/priority', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ local_id: Number(id) }),
+  }).catch(() => {});
 }
 function applyEqForCurrentTrack() {
   const eq = state.eq;
   if (!eq || !eq.auto_by_genre) return;
   const genre = currentTrackGenre();
+  // v0.19.0：先按曲风兜底开播，特征命中后由 refreshEqFeatureForCurrentTrack 覆盖。
+  eq.feature_active = false;
   // E2：未知 / 空曲风一律回平坦，不沿用上一首的曲线。
   const preset = eqPresetForGenre(genre);
   const target = preset && EQ_PRESETS[preset] ? preset : 'flat';
@@ -2313,10 +2341,27 @@ function applyEqForCurrentTrack() {
 }
 
 let eqSaveTimer = null;
+let eqStatusTimer = null;
+async function refreshEqAnalysisStatus() {
+  const el = $('eq-analysis-status');
+  if (!el) return;
+  if (!state.eq || !state.eq.auto_analyze_features) {
+    el.textContent = '后台特征分析已关闭';
+    return;
+  }
+  const { data } = await api('/api/eq-analysis/status').catch(() => ({ data: null }));
+  if (!data || typeof data.done !== 'number') {
+    el.textContent = '特征分析：状态不可用';
+    return;
+  }
+  el.textContent = '特征分析：已完成 ' + data.done + ' / 待分析 ' + data.pending +
+    ' / 失败 ' + data.failed + (data.running ? '（分析中）' : '');
+}
 function saveEqPrefs(immediate) {
   const eq = state.eq || eqDefaultState();
   const payload = {
     auto_by_genre: !!eq.auto_by_genre,
+    auto_analyze_features: eq.auto_analyze_features !== false,
     preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
     preamp: Number(eq.preamp) || 0, gains: eq.gains.slice(0, EQ_BANDS.length),
   };
@@ -2356,6 +2401,11 @@ function renderEqValues() {
     const el = $(id);
     if (el) el.checked = autoOn;
   });
+  const autoAnalyze = state.eq.auto_analyze_features !== false;
+  ['eq-auto-analyze', 'wiz-eq-auto-analyze'].forEach((id) => {
+    const el = $(id);
+    if (el) el.checked = autoAnalyze;
+  });
   ['eq-section', 'eq-quick'].forEach((id) => {
     const box = $(id);
     if (box) box.classList.toggle('eq-auto-on', autoOn);
@@ -2379,7 +2429,12 @@ function eqBandHtml(prefix, i) {
 function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
   ['eq-auto', 'eq-quick-auto'].forEach((id) => { const el = $(id); if (el) el.checked = !!on; });
-  if (on) applyEqForCurrentTrack();
+  if (on) {
+    applyEqForCurrentTrack();
+    const pb = state.playback;
+    const currentId = pb && pb.queue ? pb.queue[pb.index] : undefined;
+    if (currentId) refreshEqFeatureForCurrentTrack(currentId);
+  }
   // v0.18.6：取消自动也必须重绘，否则两处预设的 disabled / eq-auto-on 会残留。
   renderEqUI();
   if (doSave !== false) saveEqPrefs();
@@ -2482,6 +2537,25 @@ function setupEq() {
     const el = $(id);
     if (el) el.addEventListener('click', resetEqFlat);
   });
+  const autoAnalyze = $('eq-auto-analyze');
+  if (autoAnalyze) {
+    autoAnalyze.addEventListener('change', () => {
+      state.eq.auto_analyze_features = !!autoAnalyze.checked;
+      saveEqPrefs(true);
+      refreshEqAnalysisStatus();
+    });
+  }
+  const reanalyze = $('eq-reanalyze');
+  if (reanalyze) {
+    reanalyze.addEventListener('click', async () => {
+      setHint('正在重建全部音频特征…');
+      await api('/api/eq-analysis/reanalyze', { method: 'POST' }).catch(() => {});
+      await refreshEqAnalysisStatus();
+      setHintOk('已重新排队全部音频特征分析');
+    });
+  }
+  if (!eqStatusTimer) eqStatusTimer = setInterval(refreshEqAnalysisStatus, 5000);
+  refreshEqAnalysisStatus();
   const btnEq = $('btn-eq'), box = $('eq-quick');
   if (btnEq && box) {
     btnEq.addEventListener('click', () => {
@@ -2753,6 +2827,8 @@ function playCurrent() {
     if (state.eq.auto_by_genre) applyEqForCurrentTrack();
     if (!eqIsFlat()) { eqEnsureActive(); applyEqGains(); }
   }
+  // v0.19.0：非阻塞查表；命中则覆盖兜底曲线，缺失则插队补算，不影响第一声。
+  if (state.eq && state.eq.auto_by_genre) refreshEqFeatureForCurrentTrack(id);
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
@@ -6078,6 +6154,7 @@ async function finishInit(requestedMode = 'copy') {
   const is_netease = !!$('wiz-netease').checked;
   const mode = is_netease ? 'copy' : requestedMode;
   const library_name = $('wiz-name-input').value.trim();
+  const eqAutoAnalyze = $('wiz-eq-auto-analyze') ? $('wiz-eq-auto-analyze').checked : true;
   setHint('初始化曲库中…');
   const r = await api('/api/library-directory', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6086,6 +6163,11 @@ async function finishInit(requestedMode = 'copy') {
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '初始化失败'); return; }
   state.library_dir = r.data.library_dir;
   state.library_name = r.data.library_name || library_name;
+  // v0.19.0：向导的后台分析开关与设置页共用 [playback].eq.auto_analyze_features。
+  await api('/api/playback-prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eq: { auto_analyze_features: eqAutoAnalyze } }),
+  }).catch(() => {});
   // 插件化后向导不再指定 NCM 工具路径；如需转换请到「设置 → 插件」安装。
   // 来源目录：统一走 /api/sources（后端自动检测网易云 + 强制复制），不再有独立的网易云导入界面。
   const sourcePath = $('wiz-netease-input').value.trim();

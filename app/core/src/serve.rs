@@ -74,6 +74,13 @@ struct ScanQuery {
     force: bool,
 }
 
+/// `POST /api/sources/:id/import?force=true`：忽略曲源候选缓存、重新抽取标签。
+#[derive(Deserialize)]
+struct SourceImportQuery {
+    #[serde(default)]
+    force: bool,
+}
+
 /// `GET /api/sources/tracks?id=...`：按曲源 id 取曲目（缺省 = 未指定来源）。
 #[derive(Deserialize)]
 struct SourceTracksQuery {
@@ -3420,6 +3427,7 @@ async fn sources_delete_handler(
 async fn sources_import_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<SourceImportQuery>,
 ) -> Response {
     // v0.12.12：内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
     if id == db::UNSPECIFIED_SOURCE {
@@ -3450,7 +3458,9 @@ async fn sources_import_handler(
     let source_id = s.id.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
-        import::import_source_with_progress(&cfg, &c, &path, is_netease, mode, &source_id, &t)
+        import::import_source_with_progress_options(
+            &cfg, &c, &path, is_netease, mode, &source_id, &t, query.force,
+        )
     })
     .await;
     tracker.finish();

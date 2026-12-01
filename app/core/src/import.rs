@@ -10,7 +10,7 @@
 use crate::config::Config;
 use crate::db;
 use crate::duplicates::{self, Candidate, Disposition, FileMode, Origin};
-use crate::library::convert_ncm;
+use crate::library::{convert_ncm, target_path};
 use crate::lyrics;
 use crate::progress::{EntryStatus, ImportAction, ProgressTracker};
 use crate::Result;
@@ -67,6 +67,18 @@ struct SourceItem {
     path: PathBuf,
     fname: String,
     kind: SourceKind,
+    /// v0.19.1：`DirEntry::metadata()` 随目录枚举取得，用于曲源候选缓存命中判定。
+    size: i64,
+    mtime: i64,
+}
+
+/// v0.19.1：从已取得的 `Metadata` 取修改时间（秒），不额外 stat。
+fn metadata_mtime_secs(md: &std::fs::Metadata) -> i64 {
+    md.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 // 只有「没有进入 candidates」的源文件需要阶段②单独结算进度；
@@ -113,7 +125,7 @@ pub fn import_folder_with_progress(
     origin: Origin,
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
-    import_batch(cfg, conn, collect_sources(src), mode, origin, None, tracker)
+    import_batch(cfg, conn, collect_sources(src), mode, origin, None, tracker, false)
 }
 
 /// 带曲源归属的导入：`source_id` 写入每首候选，最终落到 `download_records.source_kind`。
@@ -127,6 +139,20 @@ pub fn import_folder_with_progress_from_source(
     source_id: Option<&str>,
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
+    import_folder_with_progress_from_source_options(cfg, conn, src, mode, origin, source_id, tracker, false)
+}
+
+/// v0.19.1：`force=true` 忽略曲源候选缓存、重新抽取并重写缓存。
+pub fn import_folder_with_progress_from_source_options(
+    cfg: &Config,
+    conn: &Connection,
+    src: &Path,
+    mode: ImportMode,
+    origin: Origin,
+    source_id: Option<&str>,
+    tracker: &ProgressTracker,
+    force: bool,
+) -> Result<ImportResult> {
     import_batch(
         cfg,
         conn,
@@ -135,6 +161,7 @@ pub fn import_folder_with_progress_from_source(
         origin,
         source_id,
         tracker,
+        force,
     )
 }
 
@@ -188,10 +215,17 @@ fn collect_sources_into(dir: &Path, out: &mut Vec<SourceItem>) {
         } else {
             continue;
         };
+        // Windows 上 `DirEntry::metadata()` 随目录枚举返回，不额外 stat；用于缓存命中判定。
+        let (size, mtime) = entry
+            .metadata()
+            .map(|md| (md.len() as i64, metadata_mtime_secs(&md)))
+            .unwrap_or((0, 0));
         out.push(SourceItem {
             fname: fname_of(&path).to_string_lossy().to_string(),
             path,
             kind,
+            size,
+            mtime,
         });
     }
 }
@@ -297,11 +331,25 @@ pub fn import_source_with_progress(
     source_id: &str,
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
+    import_source_with_progress_options(cfg, conn, source_dir, is_netease, mode, source_id, tracker, false)
+}
+
+/// v0.19.1：`force=true` 忽略曲源候选缓存、重新抽取并重写缓存。
+pub fn import_source_with_progress_options(
+    cfg: &Config,
+    conn: &Connection,
+    source_dir: &Path,
+    is_netease: bool,
+    mode: ImportMode,
+    source_id: &str,
+    tracker: &ProgressTracker,
+    force: bool,
+) -> Result<ImportResult> {
     if !source_dir.is_dir() {
         anyhow::bail!("来源目录不存在或不可访问：{}", source_dir.display());
     }
     if is_netease {
-        return import_folder_with_progress_from_source(
+        return import_folder_with_progress_from_source_options(
             cfg,
             conn,
             source_dir,
@@ -309,9 +357,10 @@ pub fn import_source_with_progress(
             Origin::NeteaseSync,
             Some(source_id),
             tracker,
+            force,
         );
     }
-    import_folder_with_progress_from_source(
+    import_folder_with_progress_from_source_options(
         cfg,
         conn,
         source_dir,
@@ -319,6 +368,7 @@ pub fn import_source_with_progress(
         Origin::Manual,
         Some(source_id),
         tracker,
+        force,
     )
 }
 
@@ -347,12 +397,17 @@ pub fn import_ncm_with_progress(
     } else {
         SourceKind::Audio
     };
+    let (size, mtime) = std::fs::metadata(src)
+        .map(|md| (md.len() as i64, metadata_mtime_secs(&md)))
+        .unwrap_or((0, 0));
     let items = vec![SourceItem {
         path: src.to_path_buf(),
         fname: fname_of(src).to_string_lossy().to_string(),
         kind,
+        size,
+        mtime,
     }];
-    let res = import_batch(cfg, conn, items, mode, origin, None, tracker)?;
+    let res = import_batch(cfg, conn, items, mode, origin, None, tracker, false)?;
     if res.held > 0 {
         Ok(ImportOutcome::Held)
     } else if res.imported > 0 {
@@ -542,6 +597,7 @@ fn import_batch(
     origin: Origin,
     source_id: Option<&str>,
     tracker: &ProgressTracker,
+    force: bool,
 ) -> Result<ImportResult> {
     tracker.set_total(items.len() as u32);
     let default_action = match mode {
@@ -549,6 +605,14 @@ fn import_batch(
         ImportMode::Move => ImportAction::Move,
     };
     let mut res = ImportResult::default();
+    // v0.19.1：只有明确带曲源 id 的导入才写/读候选缓存；force 时整源重新抽取。
+    let cache_enabled = source_id.is_some() && !force;
+    let source_cache = if cache_enabled {
+        db::load_source_cache(conn, source_id.unwrap()).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let mut cache_rows: Vec<db::SourceCacheRow> = Vec::new();
 
     for item in &items {
         tracker.wait_if_paused();
@@ -560,8 +624,52 @@ fn import_batch(
         match item.kind {
             SourceKind::Audio => {
                 tracker.set_action(default_action);
-                match duplicates::candidate_from_audio(cfg, &item.path, mode.into(), origin) {
+                let path_s = item.path.to_string_lossy().into_owned();
+                // v0.19.1：命中 (source_id, path, size, mtime) 直接复用上次抽取的候选，
+                // 跳过 lofty 标签解析与 sidecar 探测；判重仍按当前库状态执行。
+                let cached = if cache_enabled && item.mtime != 0 {
+                    source_cache.get(&path_s).and_then(|row| {
+                        if row.size == item.size && row.mtime == item.mtime {
+                            serde_json::from_str::<Candidate>(&row.candidate).ok()
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                };
+                let extracted = match cached {
+                    Some(c) => Ok(c),
+                    None => duplicates::candidate_from_audio(cfg, &item.path, mode.into(), origin),
+                };
+                match extracted {
                     Ok(mut c) => {
+                        // 用本次调用参数覆盖可变字段，配置/组织方案变化不会用到陈旧值。
+                        c.source_id = source_id.map(|s| s.to_string());
+                        c.mode = mode.into();
+                        c.origin = origin;
+                        c.is_temp = false;
+                        c.ncm_origin = None;
+                        c.ncm_source_size = None;
+                        c.target = target_path(
+                            cfg,
+                            &c.artist,
+                            c.album.as_deref().unwrap_or(""),
+                            &c.name,
+                            &c.format,
+                        )
+                        .to_string_lossy()
+                        .into_owned();
+                        if cache_enabled {
+                            if let Ok(json) = serde_json::to_string(&c) {
+                                cache_rows.push(db::SourceCacheRow {
+                                    path: path_s,
+                                    size: item.size,
+                                    mtime: item.mtime,
+                                    candidate: json,
+                                });
+                            }
+                        }
                         if let Some(reason) = filter_reason(cfg, &c) {
                             prepared = Some(Prepared::Filtered {
                                 fname: item.fname.clone(),
@@ -569,7 +677,6 @@ fn import_batch(
                                 reason,
                             });
                         } else {
-                            c.source_id = source_id.map(|s| s.to_string());
                             candidate = Some((c, CandidateMeta {
                                 fname: item.fname.clone(),
                                 action: default_action,
@@ -728,6 +835,13 @@ fn import_batch(
         // 本首（含候选/无候选）处理完毕 → 进度分子 +1。
         tracker.advance();
     }
+    if cache_enabled {
+        if let Some(sid) = source_id {
+            if let Err(e) = db::replace_source_cache(conn, sid, &cache_rows) {
+                eprintln!("曲源候选缓存写入失败（不影响本次导入）：{e}");
+            }
+        }
+    }
     Ok(res)
 }
 
@@ -871,6 +985,43 @@ mod import_ncm_tests {
         let mut n = 0;
         walk(root, needle, &mut n);
         n
+    }
+
+    #[test]
+    fn source_import_populates_candidate_cache() {
+        let root = std::env::temp_dir().join(format!("mt_imp_{}_cache", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+
+        let src = std::env::temp_dir().join(format!("mt_imp_src_{}_cache", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src).unwrap();
+        write_valid_wav(&src.join("cached.wav"));
+
+        let first = import_source_with_progress(
+            &cfg, &conn, &src, false, ImportMode::Copy, "src-cache", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(first.imported, 1);
+        let cache = db::load_source_cache(&conn, "src-cache").unwrap();
+        assert_eq!(cache.len(), 1);
+        assert!(cache.values().next().unwrap().candidate.contains("\"name\""));
+
+        let second = import_source_with_progress(
+            &cfg, &conn, &src, false, ImportMode::Copy, "src-cache", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(second.imported, 0);
+        assert_eq!(second.skipped, 1, "第二次应命中缓存并走判重跳过");
+        assert_eq!(db::load_source_cache(&conn, "src-cache").unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&src);
     }
 
     #[test]

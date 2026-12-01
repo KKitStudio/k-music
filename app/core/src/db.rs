@@ -90,6 +90,16 @@ pub struct DirCacheRow {
     pub child_dirs: Vec<String>,
 }
 
+/// v0.19.1：单个曲源文件的候选缓存命中信息。
+#[derive(Debug, Clone)]
+pub struct SourceCacheRow {
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    /// `duplicates::Candidate` 的 JSON 快照。
+    pub candidate: String,
+}
+
 /// 连接级 PRAGMA：外键约束 + WAL 读并发所需的 busy_timeout。
 /// WAL 是库文件级持久设置，写连接打开时开启一次即可；每条连接重设无害。
 fn apply_pragmas(conn: &Connection) -> Result<()> {
@@ -199,6 +209,16 @@ fn init_schema(conn: &Connection) -> Result<()> {
             child_count INTEGER NOT NULL,
             audio_count INTEGER NOT NULL,
             child_dirs TEXT NOT NULL
+        );
+        -- v0.19.1：曲源导入 C-like 缓存。命中 (source_id, path, size, mtime) 时复用
+        -- 上次抽取的 Candidate（含标签/音质），跳过 lofty 与 sidecar 探测；判重仍走当前库状态。
+        CREATE TABLE IF NOT EXISTS source_file_cache (
+            source_id TEXT NOT NULL,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            mtime INTEGER NOT NULL,
+            candidate TEXT NOT NULL,
+            PRIMARY KEY (source_id, path)
         );
         "#,
     )?;
@@ -1017,6 +1037,46 @@ pub fn replace_dir_cache(conn: &Connection, rows: &HashMap<String, DirCacheRow>)
     Ok(())
 }
 
+/// v0.19.1：读取单个曲源的文件候选缓存，按路径索引。
+pub fn load_source_cache(conn: &Connection, source_id: &str) -> Result<HashMap<String, SourceCacheRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT path, size, mtime, candidate FROM source_file_cache WHERE source_id=?1",
+    )?;
+    let rows = stmt.query_map(params![source_id], |r| {
+        Ok(SourceCacheRow {
+            path: r.get(0)?,
+            size: r.get(1)?,
+            mtime: r.get(2)?,
+            candidate: r.get(3)?,
+        })
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let row = row?;
+        out.insert(row.path.clone(), row);
+    }
+    Ok(out)
+}
+
+/// v0.19.1：事务化重写某个曲源的候选缓存（先清后插），条目数为源文件数量级。
+pub fn replace_source_cache(
+    conn: &Connection,
+    source_id: &str,
+    rows: &[SourceCacheRow],
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM source_file_cache WHERE source_id=?1", params![source_id])?;
+    for row in rows {
+        tx.execute(
+            "INSERT INTO source_file_cache(source_id,path,size,mtime,candidate)
+             VALUES(?1,?2,?3,?4,?5)",
+            params![source_id, row.path, row.size, row.mtime, row.candidate],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// 播放列表（本地曲库内用户自建，local_id 体系，与网易云同步无关）。
 #[derive(Debug, Clone, Serialize)]
 pub struct PlaylistView {
@@ -1480,6 +1540,36 @@ mod playlist_tests {
         assert_eq!(loaded["/x"].mtime_secs, 123);
         assert_eq!(loaded["/x"].audio_count, 2);
         assert_eq!(loaded["/x"].child_dirs, vec!["/x/sub"]);
+    }
+
+    #[test]
+    fn source_cache_roundtrip() {
+        let c = test_conn();
+        let rows = vec![
+            SourceCacheRow {
+                path: "/src/a.flac".into(),
+                size: 100,
+                mtime: 1000,
+                candidate: "{\"id\":\"a\"}".into(),
+            },
+            SourceCacheRow {
+                path: "/src/b.flac".into(),
+                size: 200,
+                mtime: 2000,
+                candidate: "{\"id\":\"b\"}".into(),
+            },
+        ];
+        replace_source_cache(&c, "src-1", &rows).unwrap();
+        let got = load_source_cache(&c, "src-1").unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got["/src/a.flac"].size, 100);
+        assert_eq!(got["/src/b.flac"].candidate, "{\"id\":\"b\"}");
+        assert!(load_source_cache(&c, "src-other").unwrap().is_empty());
+
+        replace_source_cache(&c, "src-1", &rows[..1]).unwrap();
+        let got = load_source_cache(&c, "src-1").unwrap();
+        assert_eq!(got.len(), 1, "整源重写应清掉已移除文件的旧条目");
+        assert!(got.contains_key("/src/a.flac"));
     }
 
     #[test]

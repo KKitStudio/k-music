@@ -197,7 +197,9 @@ fn collect_sources_into(dir: &Path, out: &mut Vec<SourceItem>) {
     };
     for entry in rd.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // v0.19.2：用目录枚举自带的 file_type，避免 path.is_dir() 每条目一次 stat。
+        let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
+        if is_dir {
             let skip = path
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -613,6 +615,8 @@ fn import_batch(
         Default::default()
     };
     let mut cache_rows: Vec<db::SourceCacheRow> = Vec::new();
+    let mut cache_dirty = false;
+    let mut audio_seen = 0usize;
 
     for item in &items {
         tracker.wait_if_paused();
@@ -624,6 +628,9 @@ fn import_batch(
         match item.kind {
             SourceKind::Audio => {
                 tracker.set_action(default_action);
+                if cache_enabled {
+                    audio_seen += 1;
+                }
                 let path_s = item.path.to_string_lossy().into_owned();
                 // v0.19.1：命中 (source_id, path, size, mtime) 直接复用上次抽取的候选，
                 // 跳过 lofty 标签解析与 sidecar 探测；判重仍按当前库状态执行。
@@ -640,7 +647,14 @@ fn import_batch(
                 };
                 let extracted = match cached {
                     Some(c) => Ok(c),
-                    None => duplicates::candidate_from_audio(cfg, &item.path, mode.into(), origin),
+                    None => {
+                        // v0.19.2：只要出现一次未命中（新增 / size+mtime 变化），
+                        // 批次末尾才需要重写整源缓存；全命中时零写库。
+                        if cache_enabled {
+                            cache_dirty = true;
+                        }
+                        duplicates::candidate_from_audio(cfg, &item.path, mode.into(), origin)
+                    }
                 };
                 match extracted {
                     Ok(mut c) => {
@@ -835,7 +849,8 @@ fn import_batch(
         // 本首（含候选/无候选）处理完毕 → 进度分子 +1。
         tracker.advance();
     }
-    if cache_enabled {
+    // v0.19.2：集合变化（文件被移走 / 新增）也要重写；全命中且集合一致时完全不写库。
+    if cache_enabled && (cache_dirty || source_cache.len() != audio_seen) {
         if let Some(sid) = source_id {
             if let Err(e) = db::replace_source_cache(conn, sid, &cache_rows) {
                 eprintln!("曲源候选缓存写入失败（不影响本次导入）：{e}");
@@ -1010,7 +1025,20 @@ mod import_ncm_tests {
         assert_eq!(first.imported, 1);
         let cache = db::load_source_cache(&conn, "src-cache").unwrap();
         assert_eq!(cache.len(), 1);
+        let cache_path = cache.keys().next().unwrap().clone();
         assert!(cache.values().next().unwrap().candidate.contains("\"name\""));
+
+        // v0.19.2：在非身份字段埋标记。若全命中仍重写缓存，标记会被冲掉；
+        // 保留标记即证明这一轮零写库。
+        let mut value: serde_json::Value =
+            serde_json::from_str(&cache[&cache_path].candidate).unwrap();
+        value["source_lrc"] = serde_json::json!("/MARKER_LRC");
+        let marked = serde_json::to_string(&value).unwrap();
+        conn.execute(
+            "UPDATE source_file_cache SET candidate=?1 WHERE source_id='src-cache'",
+            rusqlite::params![marked],
+        )
+        .unwrap();
 
         let second = import_source_with_progress(
             &cfg, &conn, &src, false, ImportMode::Copy, "src-cache", &ProgressTracker::new(),
@@ -1018,7 +1046,12 @@ mod import_ncm_tests {
         .unwrap();
         assert_eq!(second.imported, 0);
         assert_eq!(second.skipped, 1, "第二次应命中缓存并走判重跳过");
-        assert_eq!(db::load_source_cache(&conn, "src-cache").unwrap().len(), 1);
+        let after = db::load_source_cache(&conn, "src-cache").unwrap();
+        assert_eq!(after.len(), 1);
+        assert!(
+            after[&cache_path].candidate.contains("/MARKER_LRC"),
+            "全命中时不应重写缓存（标记被冲掉说明仍有无谓写库）"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&src);

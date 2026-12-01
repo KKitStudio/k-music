@@ -190,6 +190,11 @@ fn init_schema(conn: &Connection) -> Result<()> {
             FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_dr_path ON download_records(file_path);
+        -- v0.19.2：判重身份索引。existing_for 的 WHERE 用 lower(COALESCE(...)) 与
+        -- duration_ms/1000，表达式必须逐字一致才能命中；避免每首歌一次全表扫描。
+        CREATE INDEX IF NOT EXISTS idx_dr_identity
+            ON download_records(lower(COALESCE(artist,'')), lower(COALESCE(name,'')), duration_ms/1000)
+            WHERE status='downloaded' AND file_path IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_pi_playlist ON playlist_items(playlist_id);
         -- v0.17.8：NCM 转换短路缓存。与 download_records 的 ncm_origin 三列解耦，
         -- 转换后无论入库还是判重跳过都记一条，避免旧库 NULL 列导致短路永不命中、
@@ -2045,6 +2050,31 @@ mod ncm_tests {
             )
             .unwrap();
         assert_eq!(size_idx, "idx_dr_ncm_origin_size");
+    }
+
+    #[test]
+    fn identity_index_is_used_by_existing_for_query() {
+        let c = Connection::open_in_memory().unwrap();
+        init_schema(&c).unwrap();
+        let plan: Vec<String> = c
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                 SELECT local_id FROM download_records
+                 WHERE status='downloaded' AND file_path IS NOT NULL
+                   AND lower(COALESCE(artist,''))=lower(?1)
+                   AND lower(COALESCE(name,''))=lower(?2)
+                   AND duration_ms/1000=?3
+                 ORDER BY unavailable DESC, local_id ASC LIMIT 32",
+            )
+            .unwrap()
+            .query_map(params!["artist", "title", 30i64], |r| r.get(3))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|s| s.contains("idx_dr_identity")),
+            "判重查询应走身份索引，实际计划：{plan:?}"
+        );
     }
 
     #[test]

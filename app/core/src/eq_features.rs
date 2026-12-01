@@ -284,7 +284,10 @@ pub fn gains_from_feature(feature: &EqFeatureFile) -> Vec<f64> {
             if !gain.is_finite() {
                 return 0.0;
             }
-            (gain as f64).clamp(-GAIN_LIMIT, GAIN_LIMIT)
+            // v0.19.3：前端 10 段滑块 step=0.5dB，后端必须落在同一网格，
+            // 否则读数会露出 0.3760494291782879 这类任意精度小数。
+            let quantized = ((gain as f64) * 2.0).round() / 2.0;
+            quantized.clamp(-GAIN_LIMIT, GAIN_LIMIT)
         })
         .collect()
 }
@@ -562,6 +565,27 @@ mod tests {
         assert_eq!(gains.len(), BAND_COUNT);
         assert!(gains.iter().all(|g| g.is_finite()));
         assert!(gains.iter().all(|g| g.abs() <= GAIN_LIMIT));
+    }
+
+    #[test]
+    fn gains_are_quantized_to_half_db_and_clamped() {
+        let mut invalid = EqFeatureFile::default();
+        invalid.band_energy_db[0] = f32::NAN;
+        invalid.band_energy_db[1] = f32::INFINITY;
+        let bad_gains = gains_from_feature(&invalid);
+        assert_eq!(bad_gains.len(), BAND_COUNT);
+        assert!(bad_gains.iter().all(|g| *g == 0.0));
+
+        let mut feature = EqFeatureFile::default();
+        feature.band_energy_db = [
+            0.376, -2.17, 7.31, -9.44, 1.05, -0.66, -99.0, 0.0, 42.0, 3.14,
+        ];
+        let gains = gains_from_feature(&feature);
+        assert_eq!(gains.len(), BAND_COUNT);
+        assert!(gains.iter().all(|g| g.is_finite()));
+        assert!(gains.iter().all(|g| g.abs() <= GAIN_LIMIT));
+        assert!(gains.iter().all(|g| ((g * 2.0) - (g * 2.0).round()).abs() < 1e-9));
+        assert!(gains.iter().any(|g| *g != 0.0 && *g != 3.0 && *g != -3.0));
     }
 
     #[test]

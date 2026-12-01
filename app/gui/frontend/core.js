@@ -2267,13 +2267,22 @@ function ensureEqGraph() {
     return null;
   }
 }
+function quantizeEqGain(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-12, Math.min(12, Math.round(n * 2) / 2));
+}
+function formatEqGain(v) {
+  const n = quantizeEqGain(v);
+  return (n > 0 ? '+' : '') + n;
+}
 function applyEqGains() {
   // 未建图时保持原生 <audio> 链路；已建图则平坦 = 全 0dB 恒等，无需开关。
   if (!eqNodes) return;
   const eq = state.eq || eqDefaultState();
   const now = eqNodes.ctx.currentTime || 0;
   eqNodes.filters.forEach((f, i) => {
-    const g = Number((eq.gains || [])[i]) || 0;
+    const g = quantizeEqGain((eq.gains || [])[i]);
     if (f.gain.setTargetAtTime) f.gain.setTargetAtTime(g, now, 0.01);
     else f.gain.value = g;
   });
@@ -2310,7 +2319,7 @@ async function refreshEqFeatureForCurrentTrack(id) {
   const { data } = await api('/api/eq-features/' + encodeURIComponent(id)).catch(() => ({ data: null }));
   if (current !== id || !state.eq.auto_by_genre) return;
   if (data && data.ok && Array.isArray(data.gains) && data.gains.length === EQ_BANDS.length) {
-    state.eq.gains = data.gains.map((g) => Number(g) || 0);
+    state.eq.gains = data.gains.map((g) => quantizeEqGain(g));
     state.eq.feature_active = true;
     if (!eqIsFlat()) eqEnsureActive();
     applyEqGains();
@@ -2363,7 +2372,8 @@ function saveEqPrefs(immediate) {
     auto_by_genre: !!eq.auto_by_genre,
     auto_analyze_features: eq.auto_analyze_features !== false,
     preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
-    preamp: Number(eq.preamp) || 0, gains: eq.gains.slice(0, EQ_BANDS.length),
+    preamp: Number(eq.preamp) || 0,
+    gains: (eq.gains || []).slice(0, EQ_BANDS.length).map((g) => quantizeEqGain(g)),
   };
   if (eqSaveTimer) { clearTimeout(eqSaveTimer); eqSaveTimer = null; }
   if (immediate) {
@@ -2379,10 +2389,10 @@ function renderEqValues() {
     EQ_BANDS.forEach((_, i) => {
       const s = $(pair[0] + i);
       if (!s) return;
-      const v = Number((state.eq.gains || [])[i]) || 0;
+      const v = quantizeEqGain((state.eq.gains || [])[i]);
       s.value = String(v);
       const t = $(pair[1] + i + '-text');
-      if (t) t.textContent = (v > 0 ? '+' : '') + v;
+      if (t) t.textContent = formatEqGain(v);
     });
   });
   const pre = $('eq-preamp');

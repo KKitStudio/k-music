@@ -85,9 +85,15 @@ if exist tools\dist_readme.md copy /Y tools\dist_readme.md dist\README.md >nul
 echo [3/3] Mirroring frontend into dist\frontend (robocopy /MIR; fallback when incremental build skips build.rs) ...
 if not exist dist\frontend mkdir dist\frontend
 robocopy app\gui\frontend dist\frontend /MIR
-if errorlevel 8 (
-  echo [ERR] Frontend sync failed, robocopy exit code %errorlevel%
+set ROBO_RC=%errorlevel%
+if %ROBO_RC% GEQ 8 (
+  echo [ERR] Frontend sync failed, robocopy exit code %ROBO_RC%
   exit /b 1
+)
+if %ROBO_RC% EQU 0 (
+  echo [INFO] Frontend already in sync - 0 files copied, robocopy rc=0
+) else (
+  echo [INFO] Frontend mirrored - files copied, robocopy rc=%ROBO_RC%
 )
 
 echo [3/3] Preparing dist\plugin (empty dir + README; user tools are never removed) ...

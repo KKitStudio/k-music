@@ -65,6 +65,13 @@ struct NameQuery {
     name: String,
 }
 
+/// `POST /api/scan?force=true`：强制忽略快速扫描缓存、全量枚举并重写目录指纹。
+#[derive(Deserialize)]
+struct ScanQuery {
+    #[serde(default)]
+    force: bool,
+}
+
 /// `GET /api/sources/tracks?id=...`：按曲源 id 取曲目（缺省 = 未指定来源）。
 #[derive(Deserialize)]
 struct SourceTracksQuery {
@@ -94,8 +101,28 @@ where
 
 /// 服务启动后异步跑一次扫描（含孤儿清理），使曲库与磁盘一致（档位②：启动自动扫描）。
 /// 失败仅告警，不阻断服务启动。散落 .ncm 结果写入共享列表，供前端加载时弹窗询问。
-fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mutex<Vec<String>>>) {
+fn spawn_boot_scan(
+    cfg: Config,
+    conn: Arc<Mutex<Connection>>,
+    ncm_found: Arc<Mutex<Vec<String>>>,
+    tracker: crate::progress::ProgressTracker,
+) {
     tokio::spawn(async move {
+        // v0.18.11：胶囊在启动扫描前就置位，前端首屏拉 status 时能立即看到 running+pill，
+        // 不必等 boot scan 结束再轮询，避免自动更新跑完了 UI 却从没出现。
+        let auto_sources: Vec<config::SourceEntry> = if cfg.import.auto_update_sources_on_start {
+            cfg.sources
+                .iter()
+                .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let auto_mode = !auto_sources.is_empty() && !tracker.snapshot().running;
+        if auto_mode {
+            tracker.start_with_mode("启动自动更新曲源", "pill");
+        }
         let scan_cfg = cfg.clone();
         let scan_conn = conn.clone();
         match blocking(move || {
@@ -106,15 +133,8 @@ fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mut
         {
             Ok(stats) => {
                 *ncm_found.lock().unwrap() = stats.loose_ncm;
-                // v0.16.19：开关开启时，扫描结束后串行导入所有启用曲源（静默，不抢占 UI 进度面板）。
-                if cfg.import.auto_update_sources_on_start {
-                    let sources: Vec<config::SourceEntry> = cfg
-                        .sources
-                        .iter()
-                        .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
-                        .cloned()
-                        .collect();
-                    for s in sources {
+                if auto_mode {
+                    for s in auto_sources {
                         let name = s.name.clone();
                         let c_cfg = cfg.clone();
                         let c_conn = conn.clone();
@@ -126,7 +146,7 @@ fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mut
                             ImportMode::Copy
                         };
                         let source_id = s.id.clone();
-                        let tracker = crate::progress::ProgressTracker::new();
+                        tracker.set_source(&format!("启动自动更新：{name}"));
                         let t = tracker.clone();
                         match blocking(move || {
                             let c = c_conn.lock().unwrap();
@@ -144,9 +164,15 @@ fn spawn_boot_scan(cfg: Config, conn: Arc<Mutex<Connection>>, ncm_found: Arc<Mut
                             Err(e) => eprintln!("启动自动导入曲源 {} 失败：{e}", name),
                         }
                     }
+                    tracker.finish();
                 }
             }
-            Err(e) => eprintln!("启动自动扫描失败：{e}"),
+            Err(e) => {
+                if auto_mode {
+                    tracker.finish();
+                }
+                eprintln!("启动自动扫描失败：{e}");
+            }
         }
     });
 }
@@ -421,8 +447,15 @@ fn build_router(
 ) -> Router {
     let downloads = Arc::new(DownloadManager::new(&config_path));
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
-    // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表。
-    spawn_boot_scan(cfg.clone(), conn.clone(), last_ncm_found.clone());
+    let import_progress = crate::progress::ProgressTracker::new();
+    // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
+    // 自动更新与手动导入共用一份 tracker，避免进度串台。
+    spawn_boot_scan(
+        cfg.clone(),
+        conn.clone(),
+        last_ncm_found.clone(),
+        import_progress.clone(),
+    );
     let state = AppState {
         cfg: Arc::new(Mutex::new(cfg)),
         conn,
@@ -434,7 +467,7 @@ fn build_router(
         config_status: Arc::new(Mutex::new(config_status)),
         downloads,
         last_ncm_found,
-        import_progress: crate::progress::ProgressTracker::new(),
+        import_progress,
     };
     Router::new()
         .route("/api/tracks", get(tracks_handler))
@@ -569,7 +602,25 @@ fn escape_for_inline_script(json: &str) -> String {
 
 #[cfg(test)]
 mod boot_appearance_tests {
-    use super::escape_for_inline_script;
+    use super::{escape_for_inline_script, find_source_by_path, source_path_key};
+    use crate::config::SourceEntry;
+
+    #[test]
+    fn source_path_key_normalizes_separator_case_and_trailing_slash() {
+        assert_eq!(source_path_key(r"E:\CloudMusic"), source_path_key("e:/cloudmusic/"));
+        assert_ne!(source_path_key(r"E:\CloudMusic"), source_path_key(r"E:\CloudMusic2"));
+    }
+
+    #[test]
+    fn find_source_by_path_matches_normalized_path() {
+        let mk = |id: &str, path: &str| SourceEntry {
+            id: id.into(), name: "CloudMusic".into(), path: path.into(),
+            is_netease: true, mode: "copy".into(), enabled: true, watch: false,
+        };
+        let list = vec![mk("src-a", r"E:\CloudMusic"), mk("src-b", r"D:\Other")];
+        assert_eq!(find_source_by_path(&list, "e:/cloudmusic/").unwrap().id, "src-a");
+        assert!(find_source_by_path(&list, r"F:\CloudMusic").is_none());
+    }
 
     #[test]
     fn script_terminator_is_escaped() {
@@ -631,6 +682,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let min_size_kb = cfg_guard.import.min_size_kb;
     let min_duration_sec = cfg_guard.import.min_duration_sec;
     let auto_update_sources_on_start = cfg_guard.import.auto_update_sources_on_start;
+    let fast_scan = cfg_guard.import.fast_scan;
     let track_columns = cfg_guard.ui.track_columns.clone();
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
     // 布局风格（4 视图各自独立）与歌曲列表列宽占比（%）。
@@ -644,6 +696,10 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let group_collapsed = cfg_guard.ui.group_collapsed;
     let volume = cfg_guard.ui.volume;
     let muted = cfg_guard.ui.muted;
+    // v0.18.0：均衡器偏好由 [playback].eq 权威给出，启动回显供前端还原面板。
+    let eq = cfg_guard.playback.eq.clone();
+    // v0.18.10：启动自动播放开关（app 级 [playback]，默认关）。
+    let auto_play_on_start = cfg_guard.playback.auto_play_on_start;
     // FR-25：歌曲信息栏收起态（与侧栏 / 音量同属 app 级 [ui]）。
     let detail_collapsed = cfg_guard.ui.detail_collapsed;
     // FR-30：联网总闸 / 版本检测（默认全关；前端 refreshStatus() 据此决定是否发起唯一一次外部 GET）。
@@ -694,6 +750,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "min_size_kb": min_size_kb,
             "min_duration_sec": min_duration_sec,
             "auto_update_sources_on_start": auto_update_sources_on_start,
+            "fast_scan": fast_scan,
             "layout_styles": layout_styles,
             "column_widths": column_widths,
             "appearance": appearance,
@@ -704,6 +761,8 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "group_collapsed": group_collapsed,
             "volume": volume,
             "muted": muted,
+            "eq": eq,
+            "auto_play_on_start": auto_play_on_start,
             "detail_collapsed": detail_collapsed,
             "network_enabled": network_enabled,
             "update_check_enabled": update_check_enabled,
@@ -726,14 +785,11 @@ async fn status_handler(State(st): State<AppState>) -> Response {
 
 /// 读取播放状态（跨重启恢复队列与位置）。失效 id → 后端返回 `state: null`，前端按「无队列」处理。
 async fn playstate_get_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.clone();
-    let conn = st.conn.clone();
-    let state = blocking(move || {
-        let g = cfg.lock().unwrap();
-        let c = conn.lock().unwrap();
-        crate::playstate::load(&g, &c)
-    })
-    .await;
+    // v0.18.5：配置在 async 侧 clone 后即释放 guard，且校验只读 → 走 WAL 读连接。
+    // 旧写法在 blocking 线程持 cfg 等写库锁，导入整批持锁时会拖住所有同步等 cfg 的 handler。
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.read_conn.clone();
+    let state = blocking(move || crate::playstate::load(&cfg, &conn.lock().unwrap())).await;
     axum::Json(serde_json::json!({ "ok": true, "state": state })).into_response()
 }
 
@@ -744,25 +800,18 @@ async fn playstate_post_handler(
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
     if body.get("clear").and_then(|v| v.as_bool()) == Some(true) {
-        let cfg = st.cfg.clone();
-        let res = blocking(move || {
-            let g = cfg.lock().unwrap();
-            crate::playstate::clear(&g)
-        })
-        .await;
+        let cfg = st.cfg.lock().unwrap().clone();
+        let res = blocking(move || crate::playstate::clear(&cfg)).await;
         return match res {
             Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
             Err(e) => err_json(&format!("清空播放状态失败：{e}")),
         };
     }
-    let cfg = st.cfg.clone();
-    let conn = st.conn.clone();
-    let res = blocking(move || {
-        let g = cfg.lock().unwrap();
-        let c = conn.lock().unwrap();
-        crate::playstate::save(&g, &c, &body)
-    })
-    .await;
+    // v0.18.5：同上——cfg 先 clone 再进 blocking，校验走 WAL 读连接；
+    // 点随机 / 循环触发的 savePlaystate 不再持 cfg 等导入的写库锁。
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.read_conn.clone();
+    let res = blocking(move || crate::playstate::save(&cfg, &conn.lock().unwrap(), &body)).await;
     match res {
         Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => err_json(&format!("保存播放状态失败：{e}")),
@@ -787,17 +836,17 @@ async fn playlist_export_handler(
     if body.dir.trim().is_empty() {
         return err_json("导出目录不能为空");
     }
+    // v0.18.5：cfg 在 async 侧 clone 后释放，避免 blocking 线程持 cfg 等读连接（锁序归一）。
+    let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.read_conn.clone();
-    let cfg = st.cfg.clone();
     let res = blocking(move || -> Result<serde_json::Value> {
         let c = conn.lock().unwrap();
-        let g = cfg.lock().unwrap();
         let name: String = c
             .query_row("SELECT name FROM playlists WHERE id=?1", rusqlite::params![id], |r| r.get(0))
             .map_err(|_| anyhow::anyhow!("播放列表不存在或已被删除"))?;
         let tracks = db::get_playlist_tracks(&c, id)?;
-        let root = g.paths.download_root.clone();
-        let lib_name = g.library.name.clone();
+        let root = cfg.paths.download_root.clone();
+        let lib_name = cfg.library.name.clone();
         let backup = crate::playlist_io::build_backup(&name, &lib_name, &root, &tracks);
         let json_text = serde_json::to_string_pretty(&backup)?;
         let m3u8_text = crate::playlist_io::build_m3u8(&name, &tracks, &root);
@@ -836,13 +885,13 @@ async fn playlist_import_handler(
 ) -> Response {
     let file = PathBuf::from(body.file.trim());
     let name_override = body.name.trim().to_string();
+    // v0.18.5：锁序统一为「先 clone cfg 释放，再拿连接」，消除与 playstate 旧写法的 ABBA 隐患。
+    let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
-    let cfg = st.cfg.clone();
     let res = blocking(move || -> Result<serde_json::Value> {
         let parsed = crate::playlist_io::parse_file(&file)?;
         let c = conn.lock().unwrap();
-        let g = cfg.lock().unwrap();
-        let root = g.paths.download_root.clone();
+        let root = cfg.paths.download_root.clone();
         let resolved = crate::playlist_io::resolve(&c, &root, &parsed)?;
         if resolved.local_ids.is_empty() {
             anyhow::bail!("没有匹配到任何本地曲目，未创建播放列表");
@@ -1304,13 +1353,16 @@ async fn cover_handler(State(st): State<AppState>, AxumPath(local_id): AxumPath<
     }
 }
 
-async fn scan_handler(State(st): State<AppState>) -> Response {
+async fn scan_handler(
+    State(st): State<AppState>,
+    Query(query): Query<ScanQuery>,
+) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
     let cfg_for_count = cfg.clone();
     let conn = st.conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
-        library::scan_library(&cfg, &c)
+        library::scan_library_with_options(&cfg, &c, query.force)
     })
     .await;
     match res {
@@ -2486,6 +2538,7 @@ fn import_prefs_json(import: &config::ImportConfig) -> serde_json::Value {
         "min_size_kb": import.min_size_kb,
         "min_duration_sec": import.min_duration_sec,
         "auto_update_sources_on_start": import.auto_update_sources_on_start,
+        "fast_scan": import.fast_scan,
     })
 }
 
@@ -2525,6 +2578,9 @@ async fn import_prefs_post_handler(
     if let Some(v) = body.get("auto_update_sources_on_start").and_then(|v| v.as_bool()) {
         import.auto_update_sources_on_start = v;
     }
+    if let Some(v) = body.get("fast_scan").and_then(|v| v.as_bool()) {
+        import.fast_scan = v;
+    }
     import.sanitize();
     if let Err(e) = config::save_import_in_place(&app_cp, &import) {
         return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
@@ -2550,6 +2606,10 @@ fn playback_prefs_json(p: &config::PlaybackConfig) -> serde_json::Value {
         "auto_playlist_count": p.auto_playlist_count,
         "volume": p.volume,
         "muted": p.muted,
+        // v0.18.0：均衡器偏好随播放偏好一起读回（老配置回退全平坦 / 全关）。
+        "eq": p.eq,
+        // v0.18.10：启动自动播放开关（老配置回退 false）。
+        "auto_play_on_start": p.auto_play_on_start,
     })
 }
 
@@ -2573,6 +2633,22 @@ async fn playback_prefs_post_handler(
     }
     if let Some(v) = body.get("muted").and_then(|v| v.as_bool()) {
         pref.muted = v;
+    }
+    if let Some(v) = body.get("auto_play_on_start").and_then(|v| v.as_bool()) {
+        pref.auto_play_on_start = v;
+    }
+    // v0.18.0：eq 为部分更新（字段缺省沿用当前值），坏值忽略、不破坏既有偏好。
+    if let Some(obj) = body.get("eq").and_then(|v| v.as_object()) {
+        if let Ok(cur) = serde_json::to_value(&pref.eq) {
+            if let Some(mut merged) = cur.as_object().cloned() {
+                for (k, val) in obj {
+                    merged.insert(k.clone(), val.clone());
+                }
+                if let Ok(eq) = serde_json::from_value::<config::EqConfig>(serde_json::Value::Object(merged)) {
+                    pref.eq = eq;
+                }
+            }
+        }
     }
     pref.sanitize();
     if let Err(e) = config::save_playback_in_place(&app_cp, &pref) {
@@ -2852,6 +2928,22 @@ async fn import_resume_handler(State(st): State<AppState>) -> Response {
 // 曲库来源管理（app 级 [[sources]]，就地写入，旧字段 / 旧端点全部保留）
 // ============================================================
 
+/// 曲源路径去重键：统一分隔符 + 去尾部斜杠 + ASCII 小写（Windows 路径大小写不敏感）。
+fn source_path_key(path: &str) -> String {
+    path.replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// 按规范化路径找已存在的曲源（新增时的幂等判重，避免同名同路径重复堆积）。
+fn find_source_by_path<'a>(
+    sources: &'a [config::SourceEntry],
+    path: &str,
+) -> Option<&'a config::SourceEntry> {
+    let key = source_path_key(path);
+    sources.iter().find(|s| source_path_key(&s.path) == key)
+}
+
 /// 单条来源的 JSON 形态（前端列表 / 详情共用）。
 fn source_json(s: &config::SourceEntry) -> serde_json::Value {
     serde_json::json!({
@@ -2997,6 +3089,17 @@ async fn sources_create_handler(
         .unwrap_or(true);
 
     let current = st.cfg.lock().unwrap().sources.clone();
+    // v0.18.1：同路径已存在则直接返回那条，不新增、不写盘；typo 大小写 / 尾斜杠视为同一路径。
+    if let Some(existing) = find_source_by_path(&current, &path) {
+        return axum::Json(serde_json::json!({
+            "ok": true,
+            "duplicated": true,
+            "source": source_json(existing),
+            "sources": current.iter().map(source_json).collect::<Vec<_>>(),
+            "ncm_found": probe.ncm_found
+        }))
+        .into_response();
+    }
     let watch = body
         .get("watch")
         .and_then(|v| v.as_bool())
@@ -3016,6 +3119,7 @@ async fn sources_create_handler(
     match persist_sources(&st, &next) {
         Ok(list) => axum::Json(serde_json::json!({
             "ok": true,
+            "duplicated": false,
             "source": source_json(&entry),
             "sources": list.iter().map(source_json).collect::<Vec<_>>(),
             "ncm_found": probe.ncm_found

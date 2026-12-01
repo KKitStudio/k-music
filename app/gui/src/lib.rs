@@ -417,6 +417,9 @@ pub fn run() {
             let geom = saved_geometry.filter(|g| window_state::visible_on_any_monitor(g, &monitors));
             let win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(uri))
                 .title(mt_core::app::title())
+                // v0.18.10：允许「启动后自动播放」在无用户手势时开始播放。
+                // 自定义参数会覆盖 wry 默认禁用段，必须原样保留后再追加。
+                .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required")
                 // #33：默认几何必须等于「能显示全」的硬下限，别再硬编码 1100（< MIN_W）。
                 .inner_size(window_state::DEFAULT_W as f64, window_state::DEFAULT_H as f64)
                 // #32：隐藏 Windows 原生标题栏（与 modern 深色 rail / 米色 stage 割裂），

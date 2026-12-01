@@ -746,7 +746,6 @@ body.col-resizing * { cursor: col-resize !important; }
   background: var(--primary); color: var(--on-primary, #fff);
 }
 .player .cbtns #btn-play:hover { background: var(--primary-dark, var(--primary)); color: var(--on-primary, #fff); }
-.player .cbtns .md-btn.is-active { background: transparent; color: var(--primary); border-color: transparent; }
 /* 进度条：3px 渐变轨道 + hover/focus 才显形的圆点；--p 由 timeupdate 顺带写入。 */
 #seek {
   flex: 1; min-width: 60px; height: 16px;
@@ -768,6 +767,14 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
 .player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
 .player-extras .md-btn.is-active { background: transparent; color: var(--primary); }
+/* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，常驻主色作为模式指示。
+   替代原 emoji 图标（CSS color 对彩色 emoji 无效，导致开/关图标无变化）。 */
+#btn-mode { color: var(--primary); }
+#btn-mode .mode-icon { width: 16px; height: 16px; display: none; }
+#btn-mode[data-mode="sequential"] .mode-seq,
+#btn-mode[data-mode="loop-all"] .mode-loop-all,
+#btn-mode[data-mode="loop-one"] .mode-loop-one,
+#btn-mode[data-mode="shuffle"] .mode-shuffle { display: block; }
 .player-extras .volume-mute-btn { width: 28px; height: 28px; padding: 0; font-size: 14px; flex: none; }
 
 /* ---------- 播放队列面板 ---------- */
@@ -842,8 +849,8 @@ body.col-resizing * { cursor: col-resize !important; }
   overflow-y: auto; border: 1px solid var(--divider); border-radius: 8px; font-size: 12px; }
 .pl-dialog-report li { padding: 3px 0; color: var(--text-soft); }
 
-/* ---------- 歌词面板（播放器上方浮层） ---------- */
-.lyrics-drawer {
+/* ---------- 歌词 / 均衡器面板（播放器上方浮层，共用 --lyrics-alpha 半透明规则） ---------- */
+.lyrics-drawer, .eq-drawer {
   position: fixed; right: 18px; bottom: 86px; z-index: 40;
   width: min(420px, calc(100vw - 36px)); max-height: 46vh;
   display: flex; flex-direction: column; overflow: hidden;
@@ -856,7 +863,7 @@ body.col-resizing * { cursor: col-resize !important; }
   border: 1px solid var(--divider);
   border-radius: var(--radius); box-shadow: var(--shadow-lg);
 }
-.lyrics-drawer[hidden] { display: none; }
+.lyrics-drawer[hidden], .eq-drawer[hidden] { display: none; }
 .lyrics-head {
   display: flex; align-items: center; gap: 10px;
   padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--divider);
@@ -1185,6 +1192,52 @@ input[type="radio"], input[type="checkbox"] {
 }
 .playback-count-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
 
+/* v0.18.0 b 级：设置 → 播放 → 均衡器（10 段图示 EQ，全部走现有 CSS 令牌） */
+/* v0.18.3：自动开关在左、预设/重置在右同排；自动开启时预设灰显禁用。 */
+.eq-switches { display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: space-between; align-items: center; }
+.eq-switches .copy-opt { margin: 0; }
+.eq-preset-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; font-size: 13px; }
+.eq-preset-row[hidden] { display: none; }
+.eq-preset-row label { color: var(--text-soft); }
+.eq-select {
+  height: 30px; padding: 0 8px; font-size: 13px;
+  border: 1px solid var(--divider); border-radius: 8px;
+  background: var(--surface); color: var(--text);
+}
+.eq-select:disabled { opacity: .45; cursor: not-allowed; }
+/* v0.18.4：自动态下标签 + 下拉整行灰显（设置页与浮窗容器都投射 eq-auto-on）。 */
+.eq-auto-on .eq-preset-row { opacity: .45; }
+.eq-current { display: block; margin-top: 6px; font-size: 12px; color: var(--text-soft); }
+.eq-current[hidden] { display: none; }
+.eq-quick-body .eq-current { margin: 8px 0 0; line-height: 1.4; }
+.eq-bands {
+  display: grid; grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px; margin-top: 14px; padding: 10px 6px 6px;
+  border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-2);
+}
+.eq-band { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.eq-gain, .eq-freq { font-size: 11px; color: var(--text-soft); white-space: nowrap; }
+.eq-band input[type="range"] {
+  writing-mode: vertical-lr; direction: rtl;
+  width: 18px; height: 104px; margin: 0;
+  accent-color: var(--primary); cursor: pointer;
+}
+.eq-preamp-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; }
+.eq-preamp-row label { color: var(--text-soft); }
+.eq-preamp-row input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--primary); }
+.eq-preamp-row span { min-width: 42px; text-align: right; color: var(--text-soft); font-size: 12px; }
+.eq-actions { display: flex; gap: 8px; margin-top: 12px; }
+/* v0.18.2：播放栏「EQ」快捷抽屉（精简版，前级增益只在设置页） */
+.eq-drawer { width: min(380px, calc(100vw - 36px)); max-height: min(300px, 60vh); }
+.eq-quick-body { padding: 10px 12px 12px; overflow-y: auto; min-height: 0; }
+.eq-quick-body .eq-switches { gap: 8px; }
+.eq-quick-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.eq-quick-body .eq-preset-row { margin: 0; }
+.eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; }
+.eq-quick-body .eq-band input[type="range"] { height: 80px; }
+.eq-quick-body .eq-actions { justify-content: flex-end; margin-top: 8px; }
+#btn-eq.is-active, #btn-lyrics.is-active { color: var(--primary); }
+
 /* ---------- 布局风格选择 ---------- */
 /* 每个页面一行：页面名 + 「横向 / 纵向」分段控件。 */
 .layout-style-list { display: flex; flex-direction: column; gap: 10px; }
@@ -1432,7 +1485,8 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal #ap-skin-pick, #settings-modal #ap-skin-clear,
 #settings-modal #set-change-library, #settings-modal #set-name-apply, #settings-modal #set-apply-scheme,
 #settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
-#settings-modal #set-apply-playback, #settings-modal #set-update-check-now,
+#settings-modal #set-apply-playback, #settings-modal #eq-apply, #settings-modal #eq-reset,
+#settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
 #settings-modal #src-save, #settings-modal #src-import,
 #settings-modal #src-delete, #settings-modal #src-dup-apply,

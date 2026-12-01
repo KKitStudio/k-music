@@ -137,6 +137,10 @@ pub struct ImportProgress {
     pub cancelled: bool,
     /// 用户已请求暂停（协作式挂起导入线程）。前端据此显示「已暂停」。
     pub paused: bool,
+    /// v0.18.11：UI 呈现模式。手动任务恒为 `panel`（展开右下角面板）；
+    /// 启动自动更新为 `pill`（仅胶囊、点击胶囊才展开）。
+    #[serde(default)]
+    pub ui_mode: String,
 }
 
 /// 日志保留上限（防止长时间导入导致内存与响应体无限膨胀）。
@@ -192,7 +196,13 @@ impl ProgressTracker {
     }
 
     /// 开始一次导入：重置计数并置 `running=true`，同时清掉上一次的停止/暂停请求。
+    /// 手动入口默认展开面板（`panel`）。
     pub fn start(&self, source: &str) {
+        self.start_with_mode(source, "panel");
+    }
+
+    /// v0.18.11：与 `start` 相同，但显式指定 UI 模式。启动自动更新传 `pill`。
+    pub fn start_with_mode(&self, source: &str, ui_mode: &str) {
         self.cancel.store(false, Ordering::Relaxed);
         self.pause.store(false, Ordering::Relaxed);
         {
@@ -200,6 +210,7 @@ impl ProgressTracker {
             *g = ImportProgress {
                 running: true,
                 source: source.to_string(),
+                ui_mode: ui_mode.to_string(),
                 ..Default::default()
             };
         }
@@ -453,6 +464,18 @@ mod tests {
         assert_eq!(s.imported, 0);
         assert_eq!(s.total, 0);
         assert!(s.recent.is_empty());
+    }
+
+    #[test]
+    fn ui_mode_defaults_to_panel_and_can_be_pill() {
+        let t = ProgressTracker::new();
+        t.start("手动导入");
+        assert_eq!(t.snapshot().ui_mode, "panel");
+        t.start_with_mode("启动自动更新", "pill");
+        assert_eq!(t.snapshot().ui_mode, "pill");
+        assert_eq!(t.snapshot().source, "启动自动更新");
+        t.start("后续手动导入");
+        assert_eq!(t.snapshot().ui_mode, "panel", "新一轮手动任务必须复位为展开态");
     }
 
     #[test]

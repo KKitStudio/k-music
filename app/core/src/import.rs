@@ -17,7 +17,7 @@ use crate::Result;
 use crate::is_playable_audio;
 use anyhow::anyhow;
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ pub enum ImportMode {
     Move,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ImportResult {
     pub imported: u32,
     pub skipped: u32,
@@ -79,6 +79,59 @@ fn metadata_mtime_secs(md: &std::fs::Metadata) -> i64 {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// v0.19.4：曲源目录树指纹。只 stat 目录、数目录项，不解析文件内容；
+/// 与 `collect_sources` 一样跳过 `.mt` / trash / pending-duplicates。
+fn source_dir_fingerprint(dir: &Path, out: &mut Vec<db::DirCacheRow>) -> Result<()> {
+    let md = std::fs::metadata(dir)?;
+    let mut child_count = 0i64;
+    let mut child_dirs: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            child_count += 1;
+            let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
+            if !is_dir {
+                continue;
+            }
+            let path = entry.path();
+            let skip = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| matches!(n, ".mt" | "trash" | "pending-duplicates"))
+                .unwrap_or(false);
+            if !skip {
+                child_dirs.push(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    child_dirs.sort();
+    out.push(db::DirCacheRow {
+        dir_path: dir.to_string_lossy().into_owned(),
+        mtime_secs: metadata_mtime_secs(&md),
+        child_count,
+        audio_count: 0,
+        child_dirs: child_dirs.clone(),
+    });
+    for p in child_dirs {
+        source_dir_fingerprint(Path::new(&p), out)?;
+    }
+    Ok(())
+}
+
+/// v0.19.4：目录指纹比对。mtime 只取秒，故同时比子项数与子目录清单。
+fn fingerprints_match(current: &[db::DirCacheRow], saved: &[db::DirCacheRow]) -> bool {
+    let mut a = current.to_vec();
+    let mut b = saved.to_vec();
+    a.sort_by(|x, y| x.dir_path.cmp(&y.dir_path));
+    b.sort_by(|x, y| x.dir_path.cmp(&y.dir_path));
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|(x, y)| {
+            x.dir_path == y.dir_path
+                && x.mtime_secs == y.mtime_secs
+                && x.child_count == y.child_count
+                && x.child_dirs == y.child_dirs
+        })
 }
 
 // 只有「没有进入 candidates」的源文件需要阶段②单独结算进度；
@@ -350,8 +403,23 @@ pub fn import_source_with_progress_options(
     if !source_dir.is_dir() {
         anyhow::bail!("来源目录不存在或不可访问：{}", source_dir.display());
     }
-    if is_netease {
-        return import_folder_with_progress_from_source_options(
+    let rev_before = db::library_rev(conn)?;
+    if force {
+        db::clear_source_state(conn, source_id)?;
+    } else if let Some(state) = db::load_source_state(conn, source_id)? {
+        let mut dirs = Vec::new();
+        if state.lib_rev == rev_before
+            && source_dir_fingerprint(source_dir, &mut dirs).is_ok()
+            && fingerprints_match(&dirs, &state.dirs)
+        {
+            // 整源跳过是"这一轮没有做任何事"，计数必须全零；不能回放上次结果，
+            // 否则前端会每次都显示"新增 N 首"。last_result 仅留作诊断。
+            tracker.set_total(0);
+            return Ok(ImportResult::default());
+        }
+    }
+    let result = if is_netease {
+        import_folder_with_progress_from_source_options(
             cfg,
             conn,
             source_dir,
@@ -360,18 +428,32 @@ pub fn import_source_with_progress_options(
             Some(source_id),
             tracker,
             force,
-        );
+        )
+    } else {
+        import_folder_with_progress_from_source_options(
+            cfg,
+            conn,
+            source_dir,
+            mode,
+            Origin::Manual,
+            Some(source_id),
+            tracker,
+            force,
+        )
+    };
+    if let Ok(ref imported) = result {
+        let mut dirs = Vec::new();
+        if source_dir_fingerprint(source_dir, &mut dirs).is_ok() {
+            let state = db::SourceState {
+                source_id: source_id.to_string(),
+                lib_rev: db::library_rev(conn)?,
+                dirs,
+                last_result: serde_json::to_string(imported)?,
+            };
+            db::save_source_state(conn, &state)?;
+        }
     }
-    import_folder_with_progress_from_source_options(
-        cfg,
-        conn,
-        source_dir,
-        mode,
-        Origin::Manual,
-        Some(source_id),
-        tracker,
-        force,
-    )
+    result
 }
 
 /// 导入一个 .ncm 文件（单文件批次）：有工具则转换后入库、原件保留；无工具则跳过留源目录。
@@ -617,6 +699,18 @@ fn import_batch(
     let mut cache_rows: Vec<db::SourceCacheRow> = Vec::new();
     let mut cache_dirty = false;
     let mut audio_seen = 0usize;
+    // v0.19.4：带曲源归属的导入一次性加载库内身份索引，跨流式单曲候选复用。
+    let mut identity_index: Option<duplicates::IdentityIndex> = if source_id.is_some() {
+        match duplicates::IdentityIndex::load(conn) {
+            Ok(index) => Some(index),
+            Err(e) => {
+                eprintln!("曲源判重索引加载失败，回退逐首 SQL：{e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     for item in &items {
         tracker.wait_if_paused();
@@ -820,7 +914,11 @@ fn import_batch(
                 meta: vec![meta],
                 res: RefCell::new(ImportResult::default()),
             };
-            duplicates::finalize_with_hook(cfg, conn, std::slice::from_ref(&c), Some(&hook))?;
+            if let Some(ref mut index) = identity_index {
+                duplicates::finalize_with_hook_indexed(cfg, conn, std::slice::from_ref(&c), Some(&hook), index)?;
+            } else {
+                duplicates::finalize_with_hook(cfg, conn, std::slice::from_ref(&c), Some(&hook))?;
+            }
             merge_result(&mut res, hook.res.into_inner());
         } else if let Some(p) = prepared {
             match p {
@@ -1045,13 +1143,31 @@ mod import_ncm_tests {
         )
         .unwrap();
         assert_eq!(second.imported, 0);
-        assert_eq!(second.skipped, 1, "第二次应命中缓存并走判重跳过");
+        assert_eq!(second.skipped, 0, "v0.19.4 整源跳过应零计数（不再回放上次结果）");
         let after = db::load_source_cache(&conn, "src-cache").unwrap();
         assert_eq!(after.len(), 1);
         assert!(
             after[&cache_path].candidate.contains("/MARKER_LRC"),
             "全命中时不应重写缓存（标记被冲掉说明仍有无谓写库）"
         );
+
+        // v0.19.4：库版本变化（模拟用户在曲库里删歌）必须让整源跳过失效。
+        let rev0 = db::library_rev(&conn).unwrap();
+        conn.execute("DELETE FROM download_records", []).unwrap();
+        assert!(db::library_rev(&conn).unwrap() > rev0, "触发器应单调递增 lib_rev");
+        let third = import_source_with_progress(
+            &cfg, &conn, &src, false, ImportMode::Copy, "src-cache", &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(third.imported, 1, "库变化后应从曲源恢复曲目");
+
+        // force 绕过整源跳过：回到逐文件缓存 + 判重路径，报告 skipped=1。
+        let forced = import_source_with_progress_options(
+            &cfg, &conn, &src, false, ImportMode::Copy, "src-cache", &ProgressTracker::new(), true,
+        )
+        .unwrap();
+        assert_eq!(forced.imported, 0);
+        assert_eq!(forced.skipped, 1, "force 应绕过整源跳过并走判重");
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&src);
@@ -1210,7 +1326,7 @@ mod import_ncm_tests {
         )
         .unwrap();
         assert_eq!(second.imported, 0, "已转换 ncm 不应重复入库");
-        assert_eq!(second.skipped, 1);
+        assert_eq!(second.skipped, 0, "v0.19.4 整源跳过零计数");
         assert_eq!(second.ncm_skipped, 0, "已转换短路不是未配置工具跳过");
 
         // 同名 .ncm 被更高清版本覆盖（size 变大）：不得短路，重新转换入库。
@@ -1220,8 +1336,9 @@ mod import_ncm_tests {
         assert!(!db::ncm_processed_exists(
             &conn, "src-dedup", "trackD.ncm", hq_bytes.len() as i64,
         ).unwrap(), "高清版 size 不同，不应命中短路");
-        let third = import_source_with_progress(
-            &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
+        // 原地改写 .ncm（目录结构未变）按既定口径只能靠 force 发现。
+        let third = import_source_with_progress_options(
+            &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(), true,
         )
         .unwrap();
         // 假样本转换出的音频与库内等价 → 判重 Skipped（不应重复入库）；
@@ -1236,7 +1353,7 @@ mod import_ncm_tests {
             &cfg, &conn, &src, true, ImportMode::Copy, "src-dedup", &ProgressTracker::new(),
         )
         .unwrap();
-        assert_eq!(fourth.skipped, 1, "同版本高清 ncm 应命中短路");
+        assert_eq!(fourth.skipped, 0, "v0.19.4 整源跳过零计数（等效于无需转换/入库）");
 
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_file(&sample);

@@ -5,7 +5,7 @@ use anyhow::bail;
 use rusqlite::{Connection, OptionalExtension, params};
 /// 再导出连接类型，便于 CLI/GUI 在不直接依赖 rusqlite 的情况下引用。
 pub use rusqlite::Connection as SqliteConnection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,7 +81,7 @@ pub struct CreatedAtFix {
 
 /// 快速扫描的目录指纹：mtime + 子项数命中时整棵子树跳过文件枚举，
 /// 仅按 `child_dirs` 递归到各子目录继续做指纹比对。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirCacheRow {
     pub dir_path: String,
     pub mtime_secs: i64,
@@ -98,6 +98,16 @@ pub struct SourceCacheRow {
     pub mtime: i64,
     /// `duplicates::Candidate` 的 JSON 快照。
     pub candidate: String,
+}
+
+/// v0.19.4：曲源整源跳过状态。`dirs` 为源目录树的指纹清单，
+/// `last_result` 为上次 `ImportResult` 的 JSON，跳过时原样回放计数。
+#[derive(Debug, Clone)]
+pub struct SourceState {
+    pub source_id: String,
+    pub lib_rev: i64,
+    pub dirs: Vec<DirCacheRow>,
+    pub last_result: String,
 }
 
 /// 连接级 PRAGMA：外键约束 + WAL 读并发所需的 busy_timeout。
@@ -195,6 +205,27 @@ fn init_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_dr_identity
             ON download_records(lower(COALESCE(artist,'')), lower(COALESCE(name,'')), duration_ms/1000)
             WHERE status='downloaded' AND file_path IS NOT NULL;
+        -- v0.19.4：库版本计数器。用触发器覆盖所有 download_records 写路径，
+        -- 曲源整源跳过据此判断"库未变"，避免漏 bump 导致删歌后不再从曲源恢复。
+        CREATE TABLE IF NOT EXISTS library_meta (
+            key TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO library_meta(key, value) VALUES('lib_rev', 0);
+        CREATE TRIGGER IF NOT EXISTS trg_dr_rev_ins AFTER INSERT ON download_records
+            BEGIN UPDATE library_meta SET value=value+1 WHERE key='lib_rev'; END;
+        CREATE TRIGGER IF NOT EXISTS trg_dr_rev_upd AFTER UPDATE ON download_records
+            BEGIN UPDATE library_meta SET value=value+1 WHERE key='lib_rev'; END;
+        CREATE TRIGGER IF NOT EXISTS trg_dr_rev_del AFTER DELETE ON download_records
+            BEGIN UPDATE library_meta SET value=value+1 WHERE key='lib_rev'; END;
+        -- 曲源级状态：目录指纹 + 上次导入时的库版本 + 上次结果快照，用于整源跳过。
+        CREATE TABLE IF NOT EXISTS source_state (
+            source_id TEXT PRIMARY KEY,
+            lib_rev INTEGER NOT NULL,
+            dirs TEXT NOT NULL,
+            last_result TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_pi_playlist ON playlist_items(playlist_id);
         -- v0.17.8：NCM 转换短路缓存。与 download_records 的 ncm_origin 三列解耦，
         -- 转换后无论入库还是判重跳过都记一条，避免旧库 NULL 列导致短路永不命中、
@@ -1079,6 +1110,66 @@ pub fn replace_source_cache(
         )?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// v0.19.4：当前库版本（由 `download_records` 上的触发器单调递增）。
+pub fn library_rev(conn: &Connection) -> Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM library_meta WHERE key='lib_rev'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// v0.19.4：读取曲源整源跳过状态。
+pub fn load_source_state(conn: &Connection, source_id: &str) -> Result<Option<SourceState>> {
+    let row: Option<(i64, String, String)> = conn
+        .query_row(
+            "SELECT lib_rev, dirs, last_result FROM source_state WHERE source_id=?1",
+            params![source_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(lib_rev, dirs, last_result)| SourceState {
+        source_id: source_id.to_string(),
+        lib_rev,
+        dirs: serde_json::from_str(&dirs).unwrap_or_default(),
+        last_result,
+    }))
+}
+
+/// v0.19.4：写入/替换曲源整源跳过状态。
+pub fn save_source_state(conn: &Connection, state: &SourceState) -> Result<()> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "INSERT INTO source_state(source_id,lib_rev,dirs,last_result,updated_at)
+         VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(source_id) DO UPDATE SET lib_rev=excluded.lib_rev,
+             dirs=excluded.dirs, last_result=excluded.last_result, updated_at=excluded.updated_at",
+        params![
+            state.source_id,
+            state.lib_rev,
+            serde_json::to_string(&state.dirs)?,
+            state.last_result,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+/// v0.19.4：删除曲源状态（配置变更 / 强制重建时调用）。
+pub fn clear_source_state(conn: &Connection, source_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM source_state WHERE source_id=?1",
+        params![source_id],
+    )?;
     Ok(())
 }
 

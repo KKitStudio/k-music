@@ -724,6 +724,24 @@ body.col-resizing * { cursor: col-resize !important; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。 */
 .now-playing .np-lyric { display: block; font-size: 11px; opacity: .72; }
+/* v0.19.8：首行「曲名 — 歌手」超宽才跑马灯；短文本保持原静态省略号，不复制、不动画。
+   --marquee-shift / --marquee-duration 由 core.js 按实测宽度写入，速度恒定、长文本更慢一圈。 */
+.np-title { display: inline-block; max-width: none; white-space: nowrap; vertical-align: top; }
+.np-title-copy { margin-left: 24px; }
+.now-playing.is-marquee { text-overflow: clip; }
+.now-playing.is-marquee .np-title {
+  animation: np-marquee var(--marquee-duration, 10s) linear infinite;
+  will-change: transform;
+}
+.now-playing.is-marquee:hover .np-title,
+.now-playing.is-marquee:focus-within .np-title { animation-play-state: paused; }
+@keyframes np-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(calc(-1 * var(--marquee-shift, 0px))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .now-playing.is-marquee .np-title { animation: none; will-change: auto; }
+}
 /* v0.14.6：左下角不再显示「全部曲库（N 首）」——计数已在队列抽屉与列表右上角呈现，
    删除 .queue-title 死样式，player-info 只保留当前曲名一行。 */
 .md-btn.round.sm { width: 32px; height: 32px; font-size: 13px; }
@@ -2360,9 +2378,11 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 .pp-btn:disabled { opacity: .45; cursor: default; }
 .pp-summary.is-stopped { color: #DC2626; font-weight: 600; }
 
-/* 右下角胶囊：面板收起 / 暂停 / 停止 / 完成后出现，点击整枚展开 */
+/* 右下角胶囊：面板收起 / 暂停 / 停止 / 完成后出现，点击整枚展开。
+   v0.19.8：抬到播放栏（70px）上方，与三个浮层同用 bottom:86px；
+   z-index 低于歌词 / EQ（40）与队列（45）抽屉，抽屉打开时退到其后，不遮挡音量条与抽屉内容。 */
 .progress-pill {
-  position: fixed; right: 18px; bottom: 18px; z-index: 61;
+  position: fixed; right: 18px; bottom: 86px; z-index: 39;
   display: flex; align-items: center; gap: 8px;
   height: 34px; padding: 0 14px 0 11px; cursor: pointer;
   background: var(--surface); color: var(--text);

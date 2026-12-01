@@ -2824,16 +2824,60 @@ async function playTrackToggleIfCurrent(t, view) {
 }
 
 // v0.14.10：播放栏左列统一渲染——第一行曲名（播放时含艺人），第二行当前歌词行。
+// v0.19.8：首行包 .np-title，超宽才复制一份做跑马灯；短文本保持静态、不复制不动画。
 // 抽成函数供 playCurrent / clearQueue / restorePlaystate 复用，避免各处 textContent 覆盖
 // 把第二行歌词节点一起抹掉；第二行文本由 syncLyrics() 随进度维护。
+const NP_MARQUEE_GAP = 24;
+const NP_MARQUEE_SPEED = 40;      // px/s
+const NP_MARQUEE_MIN_MS = 8000;
+
+/** 重建副本并按实测宽度投射跑马灯；每次调用先清旧态，切曲 / resize 都走这里。 */
+function setupNowPlayingMarquee() {
+  const np = $('now-playing');
+  if (!np) return;
+  const title = np.querySelector('.np-title');
+  if (!title) return;
+  np.classList.remove('is-marquee');
+  title.style.removeProperty('--marquee-shift');
+  title.style.removeProperty('--marquee-duration');
+  Array.from(title.children).forEach((child) => {
+    if (child.classList.contains('np-title-copy')) child.remove();
+  });
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const full = Math.ceil(title.scrollWidth);
+  const avail = np.clientWidth;
+  if (!full || !avail || full <= avail + 1) return;
+  const copy = document.createElement('span');
+  copy.className = 'np-title-copy';
+  copy.setAttribute('aria-hidden', 'true');
+  copy.textContent = title.textContent;
+  title.appendChild(copy);
+  const shift = full + NP_MARQUEE_GAP;
+  title.style.setProperty('--marquee-shift', shift + 'px');
+  title.style.setProperty('--marquee-duration',
+    Math.max(NP_MARQUEE_MIN_MS, Math.round(shift / NP_MARQUEE_SPEED * 1000)) + 'ms');
+  np.classList.add('is-marquee');
+}
+
+let npMarqueeResizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(npMarqueeResizeTimer);
+  npMarqueeResizeTimer = setTimeout(setupNowPlayingMarquee, 120);
+});
+
 function setNowPlayingTitle(text) {
   const np = $('now-playing');
+  if (!np) return;
   np.textContent = '';
-  np.appendChild(document.createTextNode(text || '未在播放'));
+  const title = document.createElement('span');
+  title.className = 'np-title';
+  title.textContent = text || '未在播放';
+  np.appendChild(title);
   const sub = document.createElement('span');
   sub.className = 'np-lyric';
   sub.textContent = '';
   np.appendChild(sub);
+  setupNowPlayingMarquee();
 }
 
 function playCurrent() {
@@ -3073,8 +3117,9 @@ async function restorePlaystate(opts = {}) {
   const id = pb.queue[pb.index];
   const m = pb.meta[id] || {};
   // v0.14.10：恢复态第二行由「已暂停提示」改为当前歌词行（标题用统一渲染，保留歌词节点）。
-  // 用 textContent / createTextNode 写入，不拼 HTML，曲目名含特殊字符也不会被解析。
-  setNowPlayingTitle(m.name || ('#' + id));
+  // v0.19.8：恢复态与播放态同口径补上歌手名，超宽时由 setNowPlayingTitle 自动挂跑马灯。
+  // 用 textContent 写入，不拼 HTML，曲目名含特殊字符也不会被解析。
+  setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
   // v0.14.10(a)：恢复队列即拉一次歌词，无需等用户点播放 / 打开歌词抽屉。
   if (id) loadLyrics(id);
   renderQueueUI();

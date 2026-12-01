@@ -386,7 +386,8 @@
        只调整容器分组与顺序，全部 id、class、事件绑定与播放状态机一字不改。 -->
   <footer class="player">
     <div class="player-info">
-      <div class="now-playing" id="now-playing">未在播放</div>
+      <!-- v0.19.8：首行独立 .np-title 供超宽跑马灯测量，第二行 .np-lyric 由 core.js 维护。 -->
+      <div class="now-playing" id="now-playing"><span class="np-title">未在播放</span><span class="np-lyric"></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">

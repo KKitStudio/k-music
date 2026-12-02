@@ -4268,8 +4268,13 @@ $('tab-sources').addEventListener('click', () => switchTab('sources'));
 // ---------- 播放列表（逻辑层已落地：本地曲库内用户自建，local_id 体系）----------
 
 // 载入全部播放列表（含各自曲目数），并渲染左侧列表。
+// v0.19.9：并发序号守卫——右键新建 / 切 tab / 扫描完成等多处会同时触发，
+// 先发后回的旧快照必须丢弃，否则刚建的列表会被旧响应覆盖（表现为「列表消失」）。
+let playlistsReq = 0;
 async function loadPlaylists() {
+  const seq = ++playlistsReq;
   const { data } = await api('/api/playlists');
+  if (seq !== playlistsReq) return;
   state.playlists = (data && data.playlists) || [];
   renderPlaylists();
 }
@@ -5278,6 +5283,8 @@ async function resetLibraryScopedState() {
   renderQueueUI(); syncPlayingMark(); setNowPlayingTitle('');
   // 目标库有自己的 playstate.json；切库恢复队列，但不触发「启动后自动播放」。
   await restorePlaystate({ noAutoPlay: true });
+  // v0.19.9：上面清空了 state.playlists，必须按目标库重拉，否则左侧列表和新建入口长期为空。
+  await loadPlaylists();
 }
 
 async function saveLibraryDirectory() {

@@ -20,7 +20,7 @@ use axum::Router;
 use rusqlite::Connection;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone)]
@@ -50,7 +50,11 @@ struct AppState {
     /// v0.19.0：音频特征分析队列（独立状态，绝不复用导入进度 tracker）。
     eq_analysis: Arc<crate::eq_features::EqAnalysisQueue>,
     /// v0.19.6：启动扫描的停止标志。切库时置位让 boot scan 在目录项边界停下（不是暂停）。
+    /// v0.19.9：切库成功后复位，避免标志粘滞。
     scan_cancel: Arc<AtomicBool>,
+    /// v0.19.9：库代次。切库替换连接后递增；写请求取到锁后代次不符则拒绝写入，
+    /// 防止「切库前排队、切库后才执行」的请求写进已被弃用的旧库 DB。
+    library_epoch: Arc<AtomicU64>,
 }
 
 #[derive(Deserialize)]
@@ -114,7 +118,6 @@ where
 /// 失败仅告警，不阻断服务启动。散落 .ncm 结果写入共享列表，供前端加载时弹窗询问。
 fn spawn_boot_scan(
     cfg: Config,
-    conn: Arc<Mutex<Connection>>,
     ncm_found: Arc<Mutex<Vec<String>>>,
     tracker: crate::progress::ProgressTracker,
     scan_cancel: Arc<AtomicBool>,
@@ -136,10 +139,10 @@ fn spawn_boot_scan(
             tracker.start_with_mode("启动自动更新曲源", "pill");
         }
         let scan_cfg = cfg.clone();
-        let scan_conn = conn.clone();
         let scan_cancel_block = scan_cancel.clone();
         match blocking(move || {
-            let c = scan_conn.lock().unwrap();
+            // v0.19.9：独立连接，扫描全程不占 st.conn 写锁；扫描结束即 drop。
+            let c = db::open(&scan_cfg)?;
             library::scan_library_with_cancel(&scan_cfg, &c, false, &scan_cancel_block)
         })
         .await
@@ -158,7 +161,6 @@ fn spawn_boot_scan(
                         }
                         let name = s.name.clone();
                         let c_cfg = cfg.clone();
-                        let c_conn = conn.clone();
                         let path = PathBuf::from(&s.path);
                         let is_netease = s.is_netease;
                         let mode = if s.mode == "move" && !s.is_netease {
@@ -170,7 +172,7 @@ fn spawn_boot_scan(
                         tracker.set_source(&format!("启动自动更新：{name}"));
                         let t = tracker.clone();
                         match blocking(move || {
-                            let c = c_conn.lock().unwrap();
+                            let c = db::open(&c_cfg)?;
                             import::import_source_with_progress(
                                 &c_cfg, &c, &path, is_netease, mode, &source_id, &t,
                             )
@@ -196,6 +198,15 @@ fn spawn_boot_scan(
             }
         }
     });
+}
+
+/// v0.19.9：写请求在**拿到写锁之后**校验库代次。切库替换连接后递增代次，
+/// 之前排队、之后才执行的请求会在此被拒，不会把数据写进已被弃用的旧库 DB。
+fn guard_library_epoch(epoch: &Arc<AtomicU64>, expected: u64) -> Result<()> {
+    if epoch.load(Ordering::Acquire) != expected {
+        anyhow::bail!("曲库已切换，请重试当前操作");
+    }
+    Ok(())
 }
 
 /// 统一错误 JSON 响应。
@@ -471,11 +482,12 @@ fn build_router(
     let import_progress = crate::progress::ProgressTracker::new();
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
     let scan_cancel = Arc::new(AtomicBool::new(false));
+    let library_epoch = Arc::new(AtomicU64::new(0));
     // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
     // 自动更新与手动导入共用一份 tracker，避免进度串台。
+    // v0.19.9：扫描使用独立 DB 连接，不再占用 st.conn 写锁，创建播放列表等写请求无需排队。
     spawn_boot_scan(
         cfg.clone(),
-        conn.clone(),
         last_ncm_found.clone(),
         import_progress.clone(),
         scan_cancel.clone(),
@@ -494,6 +506,7 @@ fn build_router(
         import_progress,
         eq_analysis: eq_analysis.clone(),
         scan_cancel,
+        library_epoch,
     };
     // v0.19.0：启动时补算缺特征的旧曲目；低优先级 worker 与导入/扫描进度完全独立。
     enqueue_missing_eq_features(&state, None);
@@ -1614,9 +1627,9 @@ async fn scan_handler(
 ) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
     let cfg_for_count = cfg.clone();
-    let conn = st.conn.clone();
     let res = blocking(move || {
-        let c = conn.lock().unwrap();
+        // v0.19.9：独立连接，扫描不占主写锁；期间新建播放列表等写请求可立即执行。
+        let c = db::open(&cfg)?;
         library::scan_library_with_options(&cfg, &c, query.force)
     })
     .await;
@@ -1747,6 +1760,8 @@ async fn library_directory_handler(
     let read_conn_arc = st.read_conn.clone();
     let cp_arc = st.config_path.clone();
     let st_library_configured = st.library_configured.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let scan_cancel_arc = st.scan_cancel.clone();
 
     match blocking(move || -> Result<(PathBuf, String)> {
         let requested = PathBuf::from(&path);
@@ -1773,6 +1788,9 @@ async fn library_directory_handler(
         *read_conn_arc.lock().unwrap() = new_read_conn;
         *conn_arc.lock().unwrap() = new_conn;
         *st_library_configured.lock().unwrap() = true;
+        // v0.19.9：连接替换与代次递增在同一临界区完成后半段，缩小“新连接 + 旧代次”窗口。
+        epoch_arc.fetch_add(1, Ordering::AcqRel);
+        scan_cancel_arc.store(false, Ordering::Relaxed);
 
         Ok((library_dir, new_cfg.library.name.clone()))
     })
@@ -3831,8 +3849,11 @@ async fn playlist_create_handler(
         return err_json("播放列表名称不能为空");
     }
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::create_playlist(&c, &name)
     })
     .await;
@@ -3848,8 +3869,11 @@ async fn playlist_delete_handler(
     AxumPath(id): AxumPath<i64>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::delete_playlist(&c, id)
     })
     .await;
@@ -3891,8 +3915,11 @@ async fn playlist_add_handler(
         return err_json("local_id 无效");
     }
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::add_to_playlist(&c, id, body.local_id)
     })
     .await;
@@ -3909,8 +3936,11 @@ async fn playlist_remove_handler(
     axum::Json(body): axum::Json<PlaylistTrackReq>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::remove_from_playlist(&c, id, body.local_id)
     })
     .await;
@@ -3932,8 +3962,11 @@ async fn playlist_rename_handler(
     axum::Json(body): axum::Json<PlaylistRename>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::rename_playlist(&c, id, &body.name)
     })
     .await;
@@ -3957,8 +3990,11 @@ async fn playlist_move_handler(
     axum::Json(body): axum::Json<PlaylistMove>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::move_playlist_item(&c, id, body.local_id, body.delta)
     })
     .await;

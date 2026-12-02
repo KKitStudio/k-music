@@ -23,7 +23,8 @@ window.kqkCommand = function (cmd) {
       break;
     case 'show-settings': {
       openSettings();
-      activateSettingsTab('appearance');
+      // v0.20.0 scrollspy：只切高亮不自动滚动，随后手动精确定位到「窗口与托盘」区块。
+      activateSettingsTab('appearance', { scrollTo: false });
       const sc = document.querySelector('.settings-content');
       const sec = $('ap-tray-section');
       if (sc && sec) {
@@ -4890,7 +4891,12 @@ async function loadArtistTracks(name) {
 }
 
 $('btn-settings').addEventListener('click', openSettings);
-$('settings-close').addEventListener('click', () => { $('settings-modal').hidden = true; });
+$('settings-close').addEventListener('click', () => {
+  // v0.20.0：先在面板仍可见时终结未完成的定位平滑滚动（display:none 只会挂起动画、
+  // 不会中止——残留 scroll 事件可能在后续交互如右键菜单刚打开时误关菜单），再隐藏。
+  cancelSettingsProgrammaticScroll();
+  $('settings-modal').hidden = true;
+});
 /**
  * v0.19.7：渲染最近曲库。
  * allowRemove=true（设置页）时非当前项带「×」；弹窗内只读选择、不显示移除。
@@ -4922,7 +4928,7 @@ function renderLibraryHistory(container, allowRemove) {
     p.className = 'library-history-path';
     p.textContent = path;
     item.append(name, p);
-    // 点历史项只回填弹窗路径，用户仍需点「保存」确认切换。
+    // 点历史项只回填弹窗路径，用户仍需点「切换」确认。
     item.addEventListener('click', () => {
       $('library-dir-input').value = path;
       $('library-dir-modal').hidden = false;
@@ -4961,6 +4967,7 @@ async function removeLibraryHistory(path) {
 
 // 打开「更改 / 切换曲库」对话框（设置内按钮与顶栏 ✎ 共用同一流程）。
 function openChangeLibrary(prefill) {
+  cancelSettingsProgrammaticScroll();   // v0.20.0：同 settings-close，须在面板可见时终结平滑滚动
   $('settings-modal').hidden = true;
   $('library-dir-modal').hidden = false;
   $('library-dir-input').value = prefill || state.library_dir;
@@ -4990,34 +4997,106 @@ $('set-name-apply').addEventListener('click', async () => {
 });
 $('set-apply-scheme').addEventListener('click', applyScheme);
 
-// ---------- 设置面板：左侧标签导航 ↔ 右侧分栏内容 ----------
-// 纯前端 class 切换，不改动任何设置项的控件与业务逻辑。
-function activateSettingsTab(key) {
-  const tabs = document.querySelectorAll('#settings-modal .settings-nav > .settings-tab');
-  const panes = document.querySelectorAll('#settings-modal .settings-content > .settings-pane');
-  const valid = Array.from(tabs).some((t) => t.dataset.tab === key);
-  const target = valid ? key : 'appearance';
-  tabs.forEach((t) => {
-    const on = t.dataset.tab === target;
+// ---------- 设置面板：左侧导航 ↔ 右侧滚动内容（v0.20.0 scrollspy 锚点目录） ----------
+// Win11 设置式交互：8 个 pane 不再互斥，纵向堆叠进同一滚动流（CSS 全部 display:block）；
+// 点击导航平滑滚动定位，滚动时左侧高亮自动跟随当前视口所在分区（rAF 节流）。
+// 兼容约束：高亮仍同步投到 tab 与 pane 的 .active（demo H2/J2/X3/AA1 断言依赖）；
+// activateSettingsTab(key, opts?) 签名向后兼容，外部入口（托盘定位 / 表头右键 / 曲源页 / 插件引导）语义不变。
+const settingsContentEl = document.querySelector('#settings-modal .settings-content');
+const settingsTabsEl = document.querySelectorAll('#settings-modal .settings-nav > .settings-tab');
+const settingsPanesEl = document.querySelectorAll('#settings-modal .settings-content > .settings-pane');
+// 程序滚动窗口：点击导航触发的平滑滚动期间抑制 scrollspy 回写，防止途经分区来回闪跳。
+let settingsProgScrollUntil = 0;
+// 打开设置后每轮首次滚入曲源 / 插件区时刷新一次数据（原「点 tab 才刷新」的滚动跟随等价物）。
+let settingsSpyRefreshed = null;
+
+// pane 顶部对应的目标 scrollTop（视口内留 8px 呼吸，与既有 section 定位口径一致）。
+function settingsPaneTop(pane) {
+  if (!settingsContentEl || !pane) return 0;
+  const delta = pane.getBoundingClientRect().top - settingsContentEl.getBoundingClientRect().top;
+  return Math.max(0, settingsContentEl.scrollTop + delta - 8);
+}
+
+// 高亮同步：tab 与 pane 同投 .active（语义 = 当前视口所在分区）。
+function setSettingsActive(key) {
+  settingsTabsEl.forEach((t) => {
+    const on = t.dataset.tab === key;
     t.classList.toggle('active', on);
     t.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === target));
-  const content = document.querySelector('#settings-modal .settings-content');
-  if (content) content.scrollTop = 0;   // 切标签后右侧回到顶部
+  settingsPanesEl.forEach((p) => p.classList.toggle('active', p.dataset.pane === key));
+}
+
+// 滚动跟随时的懒刷新：每轮打开设置，曲源 / 插件区首次滚入才刷新一次（点击导航总是刷新）。
+function settingsSpyMaybeRefresh(key) {
+  if (key !== 'import' && key !== 'plugins') return;
+  if (!settingsSpyRefreshed) settingsSpyRefreshed = {};
+  if (settingsSpyRefreshed[key]) return;
+  settingsSpyRefreshed[key] = true;
+  if (key === 'import') refreshSourcesPage(); else refreshPluginsPage();
+}
+
+// scrollspy：取视口顶 48px 基准线（越过 padding 与卡片顶部才算进入），命中最后一个已越线分区。
+let settingsSpyRaf = 0;
+function settingsSpyUpdate() {
+  if (!settingsContentEl) return;
+  const base = settingsContentEl.getBoundingClientRect().top;
+  let current = settingsPanesEl[0];
+  settingsPanesEl.forEach((p) => {
+    if (p.getBoundingClientRect().top - base <= 48) current = p;
+  });
+  if (current) {
+    setSettingsActive(current.dataset.pane);
+    settingsSpyMaybeRefresh(current.dataset.pane);
+  }
+}
+function onSettingsScroll() {
+  if (Date.now() < settingsProgScrollUntil) return;   // 平滑滚动窗口内不回写高亮
+  if (settingsSpyRaf) return;
+  settingsSpyRaf = requestAnimationFrame(() => { settingsSpyRaf = 0; settingsSpyUpdate(); });
+}
+if (settingsContentEl) settingsContentEl.addEventListener('scroll', onSettingsScroll, { passive: true });
+
+// 关闭面板 / 隐藏内容前终结未完成的定位平滑滚动：display:none 不会中止 smooth 动画，
+// 挂起的动画可能在随后任意时刻「苏醒」完成并派发残留 scroll 事件
+// （document 捕获监听会据此关闭右键菜单，造成间歇性抖动）。
+// 关键：instant 赋值会 abort 进行中的 smooth 滚动（即使目标值相同），必须在面板仍可见时调用。
+function cancelSettingsProgrammaticScroll() {
+  settingsProgScrollUntil = 0;
+  if (settingsContentEl) {
+    try {
+      settingsContentEl.scrollTo({ top: settingsContentEl.scrollTop, left: 0, behavior: 'instant' });
+    } catch (e) {
+      try { settingsContentEl.scrollTop = settingsContentEl.scrollTop; } catch (e2) { /* 忽略 */ }
+    }
+  }
+}
+
+// 点击 / 外部入口定位。opts.scrollTo=false 时只切高亮不滚动（供随后手动精确定位，如托盘 / 列设置）。
+function activateSettingsTab(key, opts) {
+  const valid = Array.from(settingsTabsEl).some((t) => t.dataset.tab === key);
+  const target = valid ? key : 'appearance';
+  const pane = settingsContentEl
+    ? settingsContentEl.querySelector('.settings-pane[data-pane="' + target + '"]')
+    : null;
+  setSettingsActive(target);
+  if (pane && settingsContentEl && (!opts || opts.scrollTo !== false)) {
+    settingsProgScrollUntil = Date.now() + 800;
+    settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });
+  }
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');
 if (settingsNav) settingsNav.setAttribute('role', 'tablist');
-document.querySelectorAll('#settings-modal .settings-nav > .settings-tab').forEach((tab) => {
+settingsTabsEl.forEach((tab) => {
   tab.setAttribute('role', 'tab');
   tab.addEventListener('click', () => {
-    // v0.12.11：设置里「曲源总览」是普通子页面，不弹独立窗口；切进去时刷新四块常显内容。
-    if (tab.dataset.tab === 'import') { activateSettingsTab('import'); refreshSourcesPage(); return; }
-    if (tab.dataset.tab === 'plugins') { activateSettingsTab('plugins'); refreshPluginsPage(); return; }
+    // v0.12.11：曲源 / 插件子页数据常显，点击进入时刷新；滚动跟随的首次滚入由 settingsSpyMaybeRefresh 负责。
+    if (tab.dataset.tab === 'import') refreshSourcesPage();
+    if (tab.dataset.tab === 'plugins') refreshPluginsPage();
     activateSettingsTab(tab.dataset.tab);
   });
 });
-document.querySelectorAll('#settings-modal .settings-pane').forEach((pane) => {
+settingsPanesEl.forEach((pane) => {
   pane.setAttribute('role', 'tabpanel');
 });
 
@@ -5035,6 +5114,10 @@ document.querySelectorAll('#set-scheme-options input').forEach((r) =>
 // 设置里预选当前方案
 function openSettings() {
   $('settings-modal').hidden = false;
+  // v0.20.0 scrollspy：打开设置回到顶部并高亮「界面」，不记忆上次浏览位置（用户拍板口径）。
+  settingsSpyRefreshed = null;
+  if (settingsContentEl) settingsContentEl.scrollTop = 0;
+  setSettingsActive('appearance');
   $('set-library-path').textContent = state.library_dir || '（未设置）';
   renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
@@ -5065,7 +5148,8 @@ function openSettings() {
 let colSectionFlashTimer = 0;
 function openSettingsColumns() {
   openSettings();
-  activateSettingsTab('columns');
+  // v0.20.0 scrollspy：只切高亮不自动滚动，随后手动定位到「歌曲列表显示项」并 flash。
+  activateSettingsTab('columns', { scrollTo: false });
   const content = document.querySelector('#settings-modal .settings-content');
   const section = $('set-columns-section');
   if (!content || !section) return;

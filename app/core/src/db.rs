@@ -5,7 +5,7 @@ use anyhow::bail;
 use rusqlite::{Connection, OptionalExtension, params};
 /// 再导出连接类型，便于 CLI/GUI 在不直接依赖 rusqlite 的情况下引用。
 pub use rusqlite::Connection as SqliteConnection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,13 +81,33 @@ pub struct CreatedAtFix {
 
 /// 快速扫描的目录指纹：mtime + 子项数命中时整棵子树跳过文件枚举，
 /// 仅按 `child_dirs` 递归到各子目录继续做指纹比对。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirCacheRow {
     pub dir_path: String,
     pub mtime_secs: i64,
     pub child_count: i64,
     pub audio_count: u32,
     pub child_dirs: Vec<String>,
+}
+
+/// v0.19.1：单个曲源文件的候选缓存命中信息。
+#[derive(Debug, Clone)]
+pub struct SourceCacheRow {
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    /// `duplicates::Candidate` 的 JSON 快照。
+    pub candidate: String,
+}
+
+/// v0.19.4：曲源整源跳过状态。`dirs` 为源目录树的指纹清单，
+/// `last_result` 为上次 `ImportResult` 的 JSON，跳过时原样回放计数。
+#[derive(Debug, Clone)]
+pub struct SourceState {
+    pub source_id: String,
+    pub lib_rev: i64,
+    pub dirs: Vec<DirCacheRow>,
+    pub last_result: String,
 }
 
 /// 连接级 PRAGMA：外键约束 + WAL 读并发所需的 busy_timeout。
@@ -180,6 +200,32 @@ fn init_schema(conn: &Connection) -> Result<()> {
             FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_dr_path ON download_records(file_path);
+        -- v0.19.2：判重身份索引。existing_for 的 WHERE 用 lower(COALESCE(...)) 与
+        -- duration_ms/1000，表达式必须逐字一致才能命中；避免每首歌一次全表扫描。
+        CREATE INDEX IF NOT EXISTS idx_dr_identity
+            ON download_records(lower(COALESCE(artist,'')), lower(COALESCE(name,'')), duration_ms/1000)
+            WHERE status='downloaded' AND file_path IS NOT NULL;
+        -- v0.19.4：库版本计数器。用触发器覆盖所有 download_records 写路径，
+        -- 曲源整源跳过据此判断"库未变"，避免漏 bump 导致删歌后不再从曲源恢复。
+        CREATE TABLE IF NOT EXISTS library_meta (
+            key TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO library_meta(key, value) VALUES('lib_rev', 0);
+        CREATE TRIGGER IF NOT EXISTS trg_dr_rev_ins AFTER INSERT ON download_records
+            BEGIN UPDATE library_meta SET value=value+1 WHERE key='lib_rev'; END;
+        CREATE TRIGGER IF NOT EXISTS trg_dr_rev_upd AFTER UPDATE ON download_records
+            BEGIN UPDATE library_meta SET value=value+1 WHERE key='lib_rev'; END;
+        CREATE TRIGGER IF NOT EXISTS trg_dr_rev_del AFTER DELETE ON download_records
+            BEGIN UPDATE library_meta SET value=value+1 WHERE key='lib_rev'; END;
+        -- 曲源级状态：目录指纹 + 上次导入时的库版本 + 上次结果快照，用于整源跳过。
+        CREATE TABLE IF NOT EXISTS source_state (
+            source_id TEXT PRIMARY KEY,
+            lib_rev INTEGER NOT NULL,
+            dirs TEXT NOT NULL,
+            last_result TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_pi_playlist ON playlist_items(playlist_id);
         -- v0.17.8：NCM 转换短路缓存。与 download_records 的 ncm_origin 三列解耦，
         -- 转换后无论入库还是判重跳过都记一条，避免旧库 NULL 列导致短路永不命中、
@@ -199,6 +245,16 @@ fn init_schema(conn: &Connection) -> Result<()> {
             child_count INTEGER NOT NULL,
             audio_count INTEGER NOT NULL,
             child_dirs TEXT NOT NULL
+        );
+        -- v0.19.1：曲源导入 C-like 缓存。命中 (source_id, path, size, mtime) 时复用
+        -- 上次抽取的 Candidate（含标签/音质），跳过 lofty 与 sidecar 探测；判重仍走当前库状态。
+        CREATE TABLE IF NOT EXISTS source_file_cache (
+            source_id TEXT NOT NULL,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            mtime INTEGER NOT NULL,
+            candidate TEXT NOT NULL,
+            PRIMARY KEY (source_id, path)
         );
         "#,
     )?;
@@ -1017,6 +1073,106 @@ pub fn replace_dir_cache(conn: &Connection, rows: &HashMap<String, DirCacheRow>)
     Ok(())
 }
 
+/// v0.19.1：读取单个曲源的文件候选缓存，按路径索引。
+pub fn load_source_cache(conn: &Connection, source_id: &str) -> Result<HashMap<String, SourceCacheRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT path, size, mtime, candidate FROM source_file_cache WHERE source_id=?1",
+    )?;
+    let rows = stmt.query_map(params![source_id], |r| {
+        Ok(SourceCacheRow {
+            path: r.get(0)?,
+            size: r.get(1)?,
+            mtime: r.get(2)?,
+            candidate: r.get(3)?,
+        })
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let row = row?;
+        out.insert(row.path.clone(), row);
+    }
+    Ok(out)
+}
+
+/// v0.19.1：事务化重写某个曲源的候选缓存（先清后插），条目数为源文件数量级。
+pub fn replace_source_cache(
+    conn: &Connection,
+    source_id: &str,
+    rows: &[SourceCacheRow],
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM source_file_cache WHERE source_id=?1", params![source_id])?;
+    for row in rows {
+        tx.execute(
+            "INSERT INTO source_file_cache(source_id,path,size,mtime,candidate)
+             VALUES(?1,?2,?3,?4,?5)",
+            params![source_id, row.path, row.size, row.mtime, row.candidate],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// v0.19.4：当前库版本（由 `download_records` 上的触发器单调递增）。
+pub fn library_rev(conn: &Connection) -> Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM library_meta WHERE key='lib_rev'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// v0.19.4：读取曲源整源跳过状态。
+pub fn load_source_state(conn: &Connection, source_id: &str) -> Result<Option<SourceState>> {
+    let row: Option<(i64, String, String)> = conn
+        .query_row(
+            "SELECT lib_rev, dirs, last_result FROM source_state WHERE source_id=?1",
+            params![source_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(lib_rev, dirs, last_result)| SourceState {
+        source_id: source_id.to_string(),
+        lib_rev,
+        dirs: serde_json::from_str(&dirs).unwrap_or_default(),
+        last_result,
+    }))
+}
+
+/// v0.19.4：写入/替换曲源整源跳过状态。
+pub fn save_source_state(conn: &Connection, state: &SourceState) -> Result<()> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "INSERT INTO source_state(source_id,lib_rev,dirs,last_result,updated_at)
+         VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(source_id) DO UPDATE SET lib_rev=excluded.lib_rev,
+             dirs=excluded.dirs, last_result=excluded.last_result, updated_at=excluded.updated_at",
+        params![
+            state.source_id,
+            state.lib_rev,
+            serde_json::to_string(&state.dirs)?,
+            state.last_result,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+/// v0.19.4：删除曲源状态（配置变更 / 强制重建时调用）。
+pub fn clear_source_state(conn: &Connection, source_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM source_state WHERE source_id=?1",
+        params![source_id],
+    )?;
+    Ok(())
+}
+
 /// 播放列表（本地曲库内用户自建，local_id 体系，与网易云同步无关）。
 #[derive(Debug, Clone, Serialize)]
 pub struct PlaylistView {
@@ -1480,6 +1636,36 @@ mod playlist_tests {
         assert_eq!(loaded["/x"].mtime_secs, 123);
         assert_eq!(loaded["/x"].audio_count, 2);
         assert_eq!(loaded["/x"].child_dirs, vec!["/x/sub"]);
+    }
+
+    #[test]
+    fn source_cache_roundtrip() {
+        let c = test_conn();
+        let rows = vec![
+            SourceCacheRow {
+                path: "/src/a.flac".into(),
+                size: 100,
+                mtime: 1000,
+                candidate: "{\"id\":\"a\"}".into(),
+            },
+            SourceCacheRow {
+                path: "/src/b.flac".into(),
+                size: 200,
+                mtime: 2000,
+                candidate: "{\"id\":\"b\"}".into(),
+            },
+        ];
+        replace_source_cache(&c, "src-1", &rows).unwrap();
+        let got = load_source_cache(&c, "src-1").unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got["/src/a.flac"].size, 100);
+        assert_eq!(got["/src/b.flac"].candidate, "{\"id\":\"b\"}");
+        assert!(load_source_cache(&c, "src-other").unwrap().is_empty());
+
+        replace_source_cache(&c, "src-1", &rows[..1]).unwrap();
+        let got = load_source_cache(&c, "src-1").unwrap();
+        assert_eq!(got.len(), 1, "整源重写应清掉已移除文件的旧条目");
+        assert!(got.contains_key("/src/a.flac"));
     }
 
     #[test]
@@ -1955,6 +2141,31 @@ mod ncm_tests {
             )
             .unwrap();
         assert_eq!(size_idx, "idx_dr_ncm_origin_size");
+    }
+
+    #[test]
+    fn identity_index_is_used_by_existing_for_query() {
+        let c = Connection::open_in_memory().unwrap();
+        init_schema(&c).unwrap();
+        let plan: Vec<String> = c
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                 SELECT local_id FROM download_records
+                 WHERE status='downloaded' AND file_path IS NOT NULL
+                   AND lower(COALESCE(artist,''))=lower(?1)
+                   AND lower(COALESCE(name,''))=lower(?2)
+                   AND duration_ms/1000=?3
+                 ORDER BY unavailable DESC, local_id ASC LIMIT 32",
+            )
+            .unwrap()
+            .query_map(params!["artist", "title", 30i64], |r| r.get(3))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|s| s.contains("idx_dr_identity")),
+            "判重查询应走身份索引，实际计划：{plan:?}"
+        );
     }
 
     #[test]

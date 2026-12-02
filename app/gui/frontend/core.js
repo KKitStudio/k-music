@@ -62,6 +62,8 @@ const state = {
   library_configured: false,
   library_dir: '',
   library_name: '',
+  // v0.19.7：最近曲库（app 级入口记录；当前库也在列表里）
+  recent_libraries: [],
   // 应用元信息（来自 /api/about）：名称、版本号、作者、联系方式、许可证等。
   about: null,
   netease_library_dir: '',
@@ -166,7 +168,7 @@ const state = {
   volume: 100,
   muted: false,
   // v0.18.0：均衡器偏好（app 级 [playback].eq，由 /api/status 读回；缺省出厂平坦 / 全关）。
-  eq: { auto_by_genre: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  eq: { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   // FR-25：歌曲信息栏（含封面）收起态，app 级 [ui] 偏好。
   detailCollapsed: false,
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
@@ -1036,6 +1038,7 @@ async function refreshStatus() {
     state.library_configured = !!data.library_configured;
     state.library_dir = data.library_dir || '';
     state.library_name = data.library_name || '';
+    state.recent_libraries = Array.isArray(data.recent_libraries) ? data.recent_libraries : [];
     state.netease_library_dir = data.netease_library_dir || '';
     state.file_scheme = data.file_scheme || 'artist_album';
     state.ncm_ready = !!data.ncm_ready;
@@ -1136,8 +1139,10 @@ async function refreshStatus() {
       const e = data.eq;
       state.eq = {
         auto_by_genre: !!e.auto_by_genre,
+        auto_analyze_features: e.auto_analyze_features !== false,
+        feature_active: false,
         preset: EQ_PRESETS[e.preset] ? e.preset : 'flat',
-        preamp: Number(e.preamp) || 0,
+        preamp: quantizePreamp(e.preamp),
         gains: Array.isArray(e.gains) && e.gains.length === EQ_BANDS.length
           ? e.gains.map((g) => Number(g) || 0) : EQ_PRESETS.flat.slice(),
       };
@@ -2213,7 +2218,7 @@ function eqPresetForGenre(raw) {
   return '';
 }
 function eqDefaultState() {
-  return { auto_by_genre: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
+  return { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
 }
 // v0.18.2：平坦即关闭，不再有独立启用开关。
 function eqIsFlat() {
@@ -2265,17 +2270,32 @@ function ensureEqGraph() {
     return null;
   }
 }
+function quantizeEqDb(v, min, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(min, Math.min(max, Math.round(n * 2) / 2));
+}
+function quantizeEqGain(v) { return quantizeEqDb(v, -12, 12); }
+function quantizePreamp(v) { return quantizeEqDb(v, -6, 6); }
+function formatEqGain(v) {
+  const n = quantizeEqGain(v);
+  return (n > 0 ? '+' : '') + n;
+}
+function formatPreamp(v) {
+  const n = quantizePreamp(v);
+  return (n > 0 ? '+' : '') + n + ' dB';
+}
 function applyEqGains() {
   // 未建图时保持原生 <audio> 链路；已建图则平坦 = 全 0dB 恒等，无需开关。
   if (!eqNodes) return;
   const eq = state.eq || eqDefaultState();
   const now = eqNodes.ctx.currentTime || 0;
   eqNodes.filters.forEach((f, i) => {
-    const g = Number((eq.gains || [])[i]) || 0;
+    const g = quantizeEqGain((eq.gains || [])[i]);
     if (f.gain.setTargetAtTime) f.gain.setTargetAtTime(g, now, 0.01);
     else f.gain.value = g;
   });
-  const pre = Math.pow(10, (Number(eq.preamp) || 0) / 20);
+  const pre = Math.pow(10, quantizePreamp(eq.preamp) / 20);
   if (eqNodes.preamp.gain.setTargetAtTime) eqNodes.preamp.gain.setTargetAtTime(pre, now, 0.01);
   else eqNodes.preamp.gain.value = pre;
 }
@@ -2293,15 +2313,41 @@ function currentTrackGenre() {
 }
 function eqCurrentText() {
   if (!state.eq.auto_by_genre) return '';
+  // v0.19.0：特征文件命中即显示「音频特征」；未命中才走曲风兜底 / 平坦。
+  if (state.eq.feature_active) return '当前：音频特征（自动）';
   const raw = currentTrackGenre();
   if (!raw || !eqPresetForGenre(raw)) return '当前：平坦（自动）';
   const name = EQ_PRESET_LABELS[state.eq.preset] || state.eq.preset || '平坦';
-  return '当前：' + name + '（自动 · 流派：' + raw + '）';
+  return '当前：' + name + '（自动 · 曲风兜底）';
+}
+/// v0.19.0：播放时不阻塞查表；命中特征则套 gains，缺失则插队后台补算。
+async function refreshEqFeatureForCurrentTrack(id) {
+  if (!state.eq || !state.eq.auto_by_genre || !id) return;
+  const pb = state.playback;
+  const current = pb && pb.queue ? pb.queue[pb.index] : undefined;
+  const { data } = await api('/api/eq-features/' + encodeURIComponent(id)).catch(() => ({ data: null }));
+  if (current !== id || !state.eq.auto_by_genre) return;
+  if (data && data.ok && Array.isArray(data.gains) && data.gains.length === EQ_BANDS.length) {
+    state.eq.gains = data.gains.map((g) => quantizeEqGain(g));
+    state.eq.feature_active = true;
+    if (!eqIsFlat()) eqEnsureActive();
+    applyEqGains();
+    renderEqUI();
+    return;
+  }
+  state.eq.feature_active = false;
+  renderEqUI();
+  await api('/api/eq-analysis/priority', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ local_id: Number(id) }),
+  }).catch(() => {});
 }
 function applyEqForCurrentTrack() {
   const eq = state.eq;
   if (!eq || !eq.auto_by_genre) return;
   const genre = currentTrackGenre();
+  // v0.19.0：先按曲风兜底开播，特征命中后由 refreshEqFeatureForCurrentTrack 覆盖。
+  eq.feature_active = false;
   // E2：未知 / 空曲风一律回平坦，不沿用上一首的曲线。
   const preset = eqPresetForGenre(genre);
   const target = preset && EQ_PRESETS[preset] ? preset : 'flat';
@@ -2313,12 +2359,30 @@ function applyEqForCurrentTrack() {
 }
 
 let eqSaveTimer = null;
+let eqStatusTimer = null;
+async function refreshEqAnalysisStatus() {
+  const el = $('eq-analysis-status');
+  if (!el) return;
+  if (!state.eq || !state.eq.auto_analyze_features) {
+    el.textContent = '后台特征分析已关闭';
+    return;
+  }
+  const { data } = await api('/api/eq-analysis/status').catch(() => ({ data: null }));
+  if (!data || typeof data.done !== 'number') {
+    el.textContent = '特征分析：状态不可用';
+    return;
+  }
+  el.textContent = '特征分析：已完成 ' + data.done + ' / 待分析 ' + data.pending +
+    ' / 失败 ' + data.failed + (data.running ? '（分析中）' : '');
+}
 function saveEqPrefs(immediate) {
   const eq = state.eq || eqDefaultState();
   const payload = {
     auto_by_genre: !!eq.auto_by_genre,
+    auto_analyze_features: eq.auto_analyze_features !== false,
     preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
-    preamp: Number(eq.preamp) || 0, gains: eq.gains.slice(0, EQ_BANDS.length),
+    preamp: quantizePreamp(eq.preamp),
+    gains: (eq.gains || []).slice(0, EQ_BANDS.length).map((g) => quantizeEqGain(g)),
   };
   if (eqSaveTimer) { clearTimeout(eqSaveTimer); eqSaveTimer = null; }
   if (immediate) {
@@ -2334,18 +2398,18 @@ function renderEqValues() {
     EQ_BANDS.forEach((_, i) => {
       const s = $(pair[0] + i);
       if (!s) return;
-      const v = Number((state.eq.gains || [])[i]) || 0;
+      const v = quantizeEqGain((state.eq.gains || [])[i]);
       s.value = String(v);
       const t = $(pair[1] + i + '-text');
-      if (t) t.textContent = (v > 0 ? '+' : '') + v;
+      if (t) t.textContent = formatEqGain(v);
     });
   });
   const pre = $('eq-preamp');
   if (pre) {
-    const v = Number(state.eq.preamp) || 0;
+    const v = quantizePreamp(state.eq.preamp);
     pre.value = String(v);
     const t = $('eq-preamp-value');
-    if (t) t.textContent = (v > 0 ? '+' : '') + v + ' dB';
+    if (t) t.textContent = formatPreamp(v);
   }
   const autoOn = !!state.eq.auto_by_genre;
   ['eq-preset', 'eq-quick-preset'].forEach((id) => {
@@ -2355,6 +2419,11 @@ function renderEqValues() {
   ['eq-auto', 'eq-quick-auto'].forEach((id) => {
     const el = $(id);
     if (el) el.checked = autoOn;
+  });
+  const autoAnalyze = state.eq.auto_analyze_features !== false;
+  ['eq-auto-analyze', 'wiz-eq-auto-analyze'].forEach((id) => {
+    const el = $(id);
+    if (el) el.checked = autoAnalyze;
   });
   ['eq-section', 'eq-quick'].forEach((id) => {
     const box = $(id);
@@ -2379,7 +2448,12 @@ function eqBandHtml(prefix, i) {
 function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
   ['eq-auto', 'eq-quick-auto'].forEach((id) => { const el = $(id); if (el) el.checked = !!on; });
-  if (on) applyEqForCurrentTrack();
+  if (on) {
+    applyEqForCurrentTrack();
+    const pb = state.playback;
+    const currentId = pb && pb.queue ? pb.queue[pb.index] : undefined;
+    if (currentId) refreshEqFeatureForCurrentTrack(currentId);
+  }
   // v0.18.6：取消自动也必须重绘，否则两处预设的 disabled / eq-auto-on 会残留。
   renderEqUI();
   if (doSave !== false) saveEqPrefs();
@@ -2469,7 +2543,7 @@ function setupEq() {
   const pre = $('eq-preamp');
   if (pre) {
     pre.addEventListener('input', () => {
-      state.eq.preamp = Number(pre.value) || 0;
+      state.eq.preamp = quantizePreamp(pre.value);
       if (!eqIsFlat()) eqEnsureActive();
       renderEqValues();
       applyEqGains();
@@ -2482,6 +2556,25 @@ function setupEq() {
     const el = $(id);
     if (el) el.addEventListener('click', resetEqFlat);
   });
+  const autoAnalyze = $('eq-auto-analyze');
+  if (autoAnalyze) {
+    autoAnalyze.addEventListener('change', () => {
+      state.eq.auto_analyze_features = !!autoAnalyze.checked;
+      saveEqPrefs(true);
+      refreshEqAnalysisStatus();
+    });
+  }
+  const reanalyze = $('eq-reanalyze');
+  if (reanalyze) {
+    reanalyze.addEventListener('click', async () => {
+      setHint('正在重建全部音频特征…');
+      await api('/api/eq-analysis/reanalyze', { method: 'POST' }).catch(() => {});
+      await refreshEqAnalysisStatus();
+      setHintOk('已重新排队全部音频特征分析');
+    });
+  }
+  if (!eqStatusTimer) eqStatusTimer = setInterval(refreshEqAnalysisStatus, 5000);
+  refreshEqAnalysisStatus();
   const btnEq = $('btn-eq'), box = $('eq-quick');
   if (btnEq && box) {
     btnEq.addEventListener('click', () => {
@@ -2731,16 +2824,71 @@ async function playTrackToggleIfCurrent(t, view) {
 }
 
 // v0.14.10：播放栏左列统一渲染——第一行曲名（播放时含艺人），第二行当前歌词行。
+// v0.19.8：首行包 .np-title，超宽才复制一份做跑马灯；短文本保持静态、不复制不动画。
 // 抽成函数供 playCurrent / clearQueue / restorePlaystate 复用，避免各处 textContent 覆盖
 // 把第二行歌词节点一起抹掉；第二行文本由 syncLyrics() 随进度维护。
+const NP_MARQUEE_GAP = 24;
+const NP_MARQUEE_SPEED = 40;      // px/s（常态）
+const NP_MARQUEE_SLOW_SPEED = 20; // px/s（减少动效：仍滚动，只是更慢）
+const NP_MARQUEE_MIN_MS = 8000;
+let npMarqueeSeq = 0;
+
+/** 重建副本并按实测宽度投射跑马灯；每次调用先清旧态，切曲 / resize 都走这里。
+ *  v0.19.10：减少动效不再禁用跑马灯（用户明确要求超宽即滚），只把速度减半。 */
+function setupNowPlayingMarquee(attempt) {
+  const seq = ++npMarqueeSeq;
+  const n = Number(attempt) || 0;
+  const np = $('now-playing');
+  if (!np) return;
+  const title = np.querySelector('.np-title');
+  if (!title) return;
+  np.classList.remove('is-marquee');
+  title.style.removeProperty('--marquee-shift');
+  title.style.removeProperty('--marquee-duration');
+  Array.from(title.children).forEach((child) => {
+    if (child.classList.contains('np-title-copy')) child.remove();
+  });
+  const full = Math.ceil(title.scrollWidth);
+  const avail = np.clientWidth;
+  // 启动早期布局未就绪（宽 0）时最多重测 3 次，避免一次测不到就永久不滚。
+  if ((!full || !avail) && n < 3) {
+    setTimeout(() => { if (seq === npMarqueeSeq) setupNowPlayingMarquee(n + 1); }, 150);
+    return;
+  }
+  if (!full || !avail || full <= avail + 1) return;
+  const copy = document.createElement('span');
+  copy.className = 'np-title-copy';
+  copy.setAttribute('aria-hidden', 'true');
+  copy.textContent = title.textContent;
+  title.appendChild(copy);
+  const shift = full + NP_MARQUEE_GAP;
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const speed = reduced ? NP_MARQUEE_SLOW_SPEED : NP_MARQUEE_SPEED;
+  title.style.setProperty('--marquee-shift', shift + 'px');
+  title.style.setProperty('--marquee-duration',
+    Math.max(NP_MARQUEE_MIN_MS, Math.round(shift / speed * 1000)) + 'ms');
+  np.classList.add('is-marquee');
+}
+
+let npMarqueeResizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(npMarqueeResizeTimer);
+  npMarqueeResizeTimer = setTimeout(setupNowPlayingMarquee, 120);
+});
+
 function setNowPlayingTitle(text) {
   const np = $('now-playing');
+  if (!np) return;
   np.textContent = '';
-  np.appendChild(document.createTextNode(text || '未在播放'));
+  const title = document.createElement('span');
+  title.className = 'np-title';
+  title.textContent = text || '未在播放';
+  np.appendChild(title);
   const sub = document.createElement('span');
   sub.className = 'np-lyric';
   sub.textContent = '';
   np.appendChild(sub);
+  setupNowPlayingMarquee();
 }
 
 function playCurrent() {
@@ -2753,6 +2901,8 @@ function playCurrent() {
     if (state.eq.auto_by_genre) applyEqForCurrentTrack();
     if (!eqIsFlat()) { eqEnsureActive(); applyEqGains(); }
   }
+  // v0.19.0：非阻塞查表；命中则覆盖兜底曲线，缺失则插队补算，不影响第一声。
+  if (state.eq && state.eq.auto_by_genre) refreshEqFeatureForCurrentTrack(id);
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
@@ -2957,7 +3107,7 @@ function savePlaystate() {
 
 // 启动恢复：队列与位置读回，但**不自动开始播放**（避免重启即出声）。
 // 失效 id 由后端校验并丢弃整份队列（返回 state:null）。
-async function restorePlaystate() {
+async function restorePlaystate(opts = {}) {
   const { data } = await api('/api/playstate');
   const s = data && data.state;
   if (!s || !Array.isArray(s.queue) || !s.queue.length) return;
@@ -2978,15 +3128,17 @@ async function restorePlaystate() {
   const id = pb.queue[pb.index];
   const m = pb.meta[id] || {};
   // v0.14.10：恢复态第二行由「已暂停提示」改为当前歌词行（标题用统一渲染，保留歌词节点）。
-  // 用 textContent / createTextNode 写入，不拼 HTML，曲目名含特殊字符也不会被解析。
-  setNowPlayingTitle(m.name || ('#' + id));
+  // v0.19.8：恢复态与播放态同口径补上歌手名，超宽时由 setNowPlayingTitle 自动挂跑马灯。
+  // 用 textContent 写入，不拼 HTML，曲目名含特殊字符也不会被解析。
+  setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
   // v0.14.10(a)：恢复队列即拉一次歌词，无需等用户点播放 / 打开歌词抽屉。
   if (id) loadLyrics(id);
   renderQueueUI();
   syncPlayingMark();
   // v0.18.10：开启「启动后自动播放」时，恢复完队列即从当前曲开头播。
+  // v0.19.6：切库恢复队列不算启动，传 noAutoPlay 避免切库后突然出声。
   // playCurrent() 内部 audio.play().catch(() => {}) 静默降级，不打扰用户。
-  if (state.autoPlayOnStart && id) playCurrent();
+  if (state.autoPlayOnStart && !opts.noAutoPlay && id) playCurrent();
 }
 
 // ---------- 播放列表通用对话框（替代 prompt / confirm，避免原生对话框抢焦点）----------
@@ -4127,8 +4279,13 @@ $('tab-sources').addEventListener('click', () => switchTab('sources'));
 // ---------- 播放列表（逻辑层已落地：本地曲库内用户自建，local_id 体系）----------
 
 // 载入全部播放列表（含各自曲目数），并渲染左侧列表。
+// v0.19.9：并发序号守卫——右键新建 / 切 tab / 扫描完成等多处会同时触发，
+// 先发后回的旧快照必须丢弃，否则刚建的列表会被旧响应覆盖（表现为「列表消失」）。
+let playlistsReq = 0;
 async function loadPlaylists() {
+  const seq = ++playlistsReq;
   const { data } = await api('/api/playlists');
+  if (seq !== playlistsReq) return;
   state.playlists = (data && data.playlists) || [];
   renderPlaylists();
 }
@@ -4734,18 +4891,88 @@ async function loadArtistTracks(name) {
 
 $('btn-settings').addEventListener('click', openSettings);
 $('settings-close').addEventListener('click', () => { $('settings-modal').hidden = true; });
+/**
+ * v0.19.7：渲染最近曲库。
+ * allowRemove=true（设置页）时非当前项带「×」；弹窗内只读选择、不显示移除。
+ */
+function renderLibraryHistory(container, allowRemove) {
+  if (!container) return;
+  container.replaceChildren();
+  const list = Array.isArray(state.recent_libraries) ? state.recent_libraries : [];
+  if (!list.length) {
+    const empty = document.createElement('span');
+    empty.className = 'library-history-empty';
+    empty.textContent = '暂无历史曲库';
+    container.appendChild(empty);
+    return;
+  }
+  for (const entry of list) {
+    const path = entry.path || '';
+    if (!path) continue;
+    const item = document.createElement('div');
+    item.className = 'library-history-item' + (entry.current ? ' is-current' : '');
+    item.setAttribute('role', 'button');
+    item.tabIndex = 0;
+    item.dataset.path = path;
+    item.title = path;
+    const name = document.createElement('span');
+    name.className = 'library-history-name';
+    name.textContent = entry.name || path.split(/[\\/]/).pop() || '曲库';
+    const p = document.createElement('span');
+    p.className = 'library-history-path';
+    p.textContent = path;
+    item.append(name, p);
+    // 点历史项只回填弹窗路径，用户仍需点「保存」确认切换。
+    item.addEventListener('click', () => {
+      $('library-dir-input').value = path;
+      $('library-dir-modal').hidden = false;
+      $('library-dir-input').focus();
+    });
+    item.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); item.click(); }
+    });
+    if (allowRemove && !entry.current) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'library-history-remove';
+      rm.title = '仅从列表移除，不删除曲库文件夹';
+      rm.textContent = '×';
+      rm.addEventListener('click', (ev) => { ev.stopPropagation(); removeLibraryHistory(path); });
+      item.appendChild(rm);
+    }
+    container.appendChild(item);
+  }
+}
+
+async function removeLibraryHistory(path) {
+  const { data } = await api('/api/library-history/remove', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+  if (!data || !data.ok) {
+    setHint((data && data.error) || '移除历史曲库失败');
+    return;
+  }
+  state.recent_libraries = Array.isArray(data.recent_libraries) ? data.recent_libraries : [];
+  renderLibraryHistory($('set-library-history'), true);
+  renderLibraryHistory($('library-dir-history-list'), false);
+  setHintOk('已从列表移除（曲库文件夹未删除）');
+}
+
 // 打开「更改 / 切换曲库」对话框（设置内按钮与顶栏 ✎ 共用同一流程）。
-function openChangeLibrary() {
+function openChangeLibrary(prefill) {
   $('settings-modal').hidden = true;
   $('library-dir-modal').hidden = false;
-  $('library-dir-input').value = state.library_dir;
+  $('library-dir-input').value = prefill || state.library_dir;
+  renderLibraryHistory($('library-dir-history-list'), false);
+  $('library-dir-history').hidden = !(Array.isArray(state.recent_libraries) && state.recent_libraries.length);
   $('library-dir-input').focus();
 }
-$('set-change-library').addEventListener('click', openChangeLibrary);
+$('set-change-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏 ✎：直接切换曲库（点击即可选择其它曲库目录）。
-$('btn-switch-library').addEventListener('click', openChangeLibrary);
+$('btn-switch-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏曲库名称也可点击触发切换。
-$('library-name').addEventListener('click', openChangeLibrary);
+$('library-name').addEventListener('click', () => openChangeLibrary());
 // 修改曲库名称：写回本曲库 .mt/config.toml（多曲库 / 多用户区分）。
 $('set-name-apply').addEventListener('click', async () => {
   const name = $('set-name-input').value.trim();
@@ -4809,6 +5036,7 @@ document.querySelectorAll('#set-scheme-options input').forEach((r) =>
 function openSettings() {
   $('settings-modal').hidden = false;
   $('set-library-path').textContent = state.library_dir || '（未设置）';
+  renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
   document.querySelectorAll('#set-scheme-options input').forEach((r) => {
     r.checked = (r.value === state.file_scheme);
@@ -5038,6 +5266,38 @@ async function browseLibraryDirectory() {
   }
 }
 
+/**
+ * v0.19.6：切库后重置所有「库作用域」前端状态，再从目标库重载。
+ * 曲源 / 队列 / 播放列表 / 收藏 / 专辑 / 歌手 / 重复组 / 选中态都随库走；
+ * app 级偏好（列、布局、音量、主题、导入阈值、EQ）一律不动。
+ */
+async function resetLibraryScopedState() {
+  // 停旧库音频，队列与选中态归零，避免 local_id 撞号时显示成新库的另一首歌。
+  audio.pause();
+  audio.removeAttribute('src');
+  state.playback = freshPlayback();
+  state.current = null;
+  state.viewSelection = { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null };
+  state.detailShown = { library: false, playlists: false, albums: false, artists: false, favorites: false, sources: false };
+  state.favoriteTracks = []; state.favoriteCount = 0;
+  state.playlists = []; state.currentPlaylist = null; state.playlistTracks = [];
+  state.albums = []; state.currentAlbum = null; state.albumTracks = [];
+  state.artists = []; state.currentArtist = null; state.artistTracks = [];
+  state.sourceGroups = []; state.currentSource = null; state.sourceTracks = [];
+  state.sourceStatus = {}; state.sourceSummary = {};
+  state.sources = []; state.sourcesCurrentId = '';
+  state.duplicateGroups = []; state.duplicatesDir = ''; state.duplicatesLogPath = '';
+  state.ncmOrganizePaths = []; state.ncmDismissed.clear();
+  state.lyrics = null; state.lyricsIndex = -1; state.lyricsSource = ''; state.lyricsLocalId = null;
+  state.tracks = []; state.trackListState = 'loading'; state.trackListError = '';
+  state.tracksQuery = ''; state.trackFilters = { quality: '', unavailable: false };
+  renderQueueUI(); syncPlayingMark(); setNowPlayingTitle('');
+  // 目标库有自己的 playstate.json；切库恢复队列，但不触发「启动后自动播放」。
+  await restorePlaystate({ noAutoPlay: true });
+  // v0.19.9：上面清空了 state.playlists，必须按目标库重拉，否则左侧列表和新建入口长期为空。
+  await loadPlaylists();
+}
+
 async function saveLibraryDirectory() {
   const button = $('library-dir-save');
   button.disabled = true;
@@ -5055,6 +5315,9 @@ async function saveLibraryDirectory() {
 
   state.library_dir = data.library_dir;
   $('library-dir-modal').hidden = true;
+  // v0.19.6：后端已换库，先清旧库快照并拉新库曲源/队列，再扫描新库。
+  await resetLibraryScopedState();
+  await refreshSourcesPage();
   setHint('曲库目录已设置，正在扫描…');
   const scan = await api('/api/scan', { method: 'POST' });
   if (scan.data && scan.data.ok) {
@@ -6078,6 +6341,7 @@ async function finishInit(requestedMode = 'copy') {
   const is_netease = !!$('wiz-netease').checked;
   const mode = is_netease ? 'copy' : requestedMode;
   const library_name = $('wiz-name-input').value.trim();
+  const eqAutoAnalyze = $('wiz-eq-auto-analyze') ? $('wiz-eq-auto-analyze').checked : true;
   setHint('初始化曲库中…');
   const r = await api('/api/library-directory', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6086,6 +6350,11 @@ async function finishInit(requestedMode = 'copy') {
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '初始化失败'); return; }
   state.library_dir = r.data.library_dir;
   state.library_name = r.data.library_name || library_name;
+  // v0.19.0：向导的后台分析开关与设置页共用 [playback].eq.auto_analyze_features。
+  await api('/api/playback-prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eq: { auto_analyze_features: eqAutoAnalyze } }),
+  }).catch(() => {});
   // 插件化后向导不再指定 NCM 工具路径；如需转换请到「设置 → 插件」安装。
   // 来源目录：统一走 /api/sources（后端自动检测网易云 + 强制复制），不再有独立的网易云导入界面。
   const sourcePath = $('wiz-netease-input').value.trim();
@@ -6114,6 +6383,9 @@ async function finishInit(requestedMode = 'copy') {
   $('init-wizard').hidden = true;
   setHint('曲库已初始化，正在扫描…');
   await refreshStatus();
+  // v0.19.6：向导结束即完成换库，同样重置库作用域状态并拉新库曲源。
+  await resetLibraryScopedState();
+  await refreshSourcesPage();
   const scan = await api('/api/scan', { method: 'POST' });
   let scanText = '';
   if (scan.data && scan.data.ok) {

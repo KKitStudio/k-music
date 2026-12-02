@@ -386,7 +386,8 @@
        只调整容器分组与顺序，全部 id、class、事件绑定与播放状态机一字不改。 -->
   <footer class="player">
     <div class="player-info">
-      <div class="now-playing" id="now-playing">未在播放</div>
+      <!-- v0.19.8：首行独立 .np-title 供超宽跑马灯测量，第二行 .np-lyric 由 core.js 维护。 -->
+      <div class="now-playing" id="now-playing"><span class="np-title">未在播放</span><span class="np-lyric"></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">
@@ -459,10 +460,10 @@
             <label for="eq-quick-preset">预设</label>
             <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
           </div>
+          <div id="eq-quick-current-genre" class="eq-current" hidden></div>
         </div>
         <button id="eq-quick-reset" class="md-btn sm" type="button">重置</button>
       </div>
-      <div id="eq-quick-current-genre" class="eq-current" hidden></div>
       <div class="eq-bands" id="eq-quick-bands"></div>
     </div>
   </div>
@@ -475,6 +476,11 @@
       <div class="directory-picker">
         <input id="library-dir-input" type="text" autocomplete="off" />
         <button id="library-dir-browse" class="md-btn" type="button">浏览…</button>
+      </div>
+      <!-- v0.19.7：最近曲库，点选回填上方路径再确认切换；主界面 ✎ 与设置页更改共用本弹窗 -->
+      <div class="library-history" id="library-dir-history" hidden>
+        <div class="library-history-title">最近曲库（点选后确认切换）</div>
+        <div class="library-history-list" id="library-dir-history-list"></div>
       </div>
       <div class="modal-actions">
         <button id="library-dir-cancel" class="md-btn">取消</button>
@@ -503,6 +509,7 @@
         <div class="directory-picker">
           <input id="wiz-name-input" type="text" autocomplete="off" placeholder="给本曲库起个名字（便于区分多个曲库）" />
         </div>
+        <label class="copy-opt"><input id="wiz-eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
       </div>
 
       <div class="wizard-step" data-step="2" hidden>
@@ -714,6 +721,14 @@
           <div class="lib-info-actions">
             <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
           </div>
+        </div>
+        <!-- v0.19.7：最近曲库；移除只删本列表记录，不删除曲库文件夹 -->
+        <div class="lib-info-row lib-history-row">
+          <div class="lib-info-main">
+            <span class="lib-info-label">最近曲库 <small class="lib-block-hint">点选切换；移除仅删记录，不删曲库文件夹</small></span>
+            <div id="set-library-history" class="library-history-list"></div>
+          </div>
+          <div class="lib-info-actions"></div>
         </div>
       </div>
 
@@ -931,6 +946,8 @@
             <select id="eq-preset" class="eq-select"></select>
           </div>
         </div>
+        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
+        <div id="eq-analysis-status" class="eq-analysis-status"></div>
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
           <label for="eq-preamp">前级</label>
@@ -940,6 +957,7 @@
         <div class="eq-actions">
           <button id="eq-apply" class="md-btn primary" type="button">应用</button>
           <button id="eq-reset" class="md-btn" type="button">重置</button>
+          <button id="eq-reanalyze" class="md-btn" type="button">重新分析全部</button>
         </div>
       </div>
           </div><!-- /pane: playback -->

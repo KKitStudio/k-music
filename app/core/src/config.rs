@@ -13,6 +13,7 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// app 级配置文件名（位于 exe 所在目录）。
 pub const APP_CONFIG_FILE: &str = "kqk-app.toml";
@@ -49,9 +50,24 @@ pub struct Config {
     pub network: NetworkConfig,
     #[serde(default)]
     pub window: WindowConfig,
-    /// 曲库来源（歌曲更新源）数组。app 级；旧配置缺失时回退空数组。
+    /// 曲库来源（歌曲更新源）数组。运行期视图；**曲库级**，由 `<曲库>/.mt/config.toml` 持久化。
+    /// 切库时随目标库加载，切回旧库自动恢复。
     #[serde(default)]
     pub sources: Vec<SourceEntry>,
+    /// v0.19.7：最近使用的曲库（app 级入口记录，跨库共享；不随曲源走）。
+    #[serde(default)]
+    pub recent_libraries: Vec<LibraryHistoryEntry>,
+}
+
+/// 最近曲库条目。仅存入口信息；曲库文件夹本体永不被本功能删除。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LibraryHistoryEntry {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub name: String,
+    /// Unix 秒；仅用于排序展示，缺失时按 0 处理。
+    #[serde(default)]
+    pub last_used: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -981,6 +997,9 @@ impl UiConfig {
 pub struct EqConfig {
     #[serde(default)]
     pub auto_by_genre: bool,
+    /// v0.19.0 b 级：允许后台低优先级分析音频特征以适配自动均衡器；老配置默认开启。
+    #[serde(default = "default_auto_analyze_features")]
+    pub auto_analyze_features: bool,
     #[serde(default = "default_eq_preset")]
     pub preset: String,
     #[serde(default)]
@@ -994,6 +1013,11 @@ pub const EQ_GAIN_MIN: f64 = -12.0;
 pub const EQ_GAIN_MAX: f64 = 12.0;
 pub const EQ_PREAMP_MIN: f64 = -6.0;
 pub const EQ_PREAMP_MAX: f64 = 6.0;
+/// v0.19.5：EQ 数值统一落在前端滑块的 0.5dB 网格，非有限值回 0。
+fn quantize_eq_db(v: f64, min: f64, max: f64) -> f64 {
+    if !v.is_finite() { return 0.0; }
+    (v.clamp(min, max) * 2.0).round() / 2.0
+}
 /// 与前端 `EQ_PRESETS` 的 key 对齐；未知 id 一律回退 flat。
 pub const EQ_PRESET_IDS: [&str; 9] = [
     "flat", "pop", "rock", "jazz", "classical", "electronic", "vocal", "bass", "treble",
@@ -1001,11 +1025,13 @@ pub const EQ_PRESET_IDS: [&str; 9] = [
 
 fn default_eq_preset() -> String { "flat".to_string() }
 fn default_eq_gains() -> Vec<f64> { vec![0.0; EQ_BAND_COUNT] }
+fn default_auto_analyze_features() -> bool { true }
 
 impl Default for EqConfig {
     fn default() -> Self {
         Self {
             auto_by_genre: false,
+            auto_analyze_features: true,
             preset: default_eq_preset(),
             preamp: 0.0,
             gains: default_eq_gains(),
@@ -1020,14 +1046,12 @@ impl EqConfig {
         if !EQ_PRESET_IDS.contains(&self.preset.as_str()) {
             self.preset = default_eq_preset();
         }
-        if !self.preamp.is_finite() { self.preamp = 0.0; }
-        self.preamp = self.preamp.clamp(EQ_PREAMP_MIN, EQ_PREAMP_MAX);
+        self.preamp = quantize_eq_db(self.preamp, EQ_PREAMP_MIN, EQ_PREAMP_MAX);
         if self.gains.len() != EQ_BAND_COUNT {
             self.gains = default_eq_gains();
         }
         for g in &mut self.gains {
-            if !g.is_finite() { *g = 0.0; }
-            *g = g.clamp(EQ_GAIN_MIN, EQ_GAIN_MAX);
+            *g = quantize_eq_db(*g, EQ_GAIN_MIN, EQ_GAIN_MAX);
         }
     }
 }
@@ -1350,6 +1374,9 @@ pub struct AppSettings {
     /// 当前曲库路径（app 级特例）。
     #[serde(default)]
     pub last_library_dir: Option<PathBuf>,
+    /// v0.19.7：最近曲库列表（app 级入口记录）。旧配置缺失时回退空数组。
+    #[serde(default)]
+    pub recent_libraries: Vec<LibraryHistoryEntry>,
     /// 版本元信息（`[meta]` 段）。旧配置没有该段时回退为空（判为 Legacy，内容仍沿用）。
     #[serde(default)]
     pub meta: ConfigMeta,
@@ -1374,13 +1401,6 @@ pub struct AppSettings {
     pub network: Option<NetworkConfig>,
     #[serde(default)]
     pub window: Option<WindowConfig>,
-    /// 曲库来源数组（`[[sources]]`）。缺失时回退空数组，兼容旧配置。
-    ///
-    /// 空数组时**不写出**该键：`toml::to_string_pretty` 对空 Vec 会生成顶层
-    /// `sources = []`，若之后又经 `save_sources_in_place` 追加 `[[sources]]`，
-    /// 同一键出现两次会让整份 TOML 解析失败（历史 bug：重启后误回首跑向导）。
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sources: Vec<SourceEntry>,
 }
 
 /// **曲库级配置**：存放到 `<曲库>/.mt/config.toml`。
@@ -1390,6 +1410,13 @@ pub struct LibrarySettings {
     pub paths: PathsConfig,
     #[serde(default)]
     pub library: LibraryConfig,
+    /// 曲库来源数组（`[[sources]]`），**随曲库走**：切库换清单，切回自动恢复。
+    ///
+    /// 空数组时**不写出**该键：`toml::to_string_pretty` 对空 Vec 会生成顶层
+    /// `sources = []`，若之后又经 `save_sources_in_place` 追加 `[[sources]]`，
+    /// 同一键出现两次会让整份 TOML 解析失败（历史 bug：重启后误回首跑向导）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceEntry>,
     /// 版本元信息（`[meta]` 段）。
     #[serde(default)]
     pub meta: ConfigMeta,
@@ -1430,6 +1457,15 @@ impl ConfigStatus {
             library_conflict_reason: l.library_compat.reason().to_string(),
         }
     }
+
+    /// 切库后按**目标库**配置重算曲库侧状态（app 侧字段不变）。
+    pub fn refresh_library_side(status: &mut Self, lib_path: &Path, library_dir: &Path) {
+        let (lib, compat, _) = load_library_settings_with_compat(lib_path, library_dir);
+        status.library_config_version = lib.meta.config_version;
+        status.library_min_compatible_version = lib.meta.min_compatible_version;
+        status.library_compat = compat.label().to_string();
+        status.library_conflict_reason = compat.reason().to_string();
+    }
 }
 
 /// 启动时加载到的两份配置及其路径。
@@ -1461,6 +1497,7 @@ pub struct LoadedConfig {
 pub fn default_app_settings() -> AppSettings {
     AppSettings {
         last_library_dir: None,
+        recent_libraries: Vec::new(),
         meta: ConfigMeta::current(),
         netease: NeteaseConfig {
             library_dir: PathBuf::new(), // 未设置（向导或设置页指定后才写入）
@@ -1492,7 +1529,6 @@ pub fn default_app_settings() -> AppSettings {
         playback: Some(PlaybackConfig::default()),
         network: Some(NetworkConfig::default()),
         window: Some(WindowConfig::default()),
-        sources: Vec::new(),
     }
 }
 
@@ -1510,6 +1546,7 @@ pub fn default_library_settings(library_dir: &Path) -> LibrarySettings {
             file_scheme: "artist_album".into(),
             name: String::new(),
         },
+        sources: Vec::new(),
     }
 }
 
@@ -1597,6 +1634,7 @@ impl Config {
         }
         Config {
             last_library_dir: app.last_library_dir.clone(),
+            recent_libraries: app.recent_libraries.clone(),
             paths,
             netease: app.netease.clone(),
             ncm: app.ncm.clone(),
@@ -1609,7 +1647,7 @@ impl Config {
             playback,
             network,
             window,
-            sources: app.sources.clone(),
+            sources: lib.sources.clone(),
         }
     }
 
@@ -1621,6 +1659,7 @@ impl Config {
         (
             AppSettings {
                 last_library_dir: self.last_library_dir.clone(),
+                recent_libraries: self.recent_libraries.clone(),
                 meta: ConfigMeta::default(),
                 netease: self.netease.clone(),
                 ncm: self.ncm.clone(),
@@ -1632,11 +1671,11 @@ impl Config {
                 playback: Some(self.playback.clone()),
                 network: Some(self.network.clone()),
                 window: Some(self.window.clone()),
-                sources: self.sources.clone(),
             },
             LibrarySettings {
                 paths: self.paths.clone(),
                 library: self.library.clone(),
+                sources: self.sources.clone(),
                 meta: ConfigMeta::default(),
             },
         )
@@ -1945,8 +1984,21 @@ fn toml_bracket_depth(line: &str) -> i32 {
 
 /// 通用就地更新：只改指定段内的已知键，注释 / 未知键 / 键序原样保留；缺段则在末尾追加。
 pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &toml::Table) -> String {
+    // v0.19.6：若配置已有 `[<section>.<field>]` 子表（如 `[playback.eq]`），
+    // 同名字段就只能用子表表示；再写内联 `eq = {...}` 会让 TOML 出现重复键、
+    // 下次启动被判冲突重建。子表存在时跳过内联键，并清掉历史遗留的内联行。
+    let nested: std::collections::BTreeSet<String> = text
+        .lines()
+        .map(|l| l.trim())
+        .filter_map(|l| l.strip_prefix('[').and_then(|r| r.strip_suffix(']')))
+        .filter_map(|h| h.strip_prefix(&format!("{section}.")))
+        .map(|s| s.to_string())
+        .collect();
     let mut new_line_for: std::collections::BTreeMap<String, String> = Default::default();
     for f in field_order {
+        if nested.contains(*f) {
+            continue;
+        }
         if let Some(v) = table.get(*f) {
             new_line_for.insert(f.to_string(), format!("{} = {}", f, v.to_string()));
         }
@@ -1966,11 +2018,12 @@ pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &t
                 }
                 let l = lines.next().unwrap();
                 let key = l.split('=').next().unwrap_or("").trim().to_string();
-                let known = !key.is_empty() && new_line_for.contains_key(&key);
+                let skip = nested.contains(&key);
+                let known = !skip && !key.is_empty() && new_line_for.contains_key(&key);
                 if known {
                     out.push(new_line_for[&key].clone());
                     written.insert(key);
-                } else {
+                } else if !skip {
                     out.push(l.to_string());
                 }
                 let mut depth = toml_bracket_depth(&l);
@@ -1979,7 +2032,7 @@ pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &t
                         Some(x) if !x.trim_start().starts_with('[') => lines.next().unwrap(),
                         _ => break,
                     };
-                    if !known {
+                    if !known && !skip {
                         out.push(nl.to_string());
                     }
                     depth += toml_bracket_depth(&nl);
@@ -2214,20 +2267,164 @@ pub fn save_sources_in_place(path: &Path, sources: &[SourceEntry]) -> Result<()>
     Ok(())
 }
 
-/// 旧版单值 `[netease].library_dir` → 来源数组的一次性兼容迁移（内存 + 就地写盘一次）。
+/// v0.19.7：把一次切库涉及的**旧库 + 新库**记入最近曲库（去重、最新在前、上限 10）。
+fn record_recent_library(
+    mut list: Vec<LibraryHistoryEntry>,
+    dir: &Path,
+    name: &str,
+) -> Vec<LibraryHistoryEntry> {
+    if dir.as_os_str().is_empty() {
+        return list;
+    }
+    let key = dir.to_string_lossy().into_owned();
+    list.retain(|e| e.path.to_string_lossy() != key);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    list.insert(
+        0,
+        LibraryHistoryEntry {
+            path: dir.to_path_buf(),
+            name: name.to_string(),
+            last_used: now,
+        },
+    );
+    list.truncate(10);
+    list
+}
+
+/// 历史条目的展示名：优先曲库配置里的名称，其次目录名。
+pub fn library_display_name(dir: &Path) -> String {
+    if dir.as_os_str().is_empty() {
+        return String::new();
+    }
+    let p = library_config_path(dir);
+    if p.is_file() {
+        let (lib, _, _) = load_library_settings_with_compat(&p, dir);
+        if !lib.library.name.trim().is_empty() {
+            return lib.library.name;
+        }
+    }
+    dir.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("我的曲库")
+        .to_string()
+}
+
+/// 就地替换 app 配置中的 `[[recent_libraries]]` 段；其余段 / 注释 / 未知键原样保留。
+/// 空清单时不写任何数组项，但保留段落注释，便于维护者识别该段由程序接管。
+pub fn upsert_recent_libraries_section(text: &str, entries: &[LibraryHistoryEntry]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed == "[[recent_libraries]]" {
+            while let Some(next) = lines.peek() {
+                if next.trim_start().starts_with('[') {
+                    break;
+                }
+                lines.next();
+            }
+            continue;
+        }
+        // 顶层空数组（serde 对空 Vec 的序列化形态）必须一并剥离，否则与表数组共存会解析失败。
+        if trimmed.starts_with("recent_libraries =") {
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    while out.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
+        out.pop();
+    }
+    if !out.is_empty() {
+        out.push(String::new());
+    }
+    out.push("# 最近曲库（由「更改曲库」维护；仅本段由程序就地重写）".to_string());
+    for e in entries {
+        out.push("[[recent_libraries]]".to_string());
+        out.push(format!(
+            "path = {}",
+            toml::Value::String(e.path.to_string_lossy().into_owned())
+        ));
+        out.push(format!("name = {}", toml::Value::String(e.name.clone())));
+        out.push(format!("last_used = {}", e.last_used));
+        out.push(String::new());
+    }
+    let mut result = out.join("\n");
+    if !result.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+/// 从最近曲库移除一条。**只改 app 配置，绝不删除 / 移动曲库文件夹。**
+pub fn remove_recent_library(app_path: &Path, path: &Path) -> Result<Vec<LibraryHistoryEntry>> {
+    let text = std::fs::read_to_string(app_path).unwrap_or_default();
+    let (mut app, _, _) = load_app_settings_with_compat(app_path);
+    let key = path.to_string_lossy();
+    app.recent_libraries.retain(|e| e.path.to_string_lossy() != key);
+    let new_text = upsert_recent_libraries_section(&text, &app.recent_libraries);
+    if let Some(parent) = app_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(app_path, new_text)?;
+    Ok(app.recent_libraries)
+}
+
+/// 一次性迁移：旧 app 级 `[[sources]]` → 当前曲库级 `<库>/.mt/config.toml`。
 ///
-/// 仅在「来源数组为空、配置文件尚无来源段痕迹、旧单值非空」时执行；旧字段本身保留，
-/// 供旧 `/api/import-netease` 与 `mt-cli import-netease` 继续兜底。写盘一次是为了让
-/// 「用户已删空来源」持久化，避免重启后旧来源复活。
-pub fn migrate_legacy_netease_source(app: &mut AppSettings, path: &Path) {
-    if !app.sources.is_empty() || app.netease.library_dir.as_os_str().is_empty() {
+/// v0.19.6 起曲源随库走。旧版本把清单写在 `kqk-app.toml`；升级后首次启动把
+/// **当前库的那份**搬进曲库配置，并从 app 配置就地清掉该段（留下 `[sources_meta]`
+/// 标记防重跑）。其它曲库的 config.toml 本来就没有这段，切过去自然是空清单。
+#[derive(Deserialize)]
+struct LegacyAppSources {
+    #[serde(default)]
+    sources: Vec<SourceEntry>,
+}
+
+pub fn migrate_app_sources_to_library(
+    app_path: &Path,
+    lib: &mut LibrarySettings,
+    lib_path: &Path,
+) {
+    if !lib.sources.is_empty() || !app_path.is_file() {
         return;
     }
-    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let app_text = std::fs::read_to_string(app_path).unwrap_or_default();
+    let legacy: LegacyAppSources = match toml::from_str(&app_text) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    if legacy.sources.is_empty() {
+        return;
+    }
+    lib.sources = legacy.sources;
+    if let Err(e) = save_sources_in_place(lib_path, &lib.sources) {
+        eprintln!("[config] 迁移曲源到曲库配置失败：{e}");
+        return;
+    }
+    // 清掉 app 级旧段；upsert 会保留 `[sources_meta]` 标记，避免下次再迁移。
+    let cleared = upsert_sources_section(&app_text, &[]);
+    if let Err(e) = std::fs::write(app_path, cleared) {
+        eprintln!("[config] 清理 app 级旧曲源段失败：{e}");
+    }
+}
+
+/// 旧版单值 `[netease].library_dir` → 来源数组的一次性兼容迁移（内存 + 就地写盘一次）。
+///
+/// 仅在「当前库来源数组为空、曲库配置尚无来源段痕迹、旧单值非空」时执行；旧字段本身保留，
+/// 供旧 `/api/import-netease` 与 `mt-cli import-netease` 继续兜底。写盘一次是为了让
+/// 「用户已删空来源」持久化，避免重启后旧来源复活。
+pub fn migrate_legacy_netease_source(app: &AppSettings, lib: &mut LibrarySettings, lib_path: &Path) {
+    if !lib.sources.is_empty() || app.netease.library_dir.as_os_str().is_empty() {
+        return;
+    }
+    let raw = std::fs::read_to_string(lib_path).unwrap_or_default();
     if has_sources_section(&raw) {
         return;
     }
-    app.sources.push(SourceEntry {
+    lib.sources.push(SourceEntry {
         id: LEGACY_NETEASE_SOURCE_ID.to_string(),
         name: "本地网易云音乐曲库".to_string(),
         path: app.netease.library_dir.to_string_lossy().to_string(),
@@ -2236,7 +2433,7 @@ pub fn migrate_legacy_netease_source(app: &mut AppSettings, path: &Path) {
         enabled: true,
         watch: false,
     });
-    if let Err(e) = save_sources_in_place(path, &app.sources) {
+    if let Err(e) = save_sources_in_place(lib_path, &lib.sources) {
         eprintln!("[config] 迁移本地网易云曲库来源失败：{e}");
     }
 }
@@ -2641,10 +2838,6 @@ pub fn load_startup() -> Result<LoadedConfig> {
             }
         }
     }
-    // 来源数组兼容迁移：旧版单值 [netease].library_dir → 一条「网易云曲库」来源。
-    // 放在 app 配置写盘决策之后，确保首次生成 / 冲突重建已完成，就地写盘不会被覆盖。
-    migrate_legacy_netease_source(&mut app, &app_path);
-
     // 迁移 1 补齐的曲库路径：就地写入顶层键，不重写整份文件。
     if app_existed && !had_last {
         if let Some(dir) = app.last_library_dir.clone() {
@@ -2666,8 +2859,12 @@ pub fn load_startup() -> Result<LoadedConfig> {
     match current {
         Some(dir) => {
             let lib_path = library_config_path(&dir);
-            let (lib, library_compat, lib_existed) =
+            let (mut lib, library_compat, lib_existed) =
                 load_library_settings_with_compat(&lib_path, &dir);
+            // v0.19.6：曲源随库走。先把旧 app 级 [[sources]] 搬到当前库，
+            // 再把旧单值 [netease].library_dir 兜底迁移到**曲库配置**（不是 app 配置）。
+            migrate_app_sources_to_library(&app_path, &mut lib, &lib_path);
+            migrate_legacy_netease_source(&app, &mut lib, &lib_path);
             let mut cfg = Config::merge(&app, &lib);
             cfg.last_library_dir = Some(dir.clone());
 
@@ -2728,6 +2925,7 @@ pub fn load_startup() -> Result<LoadedConfig> {
                     file_scheme: "artist_album".into(),
                     name: String::new(),
                 },
+                sources: Vec::new(),
                 meta: cur_meta.clone(),
             };
             let mut cfg = Config::merge(&app, &lib);
@@ -2754,27 +2952,45 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
     std::fs::create_dir_all(&mt)?;
     let _ = set_hidden(&mt);
 
-    // 曲库级设置：目录布局 + 名称 + 结构方案。
-    let mut lib = default_library_settings(library_dir);
-    if LibraryConfig::is_valid_scheme(scheme) {
-        lib.library.file_scheme = scheme.to_string();
-    }
-    // 曲库名称：用户指定则用之，否则回退到曲库目录名，保证每个曲库都有可读名称。
-    let trimmed = name.trim();
-    lib.library.name = if trimmed.is_empty() {
-        library_dir
+    // 曲库级设置：已有库**原样保留**（曲源、名称、结构方案都跟着库走）；新建库才用默认 + 参数。
+    let lib_path = library_config_path(library_dir);
+    let mut lib = if lib_path.is_file() {
+        let (existing, compat, _) = load_library_settings_with_compat(&lib_path, library_dir);
+        if compat.is_conflict() {
+            let _ = backup_conflict(&lib_path);
+            default_library_settings(library_dir)
+        } else {
+            existing
+        }
+    } else {
+        let mut fresh = default_library_settings(library_dir);
+        if LibraryConfig::is_valid_scheme(scheme) {
+            fresh.library.file_scheme = scheme.to_string();
+        }
+        let trimmed = name.trim();
+        fresh.library.name = if trimmed.is_empty() {
+            library_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("我的曲库")
+                .to_string()
+        } else {
+            trimmed.chars().take(120).collect()
+        };
+        fresh
+    };
+    // 新建库必须可读；已有库即使名字为空也不覆盖用户自定义名。
+    if lib.library.name.trim().is_empty() {
+        lib.library.name = library_dir
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("我的曲库")
-            .to_string()
-    } else {
-        // 限制长度，避免极端输入影响 UI / 配置可读性。
-        trimmed.chars().take(120).collect()
-    };
+            .to_string();
+    }
     // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 跳过留源目录）。
     let detected = detect_ncm_tool().unwrap_or_else(PathBuf::new);
 
-    // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 导入源 / 界面偏好等），曲库级用新建的。
+    // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 界面偏好等），曲级沿用目标库配置（含曲源）。
     // 用兼容感知加载：坏配置不再静默清空，而是先备份原文件再重建。
     let app_path = app_config_path();
     let (mut app, app_compat, _) = load_app_settings_with_compat(&app_path);
@@ -2789,6 +3005,22 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
     if !detected.as_os_str().is_empty() && !app.ncm.tool_ready() {
         app.ncm.tool_path = detected;
     }
+    // v0.19.7：切库时把旧库与目标库都记入最近曲库（旧库在前，目标库置顶）。
+    // 历史只是 app 级入口记录；曲库文件夹与曲库级配置均不改动。
+    let old_dir = app.last_library_dir.clone().unwrap_or_default();
+    if !old_dir.as_os_str().is_empty() {
+        let old_name = library_display_name(&old_dir);
+        app.recent_libraries = record_recent_library(
+            std::mem::take(&mut app.recent_libraries),
+            &old_dir,
+            &old_name,
+        );
+    }
+    app.recent_libraries = record_recent_library(
+        std::mem::take(&mut app.recent_libraries),
+        library_dir,
+        &lib.library.name,
+    );
     app.last_library_dir = Some(library_dir.to_path_buf());
 
     let cfg = Config::merge(&app, &lib);
@@ -3700,6 +3932,7 @@ my_own_key = 42
     fn eq_config_defaults_clamps_and_roundtrips_in_place() {
         let mut eq = EqConfig::default();
         assert!(!eq.auto_by_genre);
+        assert!(eq.auto_analyze_features, "v0.19.0：后台特征分析默认开启");
         assert_eq!(eq.preset, "flat");
         assert_eq!(eq.gains.len(), EQ_BAND_COUNT);
         assert!(eq.gains.iter().all(|g| *g == 0.0));
@@ -3717,6 +3950,9 @@ my_own_key = 42
         // v0.18.2：老配置里的 enabled 键被 serde 忽略，不再成为独立开关。
         let legacy: EqConfig = toml::from_str("enabled = true\nauto_by_genre = true\n").unwrap();
         assert!(legacy.auto_by_genre);
+        assert!(legacy.auto_analyze_features, "老配置缺键时默认开启后台分析");
+        let disabled: EqConfig = toml::from_str("auto_analyze_features = false\n").unwrap();
+        assert!(!disabled.auto_analyze_features, "显式关闭必须保留");
 
         let dir = std::env::temp_dir().join("kqk_eq_prefs_test");
         let _ = std::fs::remove_dir_all(&dir);
@@ -3766,18 +4002,19 @@ my_custom = "keep me"
         assert!(out.contains("is_netease = true"));
         assert!(out.contains("watch = true"), "监听开关必须落盘，否则重启丢失");
         // 旧 TOML（有 [[sources]] 但无 watch 键）必须解析为 false，不报错。
-        let legacy: AppSettings = toml::from_str(
+        let legacy: LibrarySettings = toml::from_str(
             "[[sources]]\nid = \"old\"\nname = \"旧\"\npath = \"D:/x\"\nenabled = true\n",
         )
         .expect("旧配置应仍可解析");
         assert_eq!(legacy.sources.len(), 1);
         assert!(!legacy.sources[0].watch, "缺少 watch 键时默认关闭");
         // [sources_meta] 属未知段，serde 应忽略；结果仍是可解析的合法 TOML。
-        let parsed: AppSettings = toml::from_str(&out).expect("应为合法 TOML");
+        let parsed: LibrarySettings = toml::from_str(&out).expect("应为合法 TOML");
         assert_eq!(parsed.sources.len(), 1);
         assert_eq!(parsed.sources[0].path, "D:/CloudMusic");
         assert!(parsed.sources[0].watch, "写盘后回读应保留 watch");
-        assert_eq!(parsed.netease.library_dir, PathBuf::from("D:/CloudMusic"));
+        let app: AppSettings = toml::from_str(&out).expect("app 段仍应独立可解析");
+        assert_eq!(app.netease.library_dir, PathBuf::from("D:/CloudMusic"));
     }
 
     #[test]
@@ -3798,7 +4035,7 @@ enabled = false
         assert_eq!(out.matches("[[sources]]").count(), 0, "空数组不应残留来源段");
         assert!(out.contains("[sources_meta]"), "空数组也要留下迁移标记");
         assert!(has_sources_section(&out), "空数组写入后不应再触发旧值迁移");
-        let parsed: AppSettings = toml::from_str(&out).expect("应为合法 TOML");
+        let parsed: LibrarySettings = toml::from_str(&out).expect("应为合法 TOML");
         assert!(parsed.sources.is_empty());
     }
 
@@ -3842,7 +4079,7 @@ enabled = false
         let text = std::fs::read_to_string(&path).expect("应能读回");
         assert!(text.contains("# 保留我"), "注释应保留");
         assert!(text.contains("[meta]"), "应写入 [meta] 段");
-        let back: AppSettings = toml::from_str(&text).expect("落盘文件应能解析");
+        let back: LibrarySettings = toml::from_str(&text).expect("落盘文件应能解析");
         assert_eq!(back.sources.len(), 1);
         assert_eq!(back.sources[0].mode, "copy", "网易云来源落盘时强制复制");
         assert!(!back.sources[0].enabled);
@@ -3879,22 +4116,157 @@ library_dir = "D:/CloudMusic"
             .count();
         assert_eq!(inline_count, 0, "顶层 inline sources = [] 必须被剥离");
         assert!(out.contains("last_library_dir = 'D:\\music\\lib'"), "曲库路径应保留");
-        let parsed: AppSettings = toml::from_str(&out).expect("修复后必须能被完整解析");
+        let parsed: LibrarySettings = toml::from_str(&out).expect("修复后必须能被完整解析");
         assert_eq!(parsed.sources.len(), 1);
-        assert_eq!(parsed.last_library_dir, Some(PathBuf::from("D:\\music\\lib")));
+        let app: AppSettings = toml::from_str(&out).expect("app 段仍应可解析");
+        assert_eq!(app.last_library_dir, Some(PathBuf::from("D:\\music\\lib")));
     }
 
     #[test]
     fn save_app_omits_empty_sources_key() {
         // 空 sources 时 skip_serializing_if 生效：整份写出不得含顶层 `sources = []`，
         // 从源头消除与 [[sources]] 的重复键冲突。
-        let mut app = default_app_settings();
-        app.sources.clear();
-        let text = toml::to_string_pretty(&app).expect("序列化应成功");
+        let lib = default_library_settings(Path::new("."));
+        let text = toml::to_string_pretty(&lib).expect("序列化应成功");
         assert!(
             !text.lines().any(|l| is_top_level_inline_sources(l.trim())),
             "空来源不应写出 sources = []（实得：\n{text}）"
         );
+    }
+
+    #[test]
+    fn sources_split_merge_follow_library_not_app() {
+        let app = default_app_settings();
+        let mut lib_a = default_library_settings(Path::new("A"));
+        lib_a.sources.push(SourceEntry {
+            id: "src-a".into(), name: "A库源".into(), path: "D:/A".into(),
+            is_netease: false, mode: "copy".into(), enabled: true, watch: false,
+        });
+        let lib_b = default_library_settings(Path::new("B"));
+        let cfg_a = Config::merge(&app, &lib_a);
+        let cfg_b = Config::merge(&app, &lib_b);
+        assert_eq!(cfg_a.sources.len(), 1, "A 库应带回自己的曲源");
+        assert!(cfg_b.sources.is_empty(), "B 库没有曲源就不该继承 A 库的");
+        let (split_app, split_lib) = cfg_a.split();
+        assert!(split_lib.sources.len() == 1, "split 后曲源必须落在曲库侧");
+        assert!(toml::to_string_pretty(&split_app)
+            .unwrap()
+            .lines()
+            .all(|l| !l.starts_with("[[sources]]")), "app 侧不得再写曲源段");
+    }
+
+    #[test]
+    fn migrate_app_sources_to_library_moves_and_clears_legacy_section() {
+        let dir = std::env::temp_dir().join(format!("kqk_libsource_migrate_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app_path = dir.join("kqk-app.toml");
+        let lib_path = dir.join("config.toml");
+        std::fs::write(&app_path, "last_library_dir = 'D:/lib'\n\n[[sources]]\nid = 'src-1'\nname = '旧来源'\npath = 'D:/Cloud'\nis_netease = false\nmode = 'copy'\nenabled = true\n").unwrap();
+        std::fs::write(&lib_path, "[library]\nname = '我的曲库'\n").unwrap();
+        let mut lib = load_library_settings(&lib_path).unwrap();
+        migrate_app_sources_to_library(&app_path, &mut lib, &lib_path);
+        assert_eq!(lib.sources.len(), 1, "旧 app 曲源应搬到当前曲库");
+        let app_text = std::fs::read_to_string(&app_path).unwrap();
+        assert!(!app_text.contains("[[sources]]"), "app 侧旧段应被清掉");
+        assert!(app_text.contains("[sources_meta]"), "应留标记防重跑");
+        let lib_text = std::fs::read_to_string(&lib_path).unwrap();
+        assert!(lib_text.contains("[[sources]]"), "曲库配置应落盘曲源");
+        // 再跑一次不应重复注入
+        migrate_app_sources_to_library(&app_path, &mut lib, &lib_path);
+        assert_eq!(lib.sources.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_netease_migration_never_resurrects_deleted_source() {
+        let dir = std::env::temp_dir().join(format!("kqk_netease_migrate_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib_path = dir.join("config.toml");
+        // [sources_meta] 是「用户删空来源」的持久标记
+        std::fs::write(&lib_path, "[sources_meta]\nmigrated = true\n").unwrap();
+        let mut app = default_app_settings();
+        app.netease.library_dir = PathBuf::from("D:/CloudMusic");
+        let mut lib = load_library_settings(&lib_path).unwrap();
+        migrate_legacy_netease_source(&app, &mut lib, &lib_path);
+        assert!(lib.sources.is_empty(), "用户删空后不得因旧单值复活");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_section_does_not_duplicate_existing_subtable() {
+        let orig = "[playback]\nvolume = 100\neq = { preset = \"old\" }\n\n[playback.eq]\npreset = \"flat\"\n";
+        let pref = PlaybackConfig {
+            auto_playlist_count: 20, volume: 66, muted: false,
+            eq: EqConfig::default(), auto_play_on_start: false,
+        };
+        let out = upsert_playback_section(orig, &pref);
+        assert!(out.contains("[playback.eq]"), "子表必须保留");
+        assert!(!out.lines().any(|l| l.trim_start().starts_with("eq = {")),
+                "已有子表时不得再写内联 eq（实得：\n{out}）");
+        let parsed: toml::Value = toml::from_str(&out).expect("不得出现重复键");
+        assert_eq!(parsed["playback"]["volume"].as_integer(), Some(66));
+        assert_eq!(parsed["playback"]["eq"]["preset"].as_str(), Some("flat"));
+    }
+
+    #[test]
+    fn upsert_recent_libraries_preserves_comments_and_unknown_keys() {
+        let orig = "# keep me\nlast_library_dir = \"D:/old\"\n[ui]\ntheme = \"dark\"\n# custom note\nunknown_key = 7\n\n[[recent_libraries]]\npath = \"D:/gone\"\nname = \"旧库\"\nlast_used = 1\n";
+        let entries = vec![LibraryHistoryEntry {
+            path: PathBuf::from("D:/new"),
+            name: "新库".into(),
+            last_used: 42,
+        }];
+        let out = upsert_recent_libraries_section(orig, &entries);
+        assert!(out.contains("# keep me") && out.contains("unknown_key = 7"));
+        assert!(!out.contains("D:/gone"));
+        assert!(out.contains("[[recent_libraries]]") && out.contains("D:/new"));
+        let parsed: toml::Value = toml::from_str(&out).expect("必须是合法 TOML");
+        assert_eq!(parsed["ui"]["theme"].as_str(), Some("dark"));
+        assert_eq!(parsed["recent_libraries"][0]["name"].as_str(), Some("新库"));
+    }
+
+    #[test]
+    fn remove_recent_library_keeps_library_folder_untouched() {
+        let dir = std::env::temp_dir().join(format!("kqk_lib_hist_remove_{}", std::process::id()));
+        let lib = dir.join("lib-a");
+        let mt = lib.join(".mt");
+        std::fs::create_dir_all(&mt).unwrap();
+        let marker = mt.join("config.toml");
+        std::fs::write(&marker, "[library]\nname = \"A\"\n").unwrap();
+        let app = dir.join("kqk-app.toml");
+        let fixture = format!(
+            "[ui]\ntheme = \"dark\"\n\n[[recent_libraries]]\npath = \"D:/keep\"\nname = \"保留\"\nlast_used = 2\n\n[[recent_libraries]]\npath = {}\nname = \"待移除\"\nlast_used = 1\n",
+            toml::Value::String(lib.to_string_lossy().into_owned())
+        );
+        std::fs::write(&app, fixture).unwrap();
+        let left = remove_recent_library(&app, &lib).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "保留");
+        let after = std::fs::read_to_string(&app).unwrap();
+        assert!(!after.contains(&lib.to_string_lossy().into_owned()));
+        assert!(after.contains("[ui]\ntheme = \"dark\""));
+        assert!(lib.is_dir() && marker.is_file(), "移除历史绝不能删曲库文件夹");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_recent_library_dedups_moves_to_front_and_caps_at_ten() {
+        let mut list: Vec<LibraryHistoryEntry> = (0..10)
+            .map(|i| LibraryHistoryEntry {
+                path: PathBuf::from(format!("D:/lib{i}")),
+                name: format!("库{i}"),
+                last_used: i as u64,
+            })
+            .collect();
+        list = record_recent_library(list, Path::new("D:/lib9"), "库9-改");
+        assert_eq!(list.len(), 10, "去重后仍保持上限");
+        assert_eq!(list[0].path, PathBuf::from("D:/lib9"));
+        assert_eq!(list[0].name, "库9-改");
+        assert_eq!(list.iter().filter(|e| e.path == PathBuf::from("D:/lib9")).count(), 1);
+        let before = list.len();
+        assert_eq!(record_recent_library(list, Path::new(""), "x").len(), before);
     }
 
     #[test]
@@ -3921,5 +4293,23 @@ path = "E:/Music/Penny"
         );
         assert_eq!(saved.netease.library_dir, PathBuf::from("D:/CloudMusic"));
         assert_eq!(saved.ncm.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
+    }
+
+    #[test]
+    fn eq_sanitize_quantizes_preamp_and_gains_to_half_db() {
+        let mut eq = EqConfig {
+            auto_by_genre: false,
+            auto_analyze_features: true,
+            preset: "flat".to_string(),
+            preamp: 2.3,
+            gains: vec![0.376, -0.24, 99.0, f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        };
+        eq.sanitize();
+        assert_eq!(eq.preamp, 2.5);
+        assert_eq!(eq.gains[0], 0.5);
+        assert_eq!(eq.gains[1], 0.0);
+        assert_eq!(eq.gains[2], 12.0);
+        assert_eq!(eq.gains[3], 0.0);
+        assert!(eq.gains.iter().all(|g| ((g * 2.0) - (g * 2.0).round()).abs() < 1e-9));
     }
 }

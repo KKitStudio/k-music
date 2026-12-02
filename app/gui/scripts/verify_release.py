@@ -22,6 +22,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "demo" / "tools"))
+import clean_run as CR
+
 ENV = dict(os.environ)
 ENV["PYTHONIOENCODING"] = "utf-8"
 ENV["PYTHONUTF8"] = "1"
@@ -184,6 +187,7 @@ def main():
     check_demo()
     check_preview()
     check_md5()
+    CR.auto_clean(keep=2)
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     print("-" * 62)
     print(f"RESULT: {'PASS' if passed == len(RESULTS) else 'FAIL'}  ({passed}/{len(RESULTS)} checks)")

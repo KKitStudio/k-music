@@ -18,7 +18,7 @@ use anyhow::{anyhow, Context};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -372,6 +372,93 @@ pub struct Existing {
     pub unavailable: bool,
 }
 
+/// v0.19.4：批次内复用的库内身份索引。只在导入路径启用，避免每首歌一次 SQL；
+/// 每次 DB 写入后按身份重载，保证同批次内后续候选能看到刚入库/升级的记录。
+pub struct IdentityIndex {
+    map: HashMap<(String, String, i64), Vec<Existing>>,
+}
+
+impl IdentityIndex {
+    fn key(artist: &str, title: &str, bucket: i64) -> (String, String, i64) {
+        (
+            artist.to_lowercase(),
+            title.to_lowercase(),
+            bucket,
+        )
+    }
+
+    /// 一次性读入所有 downloaded 记录，按 `unavailable DESC, local_id ASC` 排序，
+    /// 每个身份最多保留 32 条（与原 `existing_for` 的 LIMIT 语义一致）。
+    pub fn load(conn: &Connection) -> Result<Self> {
+        let mut stmt = conn.prepare(
+            "SELECT local_id, name, artist, format, sample_rate, bit_depth, bitrate, channels,
+                    duration_ms, quality_tier, file_size, file_path, file_mtime, unavailable
+             FROM download_records
+             WHERE status='downloaded' AND file_path IS NOT NULL
+             ORDER BY unavailable DESC, local_id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| -> rusqlite::Result<Existing> {
+            Ok(Existing {
+                local_id: r.get(0)?,
+                name: r.get(1)?,
+                artist: r.get(2)?,
+                format: r.get(3)?,
+                sample_rate: r.get(4)?,
+                bit_depth: r.get(5)?,
+                bitrate: r.get(6)?,
+                channels: r.get(7)?,
+                duration_ms: r.get(8)?,
+                quality_tier: r.get(9)?,
+                file_size: r.get(10)?,
+                file_path: r.get(11)?,
+                file_mtime: r.get(12)?,
+                unavailable: r.get::<_, i64>(13)? != 0,
+            })
+        })?;
+        let mut map: HashMap<(String, String, i64), Vec<Existing>> = HashMap::new();
+        for row in rows {
+            let e = row?;
+            if e.file_path.contains("pending-duplicates") || e.file_path.contains(".mt") {
+                continue;
+            }
+            let key = Self::key(
+                e.artist.as_deref().unwrap_or(""),
+                &e.name,
+                duration_bucket(e.duration_ms),
+            );
+            let v = map.entry(key).or_default();
+            if v.len() < 32 {
+                v.push(e);
+            }
+        }
+        Ok(Self { map })
+    }
+
+    /// 与 `existing_for` 等价：按身份找第一条未被本批次排除的记录。
+    pub fn get(&self, artist: &str, title: &str, bucket: i64, exclude: &[String]) -> Option<Existing> {
+        self.map
+            .get(&Self::key(artist, title, bucket))
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|e| !exclude.iter().any(|p| p == &e.file_path))
+                    .cloned()
+            })
+    }
+
+    /// DB 变更后按身份重载，避免同批次内重复曲目漏判。
+    pub fn reload_identity(
+        &mut self,
+        conn: &Connection,
+        artist: &str,
+        title: &str,
+        bucket: i64,
+    ) -> Result<()> {
+        let rows = existing_all_for(conn, artist, title, bucket)?;
+        self.map.insert(Self::key(artist, title, bucket), rows);
+        Ok(())
+    }
+}
+
 /// 一个未决重复组（P4 的 cluster）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DuplicateGroup {
@@ -522,29 +609,58 @@ pub fn append_log(cfg: &Config, entry: LogEntry) {
     }
 }
 
-fn log_for_candidate(cfg: &Config, action: &str, c: &Candidate, result: &str, note: Option<&str>) {
-    append_log(
-        cfg,
-        LogEntry {
-            ts: now_ms(),
-            origin: c.origin.as_str().to_string(),
-            action: action.to_string(),
-            result: result.to_string(),
-            group_id: None,
-            group_key: None,
-            source: Some(c.source.clone()),
-            target: Some(c.target.clone()),
-            artist: Some(c.artist.clone()),
-            title: Some(c.name.clone()),
-            format: Some(c.format.clone()),
-            size: Some(c.size),
-            note: note.map(str::to_string),
-            choice: None,
-            existing_size: None,
-            existing_mtime: None,
-            candidate_sizes: Vec::new(),
-        },
-    );
+/// v0.19.4：批次结束一次性写盘，避免每首歌 open/close 同步日志。
+pub fn append_log_batch(cfg: &Config, entries: &[LogEntry]) {
+    if entries.is_empty() {
+        return;
+    }
+    let path = sync_log_file(cfg);
+    let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
+        return;
+    };
+    if std::fs::create_dir_all(&parent).is_err() {
+        return;
+    }
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+    for entry in entries {
+        if let Ok(line) = serde_json::to_string(entry) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+fn log_for_candidate(
+    buf: &mut Vec<LogEntry>,
+    action: &str,
+    c: &Candidate,
+    result: &str,
+    note: Option<&str>,
+) {
+    buf.push(LogEntry {
+        ts: now_ms(),
+        origin: c.origin.as_str().to_string(),
+        action: action.to_string(),
+        result: result.to_string(),
+        group_id: None,
+        group_key: None,
+        source: Some(c.source.clone()),
+        target: Some(c.target.clone()),
+        artist: Some(c.artist.clone()),
+        title: Some(c.name.clone()),
+        format: Some(c.format.clone()),
+        size: Some(c.size),
+        note: note.map(str::to_string),
+        choice: None,
+        existing_size: None,
+        existing_mtime: None,
+        candidate_sizes: Vec::new(),
+    });
 }
 
 fn log_lines(cfg: &Config) -> Vec<LogEntry> {
@@ -690,13 +806,14 @@ pub fn candidate_from_audio(
 /// v0.14.0：按统一身份（artist + title + 时长秒级桶）查库内已有记录；
 /// `exclude` 用于排除批次自身路径（scan 兜底：否则每个变更文件都跟自己撞）。
 /// 时长用 `(duration_ms/1000)` 精确匹配；NULL 时长用 `duration_ms IS NULL` 归入 -1 桶。
-pub fn existing_for(
+/// v0.19.4：按身份取库内全部候选（最多 32 条，保持原 SQL 的 LIMIT 与排序），
+/// 已过滤挂起 / `.mt` 路径；`existing_for` 与内存索引共用同一套过滤口径。
+pub fn existing_all_for(
     conn: &Connection,
     artist: &str,
     title: &str,
     dur_bucket: i64,
-    exclude: &[String],
-) -> Result<Option<Existing>> {
+) -> Result<Vec<Existing>> {
     let dur_sql = if dur_bucket < 0 {
         "duration_ms IS NULL"
     } else {
@@ -737,20 +854,23 @@ pub fn existing_for(
         stmt.query_map(params![artist, title, dur_bucket], map_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let mut first: Option<Existing> = None;
-    for e in rows {
-        // 路径已被排除（批次自身）或落在挂起/回收站目录内 → 不是「库内那份」。
-        if exclude.iter().any(|p| p == &e.file_path)
-            || e.file_path.contains("pending-duplicates")
-            || e.file_path.contains(".mt")
-        {
-            continue;
-        }
-        if first.is_none() {
-            first = Some(e);
-        }
-    }
-    Ok(first)
+    Ok(rows
+        .into_iter()
+        .filter(|e| !e.file_path.contains("pending-duplicates") && !e.file_path.contains(".mt"))
+        .collect())
+}
+
+/// v0.14.0：按统一身份查库内已有记录；`exclude` 用于排除批次自身路径。
+pub fn existing_for(
+    conn: &Connection,
+    artist: &str,
+    title: &str,
+    dur_bucket: i64,
+    exclude: &[String],
+) -> Result<Option<Existing>> {
+    Ok(existing_all_for(conn, artist, title, dur_bucket)?
+        .into_iter()
+        .find(|e| !exclude.iter().any(|p| p == &e.file_path)))
 }
 
 // ============================================================
@@ -876,6 +996,28 @@ pub fn finalize_with_hook(
     candidates: &[Candidate],
     hook: Option<&dyn BatchHook>,
 ) -> Result<BatchOutcome> {
+    finalize_with_hook_inner(cfg, conn, candidates, hook, None)
+}
+
+/// v0.19.4：导入路径专用——一次性把库内身份索引读入内存，避免每首歌一次 SQL；
+/// 每次写库后按身份重载，判重结果与 `finalize_with_hook` 一致。
+pub fn finalize_with_hook_indexed(
+    cfg: &Config,
+    conn: &Connection,
+    candidates: &[Candidate],
+    hook: Option<&dyn BatchHook>,
+    index: &mut IdentityIndex,
+) -> Result<BatchOutcome> {
+    finalize_with_hook_inner(cfg, conn, candidates, hook, Some(index))
+}
+
+fn finalize_with_hook_inner(
+    cfg: &Config,
+    conn: &Connection,
+    candidates: &[Candidate],
+    hook: Option<&dyn BatchHook>,
+    mut identity_index: Option<&mut IdentityIndex>,
+) -> Result<BatchOutcome> {
     let n = candidates.len();
     let mut out = BatchOutcome {
         dispositions: vec![Disposition::Skipped; n],
@@ -889,6 +1031,7 @@ pub fn finalize_with_hook(
     }
     let mut store = read_store(cfg);
     let mut dirty = false;
+    let mut log_buf: Vec<LogEntry> = Vec::new();
 
     for (_key, idxs) in buckets {
         if hook.is_some_and(|h| h.is_cancelled()) {
@@ -905,13 +1048,11 @@ pub fn finalize_with_hook(
             None => (idxs.clone(), Vec::new()),
         };
         let first = &candidates[effective[0]];
-        let existing = existing_for(
-            conn,
-            &first.artist,
-            &first.name,
-            duration_bucket(first.duration_ms),
-            &exclude,
-        )?;
+        let bucket = duration_bucket(first.duration_ms);
+        let existing = match identity_index.as_deref_mut() {
+            Some(index) => index.get(&first.artist, &first.name, bucket, &exclude),
+            None => existing_for(conn, &first.artist, &first.name, bucket, &exclude)?,
+        };
         // v0.17.7：曲源重导命中不可访问记录 → 原位恢复（保留 local_id、清标），
         // 跳过质量判定（旧文件已不在，无从比较）。Scan 路径不在此处理 —— 文件放回原路径
         // 由 scan_library 的 reconcile_unavailable 清标；这里只认非 Scan 的新文件导入。
@@ -928,12 +1069,15 @@ pub fn finalize_with_hook(
                 Ok(_) => {
                     out.restored += 1;
                     out.dispositions[i] = Disposition::Restored;
-                    log_for_candidate(cfg, "restore", &candidates[i], "ok", Some("曲源重导：已原位恢复不可访问曲目"));
+                    if let Some(index) = identity_index.as_deref_mut() {
+                        index.reload_identity(conn, &candidates[i].artist, &candidates[i].name, duration_bucket(candidates[i].duration_ms))?;
+                    }
+                    log_for_candidate(&mut log_buf,"restore", &candidates[i], "ok", Some("曲源重导：已原位恢复不可访问曲目"));
                 }
                 Err(err) => {
                     out.failed += 1;
                     out.dispositions[i] = Disposition::Failed(err.to_string());
-                    log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&err.to_string()));
+                    log_for_candidate(&mut log_buf,"failed", &candidates[i], "error", Some(&err.to_string()));
                 }
             }
             if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
@@ -987,12 +1131,15 @@ pub fn finalize_with_hook(
                         Ok(()) => {
                             out.upgraded += 1;
                             out.dispositions[i] = Disposition::Upgraded;
-                            log_for_candidate(cfg, "upgrade", &candidates[i], "ok", Some("质量更好，已自动替换旧版本"));
+                            if let Some(index) = identity_index.as_deref_mut() {
+                                index.reload_identity(conn, &candidates[i].artist, &candidates[i].name, duration_bucket(candidates[i].duration_ms))?;
+                            }
+                            log_for_candidate(&mut log_buf,"upgrade", &candidates[i], "ok", Some("质量更好，已自动替换旧版本"));
                         }
                         Err(e) => {
                             out.failed += 1;
                             out.dispositions[i] = Disposition::Failed(e.to_string());
-                            log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
+                            log_for_candidate(&mut log_buf,"failed", &candidates[i], "error", Some(&e.to_string()));
                         }
                     }
                     if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
@@ -1003,7 +1150,7 @@ pub fn finalize_with_hook(
                     if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
                     out.lower_quality_ignored += 1;
                     out.dispositions[i] = Disposition::LowerQualityIgnored;
-                    log_for_candidate(cfg, "lower_quality", &candidates[i], "ok", Some("质量低于库内版本，静默忽略"));
+                    log_for_candidate(&mut log_buf,"lower_quality", &candidates[i], "ok", Some("质量低于库内版本，静默忽略"));
                     if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
                     settled[i] = true;
                     auto_handled = true;
@@ -1027,12 +1174,15 @@ pub fn finalize_with_hook(
                             out.updated += 1;
                             Disposition::Updated
                         };
-                        log_for_candidate(cfg, "import", &candidates[i], "ok", None);
+                        if let Some(index) = identity_index.as_deref_mut() {
+                            index.reload_identity(conn, &candidates[i].artist, &candidates[i].name, duration_bucket(candidates[i].duration_ms))?;
+                        }
+                        log_for_candidate(&mut log_buf,"import", &candidates[i], "ok", None);
                     }
                     Err(e) => {
                         out.failed += 1;
                         out.dispositions[i] = Disposition::Failed(e.to_string());
-                        log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
+                        log_for_candidate(&mut log_buf,"failed", &candidates[i], "error", Some(&e.to_string()));
                     }
                 }
                 if let Some(h) = hook {
@@ -1047,7 +1197,7 @@ pub fn finalize_with_hook(
                 }
                 out.skipped += 1;
                 out.dispositions[i] = Disposition::Skipped;
-                log_for_candidate(cfg, "skip", &candidates[i], "ok", Some("同大小，静默跳过"));
+                log_for_candidate(&mut log_buf,"skip", &candidates[i], "ok", Some("同大小，静默跳过"));
                 if let Some(h) = hook {
                     h.on_settled(i, &candidates[i], &out.dispositions[i]);
                 }
@@ -1064,7 +1214,7 @@ pub fn finalize_with_hook(
                         for &i in &effective {
                             out.held += 1;
                             out.dispositions[i] = Disposition::Held;
-                            log_for_candidate(cfg, "hold", &candidates[i], "ok", Some("重复组待决策"));
+                            log_for_candidate(&mut log_buf,"hold", &candidates[i], "ok", Some("重复组待决策"));
                         }
                         dirty = true;
                     }
@@ -1072,7 +1222,7 @@ pub fn finalize_with_hook(
                         for &i in &effective {
                             out.failed += 1;
                             out.dispositions[i] = Disposition::Failed(e.to_string());
-                            log_for_candidate(cfg, "failed", &candidates[i], "error", Some(&e.to_string()));
+                            log_for_candidate(&mut log_buf,"failed", &candidates[i], "error", Some(&e.to_string()));
                         }
                     }
                 }
@@ -1092,7 +1242,7 @@ pub fn finalize_with_hook(
             }
             out.intra_source_skipped += 1;
             out.dispositions[i] = Disposition::IntraSourceSkipped;
-            log_for_candidate(cfg, "intra_skip", &candidates[i], "ok", Some("同源质量等价重复，已自动选优"));
+            log_for_candidate(&mut log_buf,"intra_skip", &candidates[i], "ok", Some("同源质量等价重复，已自动选优"));
             if let Some(h) = hook {
                 h.on_settled(i, &candidates[i], &out.dispositions[i]);
             }
@@ -1109,6 +1259,8 @@ pub fn finalize_with_hook(
             h.on_settled(i, &candidates[i], &out.dispositions[i]);
         }
     }
+    // 先落日志再写挂起 store：即使 store 写失败，已发生的判重事件也不丢。
+    append_log_batch(cfg, &log_buf);
     if dirty {
         write_store(cfg, &store)?;
     }

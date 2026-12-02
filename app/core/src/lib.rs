@@ -8,6 +8,7 @@ pub mod config;
 pub mod db;
 pub mod downloads;
 pub mod duplicates;
+pub mod eq_features;
 pub mod import;
 pub mod library;
 pub mod log;

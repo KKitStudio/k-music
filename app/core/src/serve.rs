@@ -20,7 +20,7 @@ use axum::Router;
 use rusqlite::Connection;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone)]
@@ -47,6 +47,14 @@ struct AppState {
     last_ncm_found: Arc<Mutex<Vec<String>>>,
     /// 导入进度（共享状态）：导入在 blocking 线程执行，前端轮询 /api/import-progress 拉取。
     import_progress: crate::progress::ProgressTracker,
+    /// v0.19.0：音频特征分析队列（独立状态，绝不复用导入进度 tracker）。
+    eq_analysis: Arc<crate::eq_features::EqAnalysisQueue>,
+    /// v0.19.6：启动扫描的停止标志。切库时置位让 boot scan 在目录项边界停下（不是暂停）。
+    /// v0.19.9：切库成功后复位，避免标志粘滞。
+    scan_cancel: Arc<AtomicBool>,
+    /// v0.19.9：库代次。切库替换连接后递增；写请求取到锁后代次不符则拒绝写入，
+    /// 防止「切库前排队、切库后才执行」的请求写进已被弃用的旧库 DB。
+    library_epoch: Arc<AtomicU64>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +76,13 @@ struct NameQuery {
 /// `POST /api/scan?force=true`：强制忽略快速扫描缓存、全量枚举并重写目录指纹。
 #[derive(Deserialize)]
 struct ScanQuery {
+    #[serde(default)]
+    force: bool,
+}
+
+/// `POST /api/sources/:id/import?force=true`：忽略曲源候选缓存、重新抽取标签。
+#[derive(Deserialize)]
+struct SourceImportQuery {
     #[serde(default)]
     force: bool,
 }
@@ -103,9 +118,9 @@ where
 /// 失败仅告警，不阻断服务启动。散落 .ncm 结果写入共享列表，供前端加载时弹窗询问。
 fn spawn_boot_scan(
     cfg: Config,
-    conn: Arc<Mutex<Connection>>,
     ncm_found: Arc<Mutex<Vec<String>>>,
     tracker: crate::progress::ProgressTracker,
+    scan_cancel: Arc<AtomicBool>,
 ) {
     tokio::spawn(async move {
         // v0.18.11：胶囊在启动扫描前就置位，前端首屏拉 status 时能立即看到 running+pill，
@@ -124,20 +139,28 @@ fn spawn_boot_scan(
             tracker.start_with_mode("启动自动更新曲源", "pill");
         }
         let scan_cfg = cfg.clone();
-        let scan_conn = conn.clone();
+        let scan_cancel_block = scan_cancel.clone();
         match blocking(move || {
-            let c = scan_conn.lock().unwrap();
-            library::scan_library(&scan_cfg, &c)
+            // v0.19.9：独立连接，扫描全程不占 st.conn 写锁；扫描结束即 drop。
+            let c = db::open(&scan_cfg)?;
+            library::scan_library_with_cancel(&scan_cfg, &c, false, &scan_cancel_block)
         })
         .await
         {
             Ok(stats) => {
+                // v0.19.6：切库停止——不把旧库的散件/自动导入结果倒进新库 UI。
+                if scan_cancel.load(Ordering::Relaxed) {
+                    if auto_mode { tracker.finish(); }
+                    return;
+                }
                 *ncm_found.lock().unwrap() = stats.loose_ncm;
                 if auto_mode {
                     for s in auto_sources {
+                        if scan_cancel.load(Ordering::Relaxed) || tracker.is_cancelled() {
+                            break;
+                        }
                         let name = s.name.clone();
                         let c_cfg = cfg.clone();
-                        let c_conn = conn.clone();
                         let path = PathBuf::from(&s.path);
                         let is_netease = s.is_netease;
                         let mode = if s.mode == "move" && !s.is_netease {
@@ -149,7 +172,7 @@ fn spawn_boot_scan(
                         tracker.set_source(&format!("启动自动更新：{name}"));
                         let t = tracker.clone();
                         match blocking(move || {
-                            let c = c_conn.lock().unwrap();
+                            let c = db::open(&c_cfg)?;
                             import::import_source_with_progress(
                                 &c_cfg, &c, &path, is_netease, mode, &source_id, &t,
                             )
@@ -175,6 +198,15 @@ fn spawn_boot_scan(
             }
         }
     });
+}
+
+/// v0.19.9：写请求在**拿到写锁之后**校验库代次。切库替换连接后递增代次，
+/// 之前排队、之后才执行的请求会在此被拒，不会把数据写进已被弃用的旧库 DB。
+fn guard_library_epoch(epoch: &Arc<AtomicU64>, expected: u64) -> Result<()> {
+    if epoch.load(Ordering::Acquire) != expected {
+        anyhow::bail!("曲库已切换，请重试当前操作");
+    }
+    Ok(())
 }
 
 /// 统一错误 JSON 响应。
@@ -448,13 +480,17 @@ fn build_router(
     let downloads = Arc::new(DownloadManager::new(&config_path));
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
     let import_progress = crate::progress::ProgressTracker::new();
+    let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
+    let scan_cancel = Arc::new(AtomicBool::new(false));
+    let library_epoch = Arc::new(AtomicU64::new(0));
     // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
     // 自动更新与手动导入共用一份 tracker，避免进度串台。
+    // v0.19.9：扫描使用独立 DB 连接，不再占用 st.conn 写锁，创建播放列表等写请求无需排队。
     spawn_boot_scan(
         cfg.clone(),
-        conn.clone(),
         last_ncm_found.clone(),
         import_progress.clone(),
+        scan_cancel.clone(),
     );
     let state = AppState {
         cfg: Arc::new(Mutex::new(cfg)),
@@ -468,7 +504,13 @@ fn build_router(
         downloads,
         last_ncm_found,
         import_progress,
+        eq_analysis: eq_analysis.clone(),
+        scan_cancel,
+        library_epoch,
     };
+    // v0.19.0：启动时补算缺特征的旧曲目；低优先级 worker 与导入/扫描进度完全独立。
+    enqueue_missing_eq_features(&state, None);
+    spawn_eq_analysis_worker(state.clone());
     Router::new()
         .route("/api/tracks", get(tracks_handler))
         .route("/api/favorites", get(favorites_handler))
@@ -489,6 +531,7 @@ fn build_router(
         .route("/api/duplicates/history/clear", post(duplicates_history_clear_handler))
         .route("/api/pick-library-directory", post(pick_library_directory_handler))
         .route("/api/library-directory", post(library_directory_handler))
+        .route("/api/library-history/remove", post(library_history_remove_handler))
         .route("/api/library-name", post(library_name_handler))
         .route("/api/pick-folder", post(pick_folder_handler))
         .route("/api/pick-ncm-tool", post(pick_ncm_tool_handler))
@@ -538,6 +581,11 @@ fn build_router(
         .route("/api/artists", get(artists_handler))
         .route("/api/artists/tracks", get(artist_tracks_handler))
         .route("/api/status", get(status_handler))
+        // v0.19.0：音频特征分析（独立状态，不占用导入进度浮窗）。
+        .route("/api/eq-features/:local_id", get(eq_feature_handler))
+        .route("/api/eq-analysis/status", get(eq_analysis_status_handler))
+        .route("/api/eq-analysis/priority", post(eq_analysis_priority_handler))
+        .route("/api/eq-analysis/reanalyze", post(eq_analysis_reanalyze_handler))
         // FR-30：远程版本检测成功后写一行本地诊断日志（仅版本号，前端失败路径不发请求）。
         .route("/api/update-check/log", post(update_check_log_handler))
         .route("/api/playstate", get(playstate_get_handler).post(playstate_post_handler))
@@ -668,6 +716,210 @@ async fn tray_state_handler(
     axum::Json(serde_json::json!({ "ok": true })).into_response()
 }
 
+// ---------- v0.19.0 音频特征后台分析（独立队列，不复用导入进度） ----------
+
+fn eq_analysis_enabled(cfg: &Config) -> bool {
+    cfg.playback.eq.auto_by_genre && cfg.playback.eq.auto_analyze_features
+}
+
+/// 枚举需要分析的曲目；已有特征文件或失败标记的计为 skipped，绝不为不同清晰度重复入队。
+fn build_eq_jobs(st: &AppState, only_identity: Option<&str>) -> (Vec<crate::eq_features::EqAnalysisJob>, u32) {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let root = cfg.paths.download_root.clone();
+    let tracks = {
+        let conn = st.read_conn.lock().unwrap();
+        crate::db::list_tracks(&conn, None, None, false, false).unwrap_or_default()
+    };
+    let mut jobs = Vec::new();
+    let mut skipped = 0u32;
+    for t in tracks {
+        let artist = t.artist.as_deref().unwrap_or("");
+        let identity = crate::eq_features::identity_hash(artist, &t.name, t.duration_ms);
+        if let Some(only) = only_identity {
+            if identity != only {
+                continue;
+            }
+        }
+        let path = std::path::PathBuf::from(&t.file_path);
+        if !path.exists() {
+            continue;
+        }
+        if crate::eq_features::feature_path(&root, &identity).exists()
+            || crate::eq_features::failure_path(&root, &identity).exists()
+        {
+            skipped += 1;
+            continue;
+        }
+        jobs.push(crate::eq_features::EqAnalysisJob {
+            identity,
+            file_path: path,
+            duration_secs: t.duration_ms.map(|ms| (ms.max(0) / 1000) as u64),
+            display: format!("{} - {}", artist, t.name),
+        });
+    }
+    (jobs, skipped)
+}
+
+fn enqueue_missing_eq_features(st: &AppState, priority_identity: Option<&str>) {
+    if !*st.library_configured.lock().unwrap() {
+        return;
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return;
+    }
+    let (jobs, skipped) = build_eq_jobs(st, priority_identity);
+    st.eq_analysis.set_skipped(skipped);
+    if !jobs.is_empty() {
+        st.eq_analysis.enqueue(jobs, priority_identity.is_some());
+    }
+}
+
+enum EqAnalysisWorkerOutcome {
+    Done,
+    Failed(String),
+    Stale,
+}
+
+fn spawn_eq_analysis_worker(st: AppState) {
+    tokio::spawn(async move {
+        loop {
+            let Some((job, generation)) = st.eq_analysis.begin() else {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                continue;
+            };
+            let cfg = st.cfg.lock().unwrap().clone();
+            let root = cfg.paths.download_root.clone();
+            let queue = st.eq_analysis.clone();
+            let identity = job.identity.clone();
+            let short = identity.chars().take(8).collect::<String>();
+            let write_queue = queue.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                if !write_queue.is_current(generation) {
+                    return EqAnalysisWorkerOutcome::Stale;
+                }
+                match crate::eq_features::analyze_representative_segments(&job.file_path, job.duration_secs) {
+                    Ok(feature) => match crate::eq_features::write_feature(&root, &job.identity, &feature) {
+                        Ok(()) => EqAnalysisWorkerOutcome::Done,
+                        Err(e) => EqAnalysisWorkerOutcome::Failed(e.to_string()),
+                    },
+                    Err(e) => {
+                        if write_queue.is_current(generation) {
+                            crate::eq_features::write_failure(&root, &job.identity, &e.to_string());
+                        }
+                        EqAnalysisWorkerOutcome::Failed(e.to_string())
+                    }
+                }
+            })
+            .await;
+            match result {
+                Ok(EqAnalysisWorkerOutcome::Done) => {
+                    queue.finish(true, generation);
+                    crate::log::event(&cfg, "eq-feature", &format!("done {short}"));
+                }
+                Ok(EqAnalysisWorkerOutcome::Failed(e)) => {
+                    queue.finish(false, generation);
+                    crate::log::event(&cfg, "eq-feature", &format!("failed {short}: {e}"));
+                }
+                Ok(EqAnalysisWorkerOutcome::Stale) => {
+                    crate::log::event(&cfg, "eq-feature", &format!("stale {short}"));
+                }
+                Err(e) => {
+                    queue.finish(false, generation);
+                    crate::log::event(&cfg, "eq-feature", &format!("panic {short}: {e}"));
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        }
+    });
+}
+
+/// 播放时查表：按 local_id 读特征文件，返回 10 段 gains；缺失返回 ok=false 由前端走兜底。
+async fn eq_feature_handler(
+    State(st): State<AppState>,
+    axum::extract::Path(local_id): axum::extract::Path<i64>,
+) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let root = cfg.paths.download_root.clone();
+    let track = {
+        let conn = st.read_conn.lock().unwrap();
+        crate::db::list_tracks(&conn, None, None, false, false)
+            .ok()
+            .and_then(|tracks| tracks.into_iter().find(|t| t.local_id == local_id))
+    };
+    let Some(track) = track else {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "not_found" })).into_response();
+    };
+    let identity = crate::eq_features::identity_hash(
+        track.artist.as_deref().unwrap_or(""),
+        &track.name,
+        track.duration_ms,
+    );
+    match crate::eq_features::read_feature(&root, &identity) {
+        Ok(feature) => axum::Json(serde_json::json!({
+            "ok": true,
+            "identity": identity,
+            "gains": crate::eq_features::gains_from_feature(&feature),
+            "variation": feature.variation
+        }))
+        .into_response(),
+        Err(_) => axum::Json(serde_json::json!({ "ok": false, "reason": "missing" })).into_response(),
+    }
+}
+
+async fn eq_analysis_status_handler(State(st): State<AppState>) -> Response {
+    axum::Json(st.eq_analysis.status()).into_response()
+}
+
+#[derive(Deserialize)]
+struct EqAnalysisPriorityRequest {
+    local_id: i64,
+}
+
+/// 播放时发现缺特征：先按曲风兜底开播，再把该曲插到分析队首。
+async fn eq_analysis_priority_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<EqAnalysisPriorityRequest>,
+) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "disabled" })).into_response();
+    }
+    let identity = {
+        let conn = st.read_conn.lock().unwrap();
+        crate::db::list_tracks(&conn, None, None, false, false)
+            .ok()
+            .and_then(|tracks| tracks.into_iter().find(|t| t.local_id == body.local_id))
+            .map(|t| crate::eq_features::identity_hash(t.artist.as_deref().unwrap_or(""), &t.name, t.duration_ms))
+    };
+    let Some(identity) = identity else {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "not_found" })).into_response();
+    };
+    enqueue_missing_eq_features(&st, Some(&identity));
+    axum::Json(serde_json::json!({ "ok": true, "status": st.eq_analysis.status() })).into_response()
+}
+
+/// 「重新分析全部」：清掉特征与失败标记后重跑，用于文件替换或怀疑特征过期。
+async fn eq_analysis_reanalyze_handler(State(st): State<AppState>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "disabled" })).into_response();
+    }
+    let dir = cfg.paths.download_root.join(".mt").join("eq-features");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()).map_or(false, |e| e == "bin" || e == "failed") {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    let (jobs, _) = build_eq_jobs(&st, None);
+    st.eq_analysis.reset(jobs);
+    crate::log::event(&cfg, "eq-feature", "reanalyze all requested");
+    axum::Json(serde_json::json!({ "ok": true, "status": st.eq_analysis.status() })).into_response()
+}
+
 async fn status_handler(State(st): State<AppState>) -> Response {
     let library_configured = *st.library_configured.lock().unwrap();
     let loose_ncm = st.last_ncm_found.lock().unwrap().clone();
@@ -727,6 +979,21 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let pending_duplicates_dir = duplicates::pending_dir(&cfg_guard)
         .to_string_lossy()
         .to_string();
+    // v0.19.7：最近曲库仅下发仍然存在的库，避免点选后报错；当前库也在列表里（前端标记）。
+    let current_dir = cfg_guard.paths.download_root.clone();
+    let recent_libraries: Vec<serde_json::Value> = cfg_guard
+        .recent_libraries
+        .iter()
+        .filter(|e| e.path.is_dir() && config::library_config_path(&e.path).is_file())
+        .map(|e| {
+            serde_json::json!({
+                "path": e.path.to_string_lossy(),
+                "name": if e.name.trim().is_empty() { config::library_display_name(&e.path) } else { e.name.clone() },
+                "last_used": e.last_used,
+                "current": e.path == current_dir,
+            })
+        })
+        .collect();
     drop(cfg_guard);
     // 配置文件版本状态（生成版本 / 最低兼容版本 / 兼容判定 / 冲突原因）。
     let cs = st.config_status.lock().unwrap().clone();
@@ -737,6 +1004,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "library_configured": library_configured,
             "library_dir": library_dir,
             "library_name": library_name,
+            "recent_libraries": recent_libraries,
             "netease_library_dir": netease_library_dir,
             "file_scheme": file_scheme,
             "ncm_ready": ncm_ready,
@@ -1359,9 +1627,9 @@ async fn scan_handler(
 ) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
     let cfg_for_count = cfg.clone();
-    let conn = st.conn.clone();
     let res = blocking(move || {
-        let c = conn.lock().unwrap();
+        // v0.19.9：独立连接，扫描不占主写锁；期间新建播放列表等写请求可立即执行。
+        let c = db::open(&cfg)?;
         library::scan_library_with_options(&cfg, &c, query.force)
     })
     .await;
@@ -1369,6 +1637,7 @@ async fn scan_handler(
         Ok(stats) => {
             // 散落 .ncm 更新共享列表（覆盖旧值），供 status/前端弹窗使用。
             *st.last_ncm_found.lock().unwrap() = stats.loose_ncm.clone();
+            enqueue_missing_eq_features(&st, None);
             axum::Json(serde_json::json!({
                 "ok": true, "scanned": stats.scanned,
                 "inserted": stats.inserted, "updated": stats.updated, "removed": stats.removed,
@@ -1479,11 +1748,20 @@ async fn library_directory_handler(
         return err_json(&format!("未知文件结构方案：{scheme}"));
     }
 
+    // v0.19.6：切库先**停止**（不是挂起）旧库后台任务：导入在下一首边界退出、
+    // EQ 分析队列递增代次丢弃在途任务、boot scan 置位在目录项边界停下。
+    st.import_progress.request_cancel();
+    st.eq_analysis.reset(Vec::new());
+    st.scan_cancel.store(true, Ordering::Relaxed);
+    st.last_ncm_found.lock().unwrap().clear();
+
     let cfg_arc = st.cfg.clone();
     let conn_arc = st.conn.clone();
     let read_conn_arc = st.read_conn.clone();
     let cp_arc = st.config_path.clone();
     let st_library_configured = st.library_configured.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let scan_cancel_arc = st.scan_cancel.clone();
 
     match blocking(move || -> Result<(PathBuf, String)> {
         let requested = PathBuf::from(&path);
@@ -1510,17 +1788,28 @@ async fn library_directory_handler(
         *read_conn_arc.lock().unwrap() = new_read_conn;
         *conn_arc.lock().unwrap() = new_conn;
         *st_library_configured.lock().unwrap() = true;
+        // v0.19.9：连接替换与代次递增在同一临界区完成后半段，缩小“新连接 + 旧代次”窗口。
+        epoch_arc.fetch_add(1, Ordering::AcqRel);
+        scan_cancel_arc.store(false, Ordering::Relaxed);
 
         Ok((library_dir, new_cfg.library.name.clone()))
     })
     .await
     {
-        Ok((dir, name)) => axum::Json(serde_json::json!({
-            "ok": true,
-            "library_dir": dir.to_string_lossy(),
-            "library_name": name
-        }))
-        .into_response(),
+        Ok((dir, name)) => {
+            // 配置兼容状态是启动快照，切库后必须按目标库重算，否则设置页显示旧库信息。
+            let new_lib_path = dir.join(".mt").join("config.toml");
+            {
+                let mut cs = st.config_status.lock().unwrap();
+                config::ConfigStatus::refresh_library_side(&mut cs, &new_lib_path, &dir);
+            }
+            axum::Json(serde_json::json!({
+                "ok": true,
+                "library_dir": dir.to_string_lossy(),
+                "library_name": name
+            }))
+            .into_response()
+        }
         Err(e) => err_json(&e.to_string()),
     }
 }
@@ -2799,6 +3088,63 @@ async fn pick_folder_handler(State(st): State<AppState>) -> Response {
     resp
 }
 
+/// v0.19.7：从最近曲库移除一条。**只改 app 配置**，不删曲库文件夹、不切库、不动曲库级配置。
+async fn library_history_remove_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let raw = body
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if raw.is_empty() {
+        return axum::Json(serde_json::json!({
+            "ok": false, "error": "缺少曲库路径"
+        }))
+        .into_response();
+    }
+    let target = PathBuf::from(&raw);
+    {
+        let cfg = st.cfg.lock().unwrap();
+        if target == cfg.paths.download_root {
+            return axum::Json(serde_json::json!({
+                "ok": false, "error": "当前曲库不可移除"
+            }))
+            .into_response();
+        }
+    }
+    let app_cp = st.app_config_path.lock().unwrap().clone();
+    match blocking(move || config::remove_recent_library(&app_cp, &target)).await {
+        Ok(list) => {
+            let entries: Vec<serde_json::Value> = list
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "path": e.path.to_string_lossy(),
+                        "name": e.name,
+                        "last_used": e.last_used,
+                        "current": false,
+                    })
+                })
+                .collect();
+            {
+                let mut cfg = st.cfg.lock().unwrap();
+                cfg.recent_libraries = list;
+            }
+            axum::Json(serde_json::json!({
+                "ok": true,
+                "recent_libraries": entries
+            }))
+            .into_response()
+        }
+        Err(e) => axum::Json(serde_json::json!({
+            "ok": false, "error": e.to_string()
+        }))
+        .into_response(),
+    }
+}
+
 /// 修改曲库名称并写回 .mt/config.toml（多曲库 / 多用户场景下区分曲库，docs/05）。
 async fn library_name_handler(
     State(st): State<AppState>,
@@ -2987,15 +3333,16 @@ fn normalized_sources(sources: &[config::SourceEntry]) -> Vec<config::SourceEntr
 }
 
 /// 「就地落盘 + 同步内存」公共范式（对齐 `ui_prefs_post_handler`）：
-/// 先写盘，成功后才同步运行期配置；失败不污染内存。**绝不调用 `save_app()`**
-/// （整份重写会抹掉注释 / 未知键 / `[sources_meta]` 迁移标记）。
+/// 先写盘，成功后才同步运行期配置；失败不污染内存。v0.19.6 起曲源**随库走**，
+/// 写 `<当前曲库>/.mt/config.toml`（`st.config_path`），切库即换清单、切回自动恢复。
+/// **绝不调用 `save_library()` / `save_app()`** 整份重写（抹注释 / 未知键 / 迁移标记）。
 fn persist_sources(
     st: &AppState,
     sources: &[config::SourceEntry],
 ) -> std::result::Result<Vec<config::SourceEntry>, String> {
-    let app_cp = st.app_config_path.lock().unwrap().clone();
+    let lib_cp = st.config_path.lock().unwrap().clone();
     let normalized = normalized_sources(sources);
-    config::save_sources_in_place(&app_cp, &normalized)
+    config::save_sources_in_place(&lib_cp, &normalized)
         .map_err(|e| format!("保存失败：{e}"))?;
     st.cfg.lock().unwrap().sources = normalized.clone();
     Ok(normalized)
@@ -3221,6 +3568,7 @@ async fn sources_delete_handler(
 async fn sources_import_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<SourceImportQuery>,
 ) -> Response {
     // v0.12.12：内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
     if id == db::UNSPECIFIED_SOURCE {
@@ -3251,7 +3599,9 @@ async fn sources_import_handler(
     let source_id = s.id.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
-        import::import_source_with_progress(&cfg, &c, &path, is_netease, mode, &source_id, &t)
+        import::import_source_with_progress_options(
+            &cfg, &c, &path, is_netease, mode, &source_id, &t, query.force,
+        )
     })
     .await;
     tracker.finish();
@@ -3444,12 +3794,15 @@ async fn import_handler(
     .await;
     tracker.finish();
     match res {
-        Ok(r) => axum::Json(serde_json::json!({
-            "ok": true, "imported": r.imported, "skipped": r.skipped,
-            "failed": r.failed, "held": r.held,
-            "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
-            "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
-        }))
+        Ok(r) => {
+            enqueue_missing_eq_features(&st, None);
+            axum::Json(serde_json::json!({
+                "ok": true, "imported": r.imported, "skipped": r.skipped,
+                "failed": r.failed, "held": r.held,
+                "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
+                "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
+            }))
+        }
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
             .into_response(),
@@ -3496,8 +3849,11 @@ async fn playlist_create_handler(
         return err_json("播放列表名称不能为空");
     }
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::create_playlist(&c, &name)
     })
     .await;
@@ -3513,8 +3869,11 @@ async fn playlist_delete_handler(
     AxumPath(id): AxumPath<i64>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::delete_playlist(&c, id)
     })
     .await;
@@ -3556,8 +3915,11 @@ async fn playlist_add_handler(
         return err_json("local_id 无效");
     }
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::add_to_playlist(&c, id, body.local_id)
     })
     .await;
@@ -3574,8 +3936,11 @@ async fn playlist_remove_handler(
     axum::Json(body): axum::Json<PlaylistTrackReq>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::remove_from_playlist(&c, id, body.local_id)
     })
     .await;
@@ -3597,8 +3962,11 @@ async fn playlist_rename_handler(
     axum::Json(body): axum::Json<PlaylistRename>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::rename_playlist(&c, id, &body.name)
     })
     .await;
@@ -3622,8 +3990,11 @@ async fn playlist_move_handler(
     axum::Json(body): axum::Json<PlaylistMove>,
 ) -> Response {
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
         db::move_playlist_item(&c, id, body.local_id, body.delta)
     })
     .await;

@@ -725,6 +725,7 @@ body.col-resizing * { cursor: col-resize !important; }
 /* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。 */
 .now-playing .np-lyric { display: block; font-size: 11px; opacity: .72; }
 /* v0.19.8：首行「曲名 — 歌手」超宽才跑马灯；短文本保持原静态省略号，不复制、不动画。
+   v0.19.10：减少动效时不再把动画置 none，改由 core.js 写入更慢的时长；hover 暂停保持不变。
    --marquee-shift / --marquee-duration 由 core.js 按实测宽度写入，速度恒定、长文本更慢一圈。 */
 .np-title { display: inline-block; max-width: none; white-space: nowrap; vertical-align: top; }
 .np-title-copy { margin-left: 24px; }
@@ -738,9 +739,6 @@ body.col-resizing * { cursor: col-resize !important; }
 @keyframes np-marquee {
   from { transform: translateX(0); }
   to   { transform: translateX(calc(-1 * var(--marquee-shift, 0px))); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .now-playing.is-marquee .np-title { animation: none; will-change: auto; }
 }
 /* v0.14.6：左下角不再显示「全部曲库（N 首）」——计数已在队列抽屉与列表右上角呈现，
    删除 .queue-title 死样式，player-info 只保留当前曲名一行。 */
@@ -1692,6 +1690,15 @@ body.skin-active .init-wizard .modal-actions {
     animation-iteration-count: 1 !important;
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
+  }
+}
+/* v0.19.10：上面的全局 !important 会把所有动画压成 .001ms / 1 次，跑马灯因此看似不滚。
+   用户明确要求超宽即滚，这里以更高特异性放行歌名跑马灯，仍用 JS 写入的慢速时长；
+   hover 暂停规则照常生效。 */
+@media (prefers-reduced-motion: reduce) {
+  .now-playing.is-marquee .np-title {
+    animation-duration: var(--marquee-duration, 20s) !important;
+    animation-iteration-count: infinite !important;
   }
 }
 

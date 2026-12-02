@@ -2828,11 +2828,16 @@ async function playTrackToggleIfCurrent(t, view) {
 // 抽成函数供 playCurrent / clearQueue / restorePlaystate 复用，避免各处 textContent 覆盖
 // 把第二行歌词节点一起抹掉；第二行文本由 syncLyrics() 随进度维护。
 const NP_MARQUEE_GAP = 24;
-const NP_MARQUEE_SPEED = 40;      // px/s
+const NP_MARQUEE_SPEED = 40;      // px/s（常态）
+const NP_MARQUEE_SLOW_SPEED = 20; // px/s（减少动效：仍滚动，只是更慢）
 const NP_MARQUEE_MIN_MS = 8000;
+let npMarqueeSeq = 0;
 
-/** 重建副本并按实测宽度投射跑马灯；每次调用先清旧态，切曲 / resize 都走这里。 */
-function setupNowPlayingMarquee() {
+/** 重建副本并按实测宽度投射跑马灯；每次调用先清旧态，切曲 / resize 都走这里。
+ *  v0.19.10：减少动效不再禁用跑马灯（用户明确要求超宽即滚），只把速度减半。 */
+function setupNowPlayingMarquee(attempt) {
+  const seq = ++npMarqueeSeq;
+  const n = Number(attempt) || 0;
   const np = $('now-playing');
   if (!np) return;
   const title = np.querySelector('.np-title');
@@ -2843,9 +2848,13 @@ function setupNowPlayingMarquee() {
   Array.from(title.children).forEach((child) => {
     if (child.classList.contains('np-title-copy')) child.remove();
   });
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const full = Math.ceil(title.scrollWidth);
   const avail = np.clientWidth;
+  // 启动早期布局未就绪（宽 0）时最多重测 3 次，避免一次测不到就永久不滚。
+  if ((!full || !avail) && n < 3) {
+    setTimeout(() => { if (seq === npMarqueeSeq) setupNowPlayingMarquee(n + 1); }, 150);
+    return;
+  }
   if (!full || !avail || full <= avail + 1) return;
   const copy = document.createElement('span');
   copy.className = 'np-title-copy';
@@ -2853,9 +2862,11 @@ function setupNowPlayingMarquee() {
   copy.textContent = title.textContent;
   title.appendChild(copy);
   const shift = full + NP_MARQUEE_GAP;
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const speed = reduced ? NP_MARQUEE_SLOW_SPEED : NP_MARQUEE_SPEED;
   title.style.setProperty('--marquee-shift', shift + 'px');
   title.style.setProperty('--marquee-duration',
-    Math.max(NP_MARQUEE_MIN_MS, Math.round(shift / NP_MARQUEE_SPEED * 1000)) + 'ms');
+    Math.max(NP_MARQUEE_MIN_MS, Math.round(shift / speed * 1000)) + 'ms');
   np.classList.add('is-marquee');
 }
 

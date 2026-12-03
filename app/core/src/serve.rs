@@ -340,15 +340,24 @@ async fn titlebar_color_handler(axum::Json(body): axum::Json<serde_json::Value>)
     axum::Json(serde_json::json!({ "ok": parsed.is_some() })).into_response()
 }
 
-/// #32：自绘窗口控制条。只接受四个固定动作，杜绝任意窗口操作被网页触发。
+/// v0.20.5：首帧就绪后由前端上报 show；3s 兜底定时器的去重标记。
+/// true = 已显示（前端上报或兜底触发），避免窗口永远隐藏 / 重复 show。
+static WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #32：自绘窗口控制条。只接受五个固定动作，杜绝任意窗口操作被网页触发。
 async fn window_control_handler(axum::Json(body): axum::Json<serde_json::Value>) -> Response {
     let action = match body.get("action").and_then(|v| v.as_str()) {
         Some("minimize") => "minimize",
         Some("toggle-maximize") => "toggle-maximize",
         Some("close") => "close",
         Some("drag") => "drag",
+        // v0.20.5：前端首帧就绪后请求显示主窗口（延后 show 消除黑窗）。
+        Some("show") => "show",
         _ => return axum::Json(serde_json::json!({ "ok": false })).into_response(),
     };
+    if action == "show" {
+        WINDOW_SHOWN.store(true, std::sync::atomic::Ordering::Release);
+    }
     if let Some(sink) = WINDOW_CONTROL_SINK.get() {
         sink(action);
     }
@@ -429,6 +438,7 @@ pub fn spawn_server(
     config_status: crate::config::ConfigStatus,
 ) {
     std::thread::spawn(move || {
+        let runtime_start = std::time::Instant::now();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -456,9 +466,19 @@ pub fn spawn_server(
             };
             let local = listener.local_addr().expect("取本地地址失败");
             let _ = port_tx.send(local.port());
-            crate::log::event(&cfg, "gui-serve", &format!("started http://{}/", local));
+            crate::log::event(
+                &cfg,
+                "gui-serve",
+                &format!("started http://{}/ bind_ms={}", local, runtime_start.elapsed().as_millis()),
+            );
             let log_path = cfg.log_path();
+            let router_start = std::time::Instant::now();
             let app = build_router(cfg, conn, read_conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
+            crate::log::write_to(
+                &log_path,
+                "gui-serve",
+                &format!("build_router_ms={}", router_start.elapsed().as_millis()),
+            );
             if let Err(e) = axum::serve::serve(listener, app).await {
                 eprintln!("服务错误：{e}");
                 crate::log::write_to(&log_path, "gui-serve", &format!("error: {e}"));
@@ -483,6 +503,20 @@ fn build_router(
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
     let scan_cancel = Arc::new(AtomicBool::new(false));
     let library_epoch = Arc::new(AtomicU64::new(0));
+    // v0.20.5：延后 show 兜底。前端首帧就绪会 POST {action:"show"} 置 WINDOW_SHOWN；
+    // 若 3s 内未上报（JS 崩溃 / 初始化向导态 / 无前端的 CLI serve），自动 show 一次，
+    // 避免窗口永久隐藏。CLI serve 未注册 sink 时调用空转，无副作用。
+    let fallback_log_path = cfg.log_path();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        if !WINDOW_SHOWN.load(std::sync::atomic::Ordering::Acquire) {
+            WINDOW_SHOWN.store(true, std::sync::atomic::Ordering::Release);
+            crate::log::write_to(&fallback_log_path, "gui-boot", "window shown (3s fallback)");
+            if let Some(sink) = WINDOW_CONTROL_SINK.get() {
+                sink("show");
+            }
+        }
+    });
     // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
     // 自动更新与手动导入共用一份 tracker，避免进度串台。
     // v0.19.9：扫描使用独立 DB 连接，不再占用 st.conn 写锁，创建播放列表等写请求无需排队。
@@ -508,9 +542,25 @@ fn build_router(
         scan_cancel,
         library_epoch,
     };
-    // v0.19.0：启动时补算缺特征的旧曲目；低优先级 worker 与导入/扫描进度完全独立。
-    enqueue_missing_eq_features(&state, None);
+    // v0.20.3：启动 EQ 缺特征入队从 build_router 同步路径挪到后台。
+    // 原路径在 build_eq_jobs() 内对每首歌做 path.exists() + feature/failure 存在性检查
+    // （常开「按曲风自动套用」时可达每首 3 次 stat），build_router 跑完 axum 才开始服务，
+    // 首屏 /index.html 与 /api/status 会排队等它，实测 3~4 秒启动慢的主因之一。
+    // 入队本身是低优先级补算（缺特征播放走曲风兜底 + 插队补算），延后不影响正确性；
+    // 若在 task 启动前就发生播放插队，enqueue 的 priority 逻辑会处理重复。
+    // worker 仍在 build_router 内启动，保证 reanalyze 等端点随时可用。
     spawn_eq_analysis_worker(state.clone());
+    let eq_state = state.clone();
+    let eq_log_cfg = state.cfg.lock().unwrap().clone();
+    tokio::spawn(async move {
+        let t = std::time::Instant::now();
+        let _ = tokio::task::spawn_blocking(move || enqueue_missing_eq_features(&eq_state, None)).await;
+        crate::log::event(
+            &eq_log_cfg,
+            "gui-serve",
+            &format!("boot eq enqueue done: {} ms", t.elapsed().as_millis()),
+        );
+    });
     Router::new()
         .route("/api/tracks", get(tracks_handler))
         .route("/api/favorites", get(favorites_handler))

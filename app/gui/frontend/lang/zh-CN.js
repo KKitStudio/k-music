@@ -28,8 +28,8 @@
     'sources.ncm_found_ready': '发现 .ncm 加密文件，导入时会转换',
     'sources.ncm_found_pending': '发现 .ncm 加密文件，未安装插件时会跳过并留在源目录',
     // v0.12.7：曲源总览分页 / rail 曲源页 / 进度面板
+    // v0.20.0：'sources.overview'（曲源 pane-head 标题）随 pane-head 全量清理移除，字典与引用严格对齐。
     'sources.tab': '曲源',
-    'sources.overview': '曲源',
     'sources.refresh': '刷新',
     'sources.tracks_title': '曲源歌曲',
     'sources.update_all': '全部更新',

@@ -23,7 +23,8 @@ window.kqkCommand = function (cmd) {
       break;
     case 'show-settings': {
       openSettings();
-      activateSettingsTab('appearance');
+      // v0.20.0 scrollspy：只切高亮不自动滚动，随后手动精确定位到「窗口与托盘」区块。
+      activateSettingsTab('appearance', { scrollTo: false });
       const sc = document.querySelector('.settings-content');
       const sec = $('ap-tray-section');
       if (sc && sec) {
@@ -1032,8 +1033,9 @@ function setHintOk(msg, ms = 5000) { setHint(msg, { autoHideMs: ms }); }
 $('hint-close').addEventListener('click', hideHint);
 
 // ---------- 状态与界面 ----------
-async function refreshStatus() {
+async function refreshStatus(prefetchedTracks) {
   const { data } = await api('/api/status');
+  if (bootPerf && !bootPerf.statusMs) bootPerf.statusMs = performance.now() - bootT0;
   if (data) {
     state.library_configured = !!data.library_configured;
     state.library_dir = data.library_dir || '';
@@ -1166,7 +1168,8 @@ async function refreshStatus() {
     showInitWizard();
   } else {
     $('init-wizard').hidden = true;
-    loadTracks($('search').value);
+    // v0.20.3 B：传首屏预取的 tracks promise（仅 boot 路径携带；其它刷新路径为 undefined）。
+    loadTracks($('search').value, prefetchedTracks);
   }
 }
 
@@ -1573,6 +1576,27 @@ function renderConfigStatus() {
 // 防抖只挂在搜索框 input 事件上，不进 loadTracks 本体（筛选 / 切 tab / 重组后刷新即时生效）。
 let tracksReq = 0;
 let searchDebounce = null;
+// v0.20.3 启动埋点：boot() 首帧到列表可选中的耗时（仅 console.debug，不写 DOM / 不改状态）。
+let bootT0 = 0;
+let bootPerf = null;
+function bootPerfMark(label) {
+  if (!bootPerf || typeof console === 'undefined' || !console.debug) return;
+  console.debug('[boot] ' + label + ': ' + Math.round(performance.now() - bootT0) + 'ms');
+}
+// v0.20.5：首帧就绪通知 GUI 显示主窗口（延后 show 消除黑窗）。
+// 幂等：曲库态（renderTracks）与向导态（showInitWizard）谁先就绪谁触发；
+// 后端 3s 兜底兜住 JS 崩溃 / 无前端的 CLI serve（本函数只在有前端时执行）。
+let firstFrameNotified = false;
+function notifyFirstFrameReady() {
+  if (firstFrameNotified) return;
+  firstFrameNotified = true;
+  bootPerfMark('first frame');
+  api('/api/window/control', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'show' }),
+  }).catch(() => {});
+}
 
 function setTrackListStatus(st, err) {
   state.trackListState = st;
@@ -1594,7 +1618,10 @@ function setTrackListStatus(st, err) {
   }
 }
 
-async function loadTracks(q) {
+// v0.20.3 B：首屏 /api/status 与 /api/tracks 并行。boot() 一进入就发列表请求，
+// refreshStatus() 处理完配置后把这份 promise 传给 loadTracks 消费，省一次串行 RTT。
+// 仅「空查询 + 默认筛选」时复用，其余调用一律照常发请求。
+async function loadTracks(q, prefetched) {
   state.tracksQuery = q || '';
   const seq = ++tracksReq;
   const params = new URLSearchParams();
@@ -1602,7 +1629,12 @@ async function loadTracks(q) {
   if (state.trackFilters.quality) params.set('quality', state.trackFilters.quality);
   if (state.trackFilters.unavailable) params.set('unavailable', 'true');
   setTrackListStatus('loading');
-  const { ok, data } = await api('/api/tracks?' + params.toString());
+  const canUsePrefetch = prefetched && !state.tracksQuery
+    && !state.trackFilters.quality && !state.trackFilters.unavailable;
+  const { ok, data } = canUsePrefetch
+    ? await prefetched
+    : await api('/api/tracks?' + params.toString());
+  if (bootPerf && !bootPerf.listMs) bootPerf.listMs = performance.now() - bootT0;
   if (seq !== tracksReq) return; // 旧响应直接丢弃：不改数据、不渲染
   if (!ok || !data || !Array.isArray(data.tracks)) {
     // 失败保留旧列表，不清空 state.tracks / 不 renderTracks；仅状态条提示错误 + 重试。
@@ -1613,6 +1645,7 @@ async function loadTracks(q) {
   state.tracks = data.tracks;
   setTrackListStatus(data.tracks.length ? 'ready' : 'empty');
   renderTracks();
+  bootPerfMark('list rendered');
 }
 
 // 切换某曲目收藏标记（按 local_id）。更新本地数据 + 所有表格里对应的心形按钮。
@@ -1870,6 +1903,36 @@ window.addEventListener('resize', () => {
   });
 })();
 
+// v0.20.3 C：歌曲行的 click / dblclick / contextmenu 改委托到 tbody（一次性绑定 3 个监听器，
+// 不再每行 3 个闭包）。DOM 结构完全不变（tr[data-id] / .fav-btn / 单元格文本照旧），
+// 断言通过 bubbles:true 事件触发，语义等价。行数据按 data-id 从当前 libraryTracks() 反查，
+// 保证搜索 / 筛选 / 切视图后拿到的是最新对象（旧实现的闭包 t 也来自同一列表）。
+(function initTrackRowDelegation() {
+  const body = $('track-body');
+  if (!body) return;
+  const findRow = (target) => target && target.closest
+    ? target.closest('#track-body tr[data-id]') : null;
+  const findTrack = (tr) => tr && libraryTracks().find((t) => String(t.local_id) === tr.dataset.id);
+  body.addEventListener('click', (e) => {
+    const tr = findRow(e.target);
+    if (!tr) return;
+    const t = findTrack(tr);
+    if (t) selectTrack(t, tr);
+  });
+  body.addEventListener('dblclick', (e) => {
+    const tr = findRow(e.target);
+    if (!tr) return;
+    const t = findTrack(tr);
+    if (t) { selectTrack(t, tr); playTrackToggleIfCurrent(t); }
+  });
+  body.addEventListener('contextmenu', (e) => {
+    const tr = findRow(e.target);
+    if (!tr) return;
+    const t = findTrack(tr);
+    if (t) openTrackContextMenu(e, t, 'library', tr);
+  });
+})();
+
 function renderTracks() {
   const head = $('track-head');
   const body = $('track-body');
@@ -1880,19 +1943,20 @@ function renderTracks() {
   // 业务列带 data-col-key，供列宽拖拽与占比分配使用。
   const cols = visibleTrackCols();
   head.innerHTML = '<th class="idx-col">#</th>' + trackHeadHtml(cols);
-  body.innerHTML = '';
+  // v0.20.3 C：先构建 DocumentFragment 再一次性 append，避免逐行 appendChild 反复 reflow；
+  // 事件绑定已上移到 tbody 委托（initTrackRowDelegation），此处不再逐行挂监听器。
+  const frag = document.createDocumentFragment();
   libraryTracks().forEach((t, i) => {
     const tr = document.createElement('tr');
     tr.dataset.id = t.local_id;
     tr.innerHTML = idxCellHtml(t, i) + trackCellsHtml(t, cols);
-    tr.addEventListener('click', () => selectTrack(t, tr));
-    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t); });
-    tr.addEventListener('contextmenu', (e) => openTrackContextMenu(e, t, 'library', tr));
-    body.appendChild(tr);
+    frag.appendChild(tr);
   });
+  body.replaceChildren(frag);
   setupColumnResize($('track-table'));
   updateTrackCount();
   autoSelectFirst();
+  notifyFirstFrameReady();  // v0.20.5：列表已绘制，通知 GUI 显示窗口（消除首绘前黑窗）
 }
 
 // ---------- 歌曲列表列宽可调 ----------
@@ -2550,8 +2614,7 @@ function setupEq() {
       saveEqPrefs();
     });
   }
-  const apply = $('eq-apply');
-  if (apply) apply.addEventListener('click', () => saveEqPrefs(true));
+  // v0.20.1：「应用」按钮删除——滑块 input 已实时 applyEqGains + saveEqPrefs，无冗余请求。
   ['eq-reset', 'eq-quick-reset'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('click', resetEqFlat);
@@ -3420,6 +3483,16 @@ document.addEventListener('scroll', (e) => {
   // 菜单自身滚动（播放列表很多时）不能误关菜单。
   if (e.target === $('track-context-menu') ||
       (e.target.closest && e.target.closest('#track-context-menu'))) return;
+  // v0.20.4：忽略「隐藏的设置面板」派发的程序性 scroll。
+  // 根因：activateSettingsTab 的 behavior:smooth 滚动在 settings-modal 隐藏后动画挂起，
+  // 随后苏醒派发残留 scroll（target=#settings-modal .settings-content），被本捕获监听
+  // 当成用户滚动误关刚打开的右键菜单（F2 间歇 FAIL，诊断 menuHidden=true）。
+  // 真正的用户滚轮发生在可见元素上，不受影响；菜单打开期间设置面板应不可见。
+  const t = e.target;
+  if (t && t.closest && t.closest('#settings-modal')) {
+    const modal = $('settings-modal');
+    if (modal && modal.hidden) return;
+  }
   closeTrackContextMenu();
 }, true);
 
@@ -4890,7 +4963,12 @@ async function loadArtistTracks(name) {
 }
 
 $('btn-settings').addEventListener('click', openSettings);
-$('settings-close').addEventListener('click', () => { $('settings-modal').hidden = true; });
+$('settings-close').addEventListener('click', () => {
+  // v0.20.0：先在面板仍可见时终结未完成的定位平滑滚动（display:none 只会挂起动画、
+  // 不会中止——残留 scroll 事件可能在后续交互如右键菜单刚打开时误关菜单），再隐藏。
+  cancelSettingsProgrammaticScroll();
+  $('settings-modal').hidden = true;
+});
 /**
  * v0.19.7：渲染最近曲库。
  * allowRemove=true（设置页）时非当前项带「×」；弹窗内只读选择、不显示移除。
@@ -4922,7 +5000,7 @@ function renderLibraryHistory(container, allowRemove) {
     p.className = 'library-history-path';
     p.textContent = path;
     item.append(name, p);
-    // 点历史项只回填弹窗路径，用户仍需点「保存」确认切换。
+    // 点历史项只回填弹窗路径，用户仍需点「切换」确认。
     item.addEventListener('click', () => {
       $('library-dir-input').value = path;
       $('library-dir-modal').hidden = false;
@@ -4961,6 +5039,7 @@ async function removeLibraryHistory(path) {
 
 // 打开「更改 / 切换曲库」对话框（设置内按钮与顶栏 ✎ 共用同一流程）。
 function openChangeLibrary(prefill) {
+  cancelSettingsProgrammaticScroll();   // v0.20.0：同 settings-close，须在面板可见时终结平滑滚动
   $('settings-modal').hidden = true;
   $('library-dir-modal').hidden = false;
   $('library-dir-input').value = prefill || state.library_dir;
@@ -4974,50 +5053,146 @@ $('btn-switch-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏曲库名称也可点击触发切换。
 $('library-name').addEventListener('click', () => openChangeLibrary());
 // 修改曲库名称：写回本曲库 .mt/config.toml（多曲库 / 多用户区分）。
-$('set-name-apply').addEventListener('click', async () => {
-  const name = $('set-name-input').value.trim();
-  if (!name) { setHint('请输入曲库名称'); return; }
-  setHint('保存曲库名称中…');
-  const { data } = await api('/api/library-name', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
-  });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存失败'); return; }
-  state.library_name = data.library_name || name;
-  setHintOk('曲库名称已保存：' + state.library_name);
-  updateLibraryName();
-  await refreshStatus();
-});
+// v0.20.1：原「保存名称」按钮移除，改失焦 / 回车即存；空值 / 失败恢复上次成功名称，在途不重复请求。
+{
+  const nameInput = $('set-name-input');
+  if (nameInput) {
+    let nameSaving = false;
+    const saveName = async () => {
+      if (nameSaving) return;
+      const name = nameInput.value.trim();
+      if (!name) { nameInput.value = state.library_name || ''; setHint('请输入曲库名称'); return; }
+      if (name === state.library_name) return;
+      nameSaving = true;
+      try {
+        setHint('保存曲库名称中…');
+        const { data } = await api('/api/library-name', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        if (!data || !data.ok) {
+          nameInput.value = state.library_name || '';
+          setHint((data && data.error) || '保存失败');
+          return;
+        }
+        state.library_name = data.library_name || name;
+        setHintOk('曲库名称已保存：' + state.library_name);
+        updateLibraryName();
+        await refreshStatus();
+      } finally {
+        nameSaving = false;
+        // 保存期间用户又改了值：再存一次（空值不递归，saveName 开头会恢复）。
+        if (nameInput.value.trim() && nameInput.value.trim() !== state.library_name) saveName();
+      }
+    };
+    nameInput.addEventListener('change', saveName);
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); saveName(); nameInput.blur(); }
+    });
+  }
+}
 $('set-apply-scheme').addEventListener('click', applyScheme);
 
-// ---------- 设置面板：左侧标签导航 ↔ 右侧分栏内容 ----------
-// 纯前端 class 切换，不改动任何设置项的控件与业务逻辑。
-function activateSettingsTab(key) {
-  const tabs = document.querySelectorAll('#settings-modal .settings-nav > .settings-tab');
-  const panes = document.querySelectorAll('#settings-modal .settings-content > .settings-pane');
-  const valid = Array.from(tabs).some((t) => t.dataset.tab === key);
-  const target = valid ? key : 'appearance';
-  tabs.forEach((t) => {
-    const on = t.dataset.tab === target;
+// ---------- 设置面板：左侧导航 ↔ 右侧滚动内容（v0.20.0 scrollspy 锚点目录） ----------
+// Win11 设置式交互：8 个 pane 不再互斥，纵向堆叠进同一滚动流（CSS 全部 display:block）；
+// 点击导航平滑滚动定位，滚动时左侧高亮自动跟随当前视口所在分区（rAF 节流）。
+// 兼容约束：高亮仍同步投到 tab 与 pane 的 .active（demo H2/J2/X3/AA1 断言依赖）；
+// activateSettingsTab(key, opts?) 签名向后兼容，外部入口（托盘定位 / 表头右键 / 曲源页 / 插件引导）语义不变。
+const settingsContentEl = document.querySelector('#settings-modal .settings-content');
+const settingsTabsEl = document.querySelectorAll('#settings-modal .settings-nav > .settings-tab');
+const settingsPanesEl = document.querySelectorAll('#settings-modal .settings-content > .settings-pane');
+// 程序滚动窗口：点击导航触发的平滑滚动期间抑制 scrollspy 回写，防止途经分区来回闪跳。
+let settingsProgScrollUntil = 0;
+// 打开设置后每轮首次滚入曲源 / 插件区时刷新一次数据（原「点 tab 才刷新」的滚动跟随等价物）。
+let settingsSpyRefreshed = null;
+
+// pane 顶部对应的目标 scrollTop（视口内留 8px 呼吸，与既有 section 定位口径一致）。
+function settingsPaneTop(pane) {
+  if (!settingsContentEl || !pane) return 0;
+  const delta = pane.getBoundingClientRect().top - settingsContentEl.getBoundingClientRect().top;
+  return Math.max(0, settingsContentEl.scrollTop + delta - 8);
+}
+
+// 高亮同步：tab 与 pane 同投 .active（语义 = 当前视口所在分区）。
+function setSettingsActive(key) {
+  settingsTabsEl.forEach((t) => {
+    const on = t.dataset.tab === key;
     t.classList.toggle('active', on);
     t.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === target));
-  const content = document.querySelector('#settings-modal .settings-content');
-  if (content) content.scrollTop = 0;   // 切标签后右侧回到顶部
+  settingsPanesEl.forEach((p) => p.classList.toggle('active', p.dataset.pane === key));
+}
+
+// 滚动跟随时的懒刷新：每轮打开设置，曲源 / 插件区首次滚入才刷新一次（点击导航总是刷新）。
+function settingsSpyMaybeRefresh(key) {
+  if (key !== 'import' && key !== 'plugins') return;
+  if (!settingsSpyRefreshed) settingsSpyRefreshed = {};
+  if (settingsSpyRefreshed[key]) return;
+  settingsSpyRefreshed[key] = true;
+  if (key === 'import') refreshSourcesPage(); else refreshPluginsPage();
+}
+
+// scrollspy：取视口顶 48px 基准线（越过 padding 与卡片顶部才算进入），命中最后一个已越线分区。
+let settingsSpyRaf = 0;
+function settingsSpyUpdate() {
+  if (!settingsContentEl) return;
+  const base = settingsContentEl.getBoundingClientRect().top;
+  let current = settingsPanesEl[0];
+  settingsPanesEl.forEach((p) => {
+    if (p.getBoundingClientRect().top - base <= 48) current = p;
+  });
+  if (current) {
+    setSettingsActive(current.dataset.pane);
+    settingsSpyMaybeRefresh(current.dataset.pane);
+  }
+}
+function onSettingsScroll() {
+  if (Date.now() < settingsProgScrollUntil) return;   // 平滑滚动窗口内不回写高亮
+  if (settingsSpyRaf) return;
+  settingsSpyRaf = requestAnimationFrame(() => { settingsSpyRaf = 0; settingsSpyUpdate(); });
+}
+if (settingsContentEl) settingsContentEl.addEventListener('scroll', onSettingsScroll, { passive: true });
+
+// 关闭面板 / 隐藏内容前终结未完成的定位平滑滚动：display:none 不会中止 smooth 动画，
+// 挂起的动画可能在随后任意时刻「苏醒」完成并派发残留 scroll 事件
+// （document 捕获监听会据此关闭右键菜单，造成间歇性抖动）。
+// 关键：instant 赋值会 abort 进行中的 smooth 滚动（即使目标值相同），必须在面板仍可见时调用。
+function cancelSettingsProgrammaticScroll() {
+  settingsProgScrollUntil = 0;
+  if (settingsContentEl) {
+    try {
+      settingsContentEl.scrollTo({ top: settingsContentEl.scrollTop, left: 0, behavior: 'instant' });
+    } catch (e) {
+      try { settingsContentEl.scrollTop = settingsContentEl.scrollTop; } catch (e2) { /* 忽略 */ }
+    }
+  }
+}
+
+// 点击 / 外部入口定位。opts.scrollTo=false 时只切高亮不滚动（供随后手动精确定位，如托盘 / 列设置）。
+function activateSettingsTab(key, opts) {
+  const valid = Array.from(settingsTabsEl).some((t) => t.dataset.tab === key);
+  const target = valid ? key : 'appearance';
+  const pane = settingsContentEl
+    ? settingsContentEl.querySelector('.settings-pane[data-pane="' + target + '"]')
+    : null;
+  setSettingsActive(target);
+  if (pane && settingsContentEl && (!opts || opts.scrollTo !== false)) {
+    settingsProgScrollUntil = Date.now() + 800;
+    settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });
+  }
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');
 if (settingsNav) settingsNav.setAttribute('role', 'tablist');
-document.querySelectorAll('#settings-modal .settings-nav > .settings-tab').forEach((tab) => {
+settingsTabsEl.forEach((tab) => {
   tab.setAttribute('role', 'tab');
   tab.addEventListener('click', () => {
-    // v0.12.11：设置里「曲源总览」是普通子页面，不弹独立窗口；切进去时刷新四块常显内容。
-    if (tab.dataset.tab === 'import') { activateSettingsTab('import'); refreshSourcesPage(); return; }
-    if (tab.dataset.tab === 'plugins') { activateSettingsTab('plugins'); refreshPluginsPage(); return; }
+    // v0.12.11：曲源 / 插件子页数据常显，点击进入时刷新；滚动跟随的首次滚入由 settingsSpyMaybeRefresh 负责。
+    if (tab.dataset.tab === 'import') refreshSourcesPage();
+    if (tab.dataset.tab === 'plugins') refreshPluginsPage();
     activateSettingsTab(tab.dataset.tab);
   });
 });
-document.querySelectorAll('#settings-modal .settings-pane').forEach((pane) => {
+settingsPanesEl.forEach((pane) => {
   pane.setAttribute('role', 'tabpanel');
 });
 
@@ -5035,6 +5210,10 @@ document.querySelectorAll('#set-scheme-options input').forEach((r) =>
 // 设置里预选当前方案
 function openSettings() {
   $('settings-modal').hidden = false;
+  // v0.20.0 scrollspy：打开设置回到顶部并高亮「界面」，不记忆上次浏览位置（用户拍板口径）。
+  settingsSpyRefreshed = null;
+  if (settingsContentEl) settingsContentEl.scrollTop = 0;
+  setSettingsActive('appearance');
   $('set-library-path').textContent = state.library_dir || '（未设置）';
   renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
@@ -5065,7 +5244,8 @@ function openSettings() {
 let colSectionFlashTimer = 0;
 function openSettingsColumns() {
   openSettings();
-  activateSettingsTab('columns');
+  // v0.20.0 scrollspy：只切高亮不自动滚动，随后手动定位到「歌曲列表显示项」并 flash。
+  activateSettingsTab('columns', { scrollTo: false });
   const content = document.querySelector('#settings-modal .settings-content');
   const section = $('set-columns-section');
   if (!content || !section) return;
@@ -5171,18 +5351,33 @@ $('set-reset-widths').addEventListener('click', async () => {
 });
 
 // 列配置交互：勾选切换可见、↑/↓ 调整顺序。
+// v0.20.1：即时保存——150ms 防抖合并连点、请求序号守卫丢弃过期响应、空列拦截回滚、失败恢复上次成功快照；
+// 本地 change / 排序即重绘列表，POST 成功且回包与本地一致时跳过二次重绘（避免点击中途 DOM 被换）。
+let colSaveSeq = 0;
+let colSaveTimer = 0;
+let colLastSnapshot = { columns: state.columns.slice(), visible: Array.from(state.visible) };
+function renderColLocal() { renderColConfig(); renderTracks(); }
+function scheduleColumnVisibilitySave() {
+  clearTimeout(colSaveTimer);
+  colSaveTimer = setTimeout(saveColumnVisibility, 150);
+}
 $('col-config-list').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
   const li = btn.closest('li');
   const key = li.dataset.key;
   const idx = state.columns.indexOf(key);
+  let moved = false;
   if (btn.dataset.act === 'up' && idx > 0) {
     [state.columns[idx - 1], state.columns[idx]] = [state.columns[idx], state.columns[idx - 1]];
+    moved = true;
   } else if (btn.dataset.act === 'down' && idx < state.columns.length - 1) {
     [state.columns[idx + 1], state.columns[idx]] = [state.columns[idx], state.columns[idx + 1]];
+    moved = true;
   }
-  renderColConfig();
+  if (!moved) return;
+  renderColLocal();
+  scheduleColumnVisibilitySave();
 });
 $('col-config-list').addEventListener('change', (e) => {
   const cb = e.target.closest('input[data-act="vis"]');
@@ -5190,43 +5385,77 @@ $('col-config-list').addEventListener('change', (e) => {
   const key = e.target.closest('li').dataset.key;
   if (cb.checked) state.visible.add(key);
   else state.visible.delete(key);
+  renderTracks();   // 即时反映列变化，不重建配置列表 DOM（防点击中途 DOM 被换）
+  scheduleColumnVisibilitySave();
 });
-$('set-apply-columns').addEventListener('click', async () => {
+async function saveColumnVisibility() {
   const cols = state.columns.filter((k) => state.visible.has(k));
-  if (!cols.length) { setHint('至少保留一列'); return; }
+  if (!cols.length) {
+    state.columns = colLastSnapshot.columns.slice();
+    state.visible = new Set(colLastSnapshot.visible);
+    renderColLocal();
+    setHint('至少保留一列');
+    return;
+  }
+  const seq = ++colSaveSeq;
   const { data } = await api('/api/columns', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ columns: cols }),
   });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存显示设置失败'); return; }
-  state.columns = data.columns.concat(ALL_COLUMN_KEYS.filter((k) => !new Set(data.columns).has(k)));
-  state.visible = new Set(data.columns);
-  renderColConfig();
-  renderTracks();
-  setHintOk('歌曲列表显示设置已保存');
-});
-
-// 设置 → 播放：n 写 app 级 [playback] 段，下次生成队列才生效（当前队列的 n 已快照）。
-$('set-apply-playback').addEventListener('click', async () => {
-  const n = clampAutoCount($('set-auto-count').value);
-  $('set-auto-count').value = String(n);
-  const { data } = await api('/api/playback-prefs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ auto_playlist_count: n }),
-  });
+  if (seq !== colSaveSeq) return;   // 过期响应丢弃：以最后一次操作为准
   if (!data || !data.ok) {
-    $('set-auto-count-hint').textContent = (data && data.error) || '保存失败';
-    setHint('自动播放列表上限保存失败');
+    state.columns = colLastSnapshot.columns.slice();
+    state.visible = new Set(colLastSnapshot.visible);
+    renderColLocal();
+    setHint((data && data.error) || '保存显示设置失败');
     return;
   }
-  state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
-  $('set-auto-count').value = String(state.autoPlaylistCount);
-  $('set-auto-count-hint').textContent =
-    '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
-  setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
-});
+  const serverCols = Array.isArray(data.columns) ? data.columns : [];
+  const accepted = serverCols.length === cols.length && serverCols.every((k, i) => k === cols[i]);
+  if (!accepted) {
+    state.columns = serverCols.concat(ALL_COLUMN_KEYS.filter((k) => !new Set(serverCols).has(k)));
+    state.visible = new Set(serverCols);
+    renderColLocal();
+  }
+  colLastSnapshot = { columns: state.columns.slice(), visible: Array.from(state.visible) };
+  setHintOk('歌曲列表显示设置已保存');
+}
+
+// 设置 → 播放：n 写 app 级 [playback] 段，下次生成队列才生效（当前队列的 n 已快照）。
+// v0.20.1：原「应用」按钮移除，输入失焦即存；失败恢复上次成功值。
+{
+  const input = $('set-auto-count');
+  if (input) {
+    let countSaving = false;
+    const saveCount = async () => {
+      if (countSaving) return;
+      const n = clampAutoCount(input.value);
+      input.value = String(n);
+      if (n === state.autoPlaylistCount) return;
+      countSaving = true;
+      try {
+        const { data } = await api('/api/playback-prefs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auto_playlist_count: n }),
+        });
+        if (!data || !data.ok) {
+          input.value = String(state.autoPlaylistCount);
+          $('set-auto-count-hint').textContent = (data && data.error) || '保存失败';
+          setHint('自动播放列表上限保存失败');
+          return;
+        }
+        state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
+        input.value = String(state.autoPlaylistCount);
+        $('set-auto-count-hint').textContent =
+          '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
+        setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
+      } finally { countSaving = false; }
+    };
+    input.addEventListener('change', saveCount);
+  }
+}
 
 // v0.18.10：启动自动播放开关，change 即写 [playback]；失败回滚勾选。
 {
@@ -5441,25 +5670,41 @@ function clampImportPref(raw, max, fallback) {
   return Math.round(n);
 }
 
+// v0.20.1：原「应用」按钮移除，两个筛选数值输入失焦即存（复用 clamp，失败 renderImportPrefs 恢复）。
 {
-  const apply = $('set-apply-filter');
-  if (apply) apply.addEventListener('click', async () => {
-    const minSizeKb = clampImportPref($('set-min-size').value, 102400, state.importPrefs.minSizeKb);
-    const minDurationSec = clampImportPref($('set-min-duration').value, 3600, state.importPrefs.minDurationSec);
-    const { data } = await api('/api/import-prefs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
-    });
-    if (!data || !data.ok) {
-      setHint((data && data.error) || '保存歌曲筛选设置失败');
-      return;
-    }
-    state.importPrefs.minSizeKb = Number(data.min_size_kb);
-    state.importPrefs.minDurationSec = Number(data.min_duration_sec);
-    renderImportPrefs();
-    setHintOk('歌曲筛选设置已保存');
-  });
+  const sizeInput = $('set-min-size');
+  const durInput = $('set-min-duration');
+  if (sizeInput && durInput) {
+    let filterSaving = false;
+    const saveFilterPrefs = async () => {
+      if (filterSaving) return;
+      const minSizeKb = clampImportPref(sizeInput.value, 102400, state.importPrefs.minSizeKb);
+      const minDurationSec = clampImportPref(durInput.value, 3600, state.importPrefs.minDurationSec);
+      sizeInput.value = String(minSizeKb);
+      durInput.value = String(minDurationSec);
+      if (minSizeKb === state.importPrefs.minSizeKb
+          && minDurationSec === state.importPrefs.minDurationSec) return;
+      filterSaving = true;
+      try {
+        const { data } = await api('/api/import-prefs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
+        });
+        if (!data || !data.ok) {
+          renderImportPrefs();
+          setHint((data && data.error) || '保存歌曲筛选设置失败');
+          return;
+        }
+        state.importPrefs.minSizeKb = Number(data.min_size_kb);
+        state.importPrefs.minDurationSec = Number(data.min_duration_sec);
+        renderImportPrefs();
+        setHintOk('歌曲筛选设置已保存');
+      } finally { filterSaving = false; }
+    };
+    sizeInput.addEventListener('change', saveFilterPrefs);
+    durInput.addEventListener('change', saveFilterPrefs);
+  }
 }
 
 {
@@ -6210,6 +6455,7 @@ function showInitWizard() {
   const ncmBtn = $('wiz-ncm-install');
   if (ncmBtn) { ncmBtn.textContent = ncmReady ? '重新安装' : '安装插件'; ncmBtn.disabled = false; }
   renderWizStep();
+  notifyFirstFrameReady();  // v0.20.5：向导态首帧就绪，同样通知 GUI 显示窗口
 }
 
 function renderWizStep() {
@@ -7757,6 +8003,12 @@ function startUpdateCheckOnce() {
 // 不再在脚本加载时自动执行；改由薄壳 app.js 在 DOM 就绪后触发，使 core 逻辑与 skin 装配解耦。
 window.KQK = window.KQK || {};
 window.KQK.boot = function boot() {
+  // v0.20.3 埋点：首帧 → 列表可选中的端到端耗时（console.debug，仅诊断用）。
+  bootT0 = performance.now();
+  bootPerf = {};
+  // v0.20.3 B：列表请求与 status 并行发出；refreshStatus() 处理完配置后消费这份结果。
+  // 未配置曲库时该请求会照常返回（空列表），不进入 loadTracks，无副作用。
+  const bootTracks = api('/api/tracks?');
   // 多语言骨架：DOM 就绪后一次性应用带 data-i18n 的静态节点。
   // 防御式调用：旧 dist/frontend 缺少 lang/ 脚本时优雅降级为中文原文，不阻断启动。
   if (typeof window.KQK.applyI18n === 'function') window.KQK.applyI18n();
@@ -7776,11 +8028,12 @@ window.KQK.boot = function boot() {
   bindGroupDoubleClick('ar-list', 'artists');
   applyPaneLayout();
   applyVolume();
-  refreshStatus().then(() => {
+  refreshStatus(bootTracks).then(() => {
     restorePlaystate();
     // FR-30：必须等 [ui] 四键读回后才决定是否联网；异步检测不阻塞首屏。
     // v0.12.11：只读曲源检查链已下线，启动不再发 /api/sources/check。
     startUpdateCheckOnce();
+    bootPerfMark('status applied');
   }).catch(() => {});
   // FR-22 P1①：boot scan 在后台静默登记未决组，启动后补拉角标计数（**只更新角标，绝不自动弹窗**）。
   [1500, 5000, 12000].forEach((ms) => setTimeout(refreshDuplicateBadge, ms));

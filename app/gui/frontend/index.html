@@ -470,7 +470,7 @@
 
   <div class="modal-mask" id="library-dir-modal" hidden>
     <div class="modal library-dir-modal">
-      <h3>设置本地曲库目录</h3>
+      <h3>切换曲库目录</h3>
       <p class="modal-hint">扫描、导入和下载的音乐将使用此目录。目录不存在时会自动创建。</p>
       <label for="library-dir-input">目录路径</label>
       <div class="directory-picker">
@@ -484,7 +484,7 @@
       </div>
       <div class="modal-actions">
         <button id="library-dir-cancel" class="md-btn">取消</button>
-        <button id="library-dir-save" class="md-btn primary">保存</button>
+        <button id="library-dir-save" class="md-btn primary">切换</button>
       </div>
     </div>
   </div>
@@ -573,7 +573,7 @@
         <nav class="settings-nav" aria-label="设置分类">
           <button class="settings-tab active" type="button" data-tab="appearance">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
-            <span><strong>界面</strong><small>主题 换肤 歌词</small></span>
+            <span><strong>界面</strong><small>主题 皮肤 托盘</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="library">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
@@ -581,27 +581,27 @@
           </button>
           <button class="settings-tab" type="button" data-tab="import">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            <span><strong data-i18n="sources.title">曲源</strong><small>曲源 重复</small></span>
+            <span><strong data-i18n="sources.title">曲源</strong><small>总览 重复 历史</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="plugins">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
-            <span><strong>插件</strong><small>NCM 转换器</small></span>
+            <span><strong>插件</strong><small>自定义插件</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="columns">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
-            <span><strong>列表</strong><small>布局风格 显示列与宽度</small></span>
+            <span><strong>列表</strong><small>布局 显示列 列宽</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="playback">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
-            <span><strong>播放</strong><small>自动播放列表上限</small></span>
+            <span><strong>播放</strong><small>自动播放 均衡器</small></span>
           </button>
           <button class="settings-tab has-dot" type="button" data-tab="network">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z" /></svg>
-            <span><strong>联网</strong><small>默认关闭 版本检测</small></span>
+            <span><strong>联网</strong><small>总闸 更新检测</small></span>
           </button>
           <button class="settings-tab has-dot" type="button" data-tab="about">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
-            <span><strong>关于</strong><small>版本 配置文件</small></span>
+            <span><strong>关于</strong><small>版本 更新 配置</small></span>
             <!-- FR-30：关于红点常驻（有更新且未升级就一直在），点开页面不熄灭。 -->
             <i id="update-dot-about" class="update-dot" hidden></i>
           </button>
@@ -609,10 +609,8 @@
 
         <div class="settings-content">
           <div class="settings-pane active" data-pane="appearance">
-            <div class="settings-pane-head"><h4>界面</h4></div>
 
             <div class="settings-section">
-        <h4>界面（主题 / 换肤 / 歌词）</h4>
         <div class="appearance-block">
           <div class="ap-label">主题模式</div>
           <div class="seg" id="ap-theme-seg">
@@ -710,7 +708,7 @@
             </div>
           </div>
           <div class="lib-info-actions">
-            <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
+            <!-- v0.20.1：「保存名称」按钮移除，曲库名称改失焦 / 回车即存（core.js 绑定）；容器保留以维持 grid 三行对齐 -->
           </div>
         </div>
         <div class="lib-info-row">
@@ -751,16 +749,12 @@
 
           <!-- v0.12.11：设置 → 曲源总览，不再弹独立窗口。B2 四块单栏纵向堆叠；C2 右侧详情直接可编辑 -->
           <div class="settings-pane src-pane" data-pane="import">
-            <div class="settings-pane-head">
-              <h4><span data-i18n="sources.overview">曲源</span>
-                <span class="src-tip" id="ov-tip" data-tip="曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹" tabindex="0" aria-label="说明">?</span>
-              </h4>
-            </div>
 
             <!-- v0.16.11：曲源总览——三项统计横排（曲源 / 已启用 / 歌曲）+ 右栏「全部更新」组内唯一 primary -->
+            <!-- v0.20.0：原 pane-head 的「?」概念提示（曲库 vs 曲源）随 pane-head 精简迁移到「曲源总览」标题旁 -->
             <div class="settings-section src-pane-block src-block" id="src-overview-block">
               <div class="src-block-main">
-                <h4>曲源总览</h4>
+                <h4>曲源总览 <span class="src-tip" id="ov-tip" data-tip="曲库是本地管理的曲库文件夹，曲源是外部上游目录；这里的重命名与删除不会改动曲库，也不会改动原始文件夹" tabindex="0" aria-label="说明">?</span></h4>
                 <div class="src-overview-stats">
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
@@ -770,7 +764,8 @@
                 <label class="copy-opt"><input type="checkbox" id="ov-fast-scan" /> 快速扫描曲库（目录未变时跳过文件检查）</label>
               </div>
               <div class="src-block-actions">
-                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">全部更新</button>
+                <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动） -->
+                <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
                 <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">立即全量</button>
               </div>
             </div>
@@ -835,9 +830,7 @@
                 <label class="src-label" for="set-min-duration">最短时长（秒）</label>
                 <div class="directory-picker"><input id="set-min-duration" type="number" min="0" max="3600" step="1" title="0 表示不启用" /></div>
               </div>
-              <div class="src-block-actions">
-                <button id="set-apply-filter" class="md-btn" type="button">应用</button>
-              </div>
+              <!-- v0.20.1：「应用」按钮移除，筛选数值改失焦即存（core.js 绑定，复用 clamp） -->
             </div>
 
             <!-- 3. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
@@ -853,7 +846,7 @@
               </div>
               <div class="src-block-actions">
                 <button id="src-dup-later" class="md-btn" type="button">稍后处理</button>
-                <button id="src-dup-apply" class="md-btn primary" type="button">应用所选</button>
+                <button id="src-dup-apply" class="md-btn" type="button">应用所选</button>
               </div>
             </div>
 
@@ -877,7 +870,6 @@
           </div><!-- /pane: import -->
 
           <div class="settings-pane" data-pane="columns">
-            <div class="settings-pane-head"><h4>列表</h4></div>
 
       <div class="settings-section">
         <h4>布局风格</h4>
@@ -890,9 +882,9 @@
 
       <div class="settings-section" id="set-columns-section">
         <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选要在列表中显示的列；用 ↑ / ↓ 调整显示顺序。「导入时间」默认显示，「创建时间」默认不显示，勾选后点「应用显示设置」才会出现在列表里。<br />也可以直接在歌曲列表<b>表头</b>上右键，快速打开本页并定位到这里。</p>
+        <p class="modal-hint">勾选要在列表中显示的列；用 ↑ / ↓ 调整显示顺序，改动即时生效并自动保存。「导入时间」默认显示，「创建时间」默认不显示。<br />也可以直接在歌曲列表<b>表头</b>上右键，快速打开本页并定位到这里。</p>
         <ul id="col-config-list" class="col-config-list"></ul>
-        <button id="set-apply-columns" class="md-btn primary" type="button">应用显示设置</button>
+        <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
       </div>
 
       <div class="settings-section">
@@ -907,7 +899,6 @@
           </div><!-- /pane: columns -->
 
           <div class="settings-pane" data-pane="playback">
-            <div class="settings-pane-head"><h4>播放</h4></div>
 
       <div class="settings-section" id="autoplay-on-start-section">
         <h4>启动后自动播放</h4>
@@ -932,7 +923,7 @@
           <label for="set-auto-count">最多列入</label>
           <input id="set-auto-count" class="playback-count-input" type="number" min="1" max="200" step="1" value="20" />
           <span>首</span>
-          <button id="set-apply-playback" class="md-btn primary" type="button">应用</button>
+          <!-- v0.20.1：「应用」按钮移除，输入失焦即存（clamp 复用） -->
         </div>
         <p class="modal-hint" id="set-auto-count-hint"></p>
       </div>
@@ -955,7 +946,7 @@
           <span id="eq-preamp-value">0 dB</span>
         </div>
         <div class="eq-actions">
-          <button id="eq-apply" class="md-btn primary" type="button">应用</button>
+          <!-- v0.20.1：「应用」删除——滑块拖动本就实时 applyEqGains + saveEqPrefs，按钮为纯冗余 -->
           <button id="eq-reset" class="md-btn" type="button">重置</button>
           <button id="eq-reanalyze" class="md-btn" type="button">重新分析全部</button>
         </div>
@@ -964,13 +955,10 @@
 
           <!-- 插件管理页（L1 伪插件）：左栏插件列表 + 右栏竖排按钮；当前仅 NCM 转换器一项。 -->
           <div class="settings-pane" data-pane="plugins">
-            <div class="settings-pane-head">
-              <h4>插件</h4>
-            </div>
 
             <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
             <div class="plugin-global-actions" id="plugin-global-actions">
-              <button id="plugin-install" class="md-btn primary" type="button">安装插件</button>
+              <button id="plugin-install" class="md-btn" type="button">安装插件</button>
               <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
               <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
             </div>
@@ -988,7 +976,6 @@
 
           <!-- FR-30：联网设置页。默认全部关闭；总闸关闭时子项只灰显禁用、值保留不清零。 -->
           <div class="settings-pane" data-pane="network">
-            <div class="settings-pane-head"><h4>联网</h4></div>
 
             <div class="settings-section">
               <h4>联网总闸</h4>
@@ -1040,7 +1027,6 @@
           </div><!-- /pane: network -->
 
           <div class="settings-pane" data-pane="about">
-            <div class="settings-pane-head"><h4>关于与配置</h4></div>
 
       <div class="settings-section" id="about-section">
         <h4>关于</h4>

@@ -19,10 +19,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "demo"))
 sys.path.insert(0, str(ROOT / "demo" / "tools"))
+import common as C
 import clean_run as CR
 
 ENV = dict(os.environ)
@@ -30,7 +33,7 @@ ENV["PYTHONIOENCODING"] = "utf-8"
 ENV["PYTHONUTF8"] = "1"
 
 try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 except AttributeError:
     pass
 
@@ -38,15 +41,51 @@ RESULTS = []
 
 
 def run(cmd, timeout=900):
-    """返回 (returncode, stdout+stderr 文本)，文本一律 UTF-8 安全解码。"""
+    """返回 (returncode, stdout+stderr 文本)，文本一律 UTF-8 安全解码。
+
+    不用 capture_output：Windows 上孙进程继承 stdout/stderr 管道时，
+    subprocess.run 超时后的无超时 communicate() 会永久阻塞。这里把输出落到
+    临时文件，超时用 taskkill /F /T 杀整棵进程树。
+    """
+    tmp = ROOT / ".workbuddy" / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    # 长检查（build / cargo / run_all / preview）输出落临时文件，主进程在
+    # record 前完全静默；打一行开始提示让等待可见，结束时该项结果照常入表。
+    print("  [run] " + " ".join(str(c) for c in cmd)[:100] + " ...", flush=True)
+    tag = "%d-%d" % (os.getpid(), int(time.time() * 1000))
+    out = tmp / ("verify-out-%s.txt" % tag)
+    err = tmp / ("verify-err-%s.txt" % tag)
+    timed_out = False
     try:
-        p = subprocess.run(cmd, cwd=ROOT, env=ENV, capture_output=True, timeout=timeout)
-        text = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
-        return p.returncode, text
-    except subprocess.TimeoutExpired as e:
-        return -1, f"TIMEOUT after {timeout}s"
+        with open(out, "wb") as fo, open(err, "wb") as fe:
+            p = subprocess.Popen(cmd, cwd=ROOT, env=ENV, stdout=fo, stderr=fe)
+            try:
+                rc = p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                C.kill_tree(p)
+                rc = -1
+                timed_out = True
+            except Exception:
+                C.kill_tree(p)
+                raise
+        chunks = []
+        for path in (out, err):
+            try:
+                chunks.append(path.read_bytes().decode("utf-8", "replace"))
+            except OSError:
+                pass
+        text = "".join(chunks)
+        if timed_out:
+            text += "\nTIMEOUT after %ds" % timeout
+        return rc, text
     except OSError as e:
         return -1, str(e)
+    finally:
+        for path in (out, err):
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
 
 def md5(path):
@@ -169,6 +208,23 @@ def check_md5():
            f"{len(pairs) - len(bad)}/{len(pairs)} pairs" if ok else f"MISMATCH: {','.join(bad)}")
 
 
+def check_assert_refs():
+    """断言引用反查：静态比对断言引用的产品符号与前端实际（v0.20.2 新增）。
+
+    把「改产品删了符号、断言没跟上」的发现点从 run_preview 跑 FAIL 前移到
+    静态扫描；脚本与判定语义见 demo/tools/check_assert_refs.py。
+    """
+    script = ROOT / "demo" / "tools" / "check_assert_refs.py"
+    if not script.is_file():
+        record("demo assert-ref check", False, "missing demo/tools/check_assert_refs.py")
+        return
+    rc, out = run([sys.executable, str(script)])
+    m = re.search(r"SUMMARY: (.+)", out)
+    ok = rc == 0
+    record("demo assert-ref check", ok,
+           m.group(1).strip() if m else out.strip().splitlines()[-1][:120])
+
+
 def main():
     ap = argparse.ArgumentParser(description="K music release verification")
     ap.add_argument("--skip-build", action="store_true",
@@ -186,6 +242,7 @@ def main():
     check_i18n()
     check_demo()
     check_preview()
+    check_assert_refs()
     check_md5()
     CR.auto_clean(keep=2)
     passed = sum(1 for _, ok, _ in RESULTS if ok)

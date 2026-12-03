@@ -304,6 +304,11 @@ fn create_tray(_app: &tauri::AppHandle) -> bool {
 }
 
 pub fn run() {
+    // v0.20.3 诊断埋点：进程起点（log 只在 cfg 就绪后写，先存 Instant）。
+    let boot_t0 = std::time::Instant::now();
+    let boot_mark = |cfg: &mt_core::config::Config, label: &str| {
+        log::event(cfg, "gui-boot", &format!("{} +{}ms", label, boot_t0.elapsed().as_millis()));
+    };
     // 创建 Tauri 窗口前预检 WebView2 运行时：缺失时原生弹窗提示并打开下载页后退出，
     // 避免 WebView 创建失败导致的白屏/崩溃（此时 WebView 自身还不可用，必须用原生 MessageBox）。
     #[cfg(windows)]
@@ -340,6 +345,7 @@ pub fn run() {
         eprintln!("曲库配置存在逻辑冲突，已备份并重建：{}", config_status.library_conflict_reason);
     }
     log::event(&cfg, "gui", "run started");
+    boot_mark(&cfg, "config+webview2-check");
     // 仅已配置曲库时才建目录（guest 态不污染发布目录）。
     if library_configured {
         if let Err(e) = cfg.ensure_dirs() {
@@ -363,6 +369,7 @@ pub fn run() {
         }
     };
 
+    boot_mark(&cfg, "db opened");
     // 在独立线程启动 HTTP 服务，并通过 channel 回传实际监听端口。
     let (tx, rx) = mpsc::channel::<u16>();
     let server_cfg = cfg.clone();
@@ -391,9 +398,12 @@ pub fn run() {
     wait_for_server(&url, Duration::from_secs(5));
     println!("GUI 窗口加载地址：{}", url);
     log::event(&cfg, "gui", &format!("window url={}", url));
+    boot_mark(&cfg, "server ready");
     // 服务确认可响应后才发布端口，保证第二个实例 GET /api/focus 一定命中。
     instance_guard.publish(port);
 
+    // setup 闭包内写埋点用的 cfg 副本（setup 是 move 闭包）。
+    let boot_log_cfg = cfg.clone();
     tauri::Builder::default()
         .setup(move |app| {
             // 先注册钩子（不依赖 HWND）：前端可能在窗口创建完成前就上报颜色，
@@ -430,6 +440,7 @@ pub fn run() {
                 // 先隐藏：定位 / 恢复尺寸 / 最大化完成后再显示，避免位置跳变被看见。
                 .visible(false)
                 .build()?;
+            log::event(&boot_log_cfg, "gui-boot", &format!("webview built +{}ms", boot_t0.elapsed().as_millis()));
             if let Some(g) = geom {
                 window_state::restore(&win, &g);
             }
@@ -453,6 +464,7 @@ pub fn run() {
             }
             // 无条件显示：即使几何恢复失败，也不能把窗口留在隐藏态。
             let _ = win.show();
+            log::event(&boot_log_cfg, "gui-boot", &format!("window shown +{}ms", boot_t0.elapsed().as_millis()));
             Ok(())
         })
         .plugin(tauri_plugin_shell::init())

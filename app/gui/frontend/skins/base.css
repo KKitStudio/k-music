@@ -1285,7 +1285,9 @@ input[type="radio"], input[type="checkbox"] {
    外观设置（主题 / 换肤）UI
    ============================================================ */
 .appearance-block { margin-bottom: 18px; }
-.ap-label { font-size: 13px; color: var(--text-soft); margin-bottom: 8px; }
+/* v0.20.2 后的区块首行统一加粗：分区标题 h4（14px/600/主色），控件组标签 .ap-label
+   小一档（13px/600/主色），两者都加粗、层级靠字号与竖条区分，避免同页粗细不一。 */
+.ap-label { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 8px; }
 /* 主题模式说明（跟随系统时显示「系统当前：深色/浅色」） */
 .ap-subhint { margin-top: 8px; font-size: 12px; color: var(--text-soft); opacity: .85; }
 

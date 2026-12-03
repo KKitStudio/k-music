@@ -2551,8 +2551,7 @@ function setupEq() {
       saveEqPrefs();
     });
   }
-  const apply = $('eq-apply');
-  if (apply) apply.addEventListener('click', () => saveEqPrefs(true));
+  // v0.20.1：「应用」按钮删除——滑块 input 已实时 applyEqGains + saveEqPrefs，无冗余请求。
   ['eq-reset', 'eq-quick-reset'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('click', resetEqFlat);
@@ -4981,20 +4980,44 @@ $('btn-switch-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏曲库名称也可点击触发切换。
 $('library-name').addEventListener('click', () => openChangeLibrary());
 // 修改曲库名称：写回本曲库 .mt/config.toml（多曲库 / 多用户区分）。
-$('set-name-apply').addEventListener('click', async () => {
-  const name = $('set-name-input').value.trim();
-  if (!name) { setHint('请输入曲库名称'); return; }
-  setHint('保存曲库名称中…');
-  const { data } = await api('/api/library-name', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
-  });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存失败'); return; }
-  state.library_name = data.library_name || name;
-  setHintOk('曲库名称已保存：' + state.library_name);
-  updateLibraryName();
-  await refreshStatus();
-});
+// v0.20.1：原「保存名称」按钮移除，改失焦 / 回车即存；空值 / 失败恢复上次成功名称，在途不重复请求。
+{
+  const nameInput = $('set-name-input');
+  if (nameInput) {
+    let nameSaving = false;
+    const saveName = async () => {
+      if (nameSaving) return;
+      const name = nameInput.value.trim();
+      if (!name) { nameInput.value = state.library_name || ''; setHint('请输入曲库名称'); return; }
+      if (name === state.library_name) return;
+      nameSaving = true;
+      try {
+        setHint('保存曲库名称中…');
+        const { data } = await api('/api/library-name', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        if (!data || !data.ok) {
+          nameInput.value = state.library_name || '';
+          setHint((data && data.error) || '保存失败');
+          return;
+        }
+        state.library_name = data.library_name || name;
+        setHintOk('曲库名称已保存：' + state.library_name);
+        updateLibraryName();
+        await refreshStatus();
+      } finally {
+        nameSaving = false;
+        // 保存期间用户又改了值：再存一次（空值不递归，saveName 开头会恢复）。
+        if (nameInput.value.trim() && nameInput.value.trim() !== state.library_name) saveName();
+      }
+    };
+    nameInput.addEventListener('change', saveName);
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); saveName(); nameInput.blur(); }
+    });
+  }
+}
 $('set-apply-scheme').addEventListener('click', applyScheme);
 
 // ---------- 设置面板：左侧导航 ↔ 右侧滚动内容（v0.20.0 scrollspy 锚点目录） ----------
@@ -5255,18 +5278,33 @@ $('set-reset-widths').addEventListener('click', async () => {
 });
 
 // 列配置交互：勾选切换可见、↑/↓ 调整顺序。
+// v0.20.1：即时保存——150ms 防抖合并连点、请求序号守卫丢弃过期响应、空列拦截回滚、失败恢复上次成功快照；
+// 本地 change / 排序即重绘列表，POST 成功且回包与本地一致时跳过二次重绘（避免点击中途 DOM 被换）。
+let colSaveSeq = 0;
+let colSaveTimer = 0;
+let colLastSnapshot = { columns: state.columns.slice(), visible: Array.from(state.visible) };
+function renderColLocal() { renderColConfig(); renderTracks(); }
+function scheduleColumnVisibilitySave() {
+  clearTimeout(colSaveTimer);
+  colSaveTimer = setTimeout(saveColumnVisibility, 150);
+}
 $('col-config-list').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
   const li = btn.closest('li');
   const key = li.dataset.key;
   const idx = state.columns.indexOf(key);
+  let moved = false;
   if (btn.dataset.act === 'up' && idx > 0) {
     [state.columns[idx - 1], state.columns[idx]] = [state.columns[idx], state.columns[idx - 1]];
+    moved = true;
   } else if (btn.dataset.act === 'down' && idx < state.columns.length - 1) {
     [state.columns[idx + 1], state.columns[idx]] = [state.columns[idx], state.columns[idx + 1]];
+    moved = true;
   }
-  renderColConfig();
+  if (!moved) return;
+  renderColLocal();
+  scheduleColumnVisibilitySave();
 });
 $('col-config-list').addEventListener('change', (e) => {
   const cb = e.target.closest('input[data-act="vis"]');
@@ -5274,43 +5312,77 @@ $('col-config-list').addEventListener('change', (e) => {
   const key = e.target.closest('li').dataset.key;
   if (cb.checked) state.visible.add(key);
   else state.visible.delete(key);
+  renderTracks();   // 即时反映列变化，不重建配置列表 DOM（防点击中途 DOM 被换）
+  scheduleColumnVisibilitySave();
 });
-$('set-apply-columns').addEventListener('click', async () => {
+async function saveColumnVisibility() {
   const cols = state.columns.filter((k) => state.visible.has(k));
-  if (!cols.length) { setHint('至少保留一列'); return; }
+  if (!cols.length) {
+    state.columns = colLastSnapshot.columns.slice();
+    state.visible = new Set(colLastSnapshot.visible);
+    renderColLocal();
+    setHint('至少保留一列');
+    return;
+  }
+  const seq = ++colSaveSeq;
   const { data } = await api('/api/columns', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ columns: cols }),
   });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存显示设置失败'); return; }
-  state.columns = data.columns.concat(ALL_COLUMN_KEYS.filter((k) => !new Set(data.columns).has(k)));
-  state.visible = new Set(data.columns);
-  renderColConfig();
-  renderTracks();
-  setHintOk('歌曲列表显示设置已保存');
-});
-
-// 设置 → 播放：n 写 app 级 [playback] 段，下次生成队列才生效（当前队列的 n 已快照）。
-$('set-apply-playback').addEventListener('click', async () => {
-  const n = clampAutoCount($('set-auto-count').value);
-  $('set-auto-count').value = String(n);
-  const { data } = await api('/api/playback-prefs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ auto_playlist_count: n }),
-  });
+  if (seq !== colSaveSeq) return;   // 过期响应丢弃：以最后一次操作为准
   if (!data || !data.ok) {
-    $('set-auto-count-hint').textContent = (data && data.error) || '保存失败';
-    setHint('自动播放列表上限保存失败');
+    state.columns = colLastSnapshot.columns.slice();
+    state.visible = new Set(colLastSnapshot.visible);
+    renderColLocal();
+    setHint((data && data.error) || '保存显示设置失败');
     return;
   }
-  state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
-  $('set-auto-count').value = String(state.autoPlaylistCount);
-  $('set-auto-count-hint').textContent =
-    '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
-  setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
-});
+  const serverCols = Array.isArray(data.columns) ? data.columns : [];
+  const accepted = serverCols.length === cols.length && serverCols.every((k, i) => k === cols[i]);
+  if (!accepted) {
+    state.columns = serverCols.concat(ALL_COLUMN_KEYS.filter((k) => !new Set(serverCols).has(k)));
+    state.visible = new Set(serverCols);
+    renderColLocal();
+  }
+  colLastSnapshot = { columns: state.columns.slice(), visible: Array.from(state.visible) };
+  setHintOk('歌曲列表显示设置已保存');
+}
+
+// 设置 → 播放：n 写 app 级 [playback] 段，下次生成队列才生效（当前队列的 n 已快照）。
+// v0.20.1：原「应用」按钮移除，输入失焦即存；失败恢复上次成功值。
+{
+  const input = $('set-auto-count');
+  if (input) {
+    let countSaving = false;
+    const saveCount = async () => {
+      if (countSaving) return;
+      const n = clampAutoCount(input.value);
+      input.value = String(n);
+      if (n === state.autoPlaylistCount) return;
+      countSaving = true;
+      try {
+        const { data } = await api('/api/playback-prefs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auto_playlist_count: n }),
+        });
+        if (!data || !data.ok) {
+          input.value = String(state.autoPlaylistCount);
+          $('set-auto-count-hint').textContent = (data && data.error) || '保存失败';
+          setHint('自动播放列表上限保存失败');
+          return;
+        }
+        state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
+        input.value = String(state.autoPlaylistCount);
+        $('set-auto-count-hint').textContent =
+          '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
+        setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
+      } finally { countSaving = false; }
+    };
+    input.addEventListener('change', saveCount);
+  }
+}
 
 // v0.18.10：启动自动播放开关，change 即写 [playback]；失败回滚勾选。
 {
@@ -5525,25 +5597,41 @@ function clampImportPref(raw, max, fallback) {
   return Math.round(n);
 }
 
+// v0.20.1：原「应用」按钮移除，两个筛选数值输入失焦即存（复用 clamp，失败 renderImportPrefs 恢复）。
 {
-  const apply = $('set-apply-filter');
-  if (apply) apply.addEventListener('click', async () => {
-    const minSizeKb = clampImportPref($('set-min-size').value, 102400, state.importPrefs.minSizeKb);
-    const minDurationSec = clampImportPref($('set-min-duration').value, 3600, state.importPrefs.minDurationSec);
-    const { data } = await api('/api/import-prefs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
-    });
-    if (!data || !data.ok) {
-      setHint((data && data.error) || '保存歌曲筛选设置失败');
-      return;
-    }
-    state.importPrefs.minSizeKb = Number(data.min_size_kb);
-    state.importPrefs.minDurationSec = Number(data.min_duration_sec);
-    renderImportPrefs();
-    setHintOk('歌曲筛选设置已保存');
-  });
+  const sizeInput = $('set-min-size');
+  const durInput = $('set-min-duration');
+  if (sizeInput && durInput) {
+    let filterSaving = false;
+    const saveFilterPrefs = async () => {
+      if (filterSaving) return;
+      const minSizeKb = clampImportPref(sizeInput.value, 102400, state.importPrefs.minSizeKb);
+      const minDurationSec = clampImportPref(durInput.value, 3600, state.importPrefs.minDurationSec);
+      sizeInput.value = String(minSizeKb);
+      durInput.value = String(minDurationSec);
+      if (minSizeKb === state.importPrefs.minSizeKb
+          && minDurationSec === state.importPrefs.minDurationSec) return;
+      filterSaving = true;
+      try {
+        const { data } = await api('/api/import-prefs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
+        });
+        if (!data || !data.ok) {
+          renderImportPrefs();
+          setHint((data && data.error) || '保存歌曲筛选设置失败');
+          return;
+        }
+        state.importPrefs.minSizeKb = Number(data.min_size_kb);
+        state.importPrefs.minDurationSec = Number(data.min_duration_sec);
+        renderImportPrefs();
+        setHintOk('歌曲筛选设置已保存');
+      } finally { filterSaving = false; }
+    };
+    sizeInput.addEventListener('change', saveFilterPrefs);
+    durInput.addEventListener('change', saveFilterPrefs);
+  }
 }
 
 {

@@ -585,7 +585,7 @@
           </button>
           <button class="settings-tab" type="button" data-tab="plugins">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
-            <span><strong>插件</strong><small>NCM 转换器</small></span>
+            <span><strong>插件</strong><small>自定义插件</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="columns">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
@@ -708,7 +708,7 @@
             </div>
           </div>
           <div class="lib-info-actions">
-            <button id="set-name-apply" class="md-btn primary" type="button">保存名称</button>
+            <!-- v0.20.1：「保存名称」按钮移除，曲库名称改失焦 / 回车即存（core.js 绑定）；容器保留以维持 grid 三行对齐 -->
           </div>
         </div>
         <div class="lib-info-row">
@@ -764,7 +764,8 @@
                 <label class="copy-opt"><input type="checkbox" id="ov-fast-scan" /> 快速扫描曲库（目录未变时跳过文件检查）</label>
               </div>
               <div class="src-block-actions">
-                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">全部更新</button>
+                <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动） -->
+                <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
                 <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">立即全量</button>
               </div>
             </div>
@@ -829,9 +830,7 @@
                 <label class="src-label" for="set-min-duration">最短时长（秒）</label>
                 <div class="directory-picker"><input id="set-min-duration" type="number" min="0" max="3600" step="1" title="0 表示不启用" /></div>
               </div>
-              <div class="src-block-actions">
-                <button id="set-apply-filter" class="md-btn" type="button">应用</button>
-              </div>
+              <!-- v0.20.1：「应用」按钮移除，筛选数值改失焦即存（core.js 绑定，复用 clamp） -->
             </div>
 
             <!-- 3. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
@@ -847,7 +846,7 @@
               </div>
               <div class="src-block-actions">
                 <button id="src-dup-later" class="md-btn" type="button">稍后处理</button>
-                <button id="src-dup-apply" class="md-btn primary" type="button">应用所选</button>
+                <button id="src-dup-apply" class="md-btn" type="button">应用所选</button>
               </div>
             </div>
 
@@ -883,9 +882,9 @@
 
       <div class="settings-section" id="set-columns-section">
         <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选要在列表中显示的列；用 ↑ / ↓ 调整显示顺序。「导入时间」默认显示，「创建时间」默认不显示，勾选后点「应用显示设置」才会出现在列表里。<br />也可以直接在歌曲列表<b>表头</b>上右键，快速打开本页并定位到这里。</p>
+        <p class="modal-hint">勾选要在列表中显示的列；用 ↑ / ↓ 调整显示顺序，改动即时生效并自动保存。「导入时间」默认显示，「创建时间」默认不显示。<br />也可以直接在歌曲列表<b>表头</b>上右键，快速打开本页并定位到这里。</p>
         <ul id="col-config-list" class="col-config-list"></ul>
-        <button id="set-apply-columns" class="md-btn primary" type="button">应用显示设置</button>
+        <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
       </div>
 
       <div class="settings-section">
@@ -924,7 +923,7 @@
           <label for="set-auto-count">最多列入</label>
           <input id="set-auto-count" class="playback-count-input" type="number" min="1" max="200" step="1" value="20" />
           <span>首</span>
-          <button id="set-apply-playback" class="md-btn primary" type="button">应用</button>
+          <!-- v0.20.1：「应用」按钮移除，输入失焦即存（clamp 复用） -->
         </div>
         <p class="modal-hint" id="set-auto-count-hint"></p>
       </div>
@@ -947,7 +946,7 @@
           <span id="eq-preamp-value">0 dB</span>
         </div>
         <div class="eq-actions">
-          <button id="eq-apply" class="md-btn primary" type="button">应用</button>
+          <!-- v0.20.1：「应用」删除——滑块拖动本就实时 applyEqGains + saveEqPrefs，按钮为纯冗余 -->
           <button id="eq-reset" class="md-btn" type="button">重置</button>
           <button id="eq-reanalyze" class="md-btn" type="button">重新分析全部</button>
         </div>
@@ -959,7 +958,7 @@
 
             <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
             <div class="plugin-global-actions" id="plugin-global-actions">
-              <button id="plugin-install" class="md-btn primary" type="button">安装插件</button>
+              <button id="plugin-install" class="md-btn" type="button">安装插件</button>
               <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
               <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
             </div>

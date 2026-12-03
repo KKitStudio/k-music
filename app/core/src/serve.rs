@@ -429,6 +429,7 @@ pub fn spawn_server(
     config_status: crate::config::ConfigStatus,
 ) {
     std::thread::spawn(move || {
+        let runtime_start = std::time::Instant::now();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -456,9 +457,19 @@ pub fn spawn_server(
             };
             let local = listener.local_addr().expect("取本地地址失败");
             let _ = port_tx.send(local.port());
-            crate::log::event(&cfg, "gui-serve", &format!("started http://{}/", local));
+            crate::log::event(
+                &cfg,
+                "gui-serve",
+                &format!("started http://{}/ bind_ms={}", local, runtime_start.elapsed().as_millis()),
+            );
             let log_path = cfg.log_path();
+            let router_start = std::time::Instant::now();
             let app = build_router(cfg, conn, read_conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
+            crate::log::write_to(
+                &log_path,
+                "gui-serve",
+                &format!("build_router_ms={}", router_start.elapsed().as_millis()),
+            );
             if let Err(e) = axum::serve::serve(listener, app).await {
                 eprintln!("服务错误：{e}");
                 crate::log::write_to(&log_path, "gui-serve", &format!("error: {e}"));
@@ -508,9 +519,25 @@ fn build_router(
         scan_cancel,
         library_epoch,
     };
-    // v0.19.0：启动时补算缺特征的旧曲目；低优先级 worker 与导入/扫描进度完全独立。
-    enqueue_missing_eq_features(&state, None);
+    // v0.20.3：启动 EQ 缺特征入队从 build_router 同步路径挪到后台。
+    // 原路径在 build_eq_jobs() 内对每首歌做 path.exists() + feature/failure 存在性检查
+    // （常开「按曲风自动套用」时可达每首 3 次 stat），build_router 跑完 axum 才开始服务，
+    // 首屏 /index.html 与 /api/status 会排队等它，实测 3~4 秒启动慢的主因之一。
+    // 入队本身是低优先级补算（缺特征播放走曲风兜底 + 插队补算），延后不影响正确性；
+    // 若在 task 启动前就发生播放插队，enqueue 的 priority 逻辑会处理重复。
+    // worker 仍在 build_router 内启动，保证 reanalyze 等端点随时可用。
     spawn_eq_analysis_worker(state.clone());
+    let eq_state = state.clone();
+    let eq_log_cfg = state.cfg.lock().unwrap().clone();
+    tokio::spawn(async move {
+        let t = std::time::Instant::now();
+        let _ = tokio::task::spawn_blocking(move || enqueue_missing_eq_features(&eq_state, None)).await;
+        crate::log::event(
+            &eq_log_cfg,
+            "gui-serve",
+            &format!("boot eq enqueue done: {} ms", t.elapsed().as_millis()),
+        );
+    });
     Router::new()
         .route("/api/tracks", get(tracks_handler))
         .route("/api/favorites", get(favorites_handler))

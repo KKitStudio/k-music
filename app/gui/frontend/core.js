@@ -1033,8 +1033,9 @@ function setHintOk(msg, ms = 5000) { setHint(msg, { autoHideMs: ms }); }
 $('hint-close').addEventListener('click', hideHint);
 
 // ---------- 状态与界面 ----------
-async function refreshStatus() {
+async function refreshStatus(prefetchedTracks) {
   const { data } = await api('/api/status');
+  if (bootPerf && !bootPerf.statusMs) bootPerf.statusMs = performance.now() - bootT0;
   if (data) {
     state.library_configured = !!data.library_configured;
     state.library_dir = data.library_dir || '';
@@ -1167,7 +1168,8 @@ async function refreshStatus() {
     showInitWizard();
   } else {
     $('init-wizard').hidden = true;
-    loadTracks($('search').value);
+    // v0.20.3 B：传首屏预取的 tracks promise（仅 boot 路径携带；其它刷新路径为 undefined）。
+    loadTracks($('search').value, prefetchedTracks);
   }
 }
 
@@ -1574,6 +1576,13 @@ function renderConfigStatus() {
 // 防抖只挂在搜索框 input 事件上，不进 loadTracks 本体（筛选 / 切 tab / 重组后刷新即时生效）。
 let tracksReq = 0;
 let searchDebounce = null;
+// v0.20.3 启动埋点：boot() 首帧到列表可选中的耗时（仅 console.debug，不写 DOM / 不改状态）。
+let bootT0 = 0;
+let bootPerf = null;
+function bootPerfMark(label) {
+  if (!bootPerf || typeof console === 'undefined' || !console.debug) return;
+  console.debug('[boot] ' + label + ': ' + Math.round(performance.now() - bootT0) + 'ms');
+}
 
 function setTrackListStatus(st, err) {
   state.trackListState = st;
@@ -1595,7 +1604,10 @@ function setTrackListStatus(st, err) {
   }
 }
 
-async function loadTracks(q) {
+// v0.20.3 B：首屏 /api/status 与 /api/tracks 并行。boot() 一进入就发列表请求，
+// refreshStatus() 处理完配置后把这份 promise 传给 loadTracks 消费，省一次串行 RTT。
+// 仅「空查询 + 默认筛选」时复用，其余调用一律照常发请求。
+async function loadTracks(q, prefetched) {
   state.tracksQuery = q || '';
   const seq = ++tracksReq;
   const params = new URLSearchParams();
@@ -1603,7 +1615,12 @@ async function loadTracks(q) {
   if (state.trackFilters.quality) params.set('quality', state.trackFilters.quality);
   if (state.trackFilters.unavailable) params.set('unavailable', 'true');
   setTrackListStatus('loading');
-  const { ok, data } = await api('/api/tracks?' + params.toString());
+  const canUsePrefetch = prefetched && !state.tracksQuery
+    && !state.trackFilters.quality && !state.trackFilters.unavailable;
+  const { ok, data } = canUsePrefetch
+    ? await prefetched
+    : await api('/api/tracks?' + params.toString());
+  if (bootPerf && !bootPerf.listMs) bootPerf.listMs = performance.now() - bootT0;
   if (seq !== tracksReq) return; // 旧响应直接丢弃：不改数据、不渲染
   if (!ok || !data || !Array.isArray(data.tracks)) {
     // 失败保留旧列表，不清空 state.tracks / 不 renderTracks；仅状态条提示错误 + 重试。
@@ -1614,6 +1631,7 @@ async function loadTracks(q) {
   state.tracks = data.tracks;
   setTrackListStatus(data.tracks.length ? 'ready' : 'empty');
   renderTracks();
+  bootPerfMark('list rendered');
 }
 
 // 切换某曲目收藏标记（按 local_id）。更新本地数据 + 所有表格里对应的心形按钮。
@@ -1871,6 +1889,36 @@ window.addEventListener('resize', () => {
   });
 })();
 
+// v0.20.3 C：歌曲行的 click / dblclick / contextmenu 改委托到 tbody（一次性绑定 3 个监听器，
+// 不再每行 3 个闭包）。DOM 结构完全不变（tr[data-id] / .fav-btn / 单元格文本照旧），
+// 断言通过 bubbles:true 事件触发，语义等价。行数据按 data-id 从当前 libraryTracks() 反查，
+// 保证搜索 / 筛选 / 切视图后拿到的是最新对象（旧实现的闭包 t 也来自同一列表）。
+(function initTrackRowDelegation() {
+  const body = $('track-body');
+  if (!body) return;
+  const findRow = (target) => target && target.closest
+    ? target.closest('#track-body tr[data-id]') : null;
+  const findTrack = (tr) => tr && libraryTracks().find((t) => String(t.local_id) === tr.dataset.id);
+  body.addEventListener('click', (e) => {
+    const tr = findRow(e.target);
+    if (!tr) return;
+    const t = findTrack(tr);
+    if (t) selectTrack(t, tr);
+  });
+  body.addEventListener('dblclick', (e) => {
+    const tr = findRow(e.target);
+    if (!tr) return;
+    const t = findTrack(tr);
+    if (t) { selectTrack(t, tr); playTrackToggleIfCurrent(t); }
+  });
+  body.addEventListener('contextmenu', (e) => {
+    const tr = findRow(e.target);
+    if (!tr) return;
+    const t = findTrack(tr);
+    if (t) openTrackContextMenu(e, t, 'library', tr);
+  });
+})();
+
 function renderTracks() {
   const head = $('track-head');
   const body = $('track-body');
@@ -1881,16 +1929,16 @@ function renderTracks() {
   // 业务列带 data-col-key，供列宽拖拽与占比分配使用。
   const cols = visibleTrackCols();
   head.innerHTML = '<th class="idx-col">#</th>' + trackHeadHtml(cols);
-  body.innerHTML = '';
+  // v0.20.3 C：先构建 DocumentFragment 再一次性 append，避免逐行 appendChild 反复 reflow；
+  // 事件绑定已上移到 tbody 委托（initTrackRowDelegation），此处不再逐行挂监听器。
+  const frag = document.createDocumentFragment();
   libraryTracks().forEach((t, i) => {
     const tr = document.createElement('tr');
     tr.dataset.id = t.local_id;
     tr.innerHTML = idxCellHtml(t, i) + trackCellsHtml(t, cols);
-    tr.addEventListener('click', () => selectTrack(t, tr));
-    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t); });
-    tr.addEventListener('contextmenu', (e) => openTrackContextMenu(e, t, 'library', tr));
-    body.appendChild(tr);
+    frag.appendChild(tr);
   });
+  body.replaceChildren(frag);
   setupColumnResize($('track-table'));
   updateTrackCount();
   autoSelectFirst();
@@ -7929,6 +7977,12 @@ function startUpdateCheckOnce() {
 // 不再在脚本加载时自动执行；改由薄壳 app.js 在 DOM 就绪后触发，使 core 逻辑与 skin 装配解耦。
 window.KQK = window.KQK || {};
 window.KQK.boot = function boot() {
+  // v0.20.3 埋点：首帧 → 列表可选中的端到端耗时（console.debug，仅诊断用）。
+  bootT0 = performance.now();
+  bootPerf = {};
+  // v0.20.3 B：列表请求与 status 并行发出；refreshStatus() 处理完配置后消费这份结果。
+  // 未配置曲库时该请求会照常返回（空列表），不进入 loadTracks，无副作用。
+  const bootTracks = api('/api/tracks?');
   // 多语言骨架：DOM 就绪后一次性应用带 data-i18n 的静态节点。
   // 防御式调用：旧 dist/frontend 缺少 lang/ 脚本时优雅降级为中文原文，不阻断启动。
   if (typeof window.KQK.applyI18n === 'function') window.KQK.applyI18n();
@@ -7948,11 +8002,12 @@ window.KQK.boot = function boot() {
   bindGroupDoubleClick('ar-list', 'artists');
   applyPaneLayout();
   applyVolume();
-  refreshStatus().then(() => {
+  refreshStatus(bootTracks).then(() => {
     restorePlaystate();
     // FR-30：必须等 [ui] 四键读回后才决定是否联网；异步检测不阻塞首屏。
     // v0.12.11：只读曲源检查链已下线，启动不再发 /api/sources/check。
     startUpdateCheckOnce();
+    bootPerfMark('status applied');
   }).catch(() => {});
   // FR-22 P1①：boot scan 在后台静默登记未决组，启动后补拉角标计数（**只更新角标，绝不自动弹窗**）。
   [1500, 5000, 12000].forEach((ms) => setTimeout(refreshDuplicateBadge, ms));

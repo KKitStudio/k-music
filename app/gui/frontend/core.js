@@ -3488,8 +3488,14 @@ document.addEventListener('scroll', (e) => {
   // 随后苏醒派发残留 scroll（target=#settings-modal .settings-content），被本捕获监听
   // 当成用户滚动误关刚打开的右键菜单（F2 间歇 FAIL，诊断 menuHidden=true）。
   // 真正的用户滚轮发生在可见元素上，不受影响；菜单打开期间设置面板应不可见。
+  // v0.20.4b：防御纵深——右键菜单打开期间，设置面板派生的任何 scroll 一律忽略。
+  // 实测 v0.20.4 的 hidden 检查仍有缝隙（E10→F 组间 cancelSettingsProgrammaticScroll
+  // 的 instant scrollTo 自身派发、挂起动画苏醒等时序路径），间歇误关菜单；真机语义
+  // 上菜单开着时设置面板必隐藏、其 scroll 必为程序残留，忽略 100% 安全。
   const t = e.target;
   if (t && t.closest && t.closest('#settings-modal')) {
+    const menu = $('track-context-menu');
+    if (menu && !menu.hidden) return;
     const modal = $('settings-modal');
     if (modal && modal.hidden) return;
   }

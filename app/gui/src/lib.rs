@@ -22,6 +22,8 @@ static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 static TRAY_AVAILABLE: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 /// 应用配置路径（供关闭 / 最小化时实时读取托盘开关，避免过期内存副本）。
 static APP_CFG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
+/// v0.20.5：启动埋点日志路径（setup 存入，show 回调写延迟 show 触发点）。
+static BOOT_LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 fn window_control(action: &'static str) {
     let Some(app) = APP_HANDLE.get() else { return };
@@ -48,6 +50,14 @@ fn window_control(action: &'static str) {
             else { let _ = win.close(); }
         }
         "drag" => { let _ = win.start_dragging(); }
+        // v0.20.5：首帧就绪后显示主窗口（延后 show 消除黑窗）。
+        // 不 unminimize / 不 set_focus：启动期不打断用户当前窗口；隐藏态二次启动走 focus_main_window。
+        "show" => {
+            let _ = win.show();
+            if let Some(p) = BOOT_LOG_PATH.get() {
+                mt_core::log::write_to(p, "gui-boot", "window shown (deferred show)");
+            }
+        }
         _ => {}
     }
 }
@@ -404,6 +414,7 @@ pub fn run() {
 
     // setup 闭包内写埋点用的 cfg 副本（setup 是 move 闭包）。
     let boot_log_cfg = cfg.clone();
+    let _ = BOOT_LOG_PATH.set(cfg.log_path());
     tauri::Builder::default()
         .setup(move |app| {
             // 先注册钩子（不依赖 HWND）：前端可能在窗口创建完成前就上报颜色，
@@ -462,9 +473,10 @@ pub fn run() {
                     native_titlebar::bind(hwnd.0 as usize);
                 }
             }
-            // 无条件显示：即使几何恢复失败，也不能把窗口留在隐藏态。
-            let _ = win.show();
-            log::event(&boot_log_cfg, "gui-boot", &format!("window shown +{}ms", boot_t0.elapsed().as_millis()));
+            // v0.20.5：不再在这里 show —— 延后到前端首帧就绪后由 POST /api/window/control
+            // {action:"show"} 触发（core.js renderTracks 之后），消除 WebView 首绘前的黑窗。
+            // 3s 兜底见 serve.rs::build_router（JS 崩溃 / 向导态 / CLI 无前端时仍会 show）。
+            log::event(&boot_log_cfg, "gui-boot", &format!("setup done (show deferred) +{}ms", boot_t0.elapsed().as_millis()));
             Ok(())
         })
         .plugin(tauri_plugin_shell::init())

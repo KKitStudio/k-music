@@ -340,15 +340,24 @@ async fn titlebar_color_handler(axum::Json(body): axum::Json<serde_json::Value>)
     axum::Json(serde_json::json!({ "ok": parsed.is_some() })).into_response()
 }
 
-/// #32：自绘窗口控制条。只接受四个固定动作，杜绝任意窗口操作被网页触发。
+/// v0.20.5：首帧就绪后由前端上报 show；3s 兜底定时器的去重标记。
+/// true = 已显示（前端上报或兜底触发），避免窗口永远隐藏 / 重复 show。
+static WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #32：自绘窗口控制条。只接受五个固定动作，杜绝任意窗口操作被网页触发。
 async fn window_control_handler(axum::Json(body): axum::Json<serde_json::Value>) -> Response {
     let action = match body.get("action").and_then(|v| v.as_str()) {
         Some("minimize") => "minimize",
         Some("toggle-maximize") => "toggle-maximize",
         Some("close") => "close",
         Some("drag") => "drag",
+        // v0.20.5：前端首帧就绪后请求显示主窗口（延后 show 消除黑窗）。
+        Some("show") => "show",
         _ => return axum::Json(serde_json::json!({ "ok": false })).into_response(),
     };
+    if action == "show" {
+        WINDOW_SHOWN.store(true, std::sync::atomic::Ordering::Release);
+    }
     if let Some(sink) = WINDOW_CONTROL_SINK.get() {
         sink(action);
     }
@@ -494,6 +503,20 @@ fn build_router(
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
     let scan_cancel = Arc::new(AtomicBool::new(false));
     let library_epoch = Arc::new(AtomicU64::new(0));
+    // v0.20.5：延后 show 兜底。前端首帧就绪会 POST {action:"show"} 置 WINDOW_SHOWN；
+    // 若 3s 内未上报（JS 崩溃 / 初始化向导态 / 无前端的 CLI serve），自动 show 一次，
+    // 避免窗口永久隐藏。CLI serve 未注册 sink 时调用空转，无副作用。
+    let fallback_log_path = cfg.log_path();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        if !WINDOW_SHOWN.load(std::sync::atomic::Ordering::Acquire) {
+            WINDOW_SHOWN.store(true, std::sync::atomic::Ordering::Release);
+            crate::log::write_to(&fallback_log_path, "gui-boot", "window shown (3s fallback)");
+            if let Some(sink) = WINDOW_CONTROL_SINK.get() {
+                sink("show");
+            }
+        }
+    });
     // 启动自动扫描（含孤儿清理 + 散落 .ncm 收集），散件结果写入共享列表；
     // 自动更新与手动导入共用一份 tracker，避免进度串台。
     // v0.19.9：扫描使用独立 DB 连接，不再占用 st.conn 写锁，创建播放列表等写请求无需排队。

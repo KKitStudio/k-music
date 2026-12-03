@@ -1583,6 +1583,20 @@ function bootPerfMark(label) {
   if (!bootPerf || typeof console === 'undefined' || !console.debug) return;
   console.debug('[boot] ' + label + ': ' + Math.round(performance.now() - bootT0) + 'ms');
 }
+// v0.20.5：首帧就绪通知 GUI 显示主窗口（延后 show 消除黑窗）。
+// 幂等：曲库态（renderTracks）与向导态（showInitWizard）谁先就绪谁触发；
+// 后端 3s 兜底兜住 JS 崩溃 / 无前端的 CLI serve（本函数只在有前端时执行）。
+let firstFrameNotified = false;
+function notifyFirstFrameReady() {
+  if (firstFrameNotified) return;
+  firstFrameNotified = true;
+  bootPerfMark('first frame');
+  api('/api/window/control', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'show' }),
+  }).catch(() => {});
+}
 
 function setTrackListStatus(st, err) {
   state.trackListState = st;
@@ -1942,6 +1956,7 @@ function renderTracks() {
   setupColumnResize($('track-table'));
   updateTrackCount();
   autoSelectFirst();
+  notifyFirstFrameReady();  // v0.20.5：列表已绘制，通知 GUI 显示窗口（消除首绘前黑窗）
 }
 
 // ---------- 歌曲列表列宽可调 ----------
@@ -6440,6 +6455,7 @@ function showInitWizard() {
   const ncmBtn = $('wiz-ncm-install');
   if (ncmBtn) { ncmBtn.textContent = ncmReady ? '重新安装' : '安装插件'; ncmBtn.disabled = false; }
   renderWizStep();
+  notifyFirstFrameReady();  // v0.20.5：向导态首帧就绪，同样通知 GUI 显示窗口
 }
 
 function renderWizStep() {

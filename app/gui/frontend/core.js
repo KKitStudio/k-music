@@ -3468,6 +3468,16 @@ document.addEventListener('scroll', (e) => {
   // 菜单自身滚动（播放列表很多时）不能误关菜单。
   if (e.target === $('track-context-menu') ||
       (e.target.closest && e.target.closest('#track-context-menu'))) return;
+  // v0.20.4：忽略「隐藏的设置面板」派发的程序性 scroll。
+  // 根因：activateSettingsTab 的 behavior:smooth 滚动在 settings-modal 隐藏后动画挂起，
+  // 随后苏醒派发残留 scroll（target=#settings-modal .settings-content），被本捕获监听
+  // 当成用户滚动误关刚打开的右键菜单（F2 间歇 FAIL，诊断 menuHidden=true）。
+  // 真正的用户滚轮发生在可见元素上，不受影响；菜单打开期间设置面板应不可见。
+  const t = e.target;
+  if (t && t.closest && t.closest('#settings-modal')) {
+    const modal = $('settings-modal');
+    if (modal && modal.hidden) return;
+  }
   closeTrackContextMenu();
 }, true);
 

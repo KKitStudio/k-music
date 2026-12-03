@@ -205,6 +205,23 @@ def check_md5():
            f"{len(pairs) - len(bad)}/{len(pairs)} pairs" if ok else f"MISMATCH: {','.join(bad)}")
 
 
+def check_assert_refs():
+    """断言引用反查：静态比对断言引用的产品符号与前端实际（v0.20.2 新增）。
+
+    把「改产品删了符号、断言没跟上」的发现点从 run_preview 跑 FAIL 前移到
+    静态扫描；脚本与判定语义见 demo/tools/check_assert_refs.py。
+    """
+    script = ROOT / "demo" / "tools" / "check_assert_refs.py"
+    if not script.is_file():
+        record("demo assert-ref check", False, "missing demo/tools/check_assert_refs.py")
+        return
+    rc, out = run([sys.executable, str(script)])
+    m = re.search(r"汇总：(.+)", out)
+    ok = rc == 0
+    record("demo assert-ref check", ok,
+           m.group(1).strip() if m else out.strip().splitlines()[-1][:120])
+
+
 def main():
     ap = argparse.ArgumentParser(description="K music release verification")
     ap.add_argument("--skip-build", action="store_true",
@@ -222,6 +239,7 @@ def main():
     check_i18n()
     check_demo()
     check_preview()
+    check_assert_refs()
     check_md5()
     CR.auto_clean(keep=2)
     passed = sum(1 for _, ok, _ in RESULTS if ok)

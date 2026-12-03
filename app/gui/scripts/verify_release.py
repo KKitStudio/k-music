@@ -49,6 +49,9 @@ def run(cmd, timeout=900):
     """
     tmp = ROOT / ".workbuddy" / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
+    # 长检查（build / cargo / run_all / preview）输出落临时文件，主进程在
+    # record 前完全静默；打一行开始提示让等待可见，结束时该项结果照常入表。
+    print("  [run] " + " ".join(str(c) for c in cmd)[:100] + " ...", flush=True)
     tag = "%d-%d" % (os.getpid(), int(time.time() * 1000))
     out = tmp / ("verify-out-%s.txt" % tag)
     err = tmp / ("verify-err-%s.txt" % tag)
@@ -216,7 +219,7 @@ def check_assert_refs():
         record("demo assert-ref check", False, "missing demo/tools/check_assert_refs.py")
         return
     rc, out = run([sys.executable, str(script)])
-    m = re.search(r"汇总：(.+)", out)
+    m = re.search(r"SUMMARY: (.+)", out)
     ok = rc == 0
     record("demo assert-ref check", ok,
            m.group(1).strip() if m else out.strip().splitlines()[-1][:120])

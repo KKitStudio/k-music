@@ -250,7 +250,9 @@ html.skin-modern .toolbar {
   display: none; position: relative; flex: none;
   height: var(--stage-head-h); padding: 0 132px 0 24px; gap: 10px;
   flex-wrap: nowrap; overflow: hidden;
-  background: var(--bg); border-bottom: 0.5px solid var(--divider);
+  /* v0.20.9：toolbar 与 stage 同底，随 --bg-alpha 透出桌面 */
+  background: color-mix(in srgb, var(--bg) var(--bg-alpha, 100%), transparent);
+  border-bottom: 0.5px solid var(--divider);
   box-shadow: none;
 }
 html.skin-modern .toolbar::before { content: none; }
@@ -291,10 +293,11 @@ html.skin-modern .pl-main,
 html.skin-modern .detail-pane,
 html.skin-modern .inline-detail {
   border-radius: 0; box-shadow: none;
-  background: var(--surface);
+  /* v0.20.9：消费 --panel-bg（随 --bg-alpha 透出桌面），三主题统一生效 */
+  background: var(--panel-bg);
   border: 0.5px solid var(--divider);
 }
-html.skin-modern .pl-sidebar { background: var(--surface-2); }
+html.skin-modern .pl-sidebar { background: var(--panel-bg-2); }
 html.skin-modern .pane,
 html.skin-modern .card,
 html.skin-modern .settings-modal,
@@ -312,7 +315,7 @@ html.skin-modern .md-select { border-radius: var(--radius); }
    height / padding；236px rail 下 1280×720 无横向溢出（T4 / R8 守护）。 */
 html.skin-modern .player {
   height: var(--player-h); padding: 0 24px;
-  background: var(--surface); border-top: 0.5px solid var(--divider);
+  background: var(--panel-bg); border-top: 0.5px solid var(--divider);
 }
 html.skin-modern .controls { gap: 4px; }
 html.skin-modern .now-view { left: var(--rail-w); bottom: var(--player-h); }
@@ -402,43 +405,38 @@ html.skin-modern #btn-favorites.active .fav-entry-count {
 html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: var(--radius); }
 
 /* ============================================================
-   v0.20.8：主题风格覆盖层（风格 × 明暗正交，布局令牌零改动）
+   v0.20.9：主题风格覆盖层（风格 × 明暗正交，布局令牌零改动）
    ------------------------------------------------------------
-   solid  : body 背景由 --bg-alpha 控制（上一段已实现），面板不透明。
-   glass  : 面板底色半透明 + 系统 Acrylic（setEffects）模糊桌面；
+   三主题统一消费 --panel-bg（base.css:root）随 --bg-alpha 透出桌面：
+   solid  : 面板纯 --panel-bg（100% 即不透明实底）。
+   glass  : 面板同为 --panel-bg，系统 Acrylic（setEffects）模糊桌面；
             CSS 不写 backdrop-filter，避免 fixed 后代包含块回归（U8/U9）。
-   scifi  : 静态渐变 + 网格线 + 发光边框（伪 3D），无 transform/perspective，
-            与实心主题同性能；网格随 --bg-alpha 一起半透。
+   scifi  : 面板叠静态渐变 + 网格 + 主色发光边框，画在可见面板层
+            （v0.20.8 错画在被盖住的 .stage/.layout，故看不出区别）；
+            无 transform/perspective，与实心主题同性能。
+   禁止改 --surface 自身（v0.20.8 自引用 bug：主界面恒实心、设置页独透）。
    ============================================================ */
-html.skin-modern[data-visual-theme="glass"] {
-  /* 毛玻璃面板：表面色半透明（alpha 与背景同源），桌面透出后由 Acrylic 模糊 */
-  --surface: color-mix(in srgb, var(--surface) var(--bg-alpha, 100%), transparent);
-  --surface-2: color-mix(in srgb, var(--surface-2) var(--bg-alpha, 100%), transparent);
+html.skin-modern[data-visual-theme="scifi"] .list-pane,
+html.skin-modern[data-visual-theme="scifi"] .pl-main,
+html.skin-modern[data-visual-theme="scifi"] .detail-pane {
+  /* 伪 3D：面板底叠斜向渐变 + 24px 网格，直接画在可见面板上 */
+  background-image:
+    linear-gradient(135deg, color-mix(in srgb, var(--primary) 12%, transparent) 0%, transparent 55%),
+    linear-gradient(color-mix(in srgb, var(--primary) 9%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--primary) 9%, transparent) 1px, transparent 1px);
+  background-size: auto, 24px 24px, 24px 24px;
 }
-html.skin-modern[data-visual-theme="glass"] .player,
-html.skin-modern[data-visual-theme="glass"] .list-pane,
-html.skin-modern[data-visual-theme="glass"] .detail-pane {
-  background: color-mix(in srgb, var(--surface) var(--bg-alpha, 100%), transparent);
-}
-/* 伪 3D：静态渐变 + 网格，零 transform、零额外合成层 */
-html.skin-modern[data-visual-theme="scifi"] body {
-  background:
-    linear-gradient(135deg,
-      color-mix(in srgb, var(--primary) 8%, var(--bg)) 0%,
-      var(--bg) 45%,
-      color-mix(in srgb, var(--primary) 5%, var(--bg)) 100%);
-}
-html.skin-modern[data-visual-theme="scifi"] .stage,
-html.skin-modern[data-visual-theme="scifi"] .layout {
-  background-image: linear-gradient(color-mix(in srgb, var(--primary) 4%, transparent) 1px, transparent 1px),
-                    linear-gradient(90deg, color-mix(in srgb, var(--primary) 4%, transparent) 1px, transparent 1px);
-  background-size: 24px 24px;
+html.skin-modern[data-visual-theme="scifi"] .player {
+  background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--primary) 14%, transparent) 0%,
+    transparent 35%, transparent 65%,
+    color-mix(in srgb, var(--primary) 14%, transparent) 100%);
 }
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
 html.skin-modern[data-visual-theme="scifi"] .detail-pane,
 html.skin-modern[data-visual-theme="scifi"] .player {
-  border-color: color-mix(in srgb, var(--primary) 22%, var(--divider));
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 38%, var(--divider));
+  box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--primary) 45%, transparent);
 }
 
 /* #37：现代布局不要伸缩条 —— 5 个 ‹/› 收起细条 + 4 个拖动改宽条全部隐藏。

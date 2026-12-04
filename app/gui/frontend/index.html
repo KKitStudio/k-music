@@ -658,7 +658,16 @@
           </div>
           <div class="ap-subhint">调整曲库 / 列表行高与内边距，实时生效并自动保存，下次启动沿用。</div>
         </div>
-        <!-- FR-29：两个数值滑块都落 app 级 [ui]，走既有的 appearance 200ms 防抖链路。 -->
+        <!-- FR-29 / v0.20.9：两个数值滑块都落 app 级 [ui]，走既有 appearance 200ms 防抖链路；
+             界面透明度（v0.20.8 名「背景通透度」）排在歌词不透明度上方。 -->
+        <div class="appearance-block">
+          <div class="ap-label">界面透明度</div>
+          <div class="ap-range-row">
+            <input id="ap-bg-alpha" type="range" min="40" max="100" step="5" value="100" />
+            <output id="ap-bg-alpha-value" class="ap-range-value" for="ap-bg-alpha">100%</output>
+          </div>
+          <div class="ap-subhint">所有主题风格通用，数值越低桌面透出越多；低于 40% 自动应用 40% 保证文字可读。</div>
+        </div>
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
           <div class="ap-range-row">
@@ -666,14 +675,6 @@
             <output id="ap-lyrics-opacity-value" class="ap-range-value" for="ap-lyrics-opacity">82%</output>
           </div>
           <div class="ap-subhint">只调整歌词与均衡器快捷面板底色，文字始终不透明；40% 最透、100% 完全不透明。</div>
-        </div>
-        <div class="appearance-block">
-          <div class="ap-label">背景通透度</div>
-          <div class="ap-range-row">
-            <input id="ap-bg-alpha" type="range" min="40" max="100" step="5" value="100" />
-            <output id="ap-bg-alpha-value" class="ap-range-value" for="ap-bg-alpha">100%</output>
-          </div>
-          <div class="ap-subhint">所有主题风格通用，数值越低桌面透出越多；低于 40% 自动应用 40% 保证文字可读。</div>
         </div>
       </div>
 

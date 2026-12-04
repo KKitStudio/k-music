@@ -16,6 +16,10 @@
   --surface-glass: rgba(255, 255, 255, 0.62);
   /* v0.20.8：背景通透度（40%-100%，首屏脚本/core.js 覆盖；40% 为安全下限） */
   --bg-alpha: 100%;
+  /* v0.20.9：面板背景层统一令牌——引用未被覆盖的 --surface，随 --bg-alpha 重算透出桌面。
+     禁止在主题覆盖里改 --surface 自身（自引用会导致计算无效，v0.20.8 bug 根因）。 */
+  --panel-bg: color-mix(in srgb, var(--surface) var(--bg-alpha, 100%), transparent);
+  --panel-bg-2: color-mix(in srgb, var(--surface-2) var(--bg-alpha, 100%), transparent);
   --primary: #4f7cff;
   --primary-dark: #3a66e8;
   --primary-soft: #eaf0ff;

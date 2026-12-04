@@ -1583,10 +1583,12 @@ function bootPerfMark(label) {
   if (!bootPerf || typeof console === 'undefined' || !console.debug) return;
   console.debug('[boot] ' + label + ': ' + Math.round(performance.now() - bootT0) + 'ms');
 }
-// v0.20.5：首帧就绪通知 GUI 显示主窗口（延后 show 消除黑窗）。
-// 幂等：曲库态（renderTracks）与向导态（showInitWizard）谁先就绪谁触发；
+// v0.20.15：主通知点提前到 boot() 的 applyAppearance() 之后（外观令牌+窗口材质已落定）。
+// 先等 setEffects 的 IPC promise，再双 rAF 确认已绘制一帧，避免透明窗口在令牌生效前显示。
+// 幂等：boot 主路径与 renderTracks / showInitWizard 冗余路径谁先就绪谁触发；
 // 后端 3s 兜底兜住 JS 崩溃 / 无前端的 CLI serve（本函数只在有前端时执行）。
 let firstFrameNotified = false;
+let windowEffectsReady = Promise.resolve();
 function notifyFirstFrameReady() {
   if (firstFrameNotified) return;
   firstFrameNotified = true;
@@ -1596,6 +1598,12 @@ function notifyFirstFrameReady() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'show' }),
   }).catch(() => {});
+}
+/** 外观令牌与窗口材质就绪、浏览器已绘制首帧后再通知（v0.20.15）。 */
+function notifyFirstFramePainted() {
+  Promise.resolve(windowEffectsReady).catch(() => {}).then(() => {
+    requestAnimationFrame(() => requestAnimationFrame(notifyFirstFrameReady));
+  });
 }
 
 function setTrackListStatus(st, err) {
@@ -1640,6 +1648,7 @@ async function loadTracks(q, prefetched) {
     // 失败保留旧列表，不清空 state.tracks / 不 renderTracks；仅状态条提示错误 + 重试。
     const why = (data && data.error) || '曲库加载失败';
     setTrackListStatus('error', why + '，已保留上次结果');
+    notifyFirstFrameReady();  // v0.20.15：失败路径也不能把窗口拖到 3s 兜底才显示
     return;
   }
   state.tracks = data.tracks;
@@ -1956,7 +1965,7 @@ function renderTracks() {
   setupColumnResize($('track-table'));
   updateTrackCount();
   autoSelectFirst();
-  notifyFirstFrameReady();  // v0.20.5：列表已绘制，通知 GUI 显示窗口（消除首绘前黑窗）
+  notifyFirstFrameReady();  // v0.20.15：冗余兜底（幂等），主通知已在 boot 首绘后发出
 }
 
 // ---------- 歌曲列表列宽可调 ----------
@@ -6461,7 +6470,7 @@ function showInitWizard() {
   const ncmBtn = $('wiz-ncm-install');
   if (ncmBtn) { ncmBtn.textContent = ncmReady ? '重新安装' : '安装插件'; ncmBtn.disabled = false; }
   renderWizStep();
-  notifyFirstFrameReady();  // v0.20.5：向导态首帧就绪，同样通知 GUI 显示窗口
+  notifyFirstFrameReady();  // v0.20.15：冗余兜底（幂等），主通知已在 boot 首绘后发出
 }
 
 function renderWizStep() {
@@ -7153,7 +7162,7 @@ function syncNativeTitlebar(hex, effective) {
 // CLI serve / 浏览器预览无 __TAURI_INTERNALS__ → 静默跳过，纯 CSS 表现仍完整。
 let lastWindowEffectTheme = null;
 function applyWindowEffects(visual) {
-  if (visual === lastWindowEffectTheme) return;
+  if (visual === lastWindowEffectTheme) return windowEffectsReady;
   lastWindowEffectTheme = visual;
   let invoke = null;
   try {
@@ -7163,15 +7172,24 @@ function applyWindowEffects(visual) {
       invoke = window.__TAURI_INTERNALS__.invoke;
     }
   } catch (e) { /* 非 GUI 环境忽略 */ }
-  if (!invoke) return;
+  if (!invoke) {
+    windowEffectsReady = Promise.resolve();
+    return windowEffectsReady;
+  }
   let payload = null;
   if (visual === 'glass') {
     payload = { effects: ['acrylic', 'blur'] };
   }
   try {
     const p = invoke('plugin:window|set_effects', payload);
-    if (p && typeof p.catch === 'function') p.catch(() => { /* 平台不支持时静默降级为 CSS 表现 */ });
-  } catch (e) { /* 非 GUI 环境忽略 */ }
+    // v0.20.15：把 IPC promise 暴露给首帧通知，避免 Acrylic 生效前先显示未模糊透窗。
+    windowEffectsReady = (p && typeof p.then === 'function')
+      ? Promise.resolve(p).catch(() => { /* 平台不支持时静默降级为 CSS 表现 */ })
+      : Promise.resolve();
+  } catch (e) {
+    windowEffectsReady = Promise.resolve();
+  }
+  return windowEffectsReady;
 }
 
 // ---------- 应用外观 ----------
@@ -7992,6 +8010,9 @@ window.KQK.boot = function boot() {
   initAppearanceEvents();
   setupMediaSession();
   applyAppearance();
+  // v0.20.15：首帧通知从「等数据渲染完」提前到这里——外观令牌已落定、
+  // 等窗口材质 IPC 完成并绘制首帧即可显示，数据随后填充，缩短点击到出界面的空窗。
+  notifyFirstFramePainted();
   loadAbout();
   // FR-30：联网页交互绑定先于 refreshStatus()，保证读回 [ui] 后所有投射函数都已就绪。
   initUpdateEvents();

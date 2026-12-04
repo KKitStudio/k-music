@@ -50,10 +50,12 @@ fn window_control(action: &'static str) {
             else { let _ = win.close(); }
         }
         "drag" => { let _ = win.start_dragging(); }
-        // v0.20.5：首帧就绪后显示主窗口（延后 show 消除黑窗）。
-        // 不 unminimize / 不 set_focus：启动期不打断用户当前窗口；隐藏态二次启动走 focus_main_window。
+        // v0.20.15：首帧就绪后显示主窗口并把冷启动实例置前（用户刚点开应用，
+        // 预期窗口到前台；不置前时只在任务栏闪一下，容易被当成「没点中」）。
+        // 不 unminimize（新窗口非最小化态）；隐藏态二次启动仍走 focus_main_window。
         "show" => {
             let _ = win.show();
+            let _ = win.set_focus();
             if let Some(p) = BOOT_LOG_PATH.get() {
                 mt_core::log::write_to(p, "gui-boot", "window shown (deferred show)");
             }

@@ -446,6 +446,10 @@ pub fn run() {
                 // #32：隐藏 Windows 原生标题栏（与 modern 深色 rail / 米色 stage 割裂），
                 // 拖动与最小化 / 最大化 / 关闭改由前端自绘控制条经 REST 驱动。
                 .decorations(false)
+                // v0.20.8：主题风格系统。窗口固定透明（创建时一次性，Tauri 2 无运行期
+                // transparent setter）；毛玻璃主题靠 setEffects() 运行期开 Acrylic 透出桌面，
+                // 实心 / 伪 3D 主题由 CSS 铺满不透明底色遮住。不可延后到切换时设置。
+                .transparent(true)
                 // 重设计布局在 1280x720 以下必然溢出换行；这是「能显示全」的硬下限。
                 .min_inner_size(window_state::MIN_W as f64, window_state::MIN_H as f64)
                 // 先隐藏：定位 / 恢复尺寸 / 最大化完成后再显示，避免位置跳变被看见。

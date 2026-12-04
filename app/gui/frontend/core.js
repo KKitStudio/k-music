@@ -6838,6 +6838,10 @@ const APPEARANCE_KEY = 'kqk_appearance';
 // FR-29 数值范围（与 config.rs 的常量保持一致；前端先钳一次，后端再钳一次）。
 const LYRICS_OPACITY_MIN = 40, LYRICS_OPACITY_MAX = 100, LYRICS_OPACITY_DEFAULT = 82;
 const SKIN_BLUR_MIN = 0, SKIN_BLUR_MAX = 40, SKIN_BLUR_DEFAULT = 18;
+// v0.20.8：主题风格与背景通透度（安全下限 40 与 config.rs 同源）。
+const VISUAL_THEMES = ['solid', 'glass', 'scifi'];
+const VISUAL_THEME_DEFAULT = 'solid';
+const BG_ALPHA_MIN = 40, BG_ALPHA_MAX = 100, BG_ALPHA_DEFAULT = 100;
 function clampLyricsOpacity(v) {
   const n = Number(v);
   return isFinite(n) ? Math.min(LYRICS_OPACITY_MAX, Math.max(LYRICS_OPACITY_MIN, Math.round(n))) : LYRICS_OPACITY_DEFAULT;
@@ -6845,6 +6849,11 @@ function clampLyricsOpacity(v) {
 function clampSkinBlur(v) {
   const n = Number(v);
   return isFinite(n) ? Math.min(SKIN_BLUR_MAX, Math.max(SKIN_BLUR_MIN, Math.round(n))) : SKIN_BLUR_DEFAULT;
+}
+/** 背景通透度安全钳制：低于 40 自动应用 40（用户拍板，防桌面干扰文字）。 */
+function clampBgAlpha(v) {
+  const n = Number(v);
+  return isFinite(n) ? Math.min(BG_ALPHA_MAX, Math.max(BG_ALPHA_MIN, Math.round(n))) : BG_ALPHA_DEFAULT;
 }
 
 // Radix 色阶与映射统一来自 radix.js（index.html 首屏脚本与 core.js 共用，禁止各自复制色表）。
@@ -6905,6 +6914,8 @@ function defaultAppearance() {
     accent: '',
     lyricsOpacity: LYRICS_OPACITY_DEFAULT,
     skinBlur: SKIN_BLUR_DEFAULT,
+    visualTheme: VISUAL_THEME_DEFAULT,
+    bgAlpha: BG_ALPHA_DEFAULT,
     skin: { enabled: false, type: null, src: null, gradient: null, name: null, accent: null },
   };
 }
@@ -6943,6 +6954,9 @@ function appearanceToConfig(a) {
     // 后端 appearance 段是部分更新语义，两个可调数值随外观一起落盘。
     lyrics_opacity: clampLyricsOpacity(a.lyricsOpacity),
     skin_blur: clampSkinBlur(a.skinBlur),
+    // v0.20.8：主题风格 + 背景通透度（40% 安全下限）。
+    visual_theme: VISUAL_THEMES.includes(a.visualTheme) ? a.visualTheme : VISUAL_THEME_DEFAULT,
+    bg_alpha: clampBgAlpha(a.bgAlpha),
   };
 }
 
@@ -6970,6 +6984,9 @@ function appearanceFromConfig(cfg) {
     accent: cfg.accent || null,
     lyricsOpacity: clampLyricsOpacity(cfg.lyrics_opacity === undefined ? local.lyricsOpacity : cfg.lyrics_opacity),
     skinBlur: clampSkinBlur(cfg.skin_blur === undefined ? local.skinBlur : cfg.skin_blur),
+    visualTheme: VISUAL_THEMES.includes(cfg.visual_theme) ? cfg.visual_theme
+      : (VISUAL_THEMES.includes(local.visualTheme) ? local.visualTheme : VISUAL_THEME_DEFAULT),
+    bgAlpha: clampBgAlpha(cfg.bg_alpha === undefined ? local.bgAlpha : cfg.bg_alpha),
     skin,
   };
 }
@@ -7127,6 +7144,35 @@ function syncNativeTitlebar(hex, effective) {
   } catch (e) { /* 非 GUI 环境忽略 */ }
 }
 
+// ---------- v0.20.8：窗口系统材质（运行期切换，无需重启）----------
+// 窗口创建时已固定 transparent(true)；这里只切 effects：
+//   glass  → Acrylic（Win10/11）+ Blur 兜底（按平台取第一个受支持的）
+//   solid / scifi → setEffects(null) 清除效果，CSS 铺满不透明底色遮住
+// 走 Tauri IPC plugin:window|set_effects（权限见 capabilities/window-effects.json）。
+// CLI serve / 浏览器预览无 __TAURI_INTERNALS__ → 静默跳过，纯 CSS 表现仍完整。
+let lastWindowEffectTheme = null;
+function applyWindowEffects(visual) {
+  if (visual === lastWindowEffectTheme) return;
+  lastWindowEffectTheme = visual;
+  let invoke = null;
+  try {
+    const t = window.__TAURI__;
+    if (t && t.core && typeof t.core.invoke === 'function') invoke = t.core.invoke;
+    else if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+      invoke = window.__TAURI_INTERNALS__.invoke;
+    }
+  } catch (e) { /* 非 GUI 环境忽略 */ }
+  if (!invoke) return;
+  let payload = null;
+  if (visual === 'glass') {
+    payload = { effects: ['acrylic', 'blur'] };
+  }
+  try {
+    const p = invoke('plugin:window|set_effects', payload);
+    if (p && typeof p.catch === 'function') p.catch(() => { /* 平台不支持时静默降级为 CSS 表现 */ });
+  } catch (e) { /* 非 GUI 环境忽略 */ }
+}
+
 // ---------- 应用外观 ----------
 function applyAppearance() {
   const a = loadAppearance();
@@ -7135,11 +7181,9 @@ function applyAppearance() {
   root.setAttribute('data-theme', eff);
   root.setAttribute('data-theme-mode', a.theme); // 保留设置值，便于诊断与后续样式扩展
 
-  // v0.13.0：强调色经 Radix 映射后成套写入。皮肤激活时优先用皮肤提取色，否则用手动主题色；
-  // 两者都空则清掉行内覆盖，让 modern.css 的 Radix blue 默认色生效。
-  const accent = (a.skin && a.skin.enabled && a.skin.accent)
-    ? a.skin.accent
-    : (a.accent || '');
+  // 强调色经 Radix 映射后成套写入；皮肤背景已删（v0.20.8），只认手动配色。
+  // 空则清掉行内覆盖，让 modern.css 的 Radix blue 默认色生效。
+  const accent = a.accent || '';
   const radixTokens = ['--primary', '--primary-dark', '--primary-text', '--primary-strong-text',
     '--primary-subtle', '--primary-border', '--primary-glow'];
   for (let i = 1; i <= 12; i++) radixTokens.push('--radix-' + i);
@@ -7163,19 +7207,14 @@ function applyAppearance() {
 
   // 两个可调数值：applyAppearance() 是运行期唯一入口，首屏脚本只提前预设同值防闪烁。
   const lyrics = clampLyricsOpacity(a.lyricsOpacity);
-  const blur = clampSkinBlur(a.skinBlur);
   root.style.setProperty('--lyrics-alpha', lyrics + '%');
-  root.style.setProperty('--skin-blur', blur + 'px');
 
-  // 应用皮肤（底层模糊背景图 + 玻璃）。
-  const body = document.body;
-  if (a.skin && a.skin.enabled && (a.skin.src || a.skin.gradient)) {
-    body.classList.add('skin-active');
-    body.style.setProperty('--skin-image', a.skin.gradient ? a.skin.gradient : `url("${a.skin.src}")`);
-  } else {
-    body.classList.remove('skin-active');
-    body.style.removeProperty('--skin-image');
-  }
+  // v0.20.8：主题风格（语义属性）+ 背景通透度（40% 安全下限），三风格统一消费 --bg-alpha。
+  const visual = VISUAL_THEMES.includes(a.visualTheme) ? a.visualTheme : VISUAL_THEME_DEFAULT;
+  const alpha = clampBgAlpha(a.bgAlpha);
+  root.setAttribute('data-visual-theme', visual);
+  root.style.setProperty('--bg-alpha', alpha + '%');
+  applyWindowEffects(visual);
 
   // 顶栏图标：暗色时显示太阳（点一下回浅色），亮色时显示月亮。
   const btn = $('btn-theme');
@@ -7187,16 +7226,6 @@ function applyAppearance() {
   // 标题栏与顶栏同色：读当前计算出的 --primary（含各皮肤默认色），避免写死品牌蓝。
   const titleColor = getComputedStyle(root).getPropertyValue('--primary').trim() || '#0090ff';
   syncNativeTitlebar(titleColor, eff);
-}
-
-function setSkin(skin) {
-  const a = loadAppearance();
-  a.skin = skin
-    ? Object.assign({ enabled: true }, skin)
-    : { enabled: false, type: null, src: null, gradient: null, name: null, accent: null };
-  saveAppearance(a);
-  applyAppearance();
-  renderAppearanceUI();
 }
 
 // #33：外观页「布局 / 列表密度」换成与主题模式同款 .seg 分段控件后，
@@ -7214,15 +7243,15 @@ function syncSegGroup(groupId, dataKey, value) {
 
 // ---------- 渲染外观设置 UI ----------
 function renderAppearanceUI() {
-  if (!$('ap-skins')) return;
+  if (!$('ap-visual-theme')) return;
   const a = loadAppearance();
 
   // 主题模式分段控件（按设置值高亮，system 为中间项）
   document.querySelectorAll('#ap-theme-seg .seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.theme === a.theme);
   });
-  // #33：布局 / 列表密度分段控件回显（layoutSkin / listDensity 在 boot 时已设置）。
-  syncSegGroup('ap-layout-skin', 'skin', layoutSkin);
+  // v0.20.8：主题风格 + 列表密度分段回显（layoutSkin 按钮已删，恒 modern）。
+  syncSegGroup('ap-visual-theme', 'visual', a.visualTheme);
   syncSegGroup('ap-list-density', 'density', listDensity);
   const hint = $('ap-theme-hint');
   if (hint) {
@@ -7242,65 +7271,31 @@ function renderAppearanceUI() {
       el.addEventListener('click', () => {
         const aa = loadAppearance();
         aa.accent = p.hex;
-        if (aa.skin) aa.skin.enabled = false; // 手动选色视为退出皮肤派生
         saveAppearance(aa); applyAppearance(); renderAppearanceUI();
       });
       sw.appendChild(el);
     });
   }
-  const curAccent = (a.skin && a.skin.enabled && a.skin.accent)
-    ? a.skin.accent : (a.accent || '');
+  const curAccent = a.accent || '';
   if (sw) sw.querySelectorAll('.swatch').forEach((el) => {
     const isDefault = el.dataset.hex === '';
-    el.classList.toggle('active', !(a.skin && a.skin.enabled) &&
-      (isDefault ? curAccent === ''
-                 : curAccent !== '' && curAccent.toLowerCase() === el.dataset.hex.toLowerCase()));
+    el.classList.toggle('active', isDefault ? curAccent === ''
+      : curAccent !== '' && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
   });
   const cc = $('ap-accent-custom');
   if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#0090ff';
 
-  // 皮肤缩略图（仅首次构建）
-  const sk = $('ap-skins');
-  if (sk && !sk.children.length) {
-    const none = document.createElement('button');
-    none.className = 'skin-thumb none'; none.type = 'button'; none.title = '无皮肤';
-    none.textContent = '无';
-    none.addEventListener('click', () => setSkin(null));
-    sk.appendChild(none);
-    SKIN_PRESETS.forEach((p) => {
-      const el = document.createElement('button');
-      el.className = 'skin-thumb'; el.type = 'button'; el.title = p.name;
-      el.style.background = p.gradient; el.dataset.id = p.id;
-      el.addEventListener('click', () => setSkin({ type: 'preset', gradient: p.gradient, accent: p.accent, name: p.name }));
-      sk.appendChild(el);
-    });
-  }
-  document.querySelectorAll('#ap-skins .skin-thumb').forEach((el) => {
-    const on = a.skin && a.skin.enabled;
-    if (el.classList.contains('none')) el.classList.toggle('active', !on);
-    else el.classList.toggle('active', on && a.skin.type === 'preset' && a.skin.gradient === el.style.background);
-  });
-
-  // 当前皮肤说明（#37：恢复自动提取主题色的提示）。
-  const cur = $('ap-skin-current');
-  if (cur) {
-    if (a.skin && a.skin.enabled) {
-      const label = a.skin.type === 'preset' ? ('预设「' + (a.skin.name || '') + '」') : '自定义图片';
-      cur.textContent = `当前皮肤：${label}，主题色已根据背景自动设为 ${a.skin.accent || '-'}（模糊 ${clampSkinBlur(a.skinBlur)}px）`;
-    } else {
-      cur.textContent = '当前：无皮肤（使用上方主题色，模糊滑块在选择皮肤后生效）';
-    }
-  }
+  // v0.20.8：皮肤背景 UI 已删除，不再渲染缩略图与说明。
 
   // FR-29 两个数值滑块：既回显配置读回值，也回显拖动过程中的即时值。
   const lo = $('ap-lyrics-opacity'), loOut = $('ap-lyrics-opacity-value');
   const lv = clampLyricsOpacity(a.lyricsOpacity);
   if (lo) lo.value = String(lv);
   if (loOut) loOut.textContent = lv + '%';
-  const sb = $('ap-skin-blur'), sbOut = $('ap-skin-blur-value');
-  const bv = clampSkinBlur(a.skinBlur);
-  if (sb) sb.value = String(bv);
-  if (sbOut) sbOut.textContent = bv + 'px';
+  const ba = $('ap-bg-alpha'), baOut = $('ap-bg-alpha-value');
+  const av = clampBgAlpha(a.bgAlpha);
+  if (ba) ba.value = String(av);
+  if (baOut) baOut.textContent = av + '%';
   // 交互增强 b 级：托盘开关回显。
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
   if (ctt) ctt.checked = !!state.closeToTray;
@@ -7328,16 +7323,10 @@ function applyLayoutSkin(name, persist) {
   syncToolbarExtras();
   // 仅 modern（有 skin-modern 类）强制整页封面墙；demo 预览移除该类时不干预默认视图。
   if (document.documentElement.classList.contains('skin-modern')) setAlbumView('grid');
-  syncSegGroup('ap-layout-skin', 'skin', 'modern');
   applyPaneLayout();
   if ($('detail-pane')) syncDetailVisibility();
-  if (persist) {
-    fetch('/api/ui-prefs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ layout_skin: 'modern' }),
-    }).catch(() => {});
-  }
+  // v0.20.8：布局切换 UI 已删，恒 modern，不再持久化 layout_skin。
+  void persist;
 }
 
 // ---------- 列表密度切换（comfortable / compact）----------
@@ -7366,12 +7355,11 @@ function initAppearanceEvents() {
       saveAppearance(a); applyAppearance(); renderAppearanceUI();
     });
   });
-  // #37：自定义取色器。手动选色即退出皮肤派生，走与色板相同的保存链路。
+  // #37：自定义取色器（皮肤派生已删，走与色板相同的保存链路）。
   const accentCustom = $('ap-accent-custom');
   if (accentCustom) accentCustom.addEventListener('input', (e) => {
     const a = loadAppearance();
     a.accent = e.target.value;
-    if (a.skin) a.skin.enabled = false;
     saveAppearance(a); applyAppearance(); renderAppearanceUI();
   });
   // FR-29：两个数值滑块。input 连续触发，但 saveAppearance() 内部已有 200ms 防抖，
@@ -7389,13 +7377,17 @@ function initAppearanceEvents() {
     });
   };
   bindRange('ap-lyrics-opacity', 'ap-lyrics-opacity-value', 'lyricsOpacity', clampLyricsOpacity, '%');
-  bindRange('ap-skin-blur', 'ap-skin-blur-value', 'skinBlur', clampSkinBlur, 'px');
+  bindRange('ap-bg-alpha', 'ap-bg-alpha-value', 'bgAlpha', clampBgAlpha, '%');
 
-  // #33：布局 / 列表密度分段按钮（与主题模式同款），点击委托到各自的 seg 容器。
-  const layoutSeg = $('ap-layout-skin');
-  if (layoutSeg) layoutSeg.addEventListener('click', (e) => {
+  // v0.20.8：主题风格 / 列表密度分段按钮（布局按钮已删，恒 modern）。
+  const visualSeg = $('ap-visual-theme');
+  if (visualSeg) visualSeg.addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn');
-    if (b && layoutSeg.contains(b)) applyLayoutSkin(b.dataset.skin, true);
+    if (b && visualSeg.contains(b)) {
+      const a = loadAppearance();
+      a.visualTheme = b.dataset.visual;
+      saveAppearance(a); applyAppearance(); renderAppearanceUI();
+    }
   });
   const densitySeg = $('ap-list-density');
   if (densitySeg) densitySeg.addEventListener('click', (e) => {
@@ -7414,29 +7406,6 @@ function initAppearanceEvents() {
     savePanePrefs({ minimize_to_tray: mtt.checked });
   });
 
-  const pick = $('ap-skin-pick');
-  if (pick) pick.addEventListener('click', () => { const f = $('ap-skin-file'); if (f) f.click(); });
-  const file = $('ap-skin-file');
-  if (file) file.addEventListener('change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f) return;
-    // #37：压缩图片作底层背景，并从同一张已解码的图里 64×64 canvas 取一次主色。
-    fileToSkinDataURL(f, 1600, (dataUrl) => {
-      if (!dataUrl) { setHint('图片读取失败'); return; }
-      const img = new Image();
-      img.onload = () => {
-        const eff = resolveTheme(loadAppearance().theme);
-        const accent = extractDominantColor(img, eff) || '#0090ff';
-        setSkin({ type: 'custom', src: dataUrl, accent, name: '自定义' });
-        setHintOk('已应用自定义皮肤，主题色已根据图片自动调整');
-      };
-      img.onerror = () => { setHint('图片解码失败'); };
-      img.src = dataUrl;
-    });
-    e.target.value = '';
-  });
-  const clear = $('ap-skin-clear');
-  if (clear) clear.addEventListener('click', () => setSkin(null));
   const themeBtn = $('btn-theme');
   if (themeBtn) themeBtn.addEventListener('click', () => {
     const a = loadAppearance();

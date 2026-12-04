@@ -425,6 +425,15 @@ pub const SKIN_BLUR_MIN: u32 = 0;
 pub const SKIN_BLUR_MAX: u32 = 40;
 pub const SKIN_BLUR_DEFAULT: u32 = 18;
 
+// ---- v0.20.8：主题风格 / 背景通透度（app 级 [ui]）----
+/// 主题风格枚举（sanitize 只认这三种，非法值回退 solid）。
+pub const VISUAL_THEMES: [&str; 3] = ["solid", "glass", "scifi"];
+pub const VISUAL_THEME_DEFAULT: &str = "solid";
+/// 背景不透明度下限 40：低于此值桌面图案会严重干扰文字可读性，自动钳到 40。
+pub const BG_ALPHA_MIN: u32 = 40;
+pub const BG_ALPHA_MAX: u32 = 100;
+pub const BG_ALPHA_DEFAULT: u32 = 100;
+
 // ---- FR-30：联网总闸 / 远程版本检测（app 级 [ui]，默认全部关闭）----
 /// 允许的更新源（目前只有 GitHub；新增源时在此登记并在前端 UPDATE_SOURCES 同步）。
 pub const UPDATE_SOURCES: [&str; 1] = ["github"];
@@ -443,6 +452,8 @@ pub fn clamp_volume(n: f64) -> u32 {
 }
 fn default_lyrics_opacity() -> u32 { LYRICS_OPACITY_DEFAULT }
 fn default_skin_blur() -> u32 { SKIN_BLUR_DEFAULT }
+fn default_visual_theme() -> String { VISUAL_THEME_DEFAULT.to_string() }
+fn default_bg_alpha() -> u32 { BG_ALPHA_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
 fn default_update_interval() -> String { UPDATE_INTERVAL_DEFAULT.to_string() }
 /// 布局皮肤：v0.15.0 起唯一 modern。字段保留仅为兼容旧配置（classic 等值读时自动回退 modern）。
@@ -467,6 +478,12 @@ pub fn clamp_lyrics_opacity(v: f64) -> u32 {
 pub fn clamp_skin_blur(v: f64) -> u32 {
     if !v.is_finite() { return SKIN_BLUR_DEFAULT; }
     (v.round() as i64).clamp(SKIN_BLUR_MIN as i64, SKIN_BLUR_MAX as i64) as u32
+}
+
+/// v0.20.8：背景通透度安全钳制——低于 40 自动应用 40（用户拍板安全下限），高于 100 回 100。
+pub fn clamp_bg_alpha(v: f64) -> u32 {
+    if !v.is_finite() { return BG_ALPHA_DEFAULT; }
+    (v.round() as i64).clamp(BG_ALPHA_MIN as i64, BG_ALPHA_MAX as i64) as u32
 }
 
 /// u32 字段宽容反序列化：配置文件手写坏值（负数 / 字符串 / 布尔）不会让整份配置加载失败；
@@ -712,8 +729,17 @@ pub struct UiConfig {
     #[serde(default = "default_lyrics_opacity", deserialize_with = "de_ui_u32")]
     pub lyrics_opacity: u32,
     /// 皮肤背景图模糊半径（px），[0, 40]，默认 18。0 = 原图直出。
+    /// v0.20.8 起皮肤背景 UI 已删除，字段保留只为兼容旧配置读取（不再写入）。
     #[serde(default = "default_skin_blur", deserialize_with = "de_ui_u32")]
     pub skin_blur: u32,
+    // ---- v0.20.8：主题风格系统（风格 × 明暗正交；背景通透度全局滑块）----
+    /// 主题风格：solid(实心) / glass(毛玻璃，透出桌面 + 系统 Acrylic) / scifi(伪 3D)。默认 solid。
+    #[serde(default = "default_visual_theme")]
+    pub visual_theme: String,
+    /// 界面背景不透明度（%），[40, 100]，默认 100。低于 40 自动钳到 40（防桌面干扰文字）。
+    /// 所有主题风格统一消费；通过 color-mix 派生背景色，让桌面透出。
+    #[serde(default = "default_bg_alpha", deserialize_with = "de_ui_u32")]
+    pub bg_alpha: u32,
     // ---- FR-30：联网总闸 / 远程版本检测（默认全部关闭，零遥测、不下载任何文件）----
     /// 联网总闸。**false 时前端不得发起任何非本机请求**；关闭只灰显子项、不清零其值，
     /// 并立即隐藏更新提示条与两个红点（A3）。目前唯一联网点是 GitHub Releases 版本查询。
@@ -772,6 +798,8 @@ impl Default for UiConfig {
             detail_collapsed: false,
             lyrics_opacity: default_lyrics_opacity(),
             skin_blur: default_skin_blur(),
+            visual_theme: default_visual_theme(),
+            bg_alpha: default_bg_alpha(),
             network_enabled: false,
             update_check_enabled: false,
             update_source: default_update_source(),
@@ -956,6 +984,12 @@ impl UiConfig {
         if self.layout_skin != "modern" {
             self.layout_skin = default_layout_skin();
         }
+        // v0.20.8 主题风格：只认 solid / glass / scifi，非法值回退 solid。
+        if !VISUAL_THEMES.contains(&self.visual_theme.as_str()) {
+            self.visual_theme = default_visual_theme();
+        }
+        // 背景通透度安全下限：低于 40 自动应用 40（双保险，接口层另有 clamp_bg_alpha）。
+        self.bg_alpha = clamp_bg_alpha(self.bg_alpha as f64);
         // 列表密度：只认 comfortable / compact，其余回退默认 comfortable。
         if !matches!(self.list_density.as_str(), "comfortable" | "compact") {
             self.list_density = default_list_density();
@@ -1862,7 +1896,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 38] = [
+pub const UI_FIELD_ORDER: [&str; 40] = [
     "track_columns",
     "track_columns_saved",
     "layout_library",
@@ -1906,6 +1940,9 @@ pub const UI_FIELD_ORDER: [&str; 38] = [
     // 交互增强 b 级：托盘最小化 / 关闭行为（追加到段尾，保持既有键序不变）。
     "close_to_tray",
     "minimize_to_tray",
+    // v0.20.8：主题风格 / 背景通透度（追加到段尾，保持上方既有键序不变）。
+    "visual_theme",
+    "bg_alpha",
 ];
 
 /// 仅读取 `[ui]` 段中的托盘开关（供关闭 / 最小化时实时决策）。
@@ -3559,20 +3596,20 @@ track_columns = ["name", "artist"]
             doc["ui"].clone().try_into().unwrap()
         };
         assert_eq!(back.auto_playlist_count, 33);
-        assert_eq!(UI_FIELD_ORDER.len(), 38);
+        assert_eq!(UI_FIELD_ORDER.len(), 40); // v0.20.8：visual_theme / bg_alpha 追加到段尾
         assert_eq!(UI_FIELD_ORDER[20], "auto_playlist_count");
         assert_eq!(UI_FIELD_ORDER[26], "muted");
         assert_eq!(UI_FIELD_ORDER[27], "detail_collapsed");
         assert_eq!(UI_FIELD_ORDER[28], "lyrics_opacity");
         assert_eq!(UI_FIELD_ORDER[29], "skin_blur");
         assert_eq!(UI_FIELD_ORDER[30], "network_enabled");
-        assert_eq!(UI_FIELD_ORDER[33], "update_check_interval");
-        assert_eq!(UI_FIELD_ORDER[34], "layout_skin");
-        assert_eq!(UI_FIELD_ORDER[35], "list_density");
-        assert_eq!(UI_FIELD_ORDER[30], "network_enabled");
         assert_eq!(UI_FIELD_ORDER[31], "update_check_enabled");
         assert_eq!(UI_FIELD_ORDER[32], "update_source");
         assert_eq!(UI_FIELD_ORDER[33], "update_check_interval");
+        assert_eq!(UI_FIELD_ORDER[34], "layout_skin");
+        assert_eq!(UI_FIELD_ORDER[35], "list_density");
+        assert_eq!(UI_FIELD_ORDER[38], "visual_theme");
+        assert_eq!(UI_FIELD_ORDER[39], "bg_alpha");
     }
 
     #[test]

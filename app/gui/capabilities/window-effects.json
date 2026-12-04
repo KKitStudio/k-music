@@ -1,0 +1,11 @@
+{
+  "identifier": "window-effects",
+  "description": "v0.20.8 主题风格系统：允许毛玻璃主题运行期通过 setEffects 切换系统窗口材质（Acrylic/Mica/Blur），传 null 即清除效果；无需重启。窗口经 WebviewUrl::External 加载本机 axum 页面，Tauri ACL 判为 Origin::Remote，须显式放行来源",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*"]
+  },
+  "permissions": [
+    "core:window:allow-set-effects"
+  ]
+}

@@ -14,6 +14,8 @@
   --surface: #ffffff;
   --surface-2: #f2f4f8;
   --surface-glass: rgba(255, 255, 255, 0.62);
+  /* v0.20.8：背景通透度（40%-100%，首屏脚本/core.js 覆盖；40% 为安全下限） */
+  --bg-alpha: 100%;
   --primary: #4f7cff;
   --primary-dark: #3a66e8;
   --primary-soft: #eaf0ff;
@@ -1351,72 +1353,14 @@ html.has-accent .pl-sidebar {
   color: var(--text); font-variant-numeric: tabular-nums;
 }
 
-/* 皮肤缩略图 */
-.skins { display: flex; flex-wrap: wrap; gap: 10px; }
-.skin-thumb {
-  width: 56px; height: 40px; border-radius: 9px; border: 2px solid transparent; cursor: pointer;
-  box-shadow: var(--shadow-sm); transition: transform .12s, border-color .12s; position: relative; overflow: hidden;
-}
-.skin-thumb:hover { transform: translateY(-2px); }
-.skin-thumb.none { background: var(--surface-2); color: var(--text-soft); display: flex; align-items: center; justify-content: center; font-size: 13px; border: 1px dashed var(--divider); }
-.skin-thumb.active { border-color: var(--primary); box-shadow: none; }
-.skin-actions { display: flex; gap: 8px; margin-top: 12px; }
-.skin-current { margin-top: 10px; font-size: 12px; color: var(--text-soft); }
-
-/* ============================================================
-   换肤：底层模糊背景 + 玻璃拟态（body.skin-active）
-   FR-29：背景图不再直接铺在 body 上，改由独立 ::before 承载并先模糊/缩放，
-   避免图片细节透过上层玻璃面板干扰文字；模糊半径由 --skin-blur（设置页可调）控制。
-   body 自身背景必须设为 transparent，否则负 z-index 的 ::before 会被 body 背景盖住。
+/* v0.20.8：主题风格系统
+   ------------------------------------------------------------
+   皮肤背景（body.skin-active）整套已删除：窗口层固定 transparent(true)，
+   背景通透度由 --bg-alpha（40%-100%，40% 安全下限）统一控制，
+   三主题（solid / glass / scifi）在 modern.css 中各自消费该令牌。
+   毛玻璃的系统模糊由 setEffects() 完成（见 core.js），不在此处用 CSS backdrop-filter，
+   避免 fixed 后代包含块回归（U8/U9：设置按钮上移 553px）。
    ============================================================ */
-body.skin-active { --surface: var(--surface-glass); background: transparent; }
-body.skin-active::before {
-  content: ""; position: fixed; inset: -32px; z-index: -2; pointer-events: none;
-  background-image: var(--skin-image);
-  background-size: cover; background-position: center; background-repeat: no-repeat;
-  /* inset 负值 + 轻微放大，抵消 blur 在视口边缘露出的半透明白边 */
-  filter: blur(var(--skin-blur, 18px)) saturate(115%);
-  transform: scale(1.06);
-}
-/* 皮肤激活时的可读性蒙版（随主题深浅自适应）。
-   暗色规则必须写在亮色之后：两条选择器特异性相同，后写者生效（旧版写反，暗色蒙版其实没生效）。 */
-body.skin-active::after {
-  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: var(--skin-scrim, rgba(255, 255, 255, 0.22));
-}
-body.skin-active::after { --skin-scrim: rgba(255, 255, 255, 0.22); }
-[data-theme="dark"] body.skin-active::after { --skin-scrim: rgba(10, 14, 26, 0.42); }
-
-/* 主面板毛玻璃 */
-body.skin-active .topbar,
-body.skin-active .toolbar,
-body.skin-active .sidebar,
-body.skin-active .detail-pane,
-body.skin-active .player,
-body.skin-active .list-pane,
-body.skin-active .playlists-pane .pl-sidebar,
-body.skin-active .playlists-pane .pl-main,
-body.skin-active .modal,
-body.skin-active .modal .settings-section,
-body.skin-active .track-table th,
-body.skin-active .dl-table th,
-body.skin-active .ncm-list-count {
-  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-}
-body.skin-active .track-table th,
-body.skin-active .dl-table th,
-body.skin-active .ncm-list-count { background: var(--surface-glass); }
-body.skin-active .list-pane,
-body.skin-active .detail-pane,
-body.skin-active .sidebar,
-body.skin-active .player,
-body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
-[data-theme="dark"] body.skin-active .list-pane,
-[data-theme="dark"] body.skin-active .detail-pane,
-[data-theme="dark"] body.skin-active .sidebar,
-[data-theme="dark"] body.skin-active .player,
-[data-theme="dark"] body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.12); }
 
 /* ============================================================
    设置面板：左侧标签导航 + 右侧分栏内容

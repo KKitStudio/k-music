@@ -984,7 +984,8 @@ body.col-resizing * { cursor: col-resize !important; }
 }
 .modal-mask[hidden] { display: none; }
 .modal {
-  background: var(--surface); color: var(--text); border-radius: 16px; padding: 26px; width: 320px;
+  /* v0.20.12：设置面板与主界面同步半透明（随 --bg-alpha 透出桌面） */
+  background: var(--panel-bg); color: var(--text); border-radius: 16px; padding: 26px; width: 320px;
   text-align: left; box-shadow: var(--shadow-lg); border: 1px solid var(--divider);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 40px);  /* 内容超高时改为弹框内部滚动，不越出视口 */

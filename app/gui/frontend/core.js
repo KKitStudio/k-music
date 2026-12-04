@@ -7369,16 +7369,28 @@ function initAppearanceEvents() {
   const bindRange = (inputId, outputId, key, clamp, suffix, cssVar) => {
     const input = $(inputId), out = $(outputId);
     if (!input) return;
+    let pending = null, timer = 0;
+    const flush = () => {
+      timer = 0;
+      if (pending === null) return;
+      document.documentElement.style.setProperty(cssVar, pending + '%');
+      pending = null;
+    };
     input.addEventListener('input', (e) => {
       const v = clamp(e.target.value);
       const a = loadAppearance();
       a[key] = v;
       saveAppearance(a);
-      document.documentElement.style.setProperty(cssVar, v + '%');
       if (out) out.textContent = v + suffix;
+      // setTimeout(0) 宏任务节流：同一帧多次 input 合并成一次 CSS 变量写入，
+      // 避免 24 处 color-mix 引用被高频触发重绘（拖动卡顿根因）。
+      pending = v;
+      if (!timer) timer = setTimeout(flush, 0);
     });
     input.addEventListener('change', () => {
-      // 松手后完整应用一次：标题栏色 / 配置落盘 / 派生令牌与首屏同值。
+      // 松手后完整应用一次：先冲刷待写值，再跑 applyAppearance 同步标题栏色/配置。
+      if (timer) clearTimeout(timer);
+      flush();
       applyAppearance();
     });
   };

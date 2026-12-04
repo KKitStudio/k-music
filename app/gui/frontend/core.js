@@ -7362,22 +7362,28 @@ function initAppearanceEvents() {
     a.accent = e.target.value;
     saveAppearance(a); applyAppearance(); renderAppearanceUI();
   });
-  // FR-29：两个数值滑块。input 连续触发，但 saveAppearance() 内部已有 200ms 防抖，
-  // 一次拖动最多产生一次 /api/ui-prefs 写盘。这里不调用 renderAppearanceUI()，
-  // 避免把滑块 value 重设成 step 对齐后的值导致拖动中跳动；只同步右侧读数。
-  const bindRange = (inputId, outputId, key, clamp, suffix) => {
+  // FR-29 / v0.20.10：两个数值滑块。input 连续触发（每帧数十次），只走轻路径：
+  // 写 localStorage（saveAppearance 内部 200ms 防抖落盘）+ 设对应 CSS 令牌 + 同步读数；
+  // 不跑 applyAppearance() 全量（Radix 19 派生变量 + getComputedStyle + 标题栏色 POST），
+  // 避免每帧一次 HTTP + 全量样式重算造成拖动卡顿。change（松手）时才完整同步一次。
+  const bindRange = (inputId, outputId, key, clamp, suffix, cssVar) => {
     const input = $(inputId), out = $(outputId);
     if (!input) return;
     input.addEventListener('input', (e) => {
-      const a = loadAppearance();
       const v = clamp(e.target.value);
+      const a = loadAppearance();
       a[key] = v;
-      saveAppearance(a); applyAppearance();
+      saveAppearance(a);
+      document.documentElement.style.setProperty(cssVar, v + '%');
       if (out) out.textContent = v + suffix;
     });
+    input.addEventListener('change', () => {
+      // 松手后完整应用一次：标题栏色 / 配置落盘 / 派生令牌与首屏同值。
+      applyAppearance();
+    });
   };
-  bindRange('ap-lyrics-opacity', 'ap-lyrics-opacity-value', 'lyricsOpacity', clampLyricsOpacity, '%');
-  bindRange('ap-bg-alpha', 'ap-bg-alpha-value', 'bgAlpha', clampBgAlpha, '%');
+  bindRange('ap-lyrics-opacity', 'ap-lyrics-opacity-value', 'lyricsOpacity', clampLyricsOpacity, '%', '--lyrics-alpha');
+  bindRange('ap-bg-alpha', 'ap-bg-alpha-value', 'bgAlpha', clampBgAlpha, '%', '--bg-alpha');
 
   // v0.20.8：主题风格 / 列表密度分段按钮（布局按钮已删，恒 modern）。
   const visualSeg = $('ap-visual-theme');

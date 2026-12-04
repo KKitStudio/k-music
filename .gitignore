@@ -1,9 +1,9 @@
 # ============================================================
 # K曲库 (musicMT) — Git 忽略规则
 # 原则：仓库只放源码 / 对外说明（README）/ 可重建脚本；
-#       内部文档(docs)、会话笔记(.workbuddy)、协作说明(CODEBUDDY.md)、
-#       版本全表(VERSION.md)、待办(TODO.md)、历史图标与第三方工具一律不入库；
-#       应用图标仅发布 icon.ico/icon.png/icon.svg，demo 测试目录不入库（见 TODO.md 发布流水线）。
+#       内部文档(docs/，含 DEV.md/TODO.md)、会话笔记(.workbuddy)、协作说明(CODEBUDDY.md)、
+#       版本全表(VERSION.md)、历史图标与第三方工具一律不入库；
+#       应用图标仅发布 icon.ico/icon.png/icon.svg，demo 测试目录不入库（见 docs/TODO.md 发布流水线）。
 #       本地仓库保留全量文件（不删除磁盘），仅推送到远程时按本文件裁剪为子集。
 # ============================================================
 
@@ -35,12 +35,11 @@ musiclibrary/
 *.log
 
 # --- 仅本地 / 私有的项目文件（不随 GitHub 发布） ---
-# 根目录这些文件属于内部协作 / 版本全表 / 待办，不公开。
+# 根目录这些文件属于内部协作 / 版本全表，不公开；待办与设计文档统一在 docs/（整目录不公开）。
 VERSION.md
-TODO.md
 CODEBUDDY.md
 CODEBUDDY-ref.md
-# 内部设计文档（不公开）
+# 内部设计文档与待办（不公开）：DEV.md / TODO.md / STATUS.md 等
 /docs/
 
 # --- 应用图标：仅发布 icon.ico / icon.png / icon.svg（备份与候选目录不发布） ---

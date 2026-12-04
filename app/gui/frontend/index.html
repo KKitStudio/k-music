@@ -635,10 +635,21 @@
           <div class="ap-label">主题风格</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
             <button class="seg-btn active" type="button" data-visual="solid" aria-pressed="true">实心</button>
-            <button class="seg-btn" type="button" data-visual="glass" aria-pressed="false">毛玻璃</button>
+            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">液态</button>
             <button class="seg-btn" type="button" data-visual="scifi" aria-pressed="false">科幻</button>
           </div>
-          <div class="ap-subhint">毛玻璃透出桌面并带系统模糊；科幻为静态渐变质感。实时生效并自动保存。</div>
+          <div class="ap-subhint">液态透出桌面并带系统模糊 + 玻璃光泽；科幻为静态渐变质感。实时生效并自动保存。</div>
+        </div>
+        <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
+        <div class="appearance-block" id="ap-bg-alpha-block">
+          <div class="ap-label">界面透明度</div>
+          <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
+            <button type="button" class="seg-btn" data-alpha="100">100%</button>
+            <button type="button" class="seg-btn" data-alpha="80">80%</button>
+            <button type="button" class="seg-btn" data-alpha="60">60%</button>
+            <button type="button" class="seg-btn" data-alpha="40">40%</button>
+          </div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint">仅实心主题可调；数值越低桌面透出越多，40% 为可读性下限。</div>
         </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
@@ -658,18 +669,7 @@
           </div>
           <div class="ap-subhint">调整曲库 / 列表行高与内边距，实时生效并自动保存，下次启动沿用。</div>
         </div>
-        <!-- v0.20.13：两个透明度统一改为 4 档分段控件（100/80/60/40），点按一次写入一次，
-             规避滑块高频 input 在透明窗口下的重绘卡顿；都落 app 级 [ui] 防抖链路。 -->
-        <div class="appearance-block">
-          <div class="ap-label">界面透明度</div>
-          <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
-            <button type="button" class="seg-btn" data-alpha="100">100%</button>
-            <button type="button" class="seg-btn" data-alpha="80">80%</button>
-            <button type="button" class="seg-btn" data-alpha="60">60%</button>
-            <button type="button" class="seg-btn" data-alpha="40">40%</button>
-          </div>
-          <div class="ap-subhint">所有主题风格通用，数值越低桌面透出越多；40% 为可读性下限。</div>
-        </div>
+        <!-- v0.20.13：歌词透明度 4 档分段（100/80/60/40），点按一次写入一次。 -->
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
           <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">

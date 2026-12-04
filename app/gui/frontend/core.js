@@ -6848,9 +6848,12 @@ const APPEARANCE_KEY = 'kqk_appearance';
 // v0.20.13：默认 80 落在 4 档（100/80/60/40）上，与分段控件一致（原 82 非档位）。
 const LYRICS_OPACITY_MIN = 40, LYRICS_OPACITY_MAX = 100, LYRICS_OPACITY_DEFAULT = 80;
 const SKIN_BLUR_MIN = 0, SKIN_BLUR_MAX = 40, SKIN_BLUR_DEFAULT = 18;
-// v0.20.8：主题风格与背景通透度（安全下限 40 与 config.rs 同源）。
-const VISUAL_THEMES = ['solid', 'glass', 'scifi'];
+// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 自动映射为 liquid（无感迁移）。
+const VISUAL_THEMES = ['solid', 'liquid', 'scifi'];
 const VISUAL_THEME_DEFAULT = 'solid';
+function normalizeVisual(v) { return v === 'glass' ? 'liquid' : v; }
+// v0.20.16：透明度仅实心主题生效；液态固定透明、科幻固定不透明。
+function visualUsesAlpha(v) { return normalizeVisual(v) === 'solid'; }
 const BG_ALPHA_MIN = 40, BG_ALPHA_MAX = 100, BG_ALPHA_DEFAULT = 100;
 function clampLyricsOpacity(v) {
   const n = Number(v);
@@ -6965,7 +6968,7 @@ function appearanceToConfig(a) {
     lyrics_opacity: clampLyricsOpacity(a.lyricsOpacity),
     skin_blur: clampSkinBlur(a.skinBlur),
     // v0.20.8：主题风格 + 背景通透度（40% 安全下限）。
-    visual_theme: VISUAL_THEMES.includes(a.visualTheme) ? a.visualTheme : VISUAL_THEME_DEFAULT,
+    visual_theme: VISUAL_THEMES.includes(normalizeVisual(a.visualTheme)) ? normalizeVisual(a.visualTheme) : VISUAL_THEME_DEFAULT,
     bg_alpha: clampBgAlpha(a.bgAlpha),
   };
 }
@@ -6994,8 +6997,8 @@ function appearanceFromConfig(cfg) {
     accent: cfg.accent || null,
     lyricsOpacity: clampLyricsOpacity(cfg.lyrics_opacity === undefined ? local.lyricsOpacity : cfg.lyrics_opacity),
     skinBlur: clampSkinBlur(cfg.skin_blur === undefined ? local.skinBlur : cfg.skin_blur),
-    visualTheme: VISUAL_THEMES.includes(cfg.visual_theme) ? cfg.visual_theme
-      : (VISUAL_THEMES.includes(local.visualTheme) ? local.visualTheme : VISUAL_THEME_DEFAULT),
+    visualTheme: VISUAL_THEMES.includes(normalizeVisual(cfg.visual_theme)) ? normalizeVisual(cfg.visual_theme)
+      : (VISUAL_THEMES.includes(normalizeVisual(local.visualTheme)) ? normalizeVisual(local.visualTheme) : VISUAL_THEME_DEFAULT),
     bgAlpha: clampBgAlpha(cfg.bg_alpha === undefined ? local.bgAlpha : cfg.bg_alpha),
     skin,
   };
@@ -7156,8 +7159,8 @@ function syncNativeTitlebar(hex, effective) {
 
 // ---------- v0.20.8：窗口系统材质（运行期切换，无需重启）----------
 // 窗口创建时已固定 transparent(true)；这里只切 effects：
-//   glass  → Acrylic（Win10/11）+ Blur 兜底（按平台取第一个受支持的）
-//   solid / scifi → setEffects(null) 清除效果，CSS 铺满不透明底色遮住
+//   liquid → Acrylic（Win10/11）+ Blur 兜底（按平台取第一个受支持的）
+//   solid / scifi → setEffects(null) 清除效果，CSS 铺满底色（实心可控透明 / 科幻不透）
 // 走 Tauri IPC plugin:window|set_effects（权限见 capabilities/window-effects.json）。
 // CLI serve / 浏览器预览无 __TAURI_INTERNALS__ → 静默跳过，纯 CSS 表现仍完整。
 let lastWindowEffectTheme = null;
@@ -7177,7 +7180,7 @@ function applyWindowEffects(visual) {
     return windowEffectsReady;
   }
   let payload = null;
-  if (visual === 'glass') {
+  if (visual === 'liquid') {
     payload = { effects: ['acrylic', 'blur'] };
   }
   try {
@@ -7228,9 +7231,11 @@ function applyAppearance() {
   const lyrics = clampLyricsOpacity(a.lyricsOpacity);
   root.style.setProperty('--lyrics-alpha', lyrics + '%');
 
-  // v0.20.8：主题风格（语义属性）+ 背景通透度（40% 安全下限），三风格统一消费 --bg-alpha。
-  const visual = VISUAL_THEMES.includes(a.visualTheme) ? a.visualTheme : VISUAL_THEME_DEFAULT;
-  const alpha = clampBgAlpha(a.bgAlpha);
+  // v0.20.16：主题风格（语义属性）+ 透明度仅实心生效。
+  // 实心用用户档位；液态固定 60%（透桌面 + Acrylic）；科幻固定 100%（不透，渐变可见）。
+  const visual = VISUAL_THEMES.includes(normalizeVisual(a.visualTheme)) ? normalizeVisual(a.visualTheme) : VISUAL_THEME_DEFAULT;
+  const alpha = visualUsesAlpha(visual) ? clampBgAlpha(a.bgAlpha)
+    : (visual === 'liquid' ? 60 : 100);
   root.setAttribute('data-visual-theme', visual);
   root.style.setProperty('--bg-alpha', alpha + '%');
   applyWindowEffects(visual);
@@ -7270,7 +7275,7 @@ function renderAppearanceUI() {
     b.classList.toggle('active', b.dataset.theme === a.theme);
   });
   // v0.20.8：主题风格 + 列表密度分段回显（layoutSkin 按钮已删，恒 modern）。
-  syncSegGroup('ap-visual-theme', 'visual', a.visualTheme);
+  syncSegGroup('ap-visual-theme', 'visual', normalizeVisual(a.visualTheme));
   syncSegGroup('ap-list-density', 'density', listDensity);
   const hint = $('ap-theme-hint');
   if (hint) {

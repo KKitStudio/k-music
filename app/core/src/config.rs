@@ -428,7 +428,8 @@ pub const SKIN_BLUR_DEFAULT: u32 = 18;
 
 // ---- v0.20.8：主题风格 / 背景通透度（app 级 [ui]）----
 /// 主题风格枚举（sanitize 只认这三种，非法值回退 solid）。
-pub const VISUAL_THEMES: [&str; 3] = ["solid", "glass", "scifi"];
+/// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 在 sanitize 里映射为 liquid。
+pub const VISUAL_THEMES: [&str; 3] = ["solid", "liquid", "scifi"];
 pub const VISUAL_THEME_DEFAULT: &str = "solid";
 /// 背景不透明度下限 40：低于此值桌面图案会严重干扰文字可读性，自动钳到 40。
 pub const BG_ALPHA_MIN: u32 = 40;
@@ -734,7 +735,8 @@ pub struct UiConfig {
     #[serde(default = "default_skin_blur", deserialize_with = "de_ui_u32")]
     pub skin_blur: u32,
     // ---- v0.20.8：主题风格系统（风格 × 明暗正交；背景通透度全局滑块）----
-    /// 主题风格：solid(实心) / glass(毛玻璃，透出桌面 + 系统 Acrylic) / scifi(伪 3D)。默认 solid。
+    /// 主题风格：solid(实心) / liquid(液态，透出桌面 + 系统 Acrylic + 玻璃光泽) / scifi(伪 3D 渐变)。默认 solid。
+    /// v0.20.16：旧值 glass 读时映射为 liquid。
     #[serde(default = "default_visual_theme")]
     pub visual_theme: String,
     /// 界面背景不透明度（%），[40, 100]，默认 100。低于 40 自动钳到 40（防桌面干扰文字）。
@@ -985,7 +987,10 @@ impl UiConfig {
         if self.layout_skin != "modern" {
             self.layout_skin = default_layout_skin();
         }
-        // v0.20.8 主题风格：只认 solid / glass / scifi，非法值回退 solid。
+        // v0.20.16 主题风格：旧值 glass → liquid（无感迁移）；只认 solid / liquid / scifi，非法值回退 solid。
+        if self.visual_theme == "glass" {
+            self.visual_theme = "liquid".to_string();
+        }
         if !VISUAL_THEMES.contains(&self.visual_theme.as_str()) {
             self.visual_theme = default_visual_theme();
         }

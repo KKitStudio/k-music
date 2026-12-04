@@ -1313,7 +1313,10 @@ input[type="radio"], input[type="checkbox"] {
   border: none; background: transparent; color: var(--text-soft); cursor: pointer;
   padding: 7px 18px; border-radius: 7px; font-size: 13px; transition: all .18s;
 }
-.seg-btn:hover { color: var(--text); }
+/* v0.20.16：hover 态用不透明 --surface-2 兜底，避免界面透明度调低时
+   分段底色过淡透出深色桌面、深字落深底看不清（浅色模式 hover「暗色」按钮）。
+   .seg-btn.active 规则在本条之后，同特异性后写者优先，实心高亮不受影响。 */
+.seg-btn:hover { color: var(--text); background: var(--surface-2); }
 .seg-btn.active {
   background: color-mix(in srgb, var(--primary) 12%, var(--surface));
   color: var(--primary); font-weight: 600;
@@ -1486,7 +1489,8 @@ html.has-accent .pl-sidebar {
   color: var(--on-primary, #fff); box-shadow: none; font-weight: 600;
 }
 #settings-modal .settings-tab.active { background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg)); }
-#settings-modal .settings-tab:hover { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
+/* v0.20.16：同 seg-btn，hover 用不透明底兜底，避免低透明度下文字对比度不足。 */
+#settings-modal .settings-tab:hover { background: var(--surface-2); color: var(--text); }
 /* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */
 #settings-modal .directory-picker .src-pick-btn {
   flex: none; width: 38px; height: 38px; padding: 0; line-height: 1;

@@ -114,12 +114,9 @@ const state = {
   current: null,
   // 分视图选中态：五个页面各自的「曲级选中」互不干扰。
   // value = { track: 列表中的曲目摘要, trx: /api/track 返回的完整详情 } 或 null。
-  // 旧实现只有一个全局 state.current，切页后详情栏会残留上一页的数据。
+  // 旧实现只有一个全局 state.current，切页后选中态会残留上一页的数据。
   // v0.12.7：第 6 个视图「曲源」加入分视图选中态，避免跨页串详情。
   viewSelection: { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null },
-  // 每页当前是否有可展示的详情内容（渲染时更新，供可见性仲裁使用）。
-  // 无内容 → 该页的详情区（右侧栏 / 内联条）整体隐藏，不渲染占位内容。
-  detailShown: { library: false, playlists: false, albums: false, artists: false, favorites: false, sources: false },
   activeTab: 'library',
   // 播放列表（本地曲库内用户自建，local_id 体系）。
   playlists: [],
@@ -150,9 +147,6 @@ const state = {
   // 默认「导入时间」显示、「创建时间」隐藏；后者由「设置 → 列表 → 歌曲列表显示项」勾选开启。
   columns: ['name', 'artist', 'album', 'quality_tier', 'duration_ms', 'file_size', 'imported_at', 'created_at'],
   visible: new Set(DEFAULT_VISIBLE_COLUMN_KEYS),
-  // 布局风格：按页面独立设置。1 = 横向（详情在右侧独立栏）；2 = 纵向（详情内联到列表上方）。
-  // 默认：主界面横向，播放列表 / 专辑 / 歌手纵向。
-  layoutStyles: { library: 1, playlists: 2, albums: 2, artists: 2 },
   // 歌曲列表各列宽度占比（%），八列之和恒为 100（持久化在配置文件 [ui] 段）。
   columnWidths: { name: 24, artist: 16, album: 18, quality_tier: 6, duration_ms: 6, file_size: 8, imported_at: 11, created_at: 11 },
   // 自动播放列表上限（由 /api/status 读回；设置 → 播放 可改）。
@@ -170,8 +164,6 @@ const state = {
   muted: false,
   // v0.18.0：均衡器偏好（app 级 [playback].eq，由 /api/status 读回；缺省出厂平坦 / 全关）。
   eq: { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-  // FR-25：歌曲信息栏（含封面）收起态，app 级 [ui] 偏好。
-  detailCollapsed: false,
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
   lyrics: null,
   lyricsIndex: -1,
@@ -260,16 +252,6 @@ function idxCellHtml(t, i) {
   );
 }
 
-// 四个页面（左侧导航入口）及其「纵向内联详情条」的 DOM 位置。
-// 每个页面可独立选择横向（右侧独立详情栏）/ 纵向（详情内联到列表上方）。
-const LAYOUT_VIEWS = {
-  library:   { label: '全部曲库', wrap: 'lib-detail', cover: 'lib-detail-cover', fields: 'lib-detail-fields' },
-  playlists: { label: '播放列表', wrap: 'pl-detail',  cover: 'pl-detail-cover',  fields: 'pl-detail-fields' },
-  albums:    { label: '专辑',    wrap: 'al-detail',  cover: 'al-detail-cover',  fields: 'al-detail-fields' },
-  artists:   { label: '歌手',    wrap: 'ar-detail',  cover: 'ar-detail-cover',  fields: 'ar-detail-fields' },
-};
-const VIEW_KEYS = Object.keys(LAYOUT_VIEWS);
-
 // 每个页面的「歌曲列表容器」id（用于定位表格、同步选中高亮）。
 const VIEW_BOX = {
   library: 'library-scroll',
@@ -281,9 +263,6 @@ const VIEW_BOX = {
   // v0.12.7：曲源页三级歌曲表容器，供选中高亮 / 右键菜单定位。
   sources: 'sv-content',
 };
-
-// 布局风格的显示文案（1 = 横向：详情在右侧独立栏；2 = 纵向：详情内联到列表上方）。
-const LAYOUT_STYLE_LABELS = { 1: '横向', 2: '纵向' };
 
 // 列宽占比下限（%）：与后端 config::MIN_COLUMN_WIDTH_PCT 保持一致。
 const MIN_COL_PCT = 4;
@@ -360,7 +339,7 @@ function fmtDateTimeFull(ms) {
   return p ? p.full : '';
 }
 
-// 列表单元格：空值返回空串（**不渲染「—」等占位内容**，遵守详情区隐藏契约）。
+// 列表单元格：空值返回空串（不渲染「—」等占位内容，与信息浮窗口径一致）。
 function fmtDateTimeCell(ms) {
   const p = fmtDateTimeParts(ms);
   if (!p) return '';
@@ -1111,13 +1090,6 @@ async function refreshStatus(prefetchedTracks) {
       state.columns = ALL_COLUMN_KEYS.slice();
       state.visible = new Set(DEFAULT_VISIBLE_COLUMN_KEYS);
     }
-    // 解析布局风格（各页面独立：1 = 横向/右侧详情栏，2 = 纵向/详情内联到列表上方）。
-    if (data.layout_styles && typeof data.layout_styles === 'object') {
-      VIEW_KEYS.forEach((v) => {
-        const s = Number(data.layout_styles[v]);
-        if (s === 1 || s === 2) state.layoutStyles[v] = s;
-      });
-    }
     // 解析列宽比例（%）：非法值忽略，保留默认值。
     if (data.column_widths && typeof data.column_widths === 'object') {
       ALL_COLUMN_KEYS.forEach((k) => {
@@ -1125,10 +1097,6 @@ async function refreshStatus(prefetchedTracks) {
         if (isFinite(w) && w > 0) state.columnWidths[k] = w;
       });
     }
-    // FR-27：detail_collapsed 必须在布局仲裁之前读回，syncDetailVisibility() 靠它决定
-    // 收起态详情栏 / 内联窄条是否常驻（否则已持久化的收起态会在启动时被误隐藏）。
-    if (typeof data.detail_collapsed === 'boolean') state.detailCollapsed = data.detail_collapsed;
-    applyLayoutStyle();
     // FR-24：读回侧栏宽度 / 收缩态 / 音量（app 级 [ui]，坏值由后端 sanitize 挡掉，这里再兜一层）。
     if (data.sidebar_width !== undefined) state.sidebarWidth = clampPaneWidth(Number(data.sidebar_width), 'sidebar');
     if (data.group_width !== undefined) state.groupWidth = clampPaneWidth(Number(data.group_width), 'group');
@@ -1179,279 +1147,14 @@ function updateChrome() {
   st.textContent = state.library_configured ? '曲库就绪' : '未指定曲库';
 }
 
-// ---------- 布局风格（横向 / 纵向）----------
-// 横向(1) = 曲目详情显示在窗口右侧的独立详情栏；
-// 纵向(2) = 详情内联到歌曲列表上方，把 240px 宽度让给列表（长曲名/艺人/专辑不被截断）。
-// 每个页面独立配置，切换后立即生效并持久化到配置文件。
-
-// 应用当前页面的布局风格：决定「右侧详情栏」与「内联详情条」的显示与隐藏。
-// 实际显隐统一交给 syncDetailVisibility()（公共仲裁，三页一致）。
-function applyLayoutStyle() {
-  syncDetailVisibility();
-  // 布局变化会改变列表可用宽度 → 需要重新按占比分配列宽。
-  scheduleColumnWidths();
-}
-
-// ---------- 详情渲染（分视图隔离）----------
-// 关键修复：详情内容按「页面」隔离存储与渲染。
-// 旧实现把同一份曲目详情写进全部 4 个页面的内联详情条（fillInlineDetails），
-// 切页时 applyLayoutStyle() 又只切换 hidden、从不重算内容，
-// 于是「专辑 / 歌手」页会直接暴露「全部曲库」页选中的歌曲数据。
-// 现在每个页面只展示自己的选中内容；未选中时只显示占位提示。
-
-// ---------- 详情区公共组件（DetailRegion） ----------
-// 播放列表 / 专辑 / 歌手 三个页面 + 全部曲库页共用同一套渲染与显隐契约，
-// 保证四页行为完全一致（需求：控件无数据时直接隐藏，不渲染占位内容）。
-//
-// 统一契约：
-//   1) 数据未选中        → 整个详情区隐藏（不渲染「选中歌曲以查看详情」之类占位）；
-//   2) 封面缺失/加载失败 → 封面控件隐藏（不渲染「无封面」字样）；
-//   3) 名称为空          → 不渲染名称行；
-//   4) 字段值为空        → 该字段行不渲染（不渲染「—」占位）。
-//
-// 对外只暴露两个方法：renderDetailRegion()（渲染）与 hideDetailRegion()（清空隐藏）。
-
-// 详情区的一组渲染目标：容器 + 封面控件 + 字段控件。
-// 三页各自的内联详情条与全局右侧详情栏都用它描述。
-function detailTargets(containerId, coverId, fieldsId) {
-  return {
-    container: $(containerId),
-    cover: $(coverId),
-    fields: $(fieldsId),
-  };
-}
-
+// ---------- 分组列表字段格式化 ----------
+// v0.21.0：右侧详情区 / 内联详情条 / 布局风格已下线；本函数仍供分组列表与
+// 二级卡片渲染复用，空字段一律返回 null（不渲染「—」「暂无」占位）。
 // 字段值 → 展示文本。空值（null/undefined/空串）返回 null 表示「该字段不渲染」。
 function detailValue(v) {
   if (v === null || v === undefined) return null;
   const s = String(v).trim();
   return s === '' ? null : s;
-}
-
-// 构造「名称行 + 字段行」的 HTML 片段。
-// name 为空 → 名称行不渲染；value 为空的字段 → 该行不渲染。
-function detailRowsHtml(name, fields) {
-  let html = '';
-  const n = detailValue(name);
-  if (n) html += `<div><b>${esc(n)}</b></div>`;
-  (fields || []).forEach((f) => {
-    const v = detailValue(f.value);
-    if (v === null) return; // 该字段无值 → 整行不渲染（不显示「—」）
-    html += `<div>${esc(f.label)}：${esc(v)}</div>`;
-  });
-  return html;
-}
-
-// 封面控件：有封面 → <img>；无封面 → 隐藏控件本身。
-// 图片加载失败（该文件无内嵌封面）同样隐藏控件，而不是替换成「无封面」文字。
-function renderDetailCover(coverEl, localId) {
-  if (!coverEl) return;
-  if (!localId) {
-    coverEl.hidden = true;
-    coverEl.innerHTML = '';
-    return;
-  }
-  coverEl.hidden = false;
-  coverEl.innerHTML = `<img src="/api/cover/${localId}" alt="" />`;
-  const img = coverEl.querySelector('img');
-  if (img) {
-    img.addEventListener('error', () => {
-      coverEl.hidden = true;
-      coverEl.innerHTML = '';
-    });
-  }
-}
-
-// 渲染详情区到一组目标（容器 / 封面 / 字段）。
-// model = { name, coverId, fields: [{label, value}] }
-// 无 model 或渲染不出任何内容 → 整个详情区隐藏（不渲染占位文案）。
-function renderDetailRegion(targets, model) {
-  const t = targets || {};
-  const container = t.container;
-  const cover = t.cover;
-  const fields = t.fields;
-  if (!fields) return false;
-
-  if (!model) {
-    hideDetailRegion(targets);
-    return false;
-  }
-
-  const html = detailRowsHtml(model.name, model.fields);
-  if (!html && !model.coverId) {
-    // 既无文字也无封面 → 没有任何可展示内容 → 整体隐藏。
-    hideDetailRegion(targets);
-    return false;
-  }
-
-  fields.innerHTML = html;
-  renderDetailCover(cover, model.coverId);
-  // 字段区无内容时也隐藏，避免出现一个空白块。
-  if (fields) fields.hidden = !html;
-  // 容器可见性交给调用方（applyLayoutStyle 统一仲裁内联条 / 右侧栏）。
-  if (container && container.dataset && container.dataset.detailAutoHidden !== '1') {
-    // 内联条由布局仲裁控制显隐，这里不主动改。
-  }
-  return true;
-}
-
-// 清空并隐藏详情区（不留任何占位内容）。
-function hideDetailRegion(targets) {
-  const t = targets || {};
-  if (t.fields) {
-    t.fields.innerHTML = '';
-    t.fields.hidden = true;
-  }
-  if (t.cover) {
-    t.cover.hidden = true;
-    t.cover.innerHTML = '';
-  }
-}
-
-// 计算某页面当前应展示的详情内容：
-//   { type:'track', trx }  → 该页选中了具体歌曲
-//   { type:'group', ... }  → 该页选中了分组（专辑 / 歌手 / 播放列表）但未选具体歌曲
-//   null                   → 该页没有任何选中
-function viewDetail(view) {
-  const sel = state.viewSelection[view];
-  if (sel && sel.trx) return { type: 'track', trx: sel.trx };
-  if (view === 'albums' && state.currentAlbum) {
-    return {
-      type: 'group',
-      kind: '专辑',
-      title: state.currentAlbum.name,
-      count: state.currentAlbum.track_count,
-      coverId: (state.albumTracks[0] || {}).local_id || null,
-    };
-  }
-  if (view === 'artists' && state.currentArtist) {
-    return {
-      type: 'group',
-      kind: '歌手',
-      title: state.currentArtist.name,
-      count: state.currentArtist.track_count,
-      coverId: (state.artistTracks[0] || {}).local_id || null,
-    };
-  }
-  if (view === 'playlists' && state.currentPlaylist) {
-    return {
-      type: 'group',
-      kind: '播放列表',
-      title: state.currentPlaylist.name,
-      count: state.currentPlaylist.track_count,
-      coverId: (state.playlistTracks[0] || {}).local_id || null,
-    };
-  }
-  // v0.12.7：曲源页选中分组但未选具体歌曲时，右侧详情栏显示曲源名与歌曲数。
-  if (view === 'sources' && state.currentSource) {
-    return {
-      type: 'group',
-      kind: '曲源',
-      title: state.currentSource.name,
-      count: state.currentSource.track_count,
-      coverId: (state.sourceTracks[0] || {}).local_id || null,
-    };
-  }
-  return null;
-}
-
-// 把 viewDetail() 的结果转成公共组件使用的统一 model。
-// 曲目详情 → 字段集合；分组详情 → 名称 + 类型 + 曲目数。
-function detailModelOf(view) {
-  const d = viewDetail(view);
-  if (!d) return null;
-  if (d.type === 'track') {
-    const t = d.trx || {};
-    return {
-      name: t.name,
-      coverId: t.local_id || null,
-      fields: [
-        { label: '艺人', value: t.artist },
-        { label: '专辑', value: t.album },
-        { label: '格式', value: t.format },
-        { label: '采样率', value: t.sample_rate ? t.sample_rate + ' Hz' : null },
-        { label: '位深', value: t.bit_depth ? t.bit_depth + ' bit' : null },
-        { label: '码率', value: t.bitrate ? Math.round(t.bitrate / 1000) + ' kbps' : null },
-        { label: '声道', value: t.channels || null },
-        { label: '时长', value: t.duration_ms ? fmtTime(t.duration_ms) : null },
-        { label: '质量层级', value: t.quality_tier },
-        // #28：流派 / 年份。genre 空串或 year 为空时 detailValue → null，
-        // detailRowsHtml 会整行跳过，遵守「空字段不渲染、不用 —」约定。
-        { label: '流派', value: t.genre || null },
-        { label: '年份', value: t.year || null },
-        // 空值传 null → detailRowsHtml 会整行跳过，不渲染「—」占位。
-        { label: '导入时间', value: fmtDateTimeFull(t.imported_at) || null },
-        { label: '创建时间', value: fmtDateTimeFull(t.created_at) || null },
-      ],
-    };
-  }
-  // 分组（专辑 / 歌手 / 播放列表）：名称 + 类型 + 曲目数。
-  return {
-    name: d.title,
-    coverId: d.coverId || null,
-    fields: [
-      { label: '类型', value: d.kind },
-      { label: '曲目数', value: d.count },
-    ],
-  };
-}
-
-// 把某页面的详情写入该页的「内联详情条」（纵向布局时显示在列表上方）。
-// 渲染完成后立即重算显隐：内容为空 → 该页内联条隐藏（不留占位）。
-function renderViewDetail(view) {
-  // v0.12.7：曲源页没有独立内联详情条，只走共用右侧详情栏；
-  // 不可回退写 lib-detail，否则切回曲库会残留曲源选中态。
-  if (view === 'sources') { syncDetailVisibility(); return; }
-  // #32：收藏复用曲库的内联详情条（无独立 DOM），其余页面各自一份。
-  const c = LAYOUT_VIEWS[view] || LAYOUT_VIEWS.library;
-  if (!c) return;
-  const targets = detailTargets(c.wrap, c.cover, c.fields);
-  const ok = renderDetailRegion(targets, detailModelOf(view));
-  state.detailShown[view] = ok;
-  syncDetailVisibility();
-}
-
-// 把「当前页面」的详情写入全局右侧独立详情栏（横向布局时可见）。
-// 右侧栏是四个页面共用的单一 DOM，必须在切页时按新页面重算，否则会残留上一页内容。
-function renderActiveDetail() {
-  const view = state.activeTab;
-  const targets = detailTargets(null, 'detail-cover', 'detail-fields');
-  const ok = renderDetailRegion(targets, detailModelOf(view));
-  state.detailShown[view] = ok;
-  syncDetailVisibility();
-}
-
-// 详情区的显隐仲裁（三页一致的唯一入口）：
-//   · 横向（1）：显示全局右侧详情栏；隐藏所有内联条。
-//   · 纵向（2）：隐藏右侧详情栏；显示**当前页**的内联条。
-//   · 无论哪种布局，若该页没有任何可展示内容 → 对应详情区整体隐藏，
-//     不渲染「无封面」「暂无信息」等占位内容。
-function syncDetailVisibility() {
-  const view = state.activeTab;
-  // #32：收藏没有自己的内联详情条 / 布局配置，复用曲库的那一份；
-  // 详情内容仍取 state.detailShown[view]（收藏自己的选中态），保持分视图隔离。
-  // v0.12.7：曲源页无独立布局配置，复用曲库（横向右侧详情栏）。
-  const styleView = (view === 'favorites' || view === 'sources') ? 'library' : view;
-  const inline = (state.layoutStyles[styleView] || 1) === 2;
-  // FR-25：纵向布局时右侧详情栏隐藏，列表内图标按钮需贴列表右缘。
-  document.body.classList.toggle('detail-inline', inline);
-  // 右侧独立详情栏：纵向时隐藏（宽度让给列表）。
-  // 横向且已收起时窄条必须常驻（图标按钮就在这里，是唯一的展开入口），
-  // 只有「展开态 + 该页无任何内容」才整体隐藏，避免留下一条空栏。
-  $('detail-pane').hidden = inline || (!state.detailShown[view] && !paneCollapsed('detail'));
-  // 内联详情条：仅当前页 + 纵向 +（有内容 或 处于收起态）时显示。
-  VIEW_KEYS.forEach((v) => {
-    const el = $(LAYOUT_VIEWS[v].wrap);
-    if (el) el.hidden = !(inline && v === styleView && (state.detailShown[view] || paneCollapsed('detail')));
-  });
-  // FR-25 第五轮：详情细条始终跟着「当前真正可见的详情区」走（横向=右侧栏，纵向=内联水平条）。
-  const dh = $('handle-detail');
-  if (dh) {
-    const host = inline ? $(LAYOUT_VIEWS[styleView].wrap) : $('detail-pane');
-    if (host && dh.parentNode !== host) host.appendChild(dh);
-  }
-  // 布局方向变了 → 详情栏按钮的箭头方向跟着切（横向左右 / 纵向上下）。
-  updatePaneHandleArrows();
 }
 
 // 同步表格高亮：清除所有表格的选中态，再把当前页的选中项标回去。
@@ -1863,8 +1566,8 @@ window.addEventListener('resize', () => {
   // v0.12.10：主界面背景空白区也能拖动窗口。判定用 matches 而非 closest —— 只有事件
   // **直接命中**背景容器才算，否则点内容 / 控件时会因其祖先是背景容器而误拖窗口。
   // 播放栏（.player 及其子级）按需求不纳入；两套皮肤共用同一份选择器。
-  const BG_DRAG = 'html, body, .layout, .sidebar, .list-pane, .detail-pane, .playlists-pane, .pl-sidebar, .pl-main, .pl-content, .list-scroll, .detail-scroll, .filter-bar, .favorites-bar, .pl-sidebar-head, .pl-main-head, .detail-pane-head';
-  const BG_BLOCK = 'button, input, select, textarea, a, label, [contenteditable], .win-controls, .topbar-search, .topbar-extras, #library-name, tr, td, th, li, img, svg, canvas, video, audio, .track-table, .pl-list, .tab-btn, .pane-resizer, .pane-handle, .col-resizer, .modal-mask, .modal, .now-view, .lyrics-drawer, .queue-drawer, .progress-panel, .progress-pill, .update-bar, .hint-bar, .player, .brand, .status, .actions, .cover, .detail-fields, .lyric-line, .gcard, .group-row, .ctx-menu';
+  const BG_DRAG = 'html, body, .layout, .sidebar, .list-pane, .playlists-pane, .pl-sidebar, .pl-main, .pl-content, .list-scroll, .filter-bar, .favorites-bar, .pl-sidebar-head, .pl-main-head';
+  const BG_BLOCK = 'button, input, select, textarea, a, label, [contenteditable], .win-controls, .topbar-search, .topbar-extras, #library-name, tr, td, th, li, img, svg, canvas, video, audio, .track-table, .pl-list, .tab-btn, .pane-resizer, .pane-handle, .col-resizer, .modal-mask, .modal, .now-view, .lyrics-drawer, .queue-drawer, .progress-panel, .progress-pill, .update-bar, .hint-bar, .player, .brand, .status, .actions, .cover, .lyric-line, .gcard, .group-row, .ctx-menu';
   // v0.12.13：原生滚动条（::-webkit-scrollbar）是伪元素，拖它时 mousedown 的
   // e.target 就是滚动容器本身；若该容器也在 BG_DRAG 里，会把「拖滚动条」误判成
   // 「拖背景」并发 drag，start_dragging() 抢走鼠标后滚动条就拖不动了。
@@ -1942,6 +1645,175 @@ window.addEventListener('resize', () => {
   });
 })();
 
+// ---------- v0.21.1 歌曲信息浮窗（鼠标悬停 / 键盘焦点共用同一张卡） ----------
+// 数据直接取内存中的 TrackView（local_id → 行对象 O(1) 命中），零新增 /api/track/:id 请求。
+// 每个表体一条委托监听；pointer-events:none 保证不拦截点击、滚动与右键菜单。
+(function initTrackHoverCard() {
+  const card = document.createElement('div');
+  card.id = 'track-hover-card';
+  card.className = 'track-hover-card';
+  card.setAttribute('role', 'tooltip');
+  card.setAttribute('aria-hidden', 'true');
+  card.hidden = true;
+  document.body.appendChild(card);
+
+  let showTimer = null;
+  let hoverRow = null;
+  let describedRow = null;
+
+  const clearTimer = () => {
+    if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+  };
+
+  window.hideTrackHoverCard = function hideTrackHoverCard() {
+    clearTimer();
+    card.hidden = true;
+    card.setAttribute('aria-hidden', 'true');
+    if (describedRow) { describedRow.removeAttribute('aria-describedby'); describedRow = null; }
+    hoverRow = null;
+  };
+
+  // 表格由四个页面各自渲染，统一在这里给行补可聚焦语义；不改既有点击 / 双击 / 右键绑定。
+  window.markHoverRows = function markHoverRows(root) {
+    if (!root) return;
+    root.querySelectorAll('.track-table tbody tr[data-id]').forEach((tr) => {
+      if (!tr.hasAttribute('tabindex')) tr.setAttribute('tabindex', '0');
+    });
+  };
+
+  function trackOf(tr) {
+    const pane = tr.closest('#track-table') ? 'library'
+      : tr.closest('#pl-content') ? 'playlists'
+      : tr.closest('#al-content') ? 'albums'
+      : tr.closest('#ar-content') ? 'artists'
+      : tr.closest('#sv-content') ? 'sources' : null;
+    const list = pane === 'library' ? libraryTracks()
+      : pane === 'playlists' ? state.playlistTracks
+      : pane === 'albums' ? state.albumTracks
+      : pane === 'artists' ? state.artistTracks
+      : pane === 'sources' ? state.sourceTracks : null;
+    return (list || []).find((t) => String(t.local_id) === tr.dataset.id) || null;
+  }
+
+  function specHtml(label, value) {
+    if (value === null || value === undefined || value === '') return '';
+    return '<div class="thc-spec"><span class="thc-spec-label">' + esc(label) +
+      '</span><span class="thc-spec-value">' + esc(String(value)) + '</span></div>';
+  }
+
+  function cardHtml(t) {
+    const name = esc(t.name || ('#' + t.local_id));
+    const meta = [t.artist, t.album].filter((v) => v && String(v).trim()).map(esc).join(' · ');
+    // 无 local_id / 无封面时不显示「无封面」占位文字，直接不渲染封面区。
+    const cover = Number(t.local_id) > 0
+      ? '<div class="thc-cover"><img src="/api/cover/' + Number(t.local_id) + '" alt="" /></div>'
+      : '';
+    const quality = t.quality_tier && String(t.quality_tier).trim()
+      ? '<span class="thc-quality">' + esc(String(t.quality_tier)) + '</span>' : '';
+    const specs = [
+      specHtml('格式', t.format),
+      specHtml('采样率', t.sample_rate ? t.sample_rate + ' Hz' : null),
+      specHtml('位深', t.bit_depth ? t.bit_depth + ' bit' : null),
+      specHtml('码率', t.bitrate ? Math.round(t.bitrate / 1000) + ' kbps' : null),
+      specHtml('声道', t.channels),
+      specHtml('时长', t.duration_ms ? fmtTime(t.duration_ms) : null),
+      specHtml('流派', t.genre),
+      specHtml('年份', t.year),
+    ].filter(Boolean).join('');
+    const imported = fmtDateTimeFull(t.imported_at);
+    const foot = imported
+      ? '<div class="thc-foot">导入 ' + esc(imported) + '</div>' : '';
+    return cover +
+      '<div class="thc-main">' +
+        '<div class="thc-title">' + name + quality + '</div>' +
+        (meta ? '<div class="thc-meta">' + meta + '</div>' : '') +
+      '</div>' +
+      (specs ? '<div class="thc-specs">' + specs + '</div>' : '') +
+      foot;
+  }
+
+  function place(tr) {
+    const r = tr.getBoundingClientRect();
+    const w = card.offsetWidth;
+    const h = card.offsetHeight;
+    const gap = 8;
+    // 默认贴在行的右上方；右侧空间不足时翻转到左侧，下方空间不足时改到行下方。
+    let left = r.right - w;
+    if (left < gap) left = gap;
+    if (left + w > window.innerWidth - gap) left = Math.max(gap, r.left - gap - w);
+    let top = r.top - h - gap;
+    if (top < gap) top = Math.min(window.innerHeight - h - gap, r.bottom + gap);
+    card.style.left = Math.max(gap, left) + 'px';
+    card.style.top = Math.max(gap, top) + 'px';
+  }
+
+  function show(tr) {
+    const t = trackOf(tr);
+    if (!t) return;
+    card.innerHTML = cardHtml(t);
+    card.hidden = false;
+    card.setAttribute('aria-hidden', 'false');
+    // 先显示再量尺寸，确保贴边翻转拿到真实宽高。
+    place(tr);
+  }
+
+  function schedule(tr) {
+    if (hoverRow === tr && !card.hidden) return;
+    clearTimer();
+    hoverRow = tr;
+    showTimer = setTimeout(() => {
+      showTimer = null;
+      if (hoverRow === tr) show(tr);
+    }, 150);
+  }
+
+  const rowOf = (target) => target && target.closest
+    ? target.closest('.track-table tbody tr[data-id]') : null;
+
+  document.addEventListener('pointerover', (e) => {
+    const tr = rowOf(e.target);
+    if (tr) schedule(tr);
+  });
+  document.addEventListener('pointerout', (e) => {
+    const tr = rowOf(e.target);
+    if (!tr || (e.relatedTarget && tr.contains(e.relatedTarget))) return;
+    if (hoverRow === tr) window.hideTrackHoverCard();
+  });
+  document.addEventListener('focusin', (e) => {
+    const tr = rowOf(e.target);
+    if (!tr) return;
+    if (describedRow && describedRow !== tr) describedRow.removeAttribute('aria-describedby');
+    describedRow = tr;
+    tr.setAttribute('aria-describedby', 'track-hover-card');
+    clearTimer();
+    hoverRow = tr;
+    show(tr); // 键盘用户不等悬停延时
+  });
+  document.addEventListener('focusout', (e) => {
+    const tr = rowOf(e.target);
+    if (tr && hoverRow === tr) window.hideTrackHoverCard();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !card.hidden) {
+      e.preventDefault();
+      window.hideTrackHoverCard();
+    }
+  });
+  window.addEventListener('scroll', () => window.hideTrackHoverCard(), true);
+  window.addEventListener('resize', () => window.hideTrackHoverCard());
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img && img.tagName === 'IMG' && img.closest('.track-hover-card .thc-cover')) {
+      const cover = img.closest('.thc-cover');
+      if (cover) cover.hidden = true; // 封面加载失败时整块消失，不留破图 / 占位文字
+    }
+  }, true);
+})();
+// 供非委托渲染路径调用：包住所有歌曲表格的行，补 tabindex="0"。
+function syncHoverRows() {
+  document.querySelectorAll('.track-table').forEach((table) => window.markHoverRows(table));
+}
+
 function renderTracks() {
   const head = $('track-head');
   const body = $('track-body');
@@ -1962,6 +1834,7 @@ function renderTracks() {
     frag.appendChild(tr);
   });
   body.replaceChildren(frag);
+  syncHoverRows();
   setupColumnResize($('track-table'));
   updateTrackCount();
   autoSelectFirst();
@@ -2156,7 +2029,7 @@ function normalizeStoredWidths() {
 }
 
 // 渲染后默认选中：保持当前选中的曲目（若仍在过滤后列表内），否则选中第一行。
-// 保证打开主界面时右侧详情面板默认展示第一首歌曲，列表高亮也为首行。
+// 保证打开主界面时默认选中第一首歌曲，列表高亮为首行；歌曲信息由悬停浮窗按需展示。
 function autoSelectFirst() {
   const view = tracksView();
   const list = libraryTracks();
@@ -2183,12 +2056,9 @@ function autoSelectFirst() {
   }
 }
 
-// 当前表格无曲目 / 未选中时清空该视图的详情（并同步右侧详情栏）。
+// 当前表格无曲目 / 未选中时清空该视图的曲级选中态。
 function clearDetail() {
-  const view = tracksView();
-  state.viewSelection[view] = null;
-  renderViewDetail(view);
-  if (state.activeTab === view) renderActiveDetail();
+  state.viewSelection[tracksView()] = null;
 }
 
 // 刷新按钮旁的统计：当前列表（已按搜索过滤）的歌曲数量。
@@ -2196,28 +2066,15 @@ function updateTrackCount() {
   $('track-count').textContent = `共 ${libraryTracks().length} 首`;
 }
 
-// 详情请求的并发令牌：连续快速点击时只认最后一次请求的结果，
-// 避免「先点的后返回」把新选中的歌曲覆盖成旧数据。
-let detailSeq = 0;
-
-async function selectTrack(t, tr) {
-  // 归属页面：点击发生在哪个页面就写入哪个页面的选中态，四个页面互不干扰。
+// v0.21.0：单击只维护选中高亮与上下文；歌曲元信息改由 hover / 键盘焦点浮窗
+// 从内存 TrackView 直接读取，不再为详情栏发 /api/track/:id 请求。
+function selectTrack(t, tr) {
   const view = state.activeTab;
   document.querySelectorAll('.track-table tbody tr.selected')
     .forEach((r) => r.classList.remove('selected'));
   if (tr) tr.classList.add('selected');
-  // 全局最近选中（歌词面板等「动作上下文」使用），不代表当前页面的展示内容。
   state.current = t;
-  const seq = ++detailSeq;
-  const { data } = await api('/api/track/' + t.local_id);
-  if (seq !== detailSeq) return; // 已有更新的选择，丢弃本次过期响应
-  const trx = (data && data.track) || t;
-  // 只写入「点击时所在页面」的选中态。
-  state.viewSelection[view] = { track: t, trx: trx };
-  // 该页内联详情条（纵向）。
-  renderViewDetail(view);
-  // 右侧独立详情栏是全局共享的：仅当用户仍停留在同一页面时才刷新。
-  if (state.activeTab === view) renderActiveDetail();
+  state.viewSelection[view] = { track: t };
 }
 
 // ==========================================================================
@@ -2948,9 +2805,21 @@ window.addEventListener('resize', () => {
   npMarqueeResizeTimer = setTimeout(setupNowPlayingMarquee, 120);
 });
 
-function setNowPlayingTitle(text) {
+// v0.21.2：播放栏封面与两行文字分节点维护，写入封面绝不碰第二行歌词。
+function setNowPlayingCover(id) {
+  const cover = $('np-cover');
+  if (!cover) return;
+  const fallback = '<span class="np-fallback" aria-hidden="true">♫</span>';
+  if (!Number(id)) { cover.innerHTML = fallback; return; }
+  // fallback 常驻、被 img 盖住；/api/cover 返回 204/404 时只隐藏 img，不删节点。
+  cover.innerHTML = '<img src="/api/cover/' + Number(id) + '" alt="" />' + fallback;
+}
+
+function setNowPlayingTitle(text, id) {
   const np = $('now-playing');
   if (!np) return;
+  // id 为 undefined 表示调用方只想改文字（如清空），此时不动封面。
+  if (arguments.length > 1) setNowPlayingCover(id);
   np.textContent = '';
   const title = document.createElement('span');
   title.className = 'np-title';
@@ -2977,7 +2846,7 @@ function playCurrent() {
   if (state.eq && state.eq.auto_by_genre) refreshEqFeatureForCurrentTrack(id);
   audio.src = '/api/audio/' + id;
   audio.play().catch(() => {});
-  setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
+  setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''), id);
   // v0.17.7：按钮 ⏸/▶ 由 audio 的 play/pause/error 事件驱动（真实状态），
   // 歌词延迟到 playing 事件才拉（失效文件不发无效歌词请求）。
   // 这里不再直接写 btn-play 与 loadLyrics。
@@ -3101,7 +2970,7 @@ function clearQueue() {
   audio.load();
   state.playback = freshPlayback();
   state.playback.mode = mode;
-  setNowPlayingTitle('未在播放');
+  setNowPlayingTitle('未在播放', null);
   $('btn-play').textContent = '▶';
   renderQueueUI();
   syncPlayingMark();
@@ -3202,7 +3071,7 @@ async function restorePlaystate(opts = {}) {
   // v0.14.10：恢复态第二行由「已暂停提示」改为当前歌词行（标题用统一渲染，保留歌词节点）。
   // v0.19.8：恢复态与播放态同口径补上歌手名，超宽时由 setNowPlayingTitle 自动挂跑马灯。
   // 用 textContent 写入，不拼 HTML，曲目名含特殊字符也不会被解析。
-  setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''));
+  setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''), id);
   // v0.14.10(a)：恢复队列即拉一次歌词，无需等用户点播放 / 打开歌词抽屉。
   if (id) loadLyrics(id);
   renderQueueUI();
@@ -3300,11 +3169,12 @@ function closeTrackContextMenu() {
 
 async function openTrackContextMenu(e, t, view, tr) {
   if (!t || !(Number(t.local_id) > 0)) return;
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard();
   e.preventDefault();
   e.stopPropagation();
   const id = Number(t.local_id);
   ctxTrack = { id: id, track: t, view: view };
-  // 右键即选中该行：菜单动作与详情面板上下文保持一致。
+  // 右键即选中该行：菜单动作与当前选中上下文保持一致。
   selectTrack(t, tr);
   $('ctx-track-name').textContent = (t.name || '未命名') + (t.artist ? ' — ' + t.artist : '');
   renderTrackContextMenu([], view);
@@ -3469,8 +3339,6 @@ async function refreshAfterTrackDelete(id, view) {
   if (state.activeTab === 'artists') await loadArtists();
   // v0.12.7：替换归属修正后，曲源分组计数与曲目列表即时重算（从原列表移除、在新列表出现）。
   if (state.activeTab === 'sources') await loadSourceGroups();
-  renderActiveDetail();
-  renderViewDetail(state.activeTab);
 }
 
 $('ctx-menu-items').addEventListener('click', (e) => {
@@ -4295,6 +4163,7 @@ document.addEventListener('click', (e) => {
 // #32：收藏与专辑/歌手同级，只是没有二级栏：直接复用 #library-pane 的单张歌曲表格。
 function switchTab(tab) {
   closeTrackContextMenu();
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard();
   const prevTab = state.activeTab;
   state.activeTab = tab;
   // #30：modern 皮肤 stage 顶部标题由 CSS 伪元素读取属性；classic 完全不消费。
@@ -4320,12 +4189,7 @@ function switchTab(tab) {
   if (fb) fb.hidden = (tab === 'favorites');
   const bar = $('favorites-bar');
   if (bar) bar.hidden = (tab !== 'favorites');
-  // 按当前页面的布局风格决定：右侧独立详情栏（横向）还是列表上方内联详情条（纵向）。
-  applyLayoutStyle();
-  // 右侧详情栏是各页面共用的单一 DOM：切页后必须按新页面的选中态重算。
-  renderActiveDetail();
   syncSelectionHighlight(tab);
-  renderViewDetail(tab);
   // 切到对应面板时载入列表。
   if (tab === 'playlists') {
     loadPlaylists();
@@ -4547,11 +4411,9 @@ async function selectPlaylist(id) {
   $('pl-rename').hidden = !pl;
   $('pl-export').hidden = !pl;
   $('pl-delete').hidden = !pl;
-  // 切换播放列表 → 旧列表内的曲级选中不再适用，清空后展示新列表的分组信息。
+  // 切换播放列表 → 旧列表内的曲级选中不再适用。
   state.viewSelection.playlists = null;
   await loadPlaylistTracks(id);
-  renderViewDetail('playlists');
-  if (state.activeTab === 'playlists') renderActiveDetail();
 }
 
 // 载入播放列表曲目并渲染。并发守卫：只认最后一次请求，避免快速切换时旧响应覆盖新列表。
@@ -4595,6 +4457,7 @@ function renderPlaylistTracks() {
   });
   html += '</tbody></table>';
   box.innerHTML = html;
+  syncHoverRows();
   setupColumnResize(box.querySelector('.track-table'));
   box.querySelectorAll('tr[data-id]').forEach((tr) => {
     const id = Number(tr.dataset.id);
@@ -4751,8 +4614,6 @@ $('pl-delete').addEventListener('click', async () => {
   $('pl-export').hidden = true;
   $('pl-delete').hidden = true;
   await loadPlaylists();
-  renderViewDetail('playlists');
-  if (state.activeTab === 'playlists') renderActiveDetail();
   $('pl-content').innerHTML =
     '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
   setHintOk('已删除播放列表');
@@ -4798,6 +4659,7 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
   });
   html += '</tbody></table>';
   box.innerHTML = html;
+  syncHoverRows();
   setupColumnResize(box.querySelector('.track-table'));
   box.querySelectorAll('tr[data-id]').forEach((tr) => {
     const id = Number(tr.dataset.id);
@@ -4873,8 +4735,8 @@ function syncAlbumWall() {
   document.addEventListener('error', (e) => {
     const img = e.target;
     if (!img || img.tagName !== 'IMG') return;
-    // 专辑卡片（#27）与全屏正在播放封面（#29）共用：两者都有常驻 fallback。
-    if (!img.closest('.gcard-art') && !img.closest('#nv-cover')) return;
+    // 专辑卡片（#27）、全屏封面（#29）与播放栏封面（v0.21.2）共用：都有常驻 ♫ fallback。
+    if (!img.closest('.gcard-art') && !img.closest('#nv-cover') && !img.closest('#np-cover')) return;
     // 只隐藏 img，露出常驻 fallback；不删节点，避免破图与 DOM 结构抖动。
     img.style.display = 'none';
   }, true);
@@ -4919,8 +4781,6 @@ async function selectAlbum(name) {
   // 切换专辑 → 清空该页曲级选中（旧的曲目选中属于上一个专辑）。
   state.viewSelection.albums = null;
   await loadAlbumTracks(name);
-  renderViewDetail('albums');
-  if (state.activeTab === 'albums') renderActiveDetail();
 }
 
 // 并发守卫：只认最后一次请求，避免快速切换专辑时旧响应覆盖新列表。
@@ -4963,8 +4823,6 @@ async function selectArtist(name) {
   // 切换歌手 → 清空该页曲级选中（旧的曲目选中属于上一个歌手）。
   state.viewSelection.artists = null;
   await loadArtistTracks(name);
-  renderViewDetail('artists');
-  if (state.activeTab === 'artists') renderActiveDetail();
 }
 
 // 并发守卫：只认最后一次请求，避免快速切换歌手时旧响应覆盖新列表。
@@ -5237,7 +5095,6 @@ function openSettings() {
   });
   syncSchemeOptionState();
   renderColConfig();
-  renderLayoutStyleUI();
   renderColWidthUI();
   renderAppearanceUI();
   renderAbout();
@@ -5297,46 +5154,6 @@ function renderColConfig() {
     ul.appendChild(li);
   });
 }
-
-// 渲染「布局风格」配置：每个页面一行 + 横向 / 纵向 分段控件。
-function renderLayoutStyleUI() {
-  const box = $('layout-style-list');
-  if (!box) return;
-  box.innerHTML = '';
-  VIEW_KEYS.forEach((v) => {
-    const cur = state.layoutStyles[v] || 1;
-    const row = document.createElement('div');
-    row.className = 'layout-style-row';
-    row.innerHTML =
-      `<span class="layout-style-label">${esc(LAYOUT_VIEWS[v].label)}</span>` +
-      '<div class="seg">' +
-      `<button class="seg-btn${cur === 1 ? ' active' : ''}" type="button" data-view="${v}" data-style="1">${LAYOUT_STYLE_LABELS[1]}</button>` +
-      `<button class="seg-btn${cur === 2 ? ' active' : ''}" type="button" data-view="${v}" data-style="2">${LAYOUT_STYLE_LABELS[2]}</button>` +
-      '</div>';
-    box.appendChild(row);
-  });
-}
-
-// 切换某页面的布局风格：立即生效 + 持久化。
-$('layout-style-list').addEventListener('click', async (e) => {
-  const btn = e.target.closest('.seg-btn');
-  if (!btn) return;
-  const view = btn.dataset.view;
-  const style = Number(btn.dataset.style);
-  if (!LAYOUT_VIEWS[view] || (style !== 1 && style !== 2)) return;
-  state.layoutStyles[view] = style;
-  renderLayoutStyleUI();
-  applyLayoutStyle();
-  // 当前页若已渲染歌曲列表，按新宽度重新分配列宽。
-  scheduleColumnWidths();
-  const { data } = await api('/api/ui-prefs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ layout_styles: { [view]: style } }),
-  });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存布局风格失败'); return; }
-  setHintOk(LAYOUT_VIEWS[view].label + ' 已切换为' + LAYOUT_STYLE_LABELS[style]);
-});
 
 // 渲染「列宽比例」列表（各列当前占比 + 占比条）。
 function renderColWidthUI() {
@@ -5522,7 +5339,6 @@ async function resetLibraryScopedState() {
   state.playback = freshPlayback();
   state.current = null;
   state.viewSelection = { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null };
-  state.detailShown = { library: false, playlists: false, albums: false, artists: false, favorites: false, sources: false };
   state.favoriteTracks = []; state.favoriteCount = 0;
   state.playlists = []; state.currentPlaylist = null; state.playlistTracks = [];
   state.albums = []; state.currentAlbum = null; state.albumTracks = [];
@@ -5535,7 +5351,7 @@ async function resetLibraryScopedState() {
   state.lyrics = null; state.lyricsIndex = -1; state.lyricsSource = ''; state.lyricsLocalId = null;
   state.tracks = []; state.trackListState = 'loading'; state.trackListError = '';
   state.tracksQuery = ''; state.trackFilters = { quality: '', unavailable: false };
-  renderQueueUI(); syncPlayingMark(); setNowPlayingTitle('');
+  renderQueueUI(); syncPlayingMark(); setNowPlayingTitle('', null);
   // 目标库有自己的 playstate.json；切库恢复队列，但不触发「启动后自动播放」。
   await restorePlaystate({ noAutoPlay: true });
   // v0.19.9：上面清空了 state.playlists，必须按目标库重拉，否则左侧列表和新建入口长期为空。
@@ -6023,7 +5839,6 @@ async function loadSourceTracks(id) {
   renderSourceGroups();
   renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
   state.viewSelection.sources = null;
-  renderActiveDetail();
 }
 
 
@@ -6835,7 +6650,7 @@ async function applyScheme() {
 }
 
 // ================= 外观 / 主题 / 换肤 =================
-// 主题方案以 **app 级配置文件 kqk-app.toml 的 [ui] 段为准**（与布局风格 / 列宽同源），
+// 主题方案以 **app 级配置文件 kqk-app.toml 的 [ui] 段为准**（与列宽同源），
 // localStorage 只作为首屏即时缓存 + 自定义皮肤图片本体（base64，体积大，不写 TOML）。
 // 每次改动防抖 POST /api/ui-prefs 落盘；启动时由 /api/status 读回并覆盖本地缓存。
 // #37（用户拍板推翻 FR-29 的「勿复活」条目）：主题色恢复。
@@ -7344,7 +7159,6 @@ function applyLayoutSkin(name, persist) {
   // 仅 modern（有 skin-modern 类）强制整页封面墙；demo 预览移除该类时不干预默认视图。
   if (document.documentElement.classList.contains('skin-modern')) setAlbumView('grid');
   applyPaneLayout();
-  if ($('detail-pane')) syncDetailVisibility();
   // v0.20.8：布局切换 UI 已删，恒 modern，不再持久化 layout_skin。
   void persist;
 }
@@ -7459,7 +7273,7 @@ function clampPaneWidth(v, which) {
   const L = PANE_WIDTH_LIMITS[which];
   return (isFinite(v) && v >= L.min && v <= L.max) ? Math.round(v) : L.fallback;
 }
-// 每栏唯一的贯穿全高细条：横向布局用左右箭头；纵向布局的内联详情条是水平条，改上下方向。
+// 每栏唯一的贯穿全高细条：一级栏与二级栏统一用左右箭头。
 // 细条相对所属栏绝对定位、贴固定间隙 → 折叠前后水平位置不变。
 // 同时按当前展开 / 收起态写入即时悬浮提示（CSS ::after 读 data-tip）与读屏标签。
 function setPaneTip(el, text) {
@@ -7477,14 +7291,6 @@ function updatePaneHandleArrows() {
     b.textContent = paneCollapsed('group') ? '›' : '‹';
     setPaneTip(b, paneCollapsed('group') ? '展开二级列表' : '收起二级列表');
   });
-  const dh = $('handle-detail');
-  if (dh) {
-    const inline = document.body.classList.contains('detail-inline');
-    dh.textContent = inline
-      ? (paneCollapsed('detail') ? '⌄' : '⌃')
-      : (paneCollapsed('detail') ? '‹' : '›');
-    setPaneTip(dh, (paneCollapsed('detail') ? '展开' : '收起') + (inline ? '歌曲详情' : '歌曲信息栏'));
-  }
 }
 // 统一把内存状态投射到 DOM：宽度用 CSS 变量（body class 决定收起态），按钮常驻可展开。
 // v0.15.0：唯一 modern 布局隐藏全部伸缩条，恒展开（state / 持久化字段保留不动，仅为兼容旧配置）。
@@ -7493,16 +7299,13 @@ function updatePaneHandleArrows() {
 function paneCollapsed(which) {
   if (document.documentElement.classList.contains('skin-modern')) return false;
   if (which === 'sidebar') return !!state.sidebarCollapsed;
-  if (which === 'group') return !!state.groupCollapsed;
-  return !!state.detailCollapsed;
+  return !!state.groupCollapsed;
 }
 function applyPaneLayout() {
   document.documentElement.style.setProperty('--sidebar-w', state.sidebarWidth + 'px');
   document.documentElement.style.setProperty('--group-w', state.groupWidth + 'px');
   document.body.classList.toggle('sidebar-collapsed', paneCollapsed('sidebar'));
   document.body.classList.toggle('group-collapsed', paneCollapsed('group'));
-  // FR-25：歌曲信息栏收缩态（含封面），与两侧栏共用同一套持久化语义。
-  document.body.classList.toggle('detail-collapsed', paneCollapsed('detail'));
   updatePaneHandleArrows();
 }
 // v0.16.18：非 UI 偏好已从 [ui] 拆出，按 patch 键路由到专用端点；真 UI 仍走 /api/ui-prefs。
@@ -7533,17 +7336,11 @@ function savePanePrefs(patch) {
 function togglePane(which) {
   if (which === 'sidebar') state.sidebarCollapsed = !state.sidebarCollapsed;
   else if (which === 'group') state.groupCollapsed = !state.groupCollapsed;
-  else if (which === 'detail') state.detailCollapsed = !state.detailCollapsed;
   else return;
   applyPaneLayout();
-  // 详情栏宽度变化会改变歌曲表格的可用宽度 → 重新按占比分配列宽。
-  if (which === 'detail') scheduleColumnWidths();
-  const patch = which === 'sidebar'
+  savePanePrefs(which === 'sidebar'
     ? { sidebar_collapsed: state.sidebarCollapsed }
-    : which === 'group'
-      ? { group_collapsed: state.groupCollapsed }
-      : { detail_collapsed: state.detailCollapsed };
-  savePanePrefs(patch);
+    : { group_collapsed: state.groupCollapsed });
 }
 function setupPaneResize() {
   document.querySelectorAll('.pane-resizer').forEach((handle) => {

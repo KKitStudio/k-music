@@ -455,7 +455,7 @@ pub fn run() {
                 // v0.20.11：wry 在 transparent 时自动把 WebView2 背景设为全透明
                 // （webview2/mod.rs:473 SetDefaultBackgroundColor(0,0,0,0)），
                 // 无需也无法通过 .background_color() 覆盖（该调用在 transparent 分支被忽略）。
-                // 重设计布局在 1280x720 以下必然溢出换行；这是「能显示全」的硬下限。
+                // v0.21.0：去掉详情栏后硬下限收窄到 1080x720，仍统一取 window_state 常量。
                 .min_inner_size(window_state::MIN_W as f64, window_state::MIN_H as f64)
                 // 先隐藏：定位 / 恢复尺寸 / 最大化完成后再显示，避免位置跳变被看见。
                 .visible(false)

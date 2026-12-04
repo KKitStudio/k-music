@@ -102,7 +102,7 @@ html { background: transparent; }
 body { background: var(--bg-grad); background-attachment: fixed; display: flex; flex-direction: column; overflow: hidden; }
 
 /* 平滑切换主题 */
-body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
+body, .topbar, .toolbar, .sidebar, .player, .modal,
 .tab-btn, .track-table th, .md-btn, .pl-list li, .cover, .settings-section {
   transition: background-color .28s ease, color .28s ease, box-shadow .28s ease,
               border-color .28s ease, backdrop-filter .28s ease;
@@ -362,18 +362,7 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   border: 1px solid var(--divider); box-shadow: var(--shadow-sm);
 }
 .list-pane[hidden], .playlists-pane[hidden] { display: none; }
-.detail-pane {
-  /* #34：用户拍板两套皮肤统一收窄 300 → 240px，给歌曲表格多让出 60px。 */
-  width: 240px; flex: none; border-radius: var(--radius);
-  background: var(--surface); border: 1px solid var(--divider);
-  padding: 16px 8px; overflow: visible; box-shadow: var(--shadow-sm);
-  display: flex; flex-direction: column; position: relative;
-}
-/* FR-25 第五轮：滚动条只在 .detail-scroll 内容区出现；栏本体 overflow:visible 让左侧间隙里的
-   贯穿全高细条可见，且滚动条不会挤动细条的水平位置。 */
-.detail-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-/* 详情内联到内容区上方的页面（歌手页）隐藏独立右侧详情栏，把 240px 宽度让给列表。 */
-.detail-pane[hidden] { display: none; }
+/* v0.21.0：右侧 240px 详情栏已下线，列表独占剩余宽度。 */
 
 /* ---------- 播放列表面板 ---------- */
 .playlists-pane { flex: 1; display: flex; min-height: 0; gap: 12px; background: transparent; border: none; box-shadow: none; padding: 0; }
@@ -649,7 +638,7 @@ body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 body.col-resizing { user-select: none; cursor: col-resize !important; }
 body.col-resizing * { cursor: col-resize !important; }
 
-/* ---------- 详情面板 ---------- */
+/* ---------- 通用封面容器（全屏正在播放 / 播放栏 / 曲源页）---------- */
 .cover {
   width: min(100%, 220px); aspect-ratio: 1/1; margin: 0 auto 16px;
   background: var(--surface-2); border-radius: var(--radius);
@@ -658,53 +647,8 @@ body.col-resizing * { cursor: col-resize !important; }
   border: 1px solid var(--divider);
 }
 .cover img { width: 100%; height: 100%; object-fit: cover; }
-.detail-fields > div { padding: 5px 0; font-size: 13px; line-height: 1.55; }
-.detail-fields b { font-size: 15px; }
+.cover[hidden] { display: none; }
 .placeholder { color: var(--text-muted); }
-
-/* ---------- 纵向：详情内联条（封面 + 文字）位于歌曲列表上方 ---------- */
-/* 原独立右侧详情栏（240px）会把歌曲表格挤窄，导致「艺人/专辑」列文字被省略号截断。
-   内联为横向条带后：宽度让给表格，高度只占封面高度，字段横向换行排列。
-   .inline-detail 为四个页面共用的通用类；.ar-detail 为歌手页的历史类名（保留兼容）。 */
-.inline-detail,
-.ar-detail {
-  flex: none; display: flex; align-items: center; gap: 16px; position: relative;
-  padding: 12px 18px; border-bottom: 1px solid var(--divider);
-  background: var(--surface-2);
-}
-.inline-detail[hidden] { display: none; }
-/* 详情区控件的「隐藏即消失」契约（公共组件 DetailRegion 使用）：
-   封面控件、字段区在无数据时加 hidden → 必须彻底不占位、不显示占位文字。 */
-.inline-cover[hidden],
-.ar-detail-cover[hidden],
-.inline-fields[hidden],
-.ar-detail-fields[hidden],
-.cover[hidden],
-.detail-fields[hidden] { display: none; }
-.inline-cover,
-.ar-detail-cover {
-  width: 80px; height: 80px; flex: none; overflow: hidden;
-  border-radius: var(--radius); background: var(--surface);
-  border: 1px solid var(--divider); box-shadow: var(--shadow-sm);
-  display: flex; align-items: center; justify-content: center;
-  color: var(--text-soft); font-size: 12px;
-}
-.inline-cover img,
-.ar-detail-cover img { width: 100%; height: 100%; object-fit: cover; }
-.inline-fields,
-.ar-detail-fields {
-  flex: 1; min-width: 0;
-  display: flex; flex-wrap: wrap; align-items: baseline;
-  gap: 2px 26px;
-}
-.inline-fields > div,
-.ar-detail-fields > div { font-size: 13px; line-height: 1.6; color: var(--text-soft); white-space: nowrap; }
-.inline-fields > div:first-child,
-.ar-detail-fields > div:first-child { width: 100%; }
-.inline-fields b,
-.ar-detail-fields b { font-size: 15px; color: var(--text); }
-.inline-fields .placeholder,
-.ar-detail-fields .placeholder { color: var(--text-muted); }
 
 /* 全部曲库页：内联详情条固定在列表上方，歌曲表格在下方独立滚动区里。 */
 .list-pane { display: flex; flex-direction: column; }
@@ -724,17 +668,21 @@ body.col-resizing * { cursor: col-resize !important; }
    v0.12.15：按重设计稿迁移为三列（当前曲目 / 播放键+进度 / 工具组），
    仅调整容器分组与视觉，DOM id、事件绑定与播放状态机一字未改。
    #35 的不变式仍要守住：与中列间隙 <=14px（T3/T5）、#volume flex:none，
-   1280×720 下不得挤出内容区（R8/T1/T2/T4）。
-   v0.12.17：进度条收窄后按用户要求把左列 176px → 260px（左宽中窄），
-   窄屏断点同步 140 → 180（仍比默认窄，不倒挂）。
+   1080×720 下不得挤出内容区（R8/T1/T2/T4）。
+   v0.21.2：左侧加 44px 当前曲目封面，左列 260 → 316px；进度条上限 420 → 360px。
+   窄屏断点同步 180 → 240px（仍比默认窄，不倒挂）。
    现代皮肤经 @import 继承本段，只覆盖 height / padding。 */
 .player {
-  display: grid; grid-template-columns: 260px minmax(0, 1fr) auto;
+  display: grid; grid-template-columns: 316px minmax(0, 1fr) auto;
   gap: 12px; align-items: center;
   height: 70px; padding: 0 22px; background: var(--surface);
   border-top: 1px solid var(--divider); box-shadow: 0 -4px 18px rgba(20, 30, 60, 0.08);
 }
-.player-info { width: 260px; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.player-info {
+  width: 316px; flex: none; min-width: 0;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: center;
+}
+.np-cover { width: 44px; height: 44px; }
 .now-playing { min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。 */
@@ -762,8 +710,8 @@ body.col-resizing * { cursor: col-resize !important; }
 /* 中列：播放键组在上、进度条在下；右列：工具组 + 音量。 */
 .controls { display: grid; gap: 2px; justify-items: center; min-width: 0; }
 .cbtns { display: flex; align-items: center; justify-content: center; gap: 4px; }
-/* v0.12.16：上限 520 → 420，避免进度条居中后左端贴住左侧曲目区（1080 宽约留白 128px）。 */
-.seek { display: flex; align-items: center; gap: 9px; width: 100%; max-width: 420px; }
+/* v0.21.2：上限 420 → 360，给左列封面 + 模式 / 队列按钮让出空间。 */
+.seek { display: flex; align-items: center; gap: 9px; width: 100%; max-width: 360px; }
 .seek .time { font-size: 10.5px; color: var(--text-soft); width: 34px; flex: none; text-align: center; }
 .player .cbtns .md-btn {
   width: 30px; height: 30px; min-width: 30px; padding: 0;
@@ -777,6 +725,16 @@ body.col-resizing * { cursor: col-resize !important; }
   background: var(--primary); color: var(--on-primary, #fff);
 }
 .player .cbtns #btn-play:hover { background: var(--primary-dark, var(--primary)); color: var(--on-primary, #fff); }
+/* v0.21.2：迁入播放键组的模式 / 队列键沿用 28px 紧凑档，并保留激活态高亮。 */
+.player .cbtns #btn-mode,
+.player .cbtns #btn-queue {
+  width: 28px; height: 28px; min-width: 28px; border-radius: 50%;
+  background: transparent; box-shadow: none; color: var(--text-soft);
+}
+.player .cbtns #btn-mode.is-active,
+.player .cbtns #btn-queue.is-active {
+  background: var(--chip-bg); color: var(--primary);
+}
 /* 进度条：3px 渐变轨道 + hover/focus 才显形的圆点；--p 由 timeupdate 顺带写入。 */
 #seek {
   flex: 1; min-width: 60px; height: 16px;
@@ -1273,18 +1231,6 @@ input[type="radio"], input[type="checkbox"] {
 .eq-quick-body .eq-actions { justify-content: flex-end; margin-top: 8px; }
 #btn-eq.is-active, #btn-lyrics.is-active { color: var(--primary); }
 
-/* ---------- 布局风格选择 ---------- */
-/* 每个页面一行：页面名 + 「横向 / 纵向」分段控件。 */
-.layout-style-list { display: flex; flex-direction: column; gap: 10px; }
-.layout-style-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 12px; border: 1px solid var(--divider); border-radius: 10px;
-  background: var(--surface-2);
-}
-.layout-style-label { font-size: 14px; }
-.layout-style-row .seg { flex: none; }
-.layout-style-row .seg-btn { padding: 6px 16px; }
-
 /* ---------- 列宽比例显示 ---------- */
 .col-width-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--divider); border-radius: 10px; overflow: hidden; }
 .col-width-list li {
@@ -1740,7 +1686,7 @@ body.pane-resizing { cursor: col-resize; user-select: none; }
    每栏唯一，贴在该栏与相邻栏之间的 12px 间隙上，从栏顶贯穿到栏底，箭头垂直居中。
    仍是各栏内 position:absolute（不复活 v0.7.1 的 .edge-handle flex 直接子项，故不占布局宽度），
    相对所属栏定位 → 折叠、窗口缩放都不漂移，收起态窄条里也常驻可点。
-   纵向布局时详情区是水平条，该钮随之转为横贯全宽的水平细条（箭头 ⌃/⌄）。
+   v0.21.0 起仅一级栏与二级栏保留该细条（共 4 条），统一左右箭头。
    宽度统一由 --pane-rail-w 控制（默认 12px；改成 28px 即为加粗版，一处即可切换）。 */
 .pane-handle {
   position: absolute; z-index: 5;
@@ -1765,10 +1711,6 @@ body.pane-resizing { cursor: col-resize; user-select: none; }
 }
 .pane-handle:hover::after,
 .pane-handle:focus-visible::after { opacity: 1; visibility: visible; }
-/* 纵向布局的水平细条：气泡改到细条下方，避免盖住歌曲详情内容。 */
-body.detail-inline .detail-handle::after {
-  left: 50%; top: calc(100% + 8px); transform: translateX(-50%);
-}
 .pane-mini-icon { display: none; font-size: 20px; text-align: center; color: var(--primary); padding: 10px 0; }
 /* 收起态：栏体整体隐藏（宽 / 内边距 / 边框 / 背景全部归零），只留栏间间隙里那条
    贯穿全高细条作为唯一展开入口 —— 把宽度全部让给歌曲列表（FR-25 第五轮·第二轮反馈）。 */
@@ -1785,16 +1727,6 @@ body.group-collapsed .pl-sidebar .pl-sidebar-head,
 body.group-collapsed .pl-sidebar .pl-list,
 body.group-collapsed .pl-sidebar .pane-resizer,
 body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
-
-/* ============================================================
-   FR-25 第五轮：歌曲信息栏收缩（右侧独立栏 + 纵向内联条，含专辑封面）
-   收起后该栏留 48px 窄条，唯一展开入口是贯穿全高的细条（不再嵌在内容里）。
-   ============================================================ */
-.detail-pane-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-bottom: 12px; font-size: 13px; font-weight: 600; color: var(--text-soft);
-}
-.detail-pane > .pane-mini-icon { display: none; }
 
 /* ============================================================
    交互增强 b 级：窗口与托盘开关（设置 → 界面）
@@ -1815,34 +1747,9 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .ap-tray-hint:empty { display: none; }
 .ap-tray-hint.warn { color: #c0392b; }
 /* 贯穿全高细条：相对所属栏（position:relative）绝对定位，外移一个 --pane-rail-w
-   正好落在该栏与相邻栏的 12px 间隙上，不占布局宽度、不压列表文字与计数徽标。
-   一级栏/二级栏贴右间隙、详情栏贴左间隙；折叠前后横向偏移恒定。 */
+   正好落在该栏与相邻栏的 12px 间隙上，不占布局宽度、不压列表文字与计数徽标。 */
 #handle-sidebar,
 .pane-handle.group-handle { right: calc(-1 * var(--pane-rail-w)); }
-.detail-handle { left: calc(-1 * var(--pane-rail-w)); }
-/* 纵向布局：详情按钮被移到当前页内联水平条，转为横贯全宽的水平细条贴在条下缘，
-   正好夹在「歌曲详情」与「歌曲列表」之间（不是压在详情上面），箭头 ⌃/⌄ 居中。
-   absolute 不参与流、不加额外 padding → 表头不被往下挤（FR-25 第五轮·表头真机反馈）。 */
-body.detail-inline .detail-handle {
-  left: 0; right: 0; bottom: 0; top: auto;
-  width: auto; height: var(--pane-rail-w);
-}
-/* 收起态：详情栏整体隐藏，只留左间隙里的贯穿全高细条。
-   .detail-scroll 仍是独立滚动容器，栏本体 overflow:visible 让栏外细条可见。 */
-body.detail-collapsed .detail-pane {
-  width: 0; min-width: 0; min-height: 0; padding: 0; border: 1px solid transparent; box-shadow: none; background: transparent;
-}
-body.detail-collapsed .detail-pane .detail-pane-head,
-body.detail-collapsed .detail-pane .cover,
-body.detail-collapsed .detail-pane .detail-fields,
-body.detail-collapsed .detail-pane .detail-scroll,
-body.detail-collapsed .detail-pane .pane-mini-icon { display: none; }
-/* 纵向布局的内联详情条同样收起：压成 12px 高，只留底部横贯全宽的水平细条。 */
-body.detail-collapsed .inline-detail {
-  height: var(--pane-rail-w); min-height: 0; padding: 0; border: 0; background: transparent;
-}
-body.detail-collapsed .inline-detail > *:not(.pane-handle) { display: none; }
-body.detail-collapsed .inline-detail::before { display: none; }
 /* 表头右键定位到「歌曲列表显示项」时的短暂高亮。 */
 #settings-modal .settings-section.focus-flash { animation: settings-focus-flash 1.8s ease-out; }
 @keyframes settings-focus-flash {
@@ -1853,12 +1760,11 @@ body.detail-collapsed .inline-detail::before { display: none; }
    静音键与播放栏工具组四枚按钮统一 28px（原 32px 比其它按钮高一截）。 */
 .volume-mute-btn { width: 28px; height: 28px; padding: 0; font-size: 14px; flex: none; }
 #volume { width: 92px; flex: none; accent-color: var(--primary); height: 6px; cursor: pointer; }
-/* #35：断点值必须比默认 260px 更窄，否则窄屏反而比默认态更宽（倒挂）。
-   v0.12.15：三列布局下列宽必须与文字区同步收窄，否则留白会把 T3 的 <=14px 间隙撑破。
-   v0.12.17：默认左列 176 → 260，此处同步 140 → 180。 */
+/* #35：断点值必须比默认 316px 更窄，否则窄屏反而比默认态更宽（倒挂）。
+   v0.21.2：默认左列 316px（含 44px 封面），窄屏同步 180 → 240px。 */
 @media (max-width: 1000px) {
-  .player { grid-template-columns: 180px minmax(0, 1fr) auto; }
-  .player-info { width: 180px; }
+  .player { grid-template-columns: 240px minmax(0, 1fr) auto; }
+  .player-info { width: 240px; }
   .controls { gap: 4px; }
   #volume { width: 64px; }
 }
@@ -2381,6 +2287,68 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 .pill-count { font-variant-numeric: tabular-nums; font-weight: 600; }
 .pill-status { color: var(--text-soft); }
 @media (prefers-reduced-motion: reduce) { .progress-pill { transition: none; } }
+
+/* ============================================================
+   v0.21.1 歌曲信息浮窗（hover / 键盘焦点共用）
+   连续平面语言：实底 + 0.5px 分隔线 + 圆角令牌；价格标签式质量标识。
+   pointer-events:none 保证浮窗不拦截点击、滚动与右键菜单。
+   ============================================================ */
+.track-hover-card {
+  position: fixed; z-index: 80; pointer-events: none;
+  width: 300px; max-width: calc(100vw - 24px);
+  padding: 12px 14px;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px 12px;
+  background: var(--surface); color: var(--text);
+  border: 0.5px solid var(--divider-strong); border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  font-size: 12px; line-height: 1.55;
+  animation: thc-in .16s ease-out;
+}
+.track-hover-card[hidden] { display: none; }
+@keyframes thc-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.thc-cover {
+  grid-row: span 2; width: 44px; height: 44px; overflow: hidden;
+  border-radius: var(--radius-sm); background: var(--surface-2);
+  border: 0.5px solid var(--divider);
+}
+.thc-cover[hidden] { display: none; }
+.thc-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thc-main { min-width: 0; }
+.thc-title {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  font-size: 13px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.thc-quality {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: var(--primary-soft);
+  /* WCAG AA：主色浅底上的文字需 ≥4.5:1，故在 --primary-dark 基础上再压暗。 */
+  color: color-mix(in srgb, var(--primary-dark) 82%, #000);
+  font-size: 11px; font-weight: 600; line-height: 1.5;
+}
+.thc-meta {
+  color: var(--text-soft); font-size: 11px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.thc-specs {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 14px; padding-top: 8px; border-top: 0.5px solid var(--divider);
+}
+.thc-spec { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.thc-spec-label { flex: none; color: var(--text-soft); }
+.thc-spec-value {
+  min-width: 0; text-align: right; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.thc-foot {
+  grid-column: 1 / -1; padding-top: 6px; border-top: 0.5px solid var(--divider);
+  color: var(--text-soft); font-size: 11px;
+}
+/* WCAG 2.4.7：可聚焦歌曲行必须有可见焦点环（键盘用户靠 Tab 触发信息浮窗）。 */
+.track-table tbody tr[data-id]:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: -2px;
+}
+@media (prefers-reduced-motion: reduce) { .track-hover-card { animation: none; } }
 
 /* 曲源总览：工具栏 / 发现提示 / 6 列表格，全部在 .settings-content 内部滚动 */
 .ov-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }

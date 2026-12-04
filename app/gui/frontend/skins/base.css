@@ -1478,7 +1478,13 @@ html.has-accent .pl-sidebar {
 #settings-modal .directory-picker input { height: 38px; font-size: 13px; background: var(--panel-bg-2); }
 #settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
 #settings-modal .seg { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
-#settings-modal .seg-btn.active,
+/* v0.20.14 回归修复：分段选中态恢复 UI_STYLE §6「实心主色 + 白字」蓝色高亮
+   （v0.20.13 误用 12% 淡底覆盖，ID 特异性压掉 modern.css:560 的实心高亮）；
+   用 --bg-alpha 让实心蓝随界面透明度同步半透明，高亮不丢。tab 仍保持淡底描边。 */
+#settings-modal .seg-btn.active {
+  background: color-mix(in srgb, var(--primary) var(--bg-alpha, 100%), transparent);
+  color: var(--on-primary, #fff); box-shadow: none; font-weight: 600;
+}
 #settings-modal .settings-tab.active { background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg)); }
 #settings-modal .settings-tab:hover { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
 /* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */

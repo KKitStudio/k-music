@@ -3488,8 +3488,14 @@ document.addEventListener('scroll', (e) => {
   // 随后苏醒派发残留 scroll（target=#settings-modal .settings-content），被本捕获监听
   // 当成用户滚动误关刚打开的右键菜单（F2 间歇 FAIL，诊断 menuHidden=true）。
   // 真正的用户滚轮发生在可见元素上，不受影响；菜单打开期间设置面板应不可见。
+  // v0.20.4b：防御纵深——右键菜单打开期间，设置面板派生的任何 scroll 一律忽略。
+  // 实测 v0.20.4 的 hidden 检查仍有缝隙（E10→F 组间 cancelSettingsProgrammaticScroll
+  // 的 instant scrollTo 自身派发、挂起动画苏醒等时序路径），间歇误关菜单；真机语义
+  // 上菜单开着时设置面板必隐藏、其 scroll 必为程序残留，忽略 100% 安全。
   const t = e.target;
   if (t && t.closest && t.closest('#settings-modal')) {
+    const menu = $('track-context-menu');
+    if (menu && !menu.hidden) return;
     const modal = $('settings-modal');
     if (modal && modal.hidden) return;
   }
@@ -6854,17 +6860,18 @@ function radixAccent(hex, theme) {
 // v0.13.0：主题色预设改用 Radix UI Colors 3.0.0 官方 9 阶（实心色）。
 // 选中任一色系后由 radixAccent() 套用该色系明/暗各 12 阶全套令牌。
 // UI STYLE：hex 不再硬编码复制，统一取自 radix.js 色表 9 阶（单一事实源）。
-// v0.15.5：色板按暖→冷重排为 7 色；去掉纯灰 NEUTRAL，银灰 slate 改名「灰」，暖白 sand 色值不变。
-// 顺序（暖→冷）：暖棕 tomato / 暖白 sand / 绿 green / 青 cyan / 蓝 blue / 紫 violet / 灰 slate。
+// v0.15.5：色板按暖→冷重排；去掉纯灰 NEUTRAL，银灰 slate 改名「灰」，暖白 sand 色值不变。
 // radix.js::map() 对精确 hex 命中色系，低饱和灰预设不会被近似规则误判为 gray。
+// v0.20.6：色板首位新增「默认」（hex 空串 = 无主题色：出厂深底侧栏 #222/#191919 + CSS 默认蓝），
+// 同时移除「灰」slate——出厂深底观感取代之；slate 色阶保留在 radix.js 供自定义取色近似映射。
 const ACCENT_PRESETS = [
+  { name: '默认', hex: '' },
   { name: '暖棕', hex: RADIX.SCALES.tomato.light[8], scale: 'tomato' },
   { name: '暖白', hex: RADIX.SCALES.sand.light[8], scale: 'sand' },
   { name: '绿', hex: RADIX.SCALES.green.light[8], scale: 'green' },
   { name: '青', hex: RADIX.SCALES.cyan.light[8], scale: 'cyan' },
   { name: '蓝', hex: RADIX.SCALES.blue.light[8], scale: 'blue' },
   { name: '紫', hex: RADIX.SCALES.violet.light[8], scale: 'violet' },
-  { name: '灰', hex: RADIX.SCALES.slate.light[8], scale: 'slate' },
 ];
 
 // 预设皮肤：CSS 渐变（背景素材，非控件色，保留视觉）；预置主题色取自 Radix 色表 9 阶。
@@ -7230,7 +7237,8 @@ function renderAppearanceUI() {
     ACCENT_PRESETS.forEach((p) => {
       const el = document.createElement('button');
       el.className = 'swatch'; el.type = 'button'; el.title = p.name;
-      el.style.background = p.hex; el.dataset.hex = p.hex;
+      el.style.background = p.hex || '#222222'; // 「默认」色块用出厂深底示意（点击清空 accent）
+      el.dataset.hex = p.hex;
       el.addEventListener('click', () => {
         const aa = loadAppearance();
         aa.accent = p.hex;
@@ -7241,10 +7249,12 @@ function renderAppearanceUI() {
     });
   }
   const curAccent = (a.skin && a.skin.enabled && a.skin.accent)
-    ? a.skin.accent : (a.accent || RADIX.SCALES.blue.light[8]);
+    ? a.skin.accent : (a.accent || '');
   if (sw) sw.querySelectorAll('.swatch').forEach((el) => {
+    const isDefault = el.dataset.hex === '';
     el.classList.toggle('active', !(a.skin && a.skin.enabled) &&
-      !!curAccent && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
+      (isDefault ? curAccent === ''
+                 : curAccent !== '' && curAccent.toLowerCase() === el.dataset.hex.toLowerCase()));
   });
   const cc = $('ap-accent-custom');
   if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#0090ff';

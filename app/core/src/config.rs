@@ -644,12 +644,12 @@ pub struct UiConfig {
     /// 主题模式：light(浅色) / system(跟随系统) / dark(暗色)。默认 light（v0.11.4 起，用户要求首屏浅色）。
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// 手动主题色（#RRGGBB，空串表示用各布局皮肤的出厂默认色）。
+    /// 手动主题色（#RRGGBB，空串 = 无主题色：侧栏走出厂纯深底 #222/#191919，按钮用 CSS 默认蓝）。
     /// #37 起恢复消费：前端写 `--primary` / `--primary-dark`，并同步原生标题栏颜色。
-    /// 默认 Radix blue 9 #0090ff（与 modern.css 出厂色一致），作为清除背景皮肤后的回退强调色。
+    /// v0.20.6 起出厂默认改为空串（= README 界面预览同款深底侧栏）；选色后走 has-accent 染色。
     #[serde(default = "default_accent")]
     pub accent: String,
-    /// 皮肤类型：""(无皮肤) / preset(预设渐变) / custom(自定义图片)。默认 preset（深海蓝背景）。
+    /// 皮肤类型：""(无皮肤) / preset(预设渐变) / custom(自定义图片)。v0.20.6 起出厂默认 ""（无皮肤，与界面预览一致）。
     #[serde(default = "default_skin_type")]
     pub skin_type: String,
     /// 预设皮肤 id（仅 skin_type=preset 有效，如 aurora / sakura / mint / purple / ocean）。默认 ocean。
@@ -1186,14 +1186,14 @@ pub const THEME_MODES: [&str; 3] = ["light", "system", "dark"];
 fn default_theme() -> String {
     "light".to_string()
 }
-/// 手动主题色出厂默认：Radix blue 9 #0090ff（与 modern.css 出厂色、色板蓝预设同源）。
-/// 作为清除背景皮肤后的回退强调色（空串会退回到各布局皮肤 CSS 出厂色，故此处显式给出）。
+/// 手动主题色出厂默认：空串 = 无主题色（v0.20.6 起，出厂深底侧栏 + CSS 默认蓝按钮，即界面预览同款）。
+/// 选色后走 has-accent 染色；色板「默认」项即写回空串。
 fn default_accent() -> String {
-    "#0090ff".to_string()
+    String::new()
 }
-/// 背景皮肤类型出厂默认：preset（深海蓝渐变背景）。
+/// 背景皮肤类型出厂默认：空串 = 无皮肤（v0.20.6 起，深海蓝仍为预设渐变首项，用户可随时开启）。
 fn default_skin_type() -> String {
-    "preset".to_string()
+    String::new()
 }
 /// 背景皮肤预设 id 出厂默认：ocean（深海蓝）。
 fn default_skin_preset() -> String {
@@ -1203,7 +1203,7 @@ fn default_skin_preset() -> String {
 fn default_skin_accent() -> String {
     "#0090ff".to_string()
 }
-/// 出厂即携带完整外观方案（modern + 深海蓝 + 图标蓝），首跑须保留默认而非清空。
+/// 出厂外观方案 v0.20.6 起 = modern + 无皮肤 + 无主题色（深底侧栏），首跑须保留默认而非清空。
 fn default_appearance_saved() -> bool {
     true
 }

@@ -11,6 +11,10 @@
   --font-text: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --bg: #f6f7f9;
   --bg-grad: linear-gradient(180deg, #fbfcfd 0%, #eef1f6 100%);
+  /* v0.20.11：随 --bg-alpha 透明的背景渐变（html 透明后由 body 绘制，透出桌面） */
+  --bg-grad-a: linear-gradient(180deg,
+    color-mix(in srgb, #fbfcfd var(--bg-alpha, 100%), transparent) 0%,
+    color-mix(in srgb, #eef1f6 var(--bg-alpha, 100%), transparent) 100%);
   --surface: #ffffff;
   --surface-2: #f2f4f8;
   --surface-glass: rgba(255, 255, 255, 0.62);
@@ -56,6 +60,9 @@
 [data-theme="dark"] {
   --bg: #0e1220;
   --bg-grad: linear-gradient(180deg, #121830 0%, #0b0f1c 100%);
+  --bg-grad-a: linear-gradient(180deg,
+    color-mix(in srgb, #121830 var(--bg-alpha, 100%), transparent) 0%,
+    color-mix(in srgb, #0b0f1c var(--bg-alpha, 100%), transparent) 100%);
   --surface: #171c2b;
   --surface-2: #1d2334;
   --surface-glass: rgba(20, 26, 42, 0.60);
@@ -87,10 +94,12 @@ html, body {
   font-family: var(--font-text);
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  background: var(--bg-grad);
-  background-attachment: fixed;
 }
-body { display: flex; flex-direction: column; overflow: hidden; }
+/* v0.20.11 根因修复：html 旧有 background:var(--bg-grad)（不透明渐变）铺满视口，
+   即使 body/面板半透明、WebView2 背景透明，也被 html 这层挡住看不到桌面。
+   html 必须透明；半透明底色统一由 body（modern.css）消费 --bg-alpha 绘制。 */
+html { background: transparent; }
+body { background: var(--bg-grad); background-attachment: fixed; display: flex; flex-direction: column; overflow: hidden; }
 
 /* 平滑切换主题 */
 body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,

@@ -119,8 +119,10 @@ html.skin-modern.has-accent[data-radix-scale="sand"] {
    ============================================================ */
 html.skin-modern body {
   padding-left: var(--rail-w);
-  /* v0.20.8：窗口固定 transparent；背景不透明度由 --bg-alpha 控制（40%-100%），透出桌面。 */
-  background: color-mix(in srgb, var(--bg) var(--bg-alpha, 100%), transparent);
+  /* v0.20.11：窗口 + html 均透明，body 用带 alpha 的渐变（--bg-grad-a）透出桌面；
+     100% 时视觉等于原 --bg-grad，低 alpha 时桌面透出。 */
+  background: var(--bg-grad-a);
+  background-attachment: fixed;
 }
 /* rail 的连续深色底由 html 伪元素提供（绝不占用 body::before —— 它专属皮肤图底层）。
    这样左下角（播放器左侧）也保持 rail 深色，与重设计稿 rail 跨两行一致。 */

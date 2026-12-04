@@ -450,10 +450,9 @@ pub fn run() {
                 // transparent setter）；毛玻璃主题靠 setEffects() 运行期开 Acrylic 透出桌面，
                 // 实心 / 伪 3D 主题由 CSS 铺满不透明底色遮住。不可延后到切换时设置。
                 .transparent(true)
-                // v0.20.10 根因修复：.transparent(true) 只启用窗口分层合成，WebView2 默认
-                // 背景仍是不透明画布，会挡住 CSS 的半透明面板（演示环境无 WebView 故看不出）。
-                // Windows 上 alpha≠0 会被忽略，必须传全透明 (0,0,0,0) 才真正透出桌面。
-                .background_color(tauri::utils::config::Color(0, 0, 0, 0))
+                // v0.20.11：wry 在 transparent 时自动把 WebView2 背景设为全透明
+                // （webview2/mod.rs:473 SetDefaultBackgroundColor(0,0,0,0)），
+                // 无需也无法通过 .background_color() 覆盖（该调用在 transparent 分支被忽略）。
                 // 重设计布局在 1280x720 以下必然溢出换行；这是「能显示全」的硬下限。
                 .min_inner_size(window_state::MIN_W as f64, window_state::MIN_H as f64)
                 // 先隐藏：定位 / 恢复尺寸 / 最大化完成后再显示，避免位置跳变被看见。

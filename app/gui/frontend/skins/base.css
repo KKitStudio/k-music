@@ -52,7 +52,7 @@
   --th-bg: #f3f5fa;
   /* FR-29：两个可调外观数值。JS 会把配置值写到 :root 行内覆盖这两个默认值；
      首屏脚本先预设同值，避免 styles.css 默认帧与配置帧之间可见跳变。 */
-  --lyrics-alpha: 82%;
+  --lyrics-alpha: 80%;
   --skin-blur: 18px;
 }
 
@@ -888,7 +888,7 @@ body.col-resizing * { cursor: col-resize !important; }
   /* FR-29：底色半透明（--lyrics-alpha 由设置页滑块控制），再叠一层毛玻璃保证文字可读。
      先写不透明兜底，老 WebView2 不支持 color-mix 时退回实心面板而不是透明到看不清。 */
   background: var(--surface);
-  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 82%), transparent);
+  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 80%), transparent);
   backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   border: 1px solid var(--divider);
@@ -925,7 +925,7 @@ body.col-resizing * { cursor: col-resize !important; }
   /* 与 .lyrics-drawer 同一套 FR-29 半透明规则：皮肤图仍从 body::before 底层透出。
      先写不透明兜底，老 WebView2 不支持 color-mix 时退回实心面板。 */
   background: var(--surface);
-  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 82%), transparent);
+  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 80%), transparent);
   backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   border-bottom: 1px solid var(--divider);
@@ -1390,7 +1390,7 @@ html.has-accent .pl-sidebar {
 #settings-modal .settings-head {
   flex: none; display: flex; align-items: center; gap: 16px;
   padding: 18px 24px; border-bottom: 1px solid var(--divider);
-  background: var(--surface-2); cursor: move;
+  background: var(--panel-bg-2); cursor: move;
 }
 #settings-modal .settings-head button { cursor: pointer; }
 #settings-modal .settings-head-text { flex: 1; min-width: 0; }
@@ -1401,7 +1401,7 @@ html.has-accent .pl-sidebar {
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
   flex: none; width: 176px; padding: 14px 10px;
-  border-right: 1px solid var(--divider); background: var(--surface-2);
+  border-right: 1px solid var(--divider); background: var(--panel-bg-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
 }
 #settings-modal .settings-tab {
@@ -1436,7 +1436,7 @@ html.has-accent .pl-sidebar {
 #settings-modal .settings-section:first-of-type {
   padding: 16px 14px; margin: 0 0 14px; border-top: none;
   border: 1px solid var(--divider); border-radius: 12px;
-  background: var(--surface); box-shadow: var(--shadow-sm);
+  background: var(--panel-bg); box-shadow: var(--shadow-sm);
 }
 #settings-modal .settings-section:last-child { margin-bottom: 0; }
 #settings-modal .settings-section h4 {
@@ -1474,13 +1474,18 @@ html.has-accent .pl-sidebar {
   width: 100px; height: var(--btn-h-sm); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
-#settings-modal .directory-picker input { height: 38px; font-size: 13px; }
+/* v0.20.13：设置面板内所有底色统一随界面透明度半透明（逐条改，不用变量重定向避免自引用） */
+#settings-modal .directory-picker input { height: 38px; font-size: 13px; background: var(--panel-bg-2); }
 #settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
+#settings-modal .seg { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
+#settings-modal .seg-btn.active,
+#settings-modal .settings-tab.active { background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg)); }
+#settings-modal .settings-tab:hover { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
 /* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */
 #settings-modal .directory-picker .src-pick-btn {
   flex: none; width: 38px; height: 38px; padding: 0; line-height: 1;
   font-size: 16px; letter-spacing: 1px; color: var(--text-soft);
-  background: var(--surface-2); border: 0.5px solid var(--divider); border-radius: 8px;
+  background: var(--panel-bg-2); border: 0.5px solid var(--divider); border-radius: 8px;
   cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out;
 }
 #settings-modal .directory-picker .src-pick-btn:hover,

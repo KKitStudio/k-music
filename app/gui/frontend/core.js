@@ -6836,7 +6836,8 @@ async function applyScheme() {
 const APPEARANCE_KEY = 'kqk_appearance';
 
 // FR-29 数值范围（与 config.rs 的常量保持一致；前端先钳一次，后端再钳一次）。
-const LYRICS_OPACITY_MIN = 40, LYRICS_OPACITY_MAX = 100, LYRICS_OPACITY_DEFAULT = 82;
+// v0.20.13：默认 80 落在 4 档（100/80/60/40）上，与分段控件一致（原 82 非档位）。
+const LYRICS_OPACITY_MIN = 40, LYRICS_OPACITY_MAX = 100, LYRICS_OPACITY_DEFAULT = 80;
 const SKIN_BLUR_MIN = 0, SKIN_BLUR_MAX = 40, SKIN_BLUR_DEFAULT = 18;
 // v0.20.8：主题风格与背景通透度（安全下限 40 与 config.rs 同源）。
 const VISUAL_THEMES = ['solid', 'glass', 'scifi'];
@@ -7287,15 +7288,11 @@ function renderAppearanceUI() {
 
   // v0.20.8：皮肤背景 UI 已删除，不再渲染缩略图与说明。
 
-  // FR-29 两个数值滑块：既回显配置读回值，也回显拖动过程中的即时值。
-  const lo = $('ap-lyrics-opacity'), loOut = $('ap-lyrics-opacity-value');
-  const lv = clampLyricsOpacity(a.lyricsOpacity);
-  if (lo) lo.value = String(lv);
-  if (loOut) loOut.textContent = lv + '%';
-  const ba = $('ap-bg-alpha'), baOut = $('ap-bg-alpha-value');
-  const av = clampBgAlpha(a.bgAlpha);
-  if (ba) ba.value = String(av);
-  if (baOut) baOut.textContent = av + '%';
+  // v0.20.13：两个透明度改为 4 档分段，回显最近档位（配置值可能来自旧滑块非档位值）。
+  const snapAlpha = (v) => [100, 80, 60, 40].reduce((best, x) =>
+    Math.abs(x - v) < Math.abs(best - v) ? x : best, 100);
+  syncSegGroup('ap-bg-alpha-seg', 'alpha', String(snapAlpha(clampBgAlpha(a.bgAlpha))));
+  syncSegGroup('ap-lyrics-opacity-seg', 'opacity', String(snapAlpha(clampLyricsOpacity(a.lyricsOpacity))));
   // 交互增强 b 级：托盘开关回显。
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
   if (ctt) ctt.checked = !!state.closeToTray;
@@ -7362,40 +7359,23 @@ function initAppearanceEvents() {
     a.accent = e.target.value;
     saveAppearance(a); applyAppearance(); renderAppearanceUI();
   });
-  // FR-29 / v0.20.10：两个数值滑块。input 连续触发（每帧数十次），只走轻路径：
-  // 写 localStorage（saveAppearance 内部 200ms 防抖落盘）+ 设对应 CSS 令牌 + 同步读数；
-  // 不跑 applyAppearance() 全量（Radix 19 派生变量 + getComputedStyle + 标题栏色 POST），
-  // 避免每帧一次 HTTP + 全量样式重算造成拖动卡顿。change（松手）时才完整同步一次。
-  const bindRange = (inputId, outputId, key, clamp, suffix, cssVar) => {
-    const input = $(inputId), out = $(outputId);
-    if (!input) return;
-    let pending = null, timer = 0;
-    const flush = () => {
-      timer = 0;
-      if (pending === null) return;
-      document.documentElement.style.setProperty(cssVar, pending + '%');
-      pending = null;
-    };
-    input.addEventListener('input', (e) => {
-      const v = clamp(e.target.value);
+  // v0.20.13：两个透明度统一 4 档分段（100/80/60/40）。点按一次写一次，
+  // 无高频 input，彻底规避透明窗口下拖动重绘卡顿；回显走 renderAppearanceUI。
+  const bindAlphaSeg = (segId, dataKey, field, clamp) => {
+    const seg = $(segId);
+    if (!seg) return;
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('.seg-btn');
+      if (!b || !seg.contains(b)) return;
       const a = loadAppearance();
-      a[key] = v;
+      a[field] = clamp(b.dataset[dataKey]);
       saveAppearance(a);
-      if (out) out.textContent = v + suffix;
-      // setTimeout(0) 宏任务节流：同一帧多次 input 合并成一次 CSS 变量写入，
-      // 避免 24 处 color-mix 引用被高频触发重绘（拖动卡顿根因）。
-      pending = v;
-      if (!timer) timer = setTimeout(flush, 0);
-    });
-    input.addEventListener('change', () => {
-      // 松手后完整应用一次：先冲刷待写值，再跑 applyAppearance 同步标题栏色/配置。
-      if (timer) clearTimeout(timer);
-      flush();
       applyAppearance();
+      renderAppearanceUI();
     });
   };
-  bindRange('ap-lyrics-opacity', 'ap-lyrics-opacity-value', 'lyricsOpacity', clampLyricsOpacity, '%', '--lyrics-alpha');
-  bindRange('ap-bg-alpha', 'ap-bg-alpha-value', 'bgAlpha', clampBgAlpha, '%', '--bg-alpha');
+  bindAlphaSeg('ap-bg-alpha-seg', 'alpha', 'bgAlpha', clampBgAlpha);
+  bindAlphaSeg('ap-lyrics-opacity-seg', 'opacity', 'lyricsOpacity', clampLyricsOpacity);
 
   // v0.20.8：主题风格 / 列表密度分段按钮（布局按钮已删，恒 modern）。
   const visualSeg = $('ap-visual-theme');

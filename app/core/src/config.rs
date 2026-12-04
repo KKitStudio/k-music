@@ -416,10 +416,11 @@ pub const GROUP_WIDTH_DEFAULT: u32 = 230;
 pub const VOLUME_DEFAULT: u32 = 100;
 
 // ---- FR-29：歌词面板不透明度 / 皮肤背景模糊（app 级 [ui]，不随曲库切换）----
-/// 歌词面板不透明度（%）：下限 40（低于此值文字不可读）、上限 100（完全不透明）、默认 82。
+/// 歌词面板不透明度（%）：下限 40（低于此值文字不可读）、上限 100（完全不透明）、默认 80。
+/// v0.20.13：默认落在 4 档（100/80/60/40）上，与分段控件一致。
 pub const LYRICS_OPACITY_MIN: u32 = 40;
 pub const LYRICS_OPACITY_MAX: u32 = 100;
-pub const LYRICS_OPACITY_DEFAULT: u32 = 82;
+pub const LYRICS_OPACITY_DEFAULT: u32 = 80;
 /// 皮肤背景图模糊半径（px）：0 = 不模糊、上限 40（再大已无视觉收益且徒增 GPU 开销）、默认 18。
 pub const SKIN_BLUR_MIN: u32 = 0;
 pub const SKIN_BLUR_MAX: u32 = 40;
@@ -725,7 +726,7 @@ pub struct UiConfig {
     #[serde(default)]
     pub detail_collapsed: bool,
     // ---- FR-29：歌词半透明 + 皮肤底层模糊（两项均可在「设置 → 外观」拖动滑块）----
-    /// 歌词面板背景不透明度（%），[40, 100]，默认 82。只影响面板底色，不影响文字。
+    /// 歌词面板背景不透明度（%），[40, 100]，默认 80（4 档之一）。只影响底色，不影响文字。
     #[serde(default = "default_lyrics_opacity", deserialize_with = "de_ui_u32")]
     pub lyrics_opacity: u32,
     /// 皮肤背景图模糊半径（px），[0, 40]，默认 18。0 = 原图直出。

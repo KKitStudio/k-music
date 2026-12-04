@@ -11,9 +11,19 @@
   --font-text: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --bg: #f6f7f9;
   --bg-grad: linear-gradient(180deg, #fbfcfd 0%, #eef1f6 100%);
+  /* v0.20.11：随 --bg-alpha 透明的背景渐变（html 透明后由 body 绘制，透出桌面） */
+  --bg-grad-a: linear-gradient(180deg,
+    color-mix(in srgb, #fbfcfd var(--bg-alpha, 100%), transparent) 0%,
+    color-mix(in srgb, #eef1f6 var(--bg-alpha, 100%), transparent) 100%);
   --surface: #ffffff;
   --surface-2: #f2f4f8;
   --surface-glass: rgba(255, 255, 255, 0.62);
+  /* v0.20.8：背景通透度（40%-100%，首屏脚本/core.js 覆盖；40% 为安全下限） */
+  --bg-alpha: 100%;
+  /* v0.20.9：面板背景层统一令牌——引用未被覆盖的 --surface，随 --bg-alpha 重算透出桌面。
+     禁止在主题覆盖里改 --surface 自身（自引用会导致计算无效，v0.20.8 bug 根因）。 */
+  --panel-bg: color-mix(in srgb, var(--surface) var(--bg-alpha, 100%), transparent);
+  --panel-bg-2: color-mix(in srgb, var(--surface-2) var(--bg-alpha, 100%), transparent);
   --primary: #4f7cff;
   --primary-dark: #3a66e8;
   --primary-soft: #eaf0ff;
@@ -42,7 +52,7 @@
   --th-bg: #f3f5fa;
   /* FR-29：两个可调外观数值。JS 会把配置值写到 :root 行内覆盖这两个默认值；
      首屏脚本先预设同值，避免 styles.css 默认帧与配置帧之间可见跳变。 */
-  --lyrics-alpha: 82%;
+  --lyrics-alpha: 80%;
   --skin-blur: 18px;
 }
 
@@ -50,6 +60,9 @@
 [data-theme="dark"] {
   --bg: #0e1220;
   --bg-grad: linear-gradient(180deg, #121830 0%, #0b0f1c 100%);
+  --bg-grad-a: linear-gradient(180deg,
+    color-mix(in srgb, #121830 var(--bg-alpha, 100%), transparent) 0%,
+    color-mix(in srgb, #0b0f1c var(--bg-alpha, 100%), transparent) 100%);
   --surface: #171c2b;
   --surface-2: #1d2334;
   --surface-glass: rgba(20, 26, 42, 0.60);
@@ -81,10 +94,12 @@ html, body {
   font-family: var(--font-text);
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  background: var(--bg-grad);
-  background-attachment: fixed;
 }
-body { display: flex; flex-direction: column; overflow: hidden; }
+/* v0.20.11 根因修复：html 旧有 background:var(--bg-grad)（不透明渐变）铺满视口，
+   即使 body/面板半透明、WebView2 背景透明，也被 html 这层挡住看不到桌面。
+   html 必须透明；半透明底色统一由 body（modern.css）消费 --bg-alpha 绘制。 */
+html { background: transparent; }
+body { background: var(--bg-grad); background-attachment: fixed; display: flex; flex-direction: column; overflow: hidden; }
 
 /* 平滑切换主题 */
 body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
@@ -873,7 +888,7 @@ body.col-resizing * { cursor: col-resize !important; }
   /* FR-29：底色半透明（--lyrics-alpha 由设置页滑块控制），再叠一层毛玻璃保证文字可读。
      先写不透明兜底，老 WebView2 不支持 color-mix 时退回实心面板而不是透明到看不清。 */
   background: var(--surface);
-  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 82%), transparent);
+  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 80%), transparent);
   backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   border: 1px solid var(--divider);
@@ -910,7 +925,7 @@ body.col-resizing * { cursor: col-resize !important; }
   /* 与 .lyrics-drawer 同一套 FR-29 半透明规则：皮肤图仍从 body::before 底层透出。
      先写不透明兜底，老 WebView2 不支持 color-mix 时退回实心面板。 */
   background: var(--surface);
-  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 82%), transparent);
+  background: color-mix(in srgb, var(--surface) var(--lyrics-alpha, 80%), transparent);
   backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   border-bottom: 1px solid var(--divider);
@@ -969,7 +984,8 @@ body.col-resizing * { cursor: col-resize !important; }
 }
 .modal-mask[hidden] { display: none; }
 .modal {
-  background: var(--surface); color: var(--text); border-radius: 16px; padding: 26px; width: 320px;
+  /* v0.20.12：设置面板与主界面同步半透明（随 --bg-alpha 透出桌面） */
+  background: var(--panel-bg); color: var(--text); border-radius: 16px; padding: 26px; width: 320px;
   text-align: left; box-shadow: var(--shadow-lg); border: 1px solid var(--divider);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 40px);  /* 内容超高时改为弹框内部滚动，不越出视口 */
@@ -1297,7 +1313,10 @@ input[type="radio"], input[type="checkbox"] {
   border: none; background: transparent; color: var(--text-soft); cursor: pointer;
   padding: 7px 18px; border-radius: 7px; font-size: 13px; transition: all .18s;
 }
-.seg-btn:hover { color: var(--text); }
+/* v0.20.16：hover 态用不透明 --surface-2 兜底，避免界面透明度调低时
+   分段底色过淡透出深色桌面、深字落深底看不清（浅色模式 hover「暗色」按钮）。
+   .seg-btn.active 规则在本条之后，同特异性后写者优先，实心高亮不受影响。 */
+.seg-btn:hover { color: var(--text); background: var(--surface-2); }
 .seg-btn.active {
   background: color-mix(in srgb, var(--primary) 12%, var(--surface));
   color: var(--primary); font-weight: 600;
@@ -1351,72 +1370,14 @@ html.has-accent .pl-sidebar {
   color: var(--text); font-variant-numeric: tabular-nums;
 }
 
-/* 皮肤缩略图 */
-.skins { display: flex; flex-wrap: wrap; gap: 10px; }
-.skin-thumb {
-  width: 56px; height: 40px; border-radius: 9px; border: 2px solid transparent; cursor: pointer;
-  box-shadow: var(--shadow-sm); transition: transform .12s, border-color .12s; position: relative; overflow: hidden;
-}
-.skin-thumb:hover { transform: translateY(-2px); }
-.skin-thumb.none { background: var(--surface-2); color: var(--text-soft); display: flex; align-items: center; justify-content: center; font-size: 13px; border: 1px dashed var(--divider); }
-.skin-thumb.active { border-color: var(--primary); box-shadow: none; }
-.skin-actions { display: flex; gap: 8px; margin-top: 12px; }
-.skin-current { margin-top: 10px; font-size: 12px; color: var(--text-soft); }
-
-/* ============================================================
-   换肤：底层模糊背景 + 玻璃拟态（body.skin-active）
-   FR-29：背景图不再直接铺在 body 上，改由独立 ::before 承载并先模糊/缩放，
-   避免图片细节透过上层玻璃面板干扰文字；模糊半径由 --skin-blur（设置页可调）控制。
-   body 自身背景必须设为 transparent，否则负 z-index 的 ::before 会被 body 背景盖住。
+/* v0.20.8：主题风格系统
+   ------------------------------------------------------------
+   皮肤背景（body.skin-active）整套已删除：窗口层固定 transparent(true)，
+   背景通透度由 --bg-alpha（40%-100%，40% 安全下限）统一控制，
+   三主题（solid / glass / scifi）在 modern.css 中各自消费该令牌。
+   毛玻璃的系统模糊由 setEffects() 完成（见 core.js），不在此处用 CSS backdrop-filter，
+   避免 fixed 后代包含块回归（U8/U9：设置按钮上移 553px）。
    ============================================================ */
-body.skin-active { --surface: var(--surface-glass); background: transparent; }
-body.skin-active::before {
-  content: ""; position: fixed; inset: -32px; z-index: -2; pointer-events: none;
-  background-image: var(--skin-image);
-  background-size: cover; background-position: center; background-repeat: no-repeat;
-  /* inset 负值 + 轻微放大，抵消 blur 在视口边缘露出的半透明白边 */
-  filter: blur(var(--skin-blur, 18px)) saturate(115%);
-  transform: scale(1.06);
-}
-/* 皮肤激活时的可读性蒙版（随主题深浅自适应）。
-   暗色规则必须写在亮色之后：两条选择器特异性相同，后写者生效（旧版写反，暗色蒙版其实没生效）。 */
-body.skin-active::after {
-  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: var(--skin-scrim, rgba(255, 255, 255, 0.22));
-}
-body.skin-active::after { --skin-scrim: rgba(255, 255, 255, 0.22); }
-[data-theme="dark"] body.skin-active::after { --skin-scrim: rgba(10, 14, 26, 0.42); }
-
-/* 主面板毛玻璃 */
-body.skin-active .topbar,
-body.skin-active .toolbar,
-body.skin-active .sidebar,
-body.skin-active .detail-pane,
-body.skin-active .player,
-body.skin-active .list-pane,
-body.skin-active .playlists-pane .pl-sidebar,
-body.skin-active .playlists-pane .pl-main,
-body.skin-active .modal,
-body.skin-active .modal .settings-section,
-body.skin-active .track-table th,
-body.skin-active .dl-table th,
-body.skin-active .ncm-list-count {
-  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-}
-body.skin-active .track-table th,
-body.skin-active .dl-table th,
-body.skin-active .ncm-list-count { background: var(--surface-glass); }
-body.skin-active .list-pane,
-body.skin-active .detail-pane,
-body.skin-active .sidebar,
-body.skin-active .player,
-body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
-[data-theme="dark"] body.skin-active .list-pane,
-[data-theme="dark"] body.skin-active .detail-pane,
-[data-theme="dark"] body.skin-active .sidebar,
-[data-theme="dark"] body.skin-active .player,
-[data-theme="dark"] body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.12); }
 
 /* ============================================================
    设置面板：左侧标签导航 + 右侧分栏内容
@@ -1432,7 +1393,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .settings-head {
   flex: none; display: flex; align-items: center; gap: 16px;
   padding: 18px 24px; border-bottom: 1px solid var(--divider);
-  background: var(--surface-2); cursor: move;
+  background: var(--panel-bg-2); cursor: move;
 }
 #settings-modal .settings-head button { cursor: pointer; }
 #settings-modal .settings-head-text { flex: 1; min-width: 0; }
@@ -1443,7 +1404,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
   flex: none; width: 176px; padding: 14px 10px;
-  border-right: 1px solid var(--divider); background: var(--surface-2);
+  border-right: 1px solid var(--divider); background: var(--panel-bg-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
 }
 #settings-modal .settings-tab {
@@ -1478,7 +1439,7 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
 #settings-modal .settings-section:first-of-type {
   padding: 16px 14px; margin: 0 0 14px; border-top: none;
   border: 1px solid var(--divider); border-radius: 12px;
-  background: var(--surface); box-shadow: var(--shadow-sm);
+  background: var(--panel-bg); box-shadow: var(--shadow-sm);
 }
 #settings-modal .settings-section:last-child { margin-bottom: 0; }
 #settings-modal .settings-section h4 {
@@ -1516,13 +1477,25 @@ body.skin-active .toolbar { border-color: rgba(255, 255, 255, 0.25); }
   width: 100px; height: var(--btn-h-sm); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
-#settings-modal .directory-picker input { height: 38px; font-size: 13px; }
+/* v0.20.13：设置面板内所有底色统一随界面透明度半透明（逐条改，不用变量重定向避免自引用） */
+#settings-modal .directory-picker input { height: 38px; font-size: 13px; background: var(--panel-bg-2); }
 #settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
+#settings-modal .seg { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
+/* v0.20.14 回归修复：分段选中态恢复 UI_STYLE §6「实心主色 + 白字」蓝色高亮
+   （v0.20.13 误用 12% 淡底覆盖，ID 特异性压掉 modern.css:560 的实心高亮）；
+   用 --bg-alpha 让实心蓝随界面透明度同步半透明，高亮不丢。tab 仍保持淡底描边。 */
+#settings-modal .seg-btn.active {
+  background: color-mix(in srgb, var(--primary) var(--bg-alpha, 100%), transparent);
+  color: var(--on-primary, #fff); box-shadow: none; font-weight: 600;
+}
+#settings-modal .settings-tab.active { background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg)); }
+/* v0.20.16：同 seg-btn，hover 用不透明底兜底，避免低透明度下文字对比度不足。 */
+#settings-modal .settings-tab:hover { background: var(--surface-2); color: var(--text); }
 /* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */
 #settings-modal .directory-picker .src-pick-btn {
   flex: none; width: 38px; height: 38px; padding: 0; line-height: 1;
   font-size: 16px; letter-spacing: 1px; color: var(--text-soft);
-  background: var(--surface-2); border: 0.5px solid var(--divider); border-radius: 8px;
+  background: var(--panel-bg-2); border: 0.5px solid var(--divider); border-radius: 8px;
   cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out;
 }
 #settings-modal .directory-picker .src-pick-btn:hover,

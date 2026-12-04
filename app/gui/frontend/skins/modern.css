@@ -119,10 +119,11 @@ html.skin-modern.has-accent[data-radix-scale="sand"] {
    ============================================================ */
 html.skin-modern body {
   padding-left: var(--rail-w);
-  background: var(--bg);
+  /* v0.20.11：窗口 + html 均透明，body 用带 alpha 的渐变（--bg-grad-a）透出桌面；
+     100% 时视觉等于原 --bg-grad，低 alpha 时桌面透出。 */
+  background: var(--bg-grad-a);
+  background-attachment: fixed;
 }
-/* FR-29：底层背景皮肤开启时 body 必须仍为 transparent，皮肤图才不会被盖住。 */
-html.skin-modern body.skin-active { background: transparent; }
 /* rail 的连续深色底由 html 伪元素提供（绝不占用 body::before —— 它专属皮肤图底层）。
    这样左下角（播放器左侧）也保持 rail 深色，与重设计稿 rail 跨两行一致。 */
 html.skin-modern::before {
@@ -251,7 +252,9 @@ html.skin-modern .toolbar {
   display: none; position: relative; flex: none;
   height: var(--stage-head-h); padding: 0 132px 0 24px; gap: 10px;
   flex-wrap: nowrap; overflow: hidden;
-  background: var(--bg); border-bottom: 0.5px solid var(--divider);
+  /* v0.20.9：toolbar 与 stage 同底，随 --bg-alpha 透出桌面 */
+  background: color-mix(in srgb, var(--bg) var(--bg-alpha, 100%), transparent);
+  border-bottom: 0.5px solid var(--divider);
   box-shadow: none;
 }
 html.skin-modern .toolbar::before { content: none; }
@@ -292,10 +295,11 @@ html.skin-modern .pl-main,
 html.skin-modern .detail-pane,
 html.skin-modern .inline-detail {
   border-radius: 0; box-shadow: none;
-  background: var(--surface);
+  /* v0.20.9：消费 --panel-bg（随 --bg-alpha 透出桌面），三主题统一生效 */
+  background: var(--panel-bg);
   border: 0.5px solid var(--divider);
 }
-html.skin-modern .pl-sidebar { background: var(--surface-2); }
+html.skin-modern .pl-sidebar { background: var(--panel-bg-2); }
 html.skin-modern .pane,
 html.skin-modern .card,
 html.skin-modern .settings-modal,
@@ -313,7 +317,7 @@ html.skin-modern .md-select { border-radius: var(--radius); }
    height / padding；236px rail 下 1280×720 无横向溢出（T4 / R8 守护）。 */
 html.skin-modern .player {
   height: var(--player-h); padding: 0 24px;
-  background: var(--surface); border-top: 0.5px solid var(--divider);
+  background: var(--panel-bg); border-top: 0.5px solid var(--divider);
 }
 html.skin-modern .controls { gap: 4px; }
 html.skin-modern .now-view { left: var(--rail-w); bottom: var(--player-h); }
@@ -403,39 +407,63 @@ html.skin-modern #btn-favorites.active .fav-entry-count {
 html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: var(--radius); }
 
 /* ============================================================
-   #37：皮肤背景下的布局修复 + 现代布局去掉伸缩条
+   v0.20.9：主题风格覆盖层（风格 × 明暗正交，布局令牌零改动）
    ------------------------------------------------------------
-   根因（1280×800 无头浏览器实测）：classic.css:1121 的
-   `body.skin-active .topbar { backdrop-filter: blur(20px) }` 会让 .topbar 成为
-   其 position:fixed 后代（.status / .actions，内含设置按钮）的包含块 ——
-   设置按钮实测从 [169,654] 跑到 [169,101]，上移 553px 钻进顶栏。
-   modern 的 rail 是不透明卡片化布局，玻璃规则本就不该继承，故整体禁用。
+   三主题统一消费 --panel-bg（base.css:root）随 --bg-alpha 透出桌面：
+   solid  : 面板纯 --panel-bg（100% 即不透明实底）。
+   glass  : 面板同为 --panel-bg，系统 Acrylic（setEffects）模糊桌面；
+            CSS 不写 backdrop-filter，避免 fixed 后代包含块回归（U8/U9）。
+   scifi  : 面板叠静态渐变 + 网格 + 主色发光边框，画在可见面板层
+            （v0.20.8 错画在被盖住的 .stage/.layout，故看不出区别）；
+            无 transform/perspective，与实心主题同性能。
+   禁止改 --surface 自身（v0.20.8 自引用 bug：主界面恒实心、设置页独透）。
    ============================================================ */
-html.skin-modern body.skin-active { --surface: #fcfcfc; --surface-glass: #fcfcfc; }
-html.skin-modern[data-theme="dark"] body.skin-active { --surface: #191919; --surface-glass: #191919; }
-/* 与 classic.css 的 .skin-active 玻璃组一一对应，只覆盖 backdrop-filter。 */
-html.skin-modern body.skin-active .topbar,
-html.skin-modern body.skin-active .toolbar,
-html.skin-modern body.skin-active .sidebar,
-html.skin-modern body.skin-active .detail-pane,
-html.skin-modern body.skin-active .player,
-html.skin-modern body.skin-active .list-pane,
-html.skin-modern body.skin-active .playlists-pane .pl-sidebar,
-html.skin-modern body.skin-active .playlists-pane .pl-main,
-html.skin-modern body.skin-active .modal,
-html.skin-modern body.skin-active .modal .settings-section,
-html.skin-modern body.skin-active .track-table th,
-html.skin-modern body.skin-active .dl-table th,
-html.skin-modern body.skin-active .ncm-list-count {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+html.skin-modern[data-visual-theme="scifi"] .list-pane,
+html.skin-modern[data-visual-theme="scifi"] .pl-main,
+html.skin-modern[data-visual-theme="scifi"] .detail-pane {
+  /* v0.20.16：科幻渐变加强——斜向 28% + 网格 16%，一眼可辨 */
+  background-image:
+    linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, transparent) 0%, transparent 62%),
+    linear-gradient(color-mix(in srgb, var(--primary) 16%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--primary) 16%, transparent) 1px, transparent 1px);
+  background-size: auto, 24px 24px, 24px 24px;
 }
-/* 玻璃态白色描边在 modern 浅色卡片上很突兀，恢复常规分隔线色。 */
-html.skin-modern body.skin-active .list-pane,
-html.skin-modern body.skin-active .detail-pane,
-html.skin-modern body.skin-active .sidebar,
-html.skin-modern body.skin-active .player,
-html.skin-modern body.skin-active .toolbar { border-color: var(--divider); }
+html.skin-modern[data-visual-theme="scifi"] .player {
+  background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--primary) 26%, transparent) 0%,
+    transparent 35%, transparent 65%,
+    color-mix(in srgb, var(--primary) 26%, transparent) 100%);
+}
+html.skin-modern[data-visual-theme="scifi"] .list-pane,
+html.skin-modern[data-visual-theme="scifi"] .detail-pane,
+html.skin-modern[data-visual-theme="scifi"] .player {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--divider));
+  box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--primary) 60%, transparent);
+}
+
+/* v0.20.16：界面透明度仅实心生效；液态/科幻下控件灰显禁用（暂定口径）。 */
+html.skin-modern[data-visual-theme="liquid"] #ap-bg-alpha-block,
+html.skin-modern[data-visual-theme="scifi"] #ap-bg-alpha-block { opacity: .45; pointer-events: none; }
+
+/* v0.20.16：液态玻璃高光——面板内顶部 1px 白色反光 + 极淡斜向光泽（静态，无 transform）。 */
+html.skin-modern[data-visual-theme="liquid"] .list-pane,
+html.skin-modern[data-visual-theme="liquid"] .pl-main,
+html.skin-modern[data-visual-theme="liquid"] .detail-pane,
+html.skin-modern[data-visual-theme="liquid"] .player {
+  background-image: linear-gradient(135deg,
+    rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, .02) 42%, transparent 60%);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, .32);
+  border-color: color-mix(in srgb, #fff 26%, var(--divider));
+}
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .list-pane,
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .pl-main,
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .detail-pane,
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .player {
+  background-image: linear-gradient(135deg,
+    rgba(255, 255, 255, .08) 0%, rgba(255, 255, 255, .01) 42%, transparent 60%);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, .14);
+  border-color: color-mix(in srgb, #fff 12%, var(--divider));
+}
 
 /* #37：现代布局不要伸缩条 —— 5 个 ‹/› 收起细条 + 4 个拖动改宽条全部隐藏。
    收起态由 core.js::applyPaneLayout() 在 modern 下强制展开（只改 DOM class、

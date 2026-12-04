@@ -11,7 +11,7 @@
   // 才应用外观，浏览器会先画出一帧默认浅色再切换（可见闪烁）。
   // 权威源是后端注入的 kqk-app.toml [ui] 段（见 serve.rs::index_handler）；GUI 本地服务
   // 端口是动态的，而 localStorage 按 origin 隔离（含端口），端口回退时缓存必然失效，
-  // 因此不能只依赖本地缓存。此处仅做「明暗 + 主题色 + 歌词透明度 / 皮肤模糊」最小预置，
+  // 因此不能只依赖本地缓存。此处仅做「明暗 + 主题风格 + 配色 + 歌词/背景通透度」最小预置，
   // 完整外观仍由 core.js 的 applyAppearance() 应用（同一套值，覆盖时不会产生可见变化）。
   // #37：主题色恢复后首屏必须一起预设 --primary / --primary-dark 与 html.has-accent，
   // 否则会先画一帧皮肤默认色再跳到用户选的主题色（可见闪烁）。
@@ -31,12 +31,20 @@
     // 配置注入用下划线键名；旧版 localStorage 缓存用驼峰键名，两者都兼容。
     var pct = Number(src.lyrics_opacity === undefined || src.lyrics_opacity === null
       ? (local && local.lyricsOpacity) : src.lyrics_opacity);
-    if (!isFinite(pct) || pct < 40 || pct > 100) pct = 82;
+    if (!isFinite(pct) || pct < 40 || pct > 100) pct = 80;
     root.style.setProperty('--lyrics-alpha', Math.round(pct) + '%');
     var blur = Number(src.skin_blur === undefined || src.skin_blur === null
       ? (local && local.skinBlur) : src.skin_blur);
     if (!isFinite(blur) || blur < 0 || blur > 40) blur = 18;
     root.style.setProperty('--skin-blur', Math.round(blur) + 'px');
+    // v0.20.8：主题风格 + 背景通透度（40% 安全下限，防闪烁链路与 core.js 同源）。
+    var visual = ['solid', 'glass', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : 'solid';
+    root.setAttribute('data-visual-theme', visual);
+    var alpha = Number(src.bg_alpha === undefined || src.bg_alpha === null
+      ? (local && local.bgAlpha) : src.bg_alpha);
+    if (!isFinite(alpha) || alpha < 40) alpha = 40;
+    if (alpha > 100) alpha = 100;
+    root.style.setProperty('--bg-alpha', Math.round(alpha) + '%');
 
     // v0.13.0：主题色（配置注入用下划线键名；皮肤激活时 skin_accent 优先于手动 accent）。
     // 与 core.js::applyAppearance() 共用 radix.js，把色值映射到最近的 Radix 色阶并成套预设，
@@ -64,6 +72,8 @@
           accent: hex || null,
           lyricsOpacity: Math.round(pct),
           skinBlur: Math.round(blur),
+          visualTheme: visual,
+          bgAlpha: Math.round(alpha),
           skin: {
             enabled: enabled,
             type: type || null,
@@ -620,22 +630,35 @@
           </div>
           <div class="ap-subhint" id="ap-theme-hint"></div>
         </div>
+        <!-- v0.20.8：主题风格与明暗正交，切换即时生效无需重启。 -->
         <div class="appearance-block">
-          <div class="ap-label" id="ap-layout-label">布局</div>
-          <!-- v0.15.0：单皮肤，仅展示当前布局，不可切换。 -->
-          <div class="seg" id="ap-layout-skin" role="group" aria-label="布局">
-            <button class="seg-btn active" type="button" data-skin="modern" aria-pressed="true" disabled>现代</button>
+          <div class="ap-label">主题风格</div>
+          <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
+            <button class="seg-btn active" type="button" data-visual="solid" aria-pressed="true">实心</button>
+            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">液态</button>
+            <button class="seg-btn" type="button" data-visual="scifi" aria-pressed="false">科幻</button>
           </div>
-          <div class="ap-subhint">切换整体界面风格（配色 / 视觉），实时生效并自动保存，下次启动沿用。</div>
+          <div class="ap-subhint">液态透出桌面并带系统模糊 + 玻璃光泽；科幻为静态渐变质感。实时生效并自动保存。</div>
         </div>
-        <!-- #37：主题色恢复。色板 + 自定义取色器；选皮肤背景时也会自动提取主色覆盖。 -->
+        <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
+        <div class="appearance-block" id="ap-bg-alpha-block">
+          <div class="ap-label">界面透明度</div>
+          <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
+            <button type="button" class="seg-btn" data-alpha="100">100%</button>
+            <button type="button" class="seg-btn" data-alpha="80">80%</button>
+            <button type="button" class="seg-btn" data-alpha="60">60%</button>
+            <button type="button" class="seg-btn" data-alpha="40">40%</button>
+          </div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint">仅实心主题可调；数值越低桌面透出越多，40% 为可读性下限。</div>
+        </div>
+        <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
-          <div class="ap-label">主题色</div>
+          <div class="ap-label">配色</div>
           <div class="accent-row">
             <div class="swatches" id="ap-accent-swatches"></div>
             <label class="custom-color"><input type="color" id="ap-accent-custom" /> 自定义</label>
           </div>
-          <div class="ap-subhint">影响按钮、选中态、顶栏与左侧栏；选皮肤背景后自动改由图片主色决定。</div>
+          <div class="ap-subhint">影响按钮、选中态、顶栏与左侧栏。</div>
         </div>
         <div class="appearance-block">
           <div class="ap-label">列表密度</div>
@@ -646,32 +669,16 @@
           </div>
           <div class="ap-subhint">调整曲库 / 列表行高与内边距，实时生效并自动保存，下次启动沿用。</div>
         </div>
-        <div class="appearance-block">
-          <div class="ap-label">皮肤背景（在界面底部绘制并模糊所选图片，自动提取主题色）</div>
-          <div class="skins" id="ap-skins"></div>
-          <div class="skin-actions">
-            <button id="ap-skin-pick" class="md-btn" type="button">选择本地图片…</button>
-            <button id="ap-skin-clear" class="md-btn" type="button">清除皮肤</button>
-          </div>
-          <input type="file" id="ap-skin-file" accept="image/*" hidden />
-          <div class="skin-current" id="ap-skin-current"></div>
-        </div>
-        <!-- FR-29：两个数值滑块都落 app 级 [ui]，走既有的 appearance 200ms 防抖链路。 -->
+        <!-- v0.20.13：歌词透明度 4 档分段（100/80/60/40），点按一次写入一次。 -->
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
-          <div class="ap-range-row">
-            <input id="ap-lyrics-opacity" type="range" min="40" max="100" step="5" value="82" />
-            <output id="ap-lyrics-opacity-value" class="ap-range-value" for="ap-lyrics-opacity">82%</output>
+          <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">
+            <button type="button" class="seg-btn" data-opacity="100">100%</button>
+            <button type="button" class="seg-btn" data-opacity="80">80%</button>
+            <button type="button" class="seg-btn" data-opacity="60">60%</button>
+            <button type="button" class="seg-btn" data-opacity="40">40%</button>
           </div>
           <div class="ap-subhint">只调整歌词与均衡器快捷面板底色，文字始终不透明；40% 最透、100% 完全不透明。</div>
-        </div>
-        <div class="appearance-block">
-          <div class="ap-label">皮肤背景模糊</div>
-          <div class="ap-range-row">
-            <input id="ap-skin-blur" type="range" min="0" max="40" step="2" value="18" />
-            <output id="ap-skin-blur-value" class="ap-range-value" for="ap-skin-blur">18px</output>
-          </div>
-          <div class="ap-subhint">数值越大底层背景图越柔和；0px 为原图直出，不影响界面文字与面板。</div>
         </div>
       </div>
 

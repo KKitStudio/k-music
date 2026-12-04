@@ -1583,10 +1583,12 @@ function bootPerfMark(label) {
   if (!bootPerf || typeof console === 'undefined' || !console.debug) return;
   console.debug('[boot] ' + label + ': ' + Math.round(performance.now() - bootT0) + 'ms');
 }
-// v0.20.5：首帧就绪通知 GUI 显示主窗口（延后 show 消除黑窗）。
-// 幂等：曲库态（renderTracks）与向导态（showInitWizard）谁先就绪谁触发；
+// v0.20.15：主通知点提前到 boot() 的 applyAppearance() 之后（外观令牌+窗口材质已落定）。
+// 先等 setEffects 的 IPC promise，再双 rAF 确认已绘制一帧，避免透明窗口在令牌生效前显示。
+// 幂等：boot 主路径与 renderTracks / showInitWizard 冗余路径谁先就绪谁触发；
 // 后端 3s 兜底兜住 JS 崩溃 / 无前端的 CLI serve（本函数只在有前端时执行）。
 let firstFrameNotified = false;
+let windowEffectsReady = Promise.resolve();
 function notifyFirstFrameReady() {
   if (firstFrameNotified) return;
   firstFrameNotified = true;
@@ -1596,6 +1598,12 @@ function notifyFirstFrameReady() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'show' }),
   }).catch(() => {});
+}
+/** 外观令牌与窗口材质就绪、浏览器已绘制首帧后再通知（v0.20.15）。 */
+function notifyFirstFramePainted() {
+  Promise.resolve(windowEffectsReady).catch(() => {}).then(() => {
+    requestAnimationFrame(() => requestAnimationFrame(notifyFirstFrameReady));
+  });
 }
 
 function setTrackListStatus(st, err) {
@@ -1640,6 +1648,7 @@ async function loadTracks(q, prefetched) {
     // 失败保留旧列表，不清空 state.tracks / 不 renderTracks；仅状态条提示错误 + 重试。
     const why = (data && data.error) || '曲库加载失败';
     setTrackListStatus('error', why + '，已保留上次结果');
+    notifyFirstFrameReady();  // v0.20.15：失败路径也不能把窗口拖到 3s 兜底才显示
     return;
   }
   state.tracks = data.tracks;
@@ -1956,7 +1965,7 @@ function renderTracks() {
   setupColumnResize($('track-table'));
   updateTrackCount();
   autoSelectFirst();
-  notifyFirstFrameReady();  // v0.20.5：列表已绘制，通知 GUI 显示窗口（消除首绘前黑窗）
+  notifyFirstFrameReady();  // v0.20.15：冗余兜底（幂等），主通知已在 boot 首绘后发出
 }
 
 // ---------- 歌曲列表列宽可调 ----------
@@ -6461,7 +6470,7 @@ function showInitWizard() {
   const ncmBtn = $('wiz-ncm-install');
   if (ncmBtn) { ncmBtn.textContent = ncmReady ? '重新安装' : '安装插件'; ncmBtn.disabled = false; }
   renderWizStep();
-  notifyFirstFrameReady();  // v0.20.5：向导态首帧就绪，同样通知 GUI 显示窗口
+  notifyFirstFrameReady();  // v0.20.15：冗余兜底（幂等），主通知已在 boot 首绘后发出
 }
 
 function renderWizStep() {
@@ -6836,8 +6845,16 @@ async function applyScheme() {
 const APPEARANCE_KEY = 'kqk_appearance';
 
 // FR-29 数值范围（与 config.rs 的常量保持一致；前端先钳一次，后端再钳一次）。
-const LYRICS_OPACITY_MIN = 40, LYRICS_OPACITY_MAX = 100, LYRICS_OPACITY_DEFAULT = 82;
+// v0.20.13：默认 80 落在 4 档（100/80/60/40）上，与分段控件一致（原 82 非档位）。
+const LYRICS_OPACITY_MIN = 40, LYRICS_OPACITY_MAX = 100, LYRICS_OPACITY_DEFAULT = 80;
 const SKIN_BLUR_MIN = 0, SKIN_BLUR_MAX = 40, SKIN_BLUR_DEFAULT = 18;
+// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 自动映射为 liquid（无感迁移）。
+const VISUAL_THEMES = ['solid', 'liquid', 'scifi'];
+const VISUAL_THEME_DEFAULT = 'solid';
+function normalizeVisual(v) { return v === 'glass' ? 'liquid' : v; }
+// v0.20.16：透明度仅实心主题生效；液态固定透明、科幻固定不透明。
+function visualUsesAlpha(v) { return normalizeVisual(v) === 'solid'; }
+const BG_ALPHA_MIN = 40, BG_ALPHA_MAX = 100, BG_ALPHA_DEFAULT = 100;
 function clampLyricsOpacity(v) {
   const n = Number(v);
   return isFinite(n) ? Math.min(LYRICS_OPACITY_MAX, Math.max(LYRICS_OPACITY_MIN, Math.round(n))) : LYRICS_OPACITY_DEFAULT;
@@ -6845,6 +6862,11 @@ function clampLyricsOpacity(v) {
 function clampSkinBlur(v) {
   const n = Number(v);
   return isFinite(n) ? Math.min(SKIN_BLUR_MAX, Math.max(SKIN_BLUR_MIN, Math.round(n))) : SKIN_BLUR_DEFAULT;
+}
+/** 背景通透度安全钳制：低于 40 自动应用 40（用户拍板，防桌面干扰文字）。 */
+function clampBgAlpha(v) {
+  const n = Number(v);
+  return isFinite(n) ? Math.min(BG_ALPHA_MAX, Math.max(BG_ALPHA_MIN, Math.round(n))) : BG_ALPHA_DEFAULT;
 }
 
 // Radix 色阶与映射统一来自 radix.js（index.html 首屏脚本与 core.js 共用，禁止各自复制色表）。
@@ -6905,6 +6927,8 @@ function defaultAppearance() {
     accent: '',
     lyricsOpacity: LYRICS_OPACITY_DEFAULT,
     skinBlur: SKIN_BLUR_DEFAULT,
+    visualTheme: VISUAL_THEME_DEFAULT,
+    bgAlpha: BG_ALPHA_DEFAULT,
     skin: { enabled: false, type: null, src: null, gradient: null, name: null, accent: null },
   };
 }
@@ -6943,6 +6967,9 @@ function appearanceToConfig(a) {
     // 后端 appearance 段是部分更新语义，两个可调数值随外观一起落盘。
     lyrics_opacity: clampLyricsOpacity(a.lyricsOpacity),
     skin_blur: clampSkinBlur(a.skinBlur),
+    // v0.20.8：主题风格 + 背景通透度（40% 安全下限）。
+    visual_theme: VISUAL_THEMES.includes(normalizeVisual(a.visualTheme)) ? normalizeVisual(a.visualTheme) : VISUAL_THEME_DEFAULT,
+    bg_alpha: clampBgAlpha(a.bgAlpha),
   };
 }
 
@@ -6970,6 +6997,9 @@ function appearanceFromConfig(cfg) {
     accent: cfg.accent || null,
     lyricsOpacity: clampLyricsOpacity(cfg.lyrics_opacity === undefined ? local.lyricsOpacity : cfg.lyrics_opacity),
     skinBlur: clampSkinBlur(cfg.skin_blur === undefined ? local.skinBlur : cfg.skin_blur),
+    visualTheme: VISUAL_THEMES.includes(normalizeVisual(cfg.visual_theme)) ? normalizeVisual(cfg.visual_theme)
+      : (VISUAL_THEMES.includes(normalizeVisual(local.visualTheme)) ? normalizeVisual(local.visualTheme) : VISUAL_THEME_DEFAULT),
+    bgAlpha: clampBgAlpha(cfg.bg_alpha === undefined ? local.bgAlpha : cfg.bg_alpha),
     skin,
   };
 }
@@ -7127,6 +7157,44 @@ function syncNativeTitlebar(hex, effective) {
   } catch (e) { /* 非 GUI 环境忽略 */ }
 }
 
+// ---------- v0.20.8：窗口系统材质（运行期切换，无需重启）----------
+// 窗口创建时已固定 transparent(true)；这里只切 effects：
+//   liquid → Acrylic（Win10/11）+ Blur 兜底（按平台取第一个受支持的）
+//   solid / scifi → setEffects(null) 清除效果，CSS 铺满底色（实心可控透明 / 科幻不透）
+// 走 Tauri IPC plugin:window|set_effects（权限见 capabilities/window-effects.json）。
+// CLI serve / 浏览器预览无 __TAURI_INTERNALS__ → 静默跳过，纯 CSS 表现仍完整。
+let lastWindowEffectTheme = null;
+function applyWindowEffects(visual) {
+  if (visual === lastWindowEffectTheme) return windowEffectsReady;
+  lastWindowEffectTheme = visual;
+  let invoke = null;
+  try {
+    const t = window.__TAURI__;
+    if (t && t.core && typeof t.core.invoke === 'function') invoke = t.core.invoke;
+    else if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+      invoke = window.__TAURI_INTERNALS__.invoke;
+    }
+  } catch (e) { /* 非 GUI 环境忽略 */ }
+  if (!invoke) {
+    windowEffectsReady = Promise.resolve();
+    return windowEffectsReady;
+  }
+  let payload = null;
+  if (visual === 'liquid') {
+    payload = { effects: ['acrylic', 'blur'] };
+  }
+  try {
+    const p = invoke('plugin:window|set_effects', payload);
+    // v0.20.15：把 IPC promise 暴露给首帧通知，避免 Acrylic 生效前先显示未模糊透窗。
+    windowEffectsReady = (p && typeof p.then === 'function')
+      ? Promise.resolve(p).catch(() => { /* 平台不支持时静默降级为 CSS 表现 */ })
+      : Promise.resolve();
+  } catch (e) {
+    windowEffectsReady = Promise.resolve();
+  }
+  return windowEffectsReady;
+}
+
 // ---------- 应用外观 ----------
 function applyAppearance() {
   const a = loadAppearance();
@@ -7135,11 +7203,9 @@ function applyAppearance() {
   root.setAttribute('data-theme', eff);
   root.setAttribute('data-theme-mode', a.theme); // 保留设置值，便于诊断与后续样式扩展
 
-  // v0.13.0：强调色经 Radix 映射后成套写入。皮肤激活时优先用皮肤提取色，否则用手动主题色；
-  // 两者都空则清掉行内覆盖，让 modern.css 的 Radix blue 默认色生效。
-  const accent = (a.skin && a.skin.enabled && a.skin.accent)
-    ? a.skin.accent
-    : (a.accent || '');
+  // 强调色经 Radix 映射后成套写入；皮肤背景已删（v0.20.8），只认手动配色。
+  // 空则清掉行内覆盖，让 modern.css 的 Radix blue 默认色生效。
+  const accent = a.accent || '';
   const radixTokens = ['--primary', '--primary-dark', '--primary-text', '--primary-strong-text',
     '--primary-subtle', '--primary-border', '--primary-glow'];
   for (let i = 1; i <= 12; i++) radixTokens.push('--radix-' + i);
@@ -7163,19 +7229,16 @@ function applyAppearance() {
 
   // 两个可调数值：applyAppearance() 是运行期唯一入口，首屏脚本只提前预设同值防闪烁。
   const lyrics = clampLyricsOpacity(a.lyricsOpacity);
-  const blur = clampSkinBlur(a.skinBlur);
   root.style.setProperty('--lyrics-alpha', lyrics + '%');
-  root.style.setProperty('--skin-blur', blur + 'px');
 
-  // 应用皮肤（底层模糊背景图 + 玻璃）。
-  const body = document.body;
-  if (a.skin && a.skin.enabled && (a.skin.src || a.skin.gradient)) {
-    body.classList.add('skin-active');
-    body.style.setProperty('--skin-image', a.skin.gradient ? a.skin.gradient : `url("${a.skin.src}")`);
-  } else {
-    body.classList.remove('skin-active');
-    body.style.removeProperty('--skin-image');
-  }
+  // v0.20.16：主题风格（语义属性）+ 透明度仅实心生效。
+  // 实心用用户档位；液态固定 60%（透桌面 + Acrylic）；科幻固定 100%（不透，渐变可见）。
+  const visual = VISUAL_THEMES.includes(normalizeVisual(a.visualTheme)) ? normalizeVisual(a.visualTheme) : VISUAL_THEME_DEFAULT;
+  const alpha = visualUsesAlpha(visual) ? clampBgAlpha(a.bgAlpha)
+    : (visual === 'liquid' ? 60 : 100);
+  root.setAttribute('data-visual-theme', visual);
+  root.style.setProperty('--bg-alpha', alpha + '%');
+  applyWindowEffects(visual);
 
   // 顶栏图标：暗色时显示太阳（点一下回浅色），亮色时显示月亮。
   const btn = $('btn-theme');
@@ -7187,16 +7250,6 @@ function applyAppearance() {
   // 标题栏与顶栏同色：读当前计算出的 --primary（含各皮肤默认色），避免写死品牌蓝。
   const titleColor = getComputedStyle(root).getPropertyValue('--primary').trim() || '#0090ff';
   syncNativeTitlebar(titleColor, eff);
-}
-
-function setSkin(skin) {
-  const a = loadAppearance();
-  a.skin = skin
-    ? Object.assign({ enabled: true }, skin)
-    : { enabled: false, type: null, src: null, gradient: null, name: null, accent: null };
-  saveAppearance(a);
-  applyAppearance();
-  renderAppearanceUI();
 }
 
 // #33：外观页「布局 / 列表密度」换成与主题模式同款 .seg 分段控件后，
@@ -7214,15 +7267,15 @@ function syncSegGroup(groupId, dataKey, value) {
 
 // ---------- 渲染外观设置 UI ----------
 function renderAppearanceUI() {
-  if (!$('ap-skins')) return;
+  if (!$('ap-visual-theme')) return;
   const a = loadAppearance();
 
   // 主题模式分段控件（按设置值高亮，system 为中间项）
   document.querySelectorAll('#ap-theme-seg .seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.theme === a.theme);
   });
-  // #33：布局 / 列表密度分段控件回显（layoutSkin / listDensity 在 boot 时已设置）。
-  syncSegGroup('ap-layout-skin', 'skin', layoutSkin);
+  // v0.20.8：主题风格 + 列表密度分段回显（layoutSkin 按钮已删，恒 modern）。
+  syncSegGroup('ap-visual-theme', 'visual', normalizeVisual(a.visualTheme));
   syncSegGroup('ap-list-density', 'density', listDensity);
   const hint = $('ap-theme-hint');
   if (hint) {
@@ -7242,65 +7295,27 @@ function renderAppearanceUI() {
       el.addEventListener('click', () => {
         const aa = loadAppearance();
         aa.accent = p.hex;
-        if (aa.skin) aa.skin.enabled = false; // 手动选色视为退出皮肤派生
         saveAppearance(aa); applyAppearance(); renderAppearanceUI();
       });
       sw.appendChild(el);
     });
   }
-  const curAccent = (a.skin && a.skin.enabled && a.skin.accent)
-    ? a.skin.accent : (a.accent || '');
+  const curAccent = a.accent || '';
   if (sw) sw.querySelectorAll('.swatch').forEach((el) => {
     const isDefault = el.dataset.hex === '';
-    el.classList.toggle('active', !(a.skin && a.skin.enabled) &&
-      (isDefault ? curAccent === ''
-                 : curAccent !== '' && curAccent.toLowerCase() === el.dataset.hex.toLowerCase()));
+    el.classList.toggle('active', isDefault ? curAccent === ''
+      : curAccent !== '' && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
   });
   const cc = $('ap-accent-custom');
   if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#0090ff';
 
-  // 皮肤缩略图（仅首次构建）
-  const sk = $('ap-skins');
-  if (sk && !sk.children.length) {
-    const none = document.createElement('button');
-    none.className = 'skin-thumb none'; none.type = 'button'; none.title = '无皮肤';
-    none.textContent = '无';
-    none.addEventListener('click', () => setSkin(null));
-    sk.appendChild(none);
-    SKIN_PRESETS.forEach((p) => {
-      const el = document.createElement('button');
-      el.className = 'skin-thumb'; el.type = 'button'; el.title = p.name;
-      el.style.background = p.gradient; el.dataset.id = p.id;
-      el.addEventListener('click', () => setSkin({ type: 'preset', gradient: p.gradient, accent: p.accent, name: p.name }));
-      sk.appendChild(el);
-    });
-  }
-  document.querySelectorAll('#ap-skins .skin-thumb').forEach((el) => {
-    const on = a.skin && a.skin.enabled;
-    if (el.classList.contains('none')) el.classList.toggle('active', !on);
-    else el.classList.toggle('active', on && a.skin.type === 'preset' && a.skin.gradient === el.style.background);
-  });
+  // v0.20.8：皮肤背景 UI 已删除，不再渲染缩略图与说明。
 
-  // 当前皮肤说明（#37：恢复自动提取主题色的提示）。
-  const cur = $('ap-skin-current');
-  if (cur) {
-    if (a.skin && a.skin.enabled) {
-      const label = a.skin.type === 'preset' ? ('预设「' + (a.skin.name || '') + '」') : '自定义图片';
-      cur.textContent = `当前皮肤：${label}，主题色已根据背景自动设为 ${a.skin.accent || '-'}（模糊 ${clampSkinBlur(a.skinBlur)}px）`;
-    } else {
-      cur.textContent = '当前：无皮肤（使用上方主题色，模糊滑块在选择皮肤后生效）';
-    }
-  }
-
-  // FR-29 两个数值滑块：既回显配置读回值，也回显拖动过程中的即时值。
-  const lo = $('ap-lyrics-opacity'), loOut = $('ap-lyrics-opacity-value');
-  const lv = clampLyricsOpacity(a.lyricsOpacity);
-  if (lo) lo.value = String(lv);
-  if (loOut) loOut.textContent = lv + '%';
-  const sb = $('ap-skin-blur'), sbOut = $('ap-skin-blur-value');
-  const bv = clampSkinBlur(a.skinBlur);
-  if (sb) sb.value = String(bv);
-  if (sbOut) sbOut.textContent = bv + 'px';
+  // v0.20.13：两个透明度改为 4 档分段，回显最近档位（配置值可能来自旧滑块非档位值）。
+  const snapAlpha = (v) => [100, 80, 60, 40].reduce((best, x) =>
+    Math.abs(x - v) < Math.abs(best - v) ? x : best, 100);
+  syncSegGroup('ap-bg-alpha-seg', 'alpha', String(snapAlpha(clampBgAlpha(a.bgAlpha))));
+  syncSegGroup('ap-lyrics-opacity-seg', 'opacity', String(snapAlpha(clampLyricsOpacity(a.lyricsOpacity))));
   // 交互增强 b 级：托盘开关回显。
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
   if (ctt) ctt.checked = !!state.closeToTray;
@@ -7328,16 +7343,10 @@ function applyLayoutSkin(name, persist) {
   syncToolbarExtras();
   // 仅 modern（有 skin-modern 类）强制整页封面墙；demo 预览移除该类时不干预默认视图。
   if (document.documentElement.classList.contains('skin-modern')) setAlbumView('grid');
-  syncSegGroup('ap-layout-skin', 'skin', 'modern');
   applyPaneLayout();
   if ($('detail-pane')) syncDetailVisibility();
-  if (persist) {
-    fetch('/api/ui-prefs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ layout_skin: 'modern' }),
-    }).catch(() => {});
-  }
+  // v0.20.8：布局切换 UI 已删，恒 modern，不再持久化 layout_skin。
+  void persist;
 }
 
 // ---------- 列表密度切换（comfortable / compact）----------
@@ -7366,36 +7375,40 @@ function initAppearanceEvents() {
       saveAppearance(a); applyAppearance(); renderAppearanceUI();
     });
   });
-  // #37：自定义取色器。手动选色即退出皮肤派生，走与色板相同的保存链路。
+  // #37：自定义取色器（皮肤派生已删，走与色板相同的保存链路）。
   const accentCustom = $('ap-accent-custom');
   if (accentCustom) accentCustom.addEventListener('input', (e) => {
     const a = loadAppearance();
     a.accent = e.target.value;
-    if (a.skin) a.skin.enabled = false;
     saveAppearance(a); applyAppearance(); renderAppearanceUI();
   });
-  // FR-29：两个数值滑块。input 连续触发，但 saveAppearance() 内部已有 200ms 防抖，
-  // 一次拖动最多产生一次 /api/ui-prefs 写盘。这里不调用 renderAppearanceUI()，
-  // 避免把滑块 value 重设成 step 对齐后的值导致拖动中跳动；只同步右侧读数。
-  const bindRange = (inputId, outputId, key, clamp, suffix) => {
-    const input = $(inputId), out = $(outputId);
-    if (!input) return;
-    input.addEventListener('input', (e) => {
+  // v0.20.13：两个透明度统一 4 档分段（100/80/60/40）。点按一次写一次，
+  // 无高频 input，彻底规避透明窗口下拖动重绘卡顿；回显走 renderAppearanceUI。
+  const bindAlphaSeg = (segId, dataKey, field, clamp) => {
+    const seg = $(segId);
+    if (!seg) return;
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('.seg-btn');
+      if (!b || !seg.contains(b)) return;
       const a = loadAppearance();
-      const v = clamp(e.target.value);
-      a[key] = v;
-      saveAppearance(a); applyAppearance();
-      if (out) out.textContent = v + suffix;
+      a[field] = clamp(b.dataset[dataKey]);
+      saveAppearance(a);
+      applyAppearance();
+      renderAppearanceUI();
     });
   };
-  bindRange('ap-lyrics-opacity', 'ap-lyrics-opacity-value', 'lyricsOpacity', clampLyricsOpacity, '%');
-  bindRange('ap-skin-blur', 'ap-skin-blur-value', 'skinBlur', clampSkinBlur, 'px');
+  bindAlphaSeg('ap-bg-alpha-seg', 'alpha', 'bgAlpha', clampBgAlpha);
+  bindAlphaSeg('ap-lyrics-opacity-seg', 'opacity', 'lyricsOpacity', clampLyricsOpacity);
 
-  // #33：布局 / 列表密度分段按钮（与主题模式同款），点击委托到各自的 seg 容器。
-  const layoutSeg = $('ap-layout-skin');
-  if (layoutSeg) layoutSeg.addEventListener('click', (e) => {
+  // v0.20.8：主题风格 / 列表密度分段按钮（布局按钮已删，恒 modern）。
+  const visualSeg = $('ap-visual-theme');
+  if (visualSeg) visualSeg.addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn');
-    if (b && layoutSeg.contains(b)) applyLayoutSkin(b.dataset.skin, true);
+    if (b && visualSeg.contains(b)) {
+      const a = loadAppearance();
+      a.visualTheme = b.dataset.visual;
+      saveAppearance(a); applyAppearance(); renderAppearanceUI();
+    }
   });
   const densitySeg = $('ap-list-density');
   if (densitySeg) densitySeg.addEventListener('click', (e) => {
@@ -7414,29 +7427,6 @@ function initAppearanceEvents() {
     savePanePrefs({ minimize_to_tray: mtt.checked });
   });
 
-  const pick = $('ap-skin-pick');
-  if (pick) pick.addEventListener('click', () => { const f = $('ap-skin-file'); if (f) f.click(); });
-  const file = $('ap-skin-file');
-  if (file) file.addEventListener('change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f) return;
-    // #37：压缩图片作底层背景，并从同一张已解码的图里 64×64 canvas 取一次主色。
-    fileToSkinDataURL(f, 1600, (dataUrl) => {
-      if (!dataUrl) { setHint('图片读取失败'); return; }
-      const img = new Image();
-      img.onload = () => {
-        const eff = resolveTheme(loadAppearance().theme);
-        const accent = extractDominantColor(img, eff) || '#0090ff';
-        setSkin({ type: 'custom', src: dataUrl, accent, name: '自定义' });
-        setHintOk('已应用自定义皮肤，主题色已根据图片自动调整');
-      };
-      img.onerror = () => { setHint('图片解码失败'); };
-      img.src = dataUrl;
-    });
-    e.target.value = '';
-  });
-  const clear = $('ap-skin-clear');
-  if (clear) clear.addEventListener('click', () => setSkin(null));
   const themeBtn = $('btn-theme');
   if (themeBtn) themeBtn.addEventListener('click', () => {
     const a = loadAppearance();
@@ -8025,6 +8015,9 @@ window.KQK.boot = function boot() {
   initAppearanceEvents();
   setupMediaSession();
   applyAppearance();
+  // v0.20.15：首帧通知从「等数据渲染完」提前到这里——外观令牌已落定、
+  // 等窗口材质 IPC 完成并绘制首帧即可显示，数据随后填充，缩短点击到出界面的空窗。
+  notifyFirstFramePainted();
   loadAbout();
   // FR-30：联网页交互绑定先于 refreshStatus()，保证读回 [ui] 后所有投射函数都已就绪。
   initUpdateEvents();

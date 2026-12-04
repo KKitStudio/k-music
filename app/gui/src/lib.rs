@@ -50,10 +50,12 @@ fn window_control(action: &'static str) {
             else { let _ = win.close(); }
         }
         "drag" => { let _ = win.start_dragging(); }
-        // v0.20.5：首帧就绪后显示主窗口（延后 show 消除黑窗）。
-        // 不 unminimize / 不 set_focus：启动期不打断用户当前窗口；隐藏态二次启动走 focus_main_window。
+        // v0.20.15：首帧就绪后显示主窗口并把冷启动实例置前（用户刚点开应用，
+        // 预期窗口到前台；不置前时只在任务栏闪一下，容易被当成「没点中」）。
+        // 不 unminimize（新窗口非最小化态）；隐藏态二次启动仍走 focus_main_window。
         "show" => {
             let _ = win.show();
+            let _ = win.set_focus();
             if let Some(p) = BOOT_LOG_PATH.get() {
                 mt_core::log::write_to(p, "gui-boot", "window shown (deferred show)");
             }
@@ -446,6 +448,13 @@ pub fn run() {
                 // #32：隐藏 Windows 原生标题栏（与 modern 深色 rail / 米色 stage 割裂），
                 // 拖动与最小化 / 最大化 / 关闭改由前端自绘控制条经 REST 驱动。
                 .decorations(false)
+                // v0.20.10：主题风格系统。窗口固定透明（创建时一次性，Tauri 2 无运行期
+                // transparent setter）；毛玻璃主题靠 setEffects() 运行期开 Acrylic 透出桌面，
+                // 实心 / 伪 3D 主题由 CSS 铺满不透明底色遮住。不可延后到切换时设置。
+                .transparent(true)
+                // v0.20.11：wry 在 transparent 时自动把 WebView2 背景设为全透明
+                // （webview2/mod.rs:473 SetDefaultBackgroundColor(0,0,0,0)），
+                // 无需也无法通过 .background_color() 覆盖（该调用在 transparent 分支被忽略）。
                 // 重设计布局在 1280x720 以下必然溢出换行；这是「能显示全」的硬下限。
                 .min_inner_size(window_state::MIN_W as f64, window_state::MIN_H as f64)
                 // 先隐藏：定位 / 恢复尺寸 / 最大化完成后再显示，避免位置跳变被看见。

@@ -289,6 +289,8 @@ html.skin-modern .topbar-extras { display: none; }
    框架层贴紧、无圆角、无 gap；靠底色深浅（surface / surface-2）与
    0.5px 分隔线分块。圆角只用于控件（12px）与浮层外壳（16px）。 */
 html.skin-modern .layout { padding: 0; gap: 0; }
+/* v0.21.4：二级/三级面板之间也不留框架缝（base.css 的 12px gap 在 modern 归零）。 */
+html.skin-modern .playlists-pane { gap: 0; }
 html.skin-modern .list-pane,
 html.skin-modern .pl-sidebar,
 html.skin-modern .pl-main {
@@ -298,6 +300,12 @@ html.skin-modern .pl-main {
   border: 0.5px solid var(--divider);
 }
 html.skin-modern .pl-sidebar { background: var(--panel-bg-2); }
+/* v0.21.4：三级曲目表左缘贴齐面板，sticky 表头背景不再留出一条空带；
+   th/td 原有 12px + 首列 6px 内边距保留，表头文字起点恰好与 .pl-main-head 的 18px 对齐。
+   只改左右，不改 padding-top（J9 贴顶断言）与底部留白。 */
+html.skin-modern .pl-content { padding-left: 0; padding-right: 0; }
+/* 曲源页三级头原来走 10px 14px 特例，统一到 18px 与其余三级页一致。 */
+html.skin-modern .sources-view-pane .pl-main-head { padding-left: 18px; padding-right: 18px; }
 html.skin-modern .pane,
 html.skin-modern .card,
 html.skin-modern .settings-modal,
@@ -405,7 +413,8 @@ html.skin-modern #btn-favorites .fav-entry-count {
 html.skin-modern #btn-favorites.active .fav-entry-count {
   background: color-mix(in srgb, var(--rail-text) 14%, transparent); color: var(--rail-text);
 }
-html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: var(--radius); }
+/* v0.21.4：收藏视图条是框架横向条，圆角残留归零，与筛选条 / 三级页头一致。 */
+html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: 0; }
 
 /* ============================================================
    v0.20.9：主题风格覆盖层（风格 × 明暗正交，布局令牌零改动）
@@ -508,8 +517,8 @@ html.skin-modern .lib-btn:hover {
   background: var(--rail-hover); color: var(--rail-text); opacity: 1; filter: none;
 }
 html.skin-modern .lib-btn svg { width: 17px; height: 17px; display: block; }
-/* v0.12.11：曲源总览改为设置子页，#sources-modal 只剩「添加曲源」独立窗口。 */
-html.skin-modern .source-add-modal { border-radius: var(--radius); }
+/* v0.12.11：曲源总览改为设置子页，#sources-modal 只剩「添加曲源」独立窗口。
+   v0.21.4：圆角由后面的 .modal 16px 统一覆盖，删掉这条冗余 12px 声明。 */
 html.skin-modern #sources-modal .settings-head,
 html.skin-modern #sources-modal .source-add-actions { background: var(--surface-2); }
 

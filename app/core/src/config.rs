@@ -602,13 +602,14 @@ pub struct UiConfig {
     /// 可选 key：name(曲名) / artist(艺人) / album(专辑) / quality_tier(音质)
     ///          / duration_ms(时长) / file_size(文件大小)
     ///          / imported_at(导入时间) / created_at(创建时间)。
-    /// 缺失时回退 `default_track_columns()`：导入时间默认显示，**创建时间默认隐藏**。
+    /// 缺失时回退 `default_track_columns()`：文件大小 / 导入时间 / 创建时间默认隐藏，
+    /// 三者仍是可选项，只能由「设置 → 列表 → 歌曲列表显示项」勾选后经 `/api/columns` 打开。
     #[serde(default = "default_track_columns")]
     pub track_columns: Vec<String>,
-    /// 是否曾由「设置 → 列表 → 应用显示设置」显式保存过显示列。
-    /// 用于区分「旧版本从未保存过（此时要按新默认规范迁移：补导入时间、不补创建时间）」与
-    /// 「用户刻意把所有时间列都关掉」——两者在 `track_columns` 的值上可能完全一样，
-    /// 必须靠这个标志判别，否则会反复把用户主动隐藏的导入时间又加回来。
+    /// 是否曾由「设置 → 列表」显式保存过显示列。
+    /// 用于区分「旧版本从未保存过（此时按新默认迁移：剔除文件大小 / 导入时间 / 创建时间，
+    /// 不补任何默认隐藏列）」与「用户刻意开启过这些列」——两者在 `track_columns` 的值上
+    /// 可能完全一样，必须靠这个标志判别，否则会反复覆盖用户主动的选择。
     #[serde(default)]
     pub track_columns_saved: bool,
     /// 「曲名」列宽度占比（%）。八列占比之和恒为 100。
@@ -842,15 +843,12 @@ impl UiConfig {
         if self.track_columns.is_empty() {
             self.track_columns = default_track_columns();
         }
-        // 旧配置迁移：track_columns_saved=false 表示「从未在设置面板里显式保存过显示项」。
-        //   - 补上默认显示的「导入时间」（保留用户原有的列顺序与子集）；
-        //   - 不补「创建时间」——它默认隐藏，只能由用户勾选后经 /api/columns 打开。
-        // 显式保存过之后就完全尊重用户选择（包括把所有时间列都关掉），不再自动回填。
+        // v0.21.6 旧配置迁移：track_columns_saved=false 表示「从未在设置面板里显式保存过显示项」。
+        // 保留用户原有的列顺序与子集，但剔除新的默认隐藏列（文件大小 / 导入时间 / 创建时间）；
+        // 绝不补任何默认隐藏列。显式保存过之后就完全尊重用户选择，不再自动改写。
         if !self.track_columns_saved {
-            self.track_columns.retain(|k| k != "created_at");
-            if !self.track_columns.iter().any(|k| k == "imported_at") {
-                self.track_columns.push("imported_at".into());
-            }
+            self.track_columns.retain(|k| k != "created_at"
+                && k != "imported_at" && k != "file_size");
         }
         let keys = all_track_column_keys();
         for k in &keys {
@@ -1244,15 +1242,15 @@ pub fn all_track_column_keys() -> Vec<String> {
     ]
 }
 
-/// 默认可见列（按 all_track_column_keys 顺序）。
+/// 默认可见列（按 all_track_column_keys 顺序）：曲名 / 艺人 / 专辑 / 音质 / 时长。
 ///
-/// 「导入时间」默认显示；「创建时间」**默认不显示**——它仍是一个合法列，
+/// 文件大小 / 导入时间 / 创建时间**默认不显示**——三者仍是合法列，
 /// 只能由「设置 → 列表 → 歌曲列表显示项」勾选后经 `/api/columns` 显式打开。
-/// 这样既保留数据完整性，又不让默认曲目列表被额外的时间列挤占宽度。
+/// 这样既保留数据完整性，又不让默认曲目列表被额外列挤占宽度。
 fn default_track_columns() -> Vec<String> {
     all_track_column_keys()
         .into_iter()
-        .filter(|k| k != "created_at")
+        .filter(|k| k != "created_at" && k != "imported_at" && k != "file_size")
         .collect()
 }
 
@@ -3409,39 +3407,44 @@ track_columns = ["name", "artist"]
     }
 
     #[test]
-    fn created_at_column_is_hidden_by_default() {
+    fn time_and_size_columns_are_hidden_by_default() {
         let def = default_track_columns();
-        assert!(all_track_column_keys().contains(&"created_at".to_string()),
-                "创建时间必须仍是可选列（设置面板里能勾到）");
-        assert!(def.contains(&"imported_at".to_string()), "导入时间默认显示");
-        assert!(!def.contains(&"created_at".to_string()), "创建时间默认不显示");
-        assert_eq!(def.len(), all_track_column_keys().len() - 1);
+        for key in ["created_at", "imported_at", "file_size"] {
+            assert!(all_track_column_keys().contains(&key.to_string()),
+                    "{key} 必须仍是可选列（设置面板里能勾到）");
+            assert!(!def.contains(&key.to_string()), "{key} 默认不显示");
+        }
+        assert_eq!(def, vec!["name".to_string(), "artist".to_string(), "album".to_string(),
+                             "quality_tier".to_string(), "duration_ms".to_string()]);
+        assert_eq!(def.len(), all_track_column_keys().len() - 3);
     }
 
     #[test]
     fn ui_sanitize_migrates_legacy_track_columns() {
-        // 旧配置（未显式保存过）：保留用户自定义的列顺序 / 子集，补上「导入时间」，
-        // 但绝不补「创建时间」。且迁移必须幂等。
+        // 旧配置（未显式保存过）：保留用户自定义的列顺序 / 子集，
+        // 但不补任何默认隐藏列（文件大小 / 导入时间 / 创建时间）。且迁移必须幂等。
         let mut ui = UiConfig::default();
         ui.track_columns = vec!["name".into(), "album".into()];
         ui.track_columns_saved = false;
         ui.sanitize();
         assert_eq!(ui.track_columns,
-                   vec!["name".to_string(), "album".to_string(), "imported_at".to_string()]);
+                   vec!["name".to_string(), "album".to_string()]);
         ui.sanitize();
         assert_eq!(ui.track_columns,
-                   vec!["name".to_string(), "album".to_string(), "imported_at".to_string()]);
+                   vec!["name".to_string(), "album".to_string()]);
     }
 
     #[test]
-    fn ui_sanitize_strips_created_at_from_unsaved_config() {
-        // 早期版本曾把 8 列全部写进配置；未显式保存过 → 回退到「创建时间隐藏」的新默认。
+    fn ui_sanitize_strips_default_hidden_columns_from_unsaved_config() {
+        // 早期版本曾把 8 列全部写进配置；未显式保存过 → 剔除新的 3 个默认隐藏列。
         let mut ui = UiConfig::default();
         ui.track_columns = all_track_column_keys();
         ui.track_columns_saved = false;
         ui.sanitize();
-        assert!(!ui.track_columns.contains(&"created_at".to_string()));
-        assert!(ui.track_columns.contains(&"imported_at".to_string()));
+        for key in ["created_at", "imported_at", "file_size"] {
+            assert!(!ui.track_columns.contains(&key.to_string()));
+        }
+        assert_eq!(ui.track_columns, default_track_columns());
     }
 
     #[test]

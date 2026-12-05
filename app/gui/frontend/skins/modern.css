@@ -381,7 +381,9 @@ html.skin-modern #al-back { margin-right: 10px; }
 /* .win-controls 是 body 的直接子元素（不在 .topbar 内），故用 fixed 相对视口定位：
    rail 左边界恒为 0，left = rail-w - 82 使三键右端留 12px。classic 保持右上角 1:1。 */
 html.skin-modern .win-controls {
-  position: fixed; left: calc(var(--rail-w) - 82px); right: auto; top: 14px;
+  /* v0.21.6：三枚窗口键上沿与「K music」文字上沿（实测 y=22px）对齐，不再高出一行。
+     本行高度 24px、按钮垂直居中：常规 22px 按钮需 top=21，窄屏 18px 按钮需 top=19。 */
+  position: fixed; left: calc(var(--rail-w) - 82px); right: auto; top: 21px;
   height: 24px; padding: 0; gap: 2px; z-index: 34;
   color: var(--rail-text);
 }
@@ -394,7 +396,7 @@ html.skin-modern .win-btn.win-close:hover { background: var(--danger, #e54d2e); 
 /* 必须写在基础规则之后，否则同特异性声明会被后面的覆盖（CSS 级联顺序）。
    真机硬下限 1280（CSS 视口约 1250）不命中；这里只守护 demo 的 1080/900 尺寸。 */
 @media (max-width: 1100px) {
-  html.skin-modern .win-controls { left: calc(var(--rail-w) - 60px); }
+  html.skin-modern .win-controls { left: calc(var(--rail-w) - 60px); top: 19px; }
   html.skin-modern .win-btn { width: 18px; height: 18px; font-size: 10px; }
 }
 /* 原型：「共 N 首」在列表筛选条右端，小字弱化；刷新按钮紧随其后。 */

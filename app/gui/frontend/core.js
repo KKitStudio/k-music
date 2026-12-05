@@ -43,9 +43,11 @@ const ALL_COLUMN_KEYS = [
   'name', 'artist', 'album', 'quality_tier', 'duration_ms', 'file_size',
   'imported_at', 'created_at',
 ];
-// 默认可见列：导入时间显示、创建时间隐藏（创建时间由设置面板勾选开启）。
-// 定义必须早于 state，避免 const 暂时性死区。
-const DEFAULT_VISIBLE_COLUMN_KEYS = ALL_COLUMN_KEYS.filter((k) => k !== 'created_at');
+// 默认可见列：仅曲名 / 艺人 / 专辑 / 音质 / 时长；文件大小 / 导入时间 / 创建时间默认隐藏，
+// 仍可在设置面板勾选开启。定义必须早于 state，避免 const 暂时性死区。
+const DEFAULT_VISIBLE_COLUMN_KEYS = ALL_COLUMN_KEYS.filter(
+  (k) => k !== 'created_at' && k !== 'imported_at' && k !== 'file_size'
+);
 
 // 自动（无名）播放列表上限 n：app 级设置，默认 20 / 下限 1 / 上限 200。
 // 只允许 autoPlaylistLimit() 这个唯一入口读取，且只用于「生成队列」，绝不用于表格 / 导出。
@@ -144,7 +146,7 @@ const state = {
   ncmOrganizePaths: [],
   ncmDismissed: new Set(), // 用户点过「暂不处理」的路径（本次会话内不再自动弹）
   // 歌曲列表显示列：columns = 全列 key 的有序列表（含隐藏）；visible = 可见列 key 集合。
-  // 默认「导入时间」显示、「创建时间」隐藏；后者由「设置 → 列表 → 歌曲列表显示项」勾选开启。
+  // 默认只显示 5 列；文件大小 / 导入时间 / 创建时间由「设置 → 列表 → 歌曲列表显示项」勾选开启。
   columns: ['name', 'artist', 'album', 'quality_tier', 'duration_ms', 'file_size', 'imported_at', 'created_at'],
   visible: new Set(DEFAULT_VISIBLE_COLUMN_KEYS),
   // 歌曲列表各列宽度占比（%），八列之和恒为 100（持久化在配置文件 [ui] 段）。
@@ -1076,13 +1078,14 @@ async function refreshStatus(prefetchedTracks) {
     renderImportPrefs();
     // 解析歌曲列表显示列配置（持久化的是可见列有序列表；补齐缺失列并保留顺序）。
     // 后端 UiConfig::sanitize() 已做过旧配置迁移，这里再兜一层：
-    // 若拿到的是完全不含时间列的旧配置（例如后端尚未重启 / 老版本服务），
-    // 只自动补「导入时间」，**不补「创建时间」**（创建时间默认隐藏，归设置面板管）。
+    // v0.21.6 起未显式保存过的旧配置剔除三个默认隐藏列（文件大小 / 导入时间 / 创建时间），
+    // 且不补任何默认隐藏列；显式保存过则原样尊重。
     if (Array.isArray(data.track_columns) && data.track_columns.length) {
-      const saved = data.track_columns.filter((k) => ALL_COLUMN_KEYS.includes(k));
-      if (!data.track_columns_saved && !saved.some((k) => k === 'imported_at' || k === 'created_at')) {
-        saved.push('imported_at');
+      let saved = data.track_columns.filter((k) => ALL_COLUMN_KEYS.includes(k));
+      if (!data.track_columns_saved) {
+        saved = saved.filter((k) => k !== 'created_at' && k !== 'imported_at' && k !== 'file_size');
       }
+      if (!saved.length) saved = DEFAULT_VISIBLE_COLUMN_KEYS.slice();
       const savedSet = new Set(saved);
       state.columns = saved.concat(ALL_COLUMN_KEYS.filter((k) => !savedSet.has(k)));
       state.visible = savedSet;

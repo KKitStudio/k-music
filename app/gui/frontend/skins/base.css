@@ -682,11 +682,24 @@ body.col-resizing * { cursor: col-resize !important; }
   width: 316px; flex: none; min-width: 0;
   display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: center;
 }
-.np-cover { width: 44px; height: 44px; }
-.now-playing { min-width: 0; font-size: 13px; color: var(--text-soft);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* v0.21.7：小封面不能继承全屏 .cover 的 margin-bottom:16px（会把 44px 方块顶到信息区上沿），
+   这里归零并垂直居中；圆角走 8px 小控件档，去阴影，边框按 0.5px 口径。 */
+.np-cover {
+  width: 44px; height: 44px; flex: none; margin: 0; align-self: center;
+  border-radius: var(--radius-sm); box-shadow: none; border-width: 0.5px;
+}
+/* v0.21.7：固定两行网格，空歌词也占行高，曲名 y 不再随歌词出现/消失而跳动。 */
+.now-playing {
+  min-width: 0; font-size: 13px; color: var(--text-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: grid; grid-template-rows: 18px 14px; align-content: center;
+}
 /* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。 */
-.now-playing .np-lyric { display: block; font-size: 11px; opacity: .72; }
+.now-playing .np-title { justify-self: start; }
+.now-playing .np-lyric {
+  display: block; font-size: 11px; opacity: .72;
+  overflow: hidden; text-overflow: ellipsis;
+}
 /* v0.19.8：首行「曲名 — 歌手」超宽才跑马灯；短文本保持原静态省略号，不复制、不动画。
    v0.19.10：减少动效时不再把动画置 none，改由 core.js 写入更慢的时长；hover 暂停保持不变。
    --marquee-shift / --marquee-duration 由 core.js 按实测宽度写入，速度恒定、长文本更慢一圈。 */
@@ -716,7 +729,7 @@ body.col-resizing * { cursor: col-resize !important; }
 .player .cbtns .md-btn {
   width: 30px; height: 30px; min-width: 30px; padding: 0;
   border: 0; border-radius: 50%; background: transparent; box-shadow: none;
-  color: var(--text-soft); font-size: 13px;
+  color: var(--text-soft); font-size: 16px; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .player .cbtns .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
@@ -725,11 +738,17 @@ body.col-resizing * { cursor: col-resize !important; }
   background: var(--primary); color: var(--on-primary, #fff);
 }
 .player .cbtns #btn-play:hover { background: var(--primary-dark, var(--primary)); color: var(--on-primary, #fff); }
-/* v0.21.2：迁入播放键组的模式 / 队列键沿用 28px 紧凑档，并保留激活态高亮。 */
+/* v0.21.7：四个次要键统一 30px / 16px 图标；模式 / 队列不再常驻主色，
+   未激活与上一首 / 下一首同色，激活态才用浅主色。 */
 .player .cbtns #btn-mode,
 .player .cbtns #btn-queue {
-  width: 28px; height: 28px; min-width: 28px; border-radius: 50%;
+  width: 30px; height: 30px; min-width: 30px; border-radius: 50%;
   background: transparent; box-shadow: none; color: var(--text-soft);
+}
+/* ID 选择器优先级高于上面的类悬停规则，必须显式补 hover，圆形底色才会出现。 */
+.player .cbtns #btn-mode:not(.is-active):hover,
+.player .cbtns #btn-queue:not(.is-active):hover {
+  background: var(--chip-bg); color: var(--text);
 }
 .player .cbtns #btn-mode.is-active,
 .player .cbtns #btn-queue.is-active {
@@ -756,9 +775,8 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
 .player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
 .player-extras .md-btn.is-active { background: transparent; color: var(--primary); }
-/* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，常驻主色作为模式指示。
-   替代原 emoji 图标（CSS color 对彩色 emoji 无效，导致开/关图标无变化）。 */
-#btn-mode { color: var(--primary); }
+/* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，替代原 emoji 图标。
+   v0.21.7：未激活态与其余次要键同色，激活态由上面的 .is-active 规则给浅主色。 */
 #btn-mode .mode-icon { width: 16px; height: 16px; display: none; }
 #btn-mode[data-mode="sequential"] .mode-seq,
 #btn-mode[data-mode="loop-all"] .mode-loop-all,

@@ -4343,6 +4343,15 @@ function switchTab(tab) {
   if (fb) fb.hidden = (tab === 'favorites');
   const bar = $('favorites-bar');
   if (bar) bar.hidden = (tab !== 'favorites');
+  // v0.21.16：给当前显示的视图投一次性淡入（只动 opacity，hidden 硬切与列表加载不变）。
+  const shownPane = $('library-pane').hidden === false ? $('library-pane')
+    : !$('playlists-pane').hidden ? $('playlists-pane')
+    : !$('albums-pane').hidden ? $('albums-pane')
+    : !$('artists-pane').hidden ? $('artists-pane')
+    : !$('sources-view-pane').hidden ? $('sources-view-pane') : null;
+  if (shownPane) {
+    shownPane.classList.remove('tab-pane-enter'); void shownPane.offsetWidth; shownPane.classList.add('tab-pane-enter');
+  }
   syncSelectionHighlight(tab);
   // 切到对应面板时载入列表。
   if (tab === 'playlists') {
@@ -5203,6 +5212,11 @@ function activateSettingsTab(key, opts) {
     ? settingsContentEl.querySelector('.settings-pane[data-pane="' + target + '"]')
     : null;
   setSettingsActive(target);
+  // v0.21.16：投一次性淡入 class（先移除再强制回流再加回，保证连续点击同 tab 也重播）。
+  // 只动 opacity，不改 scrollTop / hidden / active，F2 防御纵深完全不受影响。
+  if (pane) {
+    pane.classList.remove('pane-flash'); void pane.offsetWidth; pane.classList.add('pane-flash');
+  }
   if (pane && settingsContentEl && (!opts || opts.scrollTo !== false)) {
     settingsProgScrollUntil = Date.now() + 800;
     settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });

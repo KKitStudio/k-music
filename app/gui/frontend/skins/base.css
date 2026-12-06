@@ -1335,6 +1335,9 @@ input[type="radio"], input[type="checkbox"] {
   color: var(--primary); font-weight: 600;
   box-shadow: inset 0 0 0 0.5px var(--primary);
 }
+/* v0.21.16：分段左右切换的即时按压反馈（时长走既有 transition，modern 100ms 档）。
+   仅 :active 瞬间缩放，不改变选中态最终样式；reduce 放行见本文件末尾动效豁免块。 */
+.seg-btn:active { transform: scale(.97); }
 /* #33：布局 / 列表密度复用同一分段控件；文案较长时允许换行，不溢出设置面板。 */
 .appearance-block .seg { max-width: 100%; flex-wrap: wrap; }
 
@@ -1501,9 +1504,16 @@ html.has-accent .pl-sidebar {
   background: color-mix(in srgb, var(--primary) var(--bg-alpha, 100%), transparent);
   color: var(--on-primary, #fff); box-shadow: none; font-weight: 600;
 }
-#settings-modal .settings-tab.active { background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg)); }
-/* v0.20.16：同 seg-btn，hover 用不透明底兜底，避免低透明度下文字对比度不足。 */
+/* v0.20.16：hover 用不透明底兜底，避免低透明度下文字对比度不足。
+   v0.21.16 bug 修复：hover 规则必须排在 active 之前——二者特异性相同，
+   原先后写的 hover 覆盖了 active 的 color，导致点击后鼠标停在原 tab 上
+   只看到 hover 文字色（--text）而非选中主色（--primary）。 */
 #settings-modal .settings-tab:hover { background: var(--surface-2); color: var(--text); }
+#settings-modal .settings-tab.active {
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg));
+  color: var(--primary);
+  box-shadow: inset 0 0 0 0.5px var(--primary);
+}
 /* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */
 #settings-modal .directory-picker .src-pick-btn {
   flex: none; width: 38px; height: 38px; padding: 0; line-height: 1;
@@ -1688,6 +1698,15 @@ body.skin-active .init-wizard .modal-actions {
     animation-iteration-count: infinite !important;
   }
 }
+/* v0.21.16 用户拍板「放行」：仅本轮新增的三处交互动效豁免 reduce 总闸
+   （上面的全局 !important 会把 .001ms 注入），用更高特异性 + !important 覆盖。
+   既有动画（两行歌词 AL9 / 歌名浮起 AG16）不放行，其双环境断言口径保持不变。 */
+@media (prefers-reduced-motion: reduce) {
+  .seg-btn:active { transition-duration: 100ms !important; animation-duration: 100ms !important; }
+  #settings-modal .settings-pane.pane-flash { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
+  .tab-pane-enter { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
+  html.skin-modern .win-controls { transition-duration: 150ms !important; }
+}
 
 /* ============================================================
    FR-22 重复文件角标 + 批量对比决策窗
@@ -1822,6 +1841,20 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 @keyframes settings-focus-flash {
   0%   { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent); }
   100% { border-color: var(--divider); box-shadow: var(--shadow-sm); }
+}
+/* v0.21.16：设置左导航切换分区时的短暂淡入（由 activateSettingsTab 投 pane-flash）。
+   250ms ease-out 走既有三档；只动 opacity，不改变布局/滚动位置，不触碰 smooth scroll。 */
+#settings-modal .settings-pane.pane-flash { animation: settings-pane-in 250ms ease-out; }
+@keyframes settings-pane-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+/* v0.21.16：主界面左 tab 切换时的视图淡入（由 switchTab 投 pane-enter）。
+   同样只动 opacity，hidden 硬切与列表加载逻辑不变。 */
+.tab-pane-enter { animation: tab-pane-in 250ms ease-out; }
+@keyframes tab-pane-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 /* 音量条：滑块与静音键均为 flex:none（v0.21.10 起中间 seek 已移除）。
    静音键与播放栏工具组四枚按钮统一 28px（原 32px 比其它按钮高一截）。 */

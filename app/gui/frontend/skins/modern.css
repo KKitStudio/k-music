@@ -241,7 +241,7 @@ html.skin-modern .tab-btn {
 html.skin-modern .tab-btn:hover { background: var(--rail-hover); color: var(--rail-text); }
 html.skin-modern .tab-btn.active {
   background: color-mix(in srgb, var(--primary) 18%, var(--rail));
-  color: var(--rail-text); font-weight: 600;
+  color: var(--primary); font-weight: 600;
   box-shadow: none; border-radius: var(--radius);
 }
 
@@ -394,6 +394,9 @@ html.skin-modern .win-controls {
   position: fixed; left: calc(var(--rail-w) - 82px); right: auto; top: 21px;
   height: 24px; padding: 0; gap: 2px; z-index: 34;
   color: var(--rail-text);
+  /* v0.21.16：窗口拉伸跨断点时 --rail-w 跳变，给 left/top 加过渡避免三键瞬移；
+     150ms 落在三档内，ease-out 由上方全局规则统一提供。 */
+  transition: left 150ms, top 150ms;
 }
 html.skin-modern .win-btn {
   width: 22px; height: 22px; font-size: 12px; border-radius: var(--radius-sm);

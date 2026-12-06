@@ -680,19 +680,20 @@ body.col-resizing * { cursor: col-resize !important; }
 }
 .player-info {
   width: 316px; flex: none; min-width: 0;
-  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: center;
+  display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: center;
 }
-/* v0.21.7：小封面不能继承全屏 .cover 的 margin-bottom:16px（会把 44px 方块顶到信息区上沿），
-   这里归零并垂直居中；圆角走 8px 小控件档，去阴影，边框按 0.5px 口径。 */
+/* v0.21.7：小封面不能继承全屏 .cover 的 margin-bottom:16px（会把小方块顶到信息区上沿），
+   这里归零并垂直居中；圆角走 8px 小控件档，去阴影，边框按 0.5px 口径。
+   v0.21.8：封面 44→56px，上沿贴播放键、下沿贴进度数字；首列同步 56px。 */
 .np-cover {
-  width: 44px; height: 44px; flex: none; margin: 0; align-self: center;
+  width: 56px; height: 56px; flex: none; margin: 0; align-self: center;
   border-radius: var(--radius-sm); box-shadow: none; border-width: 0.5px;
 }
 /* v0.21.7：固定两行网格，空歌词也占行高，曲名 y 不再随歌词出现/消失而跳动。 */
 .now-playing {
   min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  display: grid; grid-template-rows: 18px 14px; align-content: center;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 18px 14px; align-content: center;
 }
 /* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。 */
 .now-playing .np-title { justify-self: start; }

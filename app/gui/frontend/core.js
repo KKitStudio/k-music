@@ -3623,17 +3623,16 @@ $('btn-play').addEventListener('click', () => {
   else { audio.pause(); $('btn-play').textContent = '▶'; }
 });
 audio.addEventListener('timeupdate', () => {
-  if (audio.duration) {
-    $('seek').value = Math.floor((audio.currentTime / audio.duration) * 1000);
-    // v0.12.15：顺带把进度百分比写成 CSS 变量，供渐变轨道着色（不改播放逻辑）。
-    $('seek').style.setProperty('--p', ((audio.currentTime / audio.duration) * 100).toFixed(2) + '%');
-    $('cur-time').textContent = fmtTime(audio.currentTime * 1000);
+  const player = document.querySelector('.player');
+  if (player) {
+    // v0.21.10：顶部细线复用同一百分比；无播放 / 切曲 duration 失效时归零。
+    const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
+    player.style.setProperty('--play-progress', pct.toFixed(2) + '%');
   }
   syncLyrics();
 });
-audio.addEventListener('loadedmetadata', () => {
-  $('dur-time').textContent = fmtTime(audio.duration * 1000);
-});
+// v0.21.10：总时长不再常驻显示，改由顶部细线悬停浮层实时读取 audio.duration。
+audio.addEventListener('loadedmetadata', () => {});
 // 一曲结束：按队列推进；列表循环开启时回绕，否则停在末尾。
 audio.addEventListener('ended', () => { stepQueue(1, true); });
 // 暂停时落盘（S4：不做定时写盘）。
@@ -3689,9 +3688,51 @@ audio.addEventListener('playing', () => {
 });
 audio.addEventListener('play', () => { $('btn-play').textContent = '⏸'; });
 audio.addEventListener('pause', () => { $('btn-play').textContent = '▶'; });
-$('seek').addEventListener('input', () => {
-  if (audio.duration) audio.currentTime = audio.duration * ($('seek').value / 1000);
-});
+// v0.21.10：底部空白事件监听已随 #seek 删除；顶部细线接管进度显示与跳转。
+// 按悬停位置时间找对应歌词行，与 syncLyrics() 同一口径（line.t <= t 取最后一行）。
+function lyricTextAt(t) {
+  const L = state.lyrics;
+  if (!L || !L.timed || !L.lines || !L.lines.length) return '';
+  let text = '';
+  for (const line of L.lines) {
+    if (line.t <= t + 0.05) text = line.text || '';
+    else break;
+  }
+  return text;
+}
+const playerEl = document.querySelector('.player');
+const progressTip = $('player-progress-tip');
+if (playerEl) {
+  const HIT = 6;
+  const hitTest = (e) => {
+    const r = playerEl.getBoundingClientRect();
+    return e.clientY >= r.top && e.clientY <= r.top + HIT ? r : null;
+  };
+  playerEl.addEventListener('mousemove', (e) => {
+    const r = hitTest(e);
+    if (!r || !progressTip) { if (progressTip) progressTip.hidden = true; return; }
+    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const t = ratio * (audio.duration || 0);
+    const total = audio.duration ? fmtTime(audio.duration * 1000) : '0:00';
+    const lyric = lyricTextAt(t);
+    progressTip.innerHTML = '<span class="ppt-time">' + fmtTime(t * 1000) + ' / ' + total + '</span>' +
+      '<span class="ppt-lyric"' + (lyric ? '' : ' hidden') + '>' +
+      (lyric ? lyric.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]) : '') +
+      '</span>';
+    progressTip.hidden = false;
+    const tw = progressTip.offsetWidth;
+    let left = e.clientX - r.left - tw / 2;
+    left = Math.max(8, Math.min(left, r.width - tw - 8));
+    progressTip.style.left = Math.round(left) + 'px';
+  });
+  playerEl.addEventListener('mouseleave', () => { if (progressTip) progressTip.hidden = true; });
+  playerEl.addEventListener('click', (e) => {
+    const r = hitTest(e);
+    if (!r || !audio.duration) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    audio.currentTime = audio.duration * ratio;
+  });
+}
 
 // 交互增强 b 级：播放状态变化 → 推送托盘 + 更新系统媒体键元数据（事件驱动，零轮询）。
 audio.addEventListener('play', () => { notifyTrayState(); updateMediaSessionPlaybackState('playing'); });

@@ -2371,6 +2371,14 @@ function renderEqValues() {
     if (autoOn) quickCurrent.textContent = eqCurrentText();
     else quickCurrent.textContent = '';
   }
+  // v0.21.12：播放栏 EQ 按钮投射功能态——主色 = 自动套用开启；抽屉态另由下划线表达。
+  const btnEqMode = $('btn-eq');
+  if (btnEqMode) {
+    btnEqMode.classList.toggle('eq-auto-on', autoOn);
+    const label = autoOn ? '均衡器（自动套用中）' : '均衡器';
+    btnEqMode.title = label;
+    btnEqMode.setAttribute('aria-label', label);
+  }
 }
 function eqBandHtml(prefix, i) {
   return '<div class="eq-band"><span class="eq-gain" id="' + prefix + 'gain-' + i + '-text">0</span>' +
@@ -3034,6 +3042,8 @@ function renderQueueUI() {
 let playstateTimer = null;
 // v0.21.11：启动恢复的待续播位置（ms），由 loadedmetadata 统一消费。
 let pendingResumeMs = 0;
+// v0.21.12：顶部细线拖动中，timeupdate 暂停写进度，避免覆盖预览位置。
+let progressDragging = false;
 function savePlaystate() {
   const pb = state.playback;
   if (!pb.queue.length) return;
@@ -3649,10 +3659,12 @@ $('btn-play').addEventListener('click', () => {
 audio.addEventListener('timeupdate', () => {
   const player = document.querySelector('.player');
   if (player) {
-    // v0.21.10：顶部细线复用同一百分比；v0.21.11 顺带驱动位置小滑块显隐。
-    const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
-    player.style.setProperty('--play-progress', pct.toFixed(2) + '%');
-    player.style.setProperty('--play-marker-opacity', pct > 0 ? '1' : '0');
+    // v0.21.10：顶部细线复用同一百分比；v0.21.11 滑块显隐；v0.21.12 拖动中让位给预览值。
+    if (!progressDragging) {
+      const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
+      player.style.setProperty('--play-progress', pct.toFixed(2) + '%');
+      player.style.setProperty('--play-marker-opacity', pct > 0 ? '1' : '0');
+    }
   }
   syncLyrics();
 });
@@ -3748,10 +3760,10 @@ if (playerEl) {
     const r = playerEl.getBoundingClientRect();
     return e.clientY >= r.top && e.clientY <= r.top + HIT ? r : null;
   };
-  playerEl.addEventListener('mousemove', (e) => {
-    const r = hitTest(e);
-    if (!r || !progressTip) { if (progressTip) progressTip.hidden = true; return; }
-    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  const ratioAt = (e, r) => Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  const showTip = (e, r) => {
+    if (!progressTip) return;
+    const ratio = ratioAt(e, r);
     const t = ratio * (audio.duration || 0);
     const total = audio.duration ? fmtTime(audio.duration * 1000) : '0:00';
     const lyric = lyricTextAt(t);
@@ -3768,14 +3780,50 @@ if (playerEl) {
     let left = e.clientX - r.left - tw / 2;
     left = Math.max(8, Math.min(left, r.width - tw - 8));
     progressTip.style.left = Math.round(left) + 'px';
-  });
-  playerEl.addEventListener('mouseleave', () => { if (progressTip) progressTip.hidden = true; });
-  playerEl.addEventListener('click', (e) => {
+  };
+  playerEl.addEventListener('mousemove', (e) => {
+    if (progressDragging) return;
     const r = hitTest(e);
-    if (!r || !audio.duration) return;
-    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    audio.currentTime = audio.duration * ratio;
+    if (!r) { if (progressTip) progressTip.hidden = true; return; }
+    showTip(e, r);
   });
+  playerEl.addEventListener('mouseleave', () => {
+    if (!progressDragging && progressTip) progressTip.hidden = true;
+  });
+  // v0.21.12：拖动定位——按下 / 移动只更新预览，松手才一次性 seek + 从该处播放。
+  playerEl.addEventListener('pointerdown', (e) => {
+    const r = hitTest(e);
+    if (!r || !audio.duration || (e.button !== undefined && e.button !== 0)) return;
+    progressDragging = true;
+    if (playerEl.setPointerCapture) {
+      try { playerEl.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    showTip(e, r);
+    e.preventDefault();
+  });
+  playerEl.addEventListener('pointermove', (e) => {
+    if (!progressDragging) return;
+    const r = playerEl.getBoundingClientRect();
+    showTip(e, r);
+    const pct = ratioAt(e, r) * 100;
+    playerEl.style.setProperty('--play-progress', pct.toFixed(2) + '%');
+    playerEl.style.setProperty('--play-marker-opacity', '1');
+  });
+  const finishSeek = (e) => {
+    if (!progressDragging) return;
+    progressDragging = false;
+    if (playerEl.releasePointerCapture) {
+      try { playerEl.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+    const r = playerEl.getBoundingClientRect();
+    if (audio.duration) {
+      audio.currentTime = ratioAt(e, r) * audio.duration;
+      audio.play().catch(() => {});
+    }
+    if (progressTip) progressTip.hidden = true;
+  };
+  playerEl.addEventListener('pointerup', finishSeek);
+  playerEl.addEventListener('pointercancel', finishSeek);
 }
 
 // 交互增强 b 级：播放状态变化 → 推送托盘 + 更新系统媒体键元数据（事件驱动，零轮询）。

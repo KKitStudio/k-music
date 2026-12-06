@@ -757,9 +757,13 @@ body.col-resizing * { cursor: col-resize !important; }
 .player .cbtns #btn-queue:not(.is-active):hover {
   background: var(--chip-bg); color: var(--text);
 }
-.player .cbtns #btn-mode.is-active,
-.player .cbtns #btn-queue.is-active {
+/* v0.21.12：模式键激活 = 功能态（浅主色底 + 主色）；队列键激活 = 抽屉态，
+   改用下划线（与播放栏另三个浮层入口一致），不再用蓝底蓝字。 */
+.player .cbtns #btn-mode.is-active {
   background: var(--chip-bg); color: var(--primary);
+}
+.player .cbtns #btn-queue.is-active {
+  background: transparent; color: var(--text-soft);
 }
 /* v0.21.10：顶部细线即播放进度条，底为 divider、已播段为主色；--play-progress 由 timeupdate 写入。 */
 .player::before {
@@ -770,12 +774,12 @@ body.col-resizing * { cursor: col-resize !important; }
   pointer-events: none;
   transition: width .15s linear;
 }
-/* v0.21.11：当前位置小滑块（空心 6×3，压在主色线上靠描边凸显），不占排版。 */
+/* v0.21.12：线尾渐变高光（透明→主色），与 1px 进度线齐平，不占排版、不用独立滑块。 */
 .player::after {
   content: ''; position: absolute; z-index: 2;
-  top: -1px; left: calc(var(--play-progress, 0%) - 3px);
-  width: 6px; height: 3px; border-radius: 2px;
-  background: var(--surface); border: 1px solid var(--primary);
+  top: -1px; left: calc(var(--play-progress, 0%) - 8px);
+  width: 8px; height: 1px;
+  background: linear-gradient(to right, transparent, var(--primary));
   pointer-events: none;
   opacity: var(--play-marker-opacity, 0);
   transition: left .15s linear, opacity .15s;
@@ -804,7 +808,20 @@ body.col-resizing * { cursor: col-resize !important; }
 .player-extras { display: flex; align-items: center; gap: 6px; flex: none; }
 .player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
 .player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
-.player-extras .md-btn.is-active { background: transparent; color: var(--primary); }
+/* v0.21.12：抽屉态统一弱字色 + 1px 下划线；功能态（静音 / 自动 EQ）才用主色字。
+   下划线用伪元素而非 text-decoration（压字基线）/ box-shadow（违 UI_STYLE §10）。 */
+.player-extras .md-btn.is-active { background: transparent; color: var(--text-soft); }
+.player-extras #btn-mute.is-active { color: var(--primary); }
+#btn-lyrics.is-active, #btn-eq.is-active, #btn-now-view.is-active, #btn-queue.is-active {
+  position: relative;
+}
+#btn-lyrics.is-active::after, #btn-eq.is-active::after,
+#btn-now-view.is-active::after, #btn-queue.is-active::after {
+  content: ''; position: absolute; z-index: 1;
+  left: 50%; bottom: 5px; margin-left: -7px;
+  width: 14px; height: 1px;
+  background: var(--primary); pointer-events: none;
+}
 /* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，替代原 emoji 图标。
    v0.21.7：未激活态与其余次要键同色，激活态由上面的 .is-active 规则给浅主色。 */
 #btn-mode .mode-icon { width: 16px; height: 16px; display: none; }
@@ -1277,7 +1294,8 @@ input[type="radio"], input[type="checkbox"] {
 .eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; }
 .eq-quick-body .eq-band input[type="range"] { height: 80px; }
 .eq-quick-body .eq-actions { justify-content: flex-end; margin-top: 8px; }
-#btn-eq.is-active, #btn-lyrics.is-active { color: var(--primary); }
+/* v0.21.12：自动套用开启 = 功能态主色，优先级高于抽屉态弱字色（两者可并存）。 */
+#btn-eq.eq-auto-on, #btn-eq.eq-auto-on.is-active { color: var(--primary); }
 
 /* ---------- 列宽比例显示 ---------- */
 .col-width-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--divider); border-radius: 10px; overflow: hidden; }

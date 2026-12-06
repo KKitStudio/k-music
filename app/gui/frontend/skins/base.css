@@ -774,11 +774,11 @@ body.col-resizing * { cursor: col-resize !important; }
   pointer-events: none;
   transition: width .15s linear;
 }
-/* v0.21.14：末端 4×4 深一档方块 + 紧凑主色发光（功能性例外，见 UI_STYLE 播放栏新节）。 */
+/* v0.21.15：末端 6px 深一档圆点 + 紧凑主色发光（功能性例外，见 UI_STYLE 播放栏新节）。 */
 .player::after {
   content: ''; position: absolute; z-index: 2;
-  top: -2px; left: calc(var(--play-progress, 0%) - 2px);
-  width: 4px; height: 4px; border-radius: 0;
+  top: -2.5px; left: calc(var(--play-progress, 0%) - 3px);
+  width: 6px; height: 6px; border-radius: 50%;
   background: var(--primary-dark);
   box-shadow: 0 0 4px 1px color-mix(in srgb, var(--primary) 55%, transparent);
   pointer-events: none;

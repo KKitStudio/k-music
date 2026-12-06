@@ -2832,6 +2832,11 @@ function setNowPlayingTitle(text, id) {
   sub.className = 'np-lyric';
   sub.textContent = '';
   np.appendChild(sub);
+  // v0.21.9：切曲会重建整块，第二行歌词节点须同步补回，否则下一句永远不显示。
+  const next = document.createElement('span');
+  next.className = 'np-lyric np-lyric-next';
+  next.textContent = '';
+  np.appendChild(next);
   setupNowPlayingMarquee();
 }
 
@@ -3420,9 +3425,11 @@ async function loadLyrics(localId) {
   state.lyricsIndex = -1;
   state.lyricsSource = '';
   state.lyricsLocalId = localId || null;
-  // v0.14.10：切曲即清空播放栏第二行（新曲歌词到达前不残留上一首的歌词）。
+  // v0.21.9：切曲即清空播放栏两行歌词（新曲歌词到达前不残留上一首的歌词）。
   const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric');
+  const npNext0 = $('now-playing') && $('now-playing').querySelector('.np-lyric-next');
   if (npSub0) npSub0.textContent = '';
+  if (npNext0) npNext0.textContent = '';
   const srcEl = $('lyrics-source');
   const nvSrc = $('nv-src');
   if (srcEl) srcEl.textContent = '';
@@ -3478,10 +3485,21 @@ document.addEventListener('click', (e) => {
 // 按播放进度同步高亮行并居中滚动（抽屉 + 全屏层同步）。
 function syncLyrics() {
   const L = state.lyrics;
-  // v0.14.10：无歌词 / 纯文本歌词时，播放栏第二行清空（面板保持原有占位逻辑）。
-  const npSub = $('now-playing') && $('now-playing').querySelector('.np-lyric');
+  const npEl = $('now-playing');
+  // v0.21.9：播放栏两行歌词 = 当前句 + 下一句，textContent 写入不做 HTML 解析。
+  const npSub = npEl && npEl.querySelector('.np-lyric');
+  const npNext = npEl && npEl.querySelector('.np-lyric-next');
+  const writeLine = (el, text) => {
+    if (!el || el.textContent === text) return;
+    el.textContent = text;
+    // 重启淡入：摘 class → 强制重排 → 加回，保证每次换行都播一次 150ms。
+    el.classList.remove('is-entering');
+    void el.offsetWidth;
+    el.classList.add('is-entering');
+  };
   if (!L || !L.timed || !L.lines.length) {
-    if (npSub) npSub.textContent = '';
+    writeLine(npSub, '');
+    writeLine(npNext, '');
     return;
   }
   const now = audio.currentTime;
@@ -3492,8 +3510,8 @@ function syncLyrics() {
   }
   if (idx === state.lyricsIndex) return;
   state.lyricsIndex = idx;
-  // v0.14.10：当前这句歌词同步到播放栏第二行（textContent 写入，歌词文本不做 HTML 解析）。
-  if (npSub) npSub.textContent = idx < 0 ? '' : (L.lines[idx].text || '');
+  writeLine(npSub, idx < 0 ? '' : (L.lines[idx].text || ''));
+  writeLine(npNext, idx < 0 ? '' : ((L.lines[idx + 1] && L.lines[idx + 1].text) || ''));
   LYRICS_BODIES.forEach((id) => {
     const body = $(id);
     if (!body) return;

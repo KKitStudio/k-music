@@ -322,7 +322,7 @@ html.skin-modern .md-select { border-radius: var(--radius); }
    v0.12.15：三列网格、圆形播放键、渐变进度条均由 classic.css 继承，本段只覆盖
    height / padding；236px rail 下 1280×720 无横向溢出（T4 / R8 守护）。 */
 html.skin-modern .player {
-  height: var(--player-h); padding: 0 24px;
+  height: var(--player-h); padding: 0 12px;
   background: var(--panel-bg); border-top: 0.5px solid var(--divider);
 }
 /* v0.21.7：旧网格 316px / 1fr / auto 因右工具组仅约 232px，把中间播放键组推右约 42px。
@@ -604,7 +604,7 @@ html.skin-modern .seg-btn.active {
 /* ---------- 底部播放器：去装饰投影 + 曲名/歌词/时间层级 ---------- */
 html.skin-modern .player { box-shadow: none; }
 html.skin-modern .now-playing { color: var(--text); font-weight: 600; }
-html.skin-modern .now-playing .np-lyric { color: var(--text-soft); opacity: .62; font-weight: 400; }
+html.skin-modern .now-playing .np-lyric { color: var(--text-soft); --np-lyric-alpha: .62; opacity: var(--np-lyric-alpha); font-weight: 400; }
 
 /* v0.21.1 信息浮窗：与主题共享 0.5px 边框语言，质量标识用主色浅底而非渐变，
    避免 80% 透明度下浮窗透出表格文字。 */

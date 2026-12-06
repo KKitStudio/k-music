@@ -2852,7 +2852,9 @@ function playCurrent() {
   }
   // v0.19.0：非阻塞查表；命中则覆盖兜底曲线，缺失则插队补算，不影响第一声。
   if (state.eq && state.eq.auto_by_genre) refreshEqFeatureForCurrentTrack(id);
-  audio.src = '/api/audio/' + id;
+  // v0.21.11：启动恢复已设好 src 与 pendingResumeMs 时不再重设，否则会把续播位置冲掉。
+  const wantSrc = '/api/audio/' + id;
+  if (audio.src !== new URL(wantSrc, location.href).href) audio.src = wantSrc;
   audio.play().catch(() => {});
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''), id);
   // v0.17.7：按钮 ⏸/▶ 由 audio 的 play/pause/error 事件驱动（真实状态），
@@ -3030,6 +3032,8 @@ function renderQueueUI() {
 
 // 播放状态持久化：切歌 / 暂停 / 模式切换时写，不做定时落盘（S4）。
 let playstateTimer = null;
+// v0.21.11：启动恢复的待续播位置（ms），由 loadedmetadata 统一消费。
+let pendingResumeMs = 0;
 function savePlaystate() {
   const pb = state.playback;
   if (!pb.queue.length) return;
@@ -3043,6 +3047,9 @@ function savePlaystate() {
     named: pb.named,
     n: pb.n,
     mode: pb.mode,
+    // v0.21.11：记录当前播放位置（ms），供启动 / 切库恢复后续播；无有效 duration 记 0。
+    positionMs: Number.isFinite(audio.duration) && audio.duration > 0
+      ? Math.max(0, Math.round(audio.currentTime * 1000)) : 0,
   };
   clearTimeout(playstateTimer);
   playstateTimer = setTimeout(() => {
@@ -3075,6 +3082,13 @@ async function restorePlaystate(opts = {}) {
     : (s.shuffle ? 'shuffle' : (s.repeat ? 'loop-all' : 'sequential'));
   state.playback = pb;
   const id = pb.queue[pb.index];
+  // v0.21.11：恢复上次播放位置（老 playstate 无此字段按 0）；只预载元信息，不 play。
+  pendingResumeMs = Math.max(0, Number(s.positionMs) || 0);
+  if (id) {
+    audio.preload = 'metadata';
+    const wantSrc = '/api/audio/' + id;
+    if (audio.src !== new URL(wantSrc, location.href).href) audio.src = wantSrc;
+  }
   const m = pb.meta[id] || {};
   // v0.14.10：恢复态第二行由「已暂停提示」改为当前歌词行（标题用统一渲染，保留歌词节点）。
   // v0.19.8：恢复态与播放态同口径补上歌手名，超宽时由 setNowPlayingTitle 自动挂跑马灯。
@@ -3483,6 +3497,14 @@ document.addEventListener('click', (e) => {
 });
 
 // 按播放进度同步高亮行并居中滚动（抽屉 + 全屏层同步）。
+// v0.21.11：无歌词时歌名下沉 14px 居中，有歌词时浮回顶部；只在状态真正变化时写一次。
+let npOffsetState = null;
+function setNpOffset(mode) {
+  if (npOffsetState === mode) return;
+  npOffsetState = mode;
+  const np = $('now-playing');
+  if (np) np.style.setProperty('--np-offset', mode === 'lyric' ? '0px' : '14px');
+}
 function syncLyrics() {
   const L = state.lyrics;
   const npEl = $('now-playing');
@@ -3500,6 +3522,7 @@ function syncLyrics() {
   if (!L || !L.timed || !L.lines.length) {
     writeLine(npSub, '');
     writeLine(npNext, '');
+    setNpOffset('none');
     return;
   }
   const now = audio.currentTime;
@@ -3508,6 +3531,7 @@ function syncLyrics() {
     if (L.lines[i].t <= now + 0.05) idx = i;
     else break;
   }
+  setNpOffset(idx >= 0 ? 'lyric' : 'none');
   if (idx === state.lyricsIndex) return;
   state.lyricsIndex = idx;
   writeLine(npSub, idx < 0 ? '' : (L.lines[idx].text || ''));
@@ -3625,14 +3649,30 @@ $('btn-play').addEventListener('click', () => {
 audio.addEventListener('timeupdate', () => {
   const player = document.querySelector('.player');
   if (player) {
-    // v0.21.10：顶部细线复用同一百分比；无播放 / 切曲 duration 失效时归零。
+    // v0.21.10：顶部细线复用同一百分比；v0.21.11 顺带驱动位置小滑块显隐。
     const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
     player.style.setProperty('--play-progress', pct.toFixed(2) + '%');
+    player.style.setProperty('--play-marker-opacity', pct > 0 ? '1' : '0');
   }
   syncLyrics();
 });
-// v0.21.10：总时长不再常驻显示，改由顶部细线悬停浮层实时读取 audio.duration。
-audio.addEventListener('loadedmetadata', () => {});
+// v0.21.11：启动恢复的续播位置在此落地；总时长由顶部细线悬停浮层实时读取 audio.duration。
+audio.addEventListener('loadedmetadata', () => {
+  const player = document.querySelector('.player');
+  if (pendingResumeMs > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+    const target = Math.min(pendingResumeMs / 1000, Math.max(0, audio.duration - 0.1));
+    if (Math.abs(audio.currentTime - target) > 0.2) audio.currentTime = target;
+    pendingResumeMs = 0;
+    if (player) {
+      const pct = audio.currentTime / audio.duration * 100;
+      player.style.setProperty('--play-progress', pct.toFixed(2) + '%');
+      player.style.setProperty('--play-marker-opacity', '1');
+    }
+    syncLyrics();
+  } else if (player && !audio.duration) {
+    player.style.setProperty('--play-marker-opacity', '0');
+  }
+});
 // 一曲结束：按队列推进；列表循环开启时回绕，否则停在末尾。
 audio.addEventListener('ended', () => { stepQueue(1, true); });
 // 暂停时落盘（S4：不做定时写盘）。
@@ -3715,7 +3755,11 @@ if (playerEl) {
     const t = ratio * (audio.duration || 0);
     const total = audio.duration ? fmtTime(audio.duration * 1000) : '0:00';
     const lyric = lyricTextAt(t);
-    progressTip.innerHTML = '<span class="ppt-time">' + fmtTime(t * 1000) + ' / ' + total + '</span>' +
+    // v0.21.11：位置时间（主色）/ 分隔符（弱化）/ 总时长（弱化）三段分色。
+    progressTip.innerHTML = '<span class="ppt-times">' +
+      '<span class="ppt-cur">' + fmtTime(t * 1000) + '</span>' +
+      '<span class="ppt-sep">/</span>' +
+      '<span class="ppt-total">' + total + '</span></span>' +
       '<span class="ppt-lyric"' + (lyric ? '' : ' hidden') + '>' +
       (lyric ? lyric.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]) : '') +
       '</span>';

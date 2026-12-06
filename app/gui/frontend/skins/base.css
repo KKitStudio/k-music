@@ -765,21 +765,21 @@ body.col-resizing * { cursor: col-resize !important; }
 .player .cbtns #btn-queue.is-active {
   background: transparent; color: var(--text-soft);
 }
-/* v0.21.10：顶部细线即播放进度条，底为 divider、已播段为主色；--play-progress 由 timeupdate 写入。 */
+/* v0.21.13：顶部 1px 细线即播放进度条，已播段用品牌渐变（左深右亮）；--play-progress 由 timeupdate 写入。 */
 .player::before {
   content: ''; position: absolute; z-index: 1;
   top: -1px; left: 0; height: 1px;
   width: var(--play-progress, 0%);
-  background: var(--primary);
+  background: linear-gradient(to right, var(--primary-dark), var(--primary));
   pointer-events: none;
   transition: width .15s linear;
 }
-/* v0.21.12：线尾渐变高光（透明→主色），与 1px 进度线齐平，不占排版、不用独立滑块。 */
+/* v0.21.13：末端 4×4 纯色方块（零圆角、不占排版），叠在渐变线末端标示当前位置。 */
 .player::after {
   content: ''; position: absolute; z-index: 2;
-  top: -1px; left: calc(var(--play-progress, 0%) - 8px);
-  width: 8px; height: 1px;
-  background: linear-gradient(to right, transparent, var(--primary));
+  top: -2px; left: calc(var(--play-progress, 0%) - 2px);
+  width: 4px; height: 4px; border-radius: 0;
+  background: var(--primary);
   pointer-events: none;
   opacity: var(--play-marker-opacity, 0);
   transition: left .15s linear, opacity .15s;

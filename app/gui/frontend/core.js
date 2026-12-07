@@ -4352,6 +4352,8 @@ function switchTab(tab) {
   if (shownPane) {
     shownPane.classList.remove('tab-pane-enter'); void shownPane.offsetWidth; shownPane.classList.add('tab-pane-enter');
   }
+  // v0.21.17：主导航指示竖条跟随 active tab 滑动。
+  syncMainNavIndicator();
   syncSelectionHighlight(tab);
   // 切到对应面板时载入列表。
   if (tab === 'playlists') {
@@ -5204,6 +5206,8 @@ function cancelSettingsProgrammaticScroll() {
   }
 }
 
+// v0.21.17：设置分区入场延后定时器句柄。快速连点时清掉上一次未投的入场，避免错投到旧分区。
+let settingsFlashTimer = 0;
 // 点击 / 外部入口定位。opts.scrollTo=false 时只切高亮不滚动（供随后手动精确定位，如托盘 / 列设置）。
 function activateSettingsTab(key, opts) {
   const valid = Array.from(settingsTabsEl).some((t) => t.dataset.tab === key);
@@ -5212,14 +5216,26 @@ function activateSettingsTab(key, opts) {
     ? settingsContentEl.querySelector('.settings-pane[data-pane="' + target + '"]')
     : null;
   setSettingsActive(target);
-  // v0.21.16：投一次性淡入 class（先移除再强制回流再加回，保证连续点击同 tab 也重播）。
-  // 只动 opacity，不改 scrollTop / hidden / active，F2 防御纵深完全不受影响。
-  if (pane) {
+  // v0.21.17：设置左导航指示竖条跟随 active tab 滑动。
+  syncSettingsNavIndicator();
+  // v0.21.16 / v0.21.17：一次性淡入（translateY(10px)→0 + opacity）。
+  // v0.21.17 时机修复：原实现在 scrollTo 之前投，等目标滚进视口时 250ms 已播完（感知错位）。
+  // 现改为滚动结束后投：不滚动（opts.scrollTo=false）时立即投；滚动时用 800ms 兜底定时器
+  // （与 settingsProgScrollUntil 同窗），到点校验目标 pane 仍是 .active 且 modal 未关才投。
+  // 全程不碰 settingsProgScrollUntil / scrollTo / hidden / scrollTop，F2 防御纵深不受影响。
+  if (settingsFlashTimer) { clearTimeout(settingsFlashTimer); settingsFlashTimer = 0; }
+  const playFlash = () => {
+    settingsFlashTimer = 0;
+    if (!pane || !pane.classList.contains('active')) return;
+    if ($('settings-modal') && $('settings-modal').hidden) return;
     pane.classList.remove('pane-flash'); void pane.offsetWidth; pane.classList.add('pane-flash');
-  }
-  if (pane && settingsContentEl && (!opts || opts.scrollTo !== false)) {
+  };
+  const willScroll = !!(pane && settingsContentEl && (!opts || opts.scrollTo !== false));
+  if (!willScroll) playFlash();
+  if (willScroll) {
     settingsProgScrollUntil = Date.now() + 800;
     settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });
+    settingsFlashTimer = setTimeout(playFlash, 800);
   }
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');
@@ -7238,6 +7254,43 @@ function applyAppearance() {
 // #33：外观页「布局 / 列表密度」换成与主题模式同款 .seg 分段控件后，
 // 回显统一走这里；applyLayoutSkin / applyListDensity / renderAppearanceUI 三处共用，
 // 避免只换 DOM 却漏掉选中态同步。dataKey 传 'skin' / 'density'（对应 data-* 属性）。
+// v0.21.17：分段滑动指示块（.seg-indicator）位置同步——读当前 active 按钮相对 .seg 容器的
+// offsetLeft / offsetWidth 写 CSS 变量；.seg 为 position:relative、按钮为 position:relative，
+// 故 offsetLeft 即指示块 translateX 目标。指示块纯装饰（aria-hidden），不参与无障碍树。
+function syncSegIndicator(g) {
+  if (!g) return;
+  const indicator = g.querySelector('.seg-indicator');
+  const active = g.querySelector('.seg-btn.active');
+  if (!indicator || !active) return;
+  g.style.setProperty('--seg-x', active.offsetLeft + 'px');
+  g.style.setProperty('--seg-w', active.offsetWidth + 'px');
+}
+function syncAllSegIndicators() {
+  document.querySelectorAll('.seg').forEach(syncSegIndicator);
+}
+
+// v0.21.17：导航滑动指示竖条位置同步——读当前 active tab 相对导航容器的 offsetTop/offsetHeight。
+// 主导航与设置导航各一处，--tab-y / --tab-h 供 CSS translateY 与高度使用。
+function syncNavIndicator(navSel, indicatorSel, tabSel) {
+  const nav = $(navSel);
+  if (!nav) return;
+  const indicator = nav.querySelector(indicatorSel);
+  const active = nav.querySelector(tabSel + '.active');
+  if (!indicator || !active) return;
+  nav.style.setProperty('--tab-y', active.offsetTop + 'px');
+  nav.style.setProperty('--tab-h', active.offsetHeight + 'px');
+}
+function syncMainNavIndicator() { syncNavIndicator('sidebar', '.tab-indicator', '.tab-btn'); }
+function syncSettingsNavIndicator() {
+  const nav = document.querySelector('#settings-modal .settings-nav');
+  if (!nav) return;
+  const indicator = nav.querySelector('.settings-tab-indicator');
+  const active = nav.querySelector('.settings-tab.active');
+  if (!indicator || !active) return;
+  nav.style.setProperty('--tab-y', active.offsetTop + 'px');
+  nav.style.setProperty('--tab-h', active.offsetHeight + 'px');
+}
+
 function syncSegGroup(groupId, dataKey, value) {
   const g = $(groupId);
   if (!g) return;
@@ -7246,6 +7299,7 @@ function syncSegGroup(groupId, dataKey, value) {
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', String(on));
   });
+  syncSegIndicator(g);
 }
 
 // ---------- 渲染外观设置 UI ----------
@@ -7303,6 +7357,8 @@ function renderAppearanceUI() {
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
   if (ctt) ctt.checked = !!state.closeToTray;
   if (mtt) mtt.checked = !!state.minimizeToTray;
+  // v0.21.17：主题模式分段不经过 syncSegGroup，这里统一重算全部 5 组指示块位置。
+  syncAllSegIndicators();
 }
 
 // ---------- 布局皮肤（v0.15.0 起唯一 modern）----------

@@ -355,6 +355,15 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .tab-btn:hover { background: var(--chip-bg); }
 .tab-btn.active { background: var(--primary); color: var(--on-primary); font-weight: 600; box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 40%, transparent); }
+/* v0.21.17：主导航滑动指示竖条。--tab-y / --tab-h 由 switchTab 读 active 按钮 offsetTop/offsetHeight 写入。
+   modern 皮肤下 .tab-btn.active 已是淡主色底，实主色竖条可见；base 实心底皮肤下竖条叠在左缘仍可见。
+   aria-hidden 纯装饰；只动 transform，250ms ease-out 走三档，reduce 放行见末尾豁免块。 */
+.tab-indicator {
+  position: absolute; left: 2px; top: 0; width: 3px; height: var(--tab-h, 42px);
+  background: var(--primary); border-radius: 2px; pointer-events: none; z-index: 1;
+  transform: translateY(var(--tab-y, 12px));
+  transition: transform 250ms ease-out;
+}
 
 .list-pane {
   flex: 1; min-width: 0; overflow: auto; padding: 4px 6px;
@@ -1321,19 +1330,30 @@ input[type="radio"], input[type="checkbox"] {
 .ap-subhint { margin-top: 8px; font-size: 12px; color: var(--text-soft); opacity: .85; }
 
 /* 分段控件：主题模式 */
-.seg { display: inline-flex; background: var(--chip-bg); border-radius: 10px; padding: 4px; gap: 4px; }
+.seg { position: relative; display: inline-flex; background: var(--chip-bg); border-radius: 10px; padding: 4px; gap: 4px; }
+/* v0.21.17：分段选中态改为滑动指示块 pill（感知强方案）。
+   --seg-x / --seg-w 由 core.js 的 syncSegGroup / renderAppearanceUI / 点击处理写入。
+   250ms ease-out 走三档；reduce 放行见末尾豁免块。aria-hidden 纯装饰，不进无障碍树。 */
+.seg-indicator {
+  position: absolute; left: 0; top: 4px; height: calc(100% - 8px);
+  width: var(--seg-w, 0px); transform: translateX(var(--seg-x, 0px));
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+  border-radius: 7px; box-shadow: inset 0 0 0 0.5px var(--primary);
+  pointer-events: none; z-index: 0;
+  transition: transform 250ms ease-out, width 250ms ease-out;
+}
 .seg-btn {
+  position: relative; z-index: 1;
   border: none; background: transparent; color: var(--text-soft); cursor: pointer;
   padding: 7px 18px; border-radius: 7px; font-size: 13px; transition: all .18s;
 }
 /* v0.20.16：hover 态用不透明 --surface-2 兜底，避免界面透明度调低时
    分段底色过淡透出深色桌面、深字落深底看不清（浅色模式 hover「暗色」按钮）。
-   .seg-btn.active 规则在本条之后，同特异性后写者优先，实心高亮不受影响。 */
+   v0.21.17：active 不再自带底色/描边（交给 .seg-indicator），只保留文字色与字重。 */
 .seg-btn:hover { color: var(--text); background: var(--surface-2); }
 .seg-btn.active {
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  background: transparent; box-shadow: none;
   color: var(--primary); font-weight: 600;
-  box-shadow: inset 0 0 0 0.5px var(--primary);
 }
 /* v0.21.16：分段左右切换的即时按压反馈（时长走既有 transition，modern 100ms 档）。
    仅 :active 瞬间缩放，不改变选中态最终样式；reduce 放行见本文件末尾动效豁免块。 */
@@ -1419,6 +1439,7 @@ html.has-accent .pl-sidebar {
 
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
+  position: relative;
   flex: none; width: 176px; padding: 14px 10px;
   border-right: 1px solid var(--divider); background: var(--panel-bg-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
@@ -1441,6 +1462,14 @@ html.has-accent .pl-sidebar {
 }
 #settings-modal .settings-tab.active small { color: var(--primary); opacity: .8; }
 #settings-modal .settings-tab.active svg { opacity: 1; }
+/* v0.21.17：设置左导航滑动指示竖条。--tab-y / --tab-h 由 activateSettingsTab 读 active tab 写入。
+   设置导航本身就是淡主色底，实主色竖条贴左缘可见；只动 transform，reduce 放行见末尾豁免块。 */
+#settings-modal .settings-tab-indicator {
+  position: absolute; left: 2px; top: 0; width: 3px; height: var(--tab-h, 42px);
+  background: var(--primary); border-radius: 2px; pointer-events: none; z-index: 1;
+  transform: translateY(var(--tab-y, 14px));
+  transition: transform 250ms ease-out;
+}
 
 #settings-modal .settings-content {
   flex: 1; min-width: 0; overflow-y: auto; padding: 20px 16px 26px;
@@ -1703,9 +1732,11 @@ body.skin-active .init-wizard .modal-actions {
    既有动画（两行歌词 AL9 / 歌名浮起 AG16）不放行，其双环境断言口径保持不变。 */
 @media (prefers-reduced-motion: reduce) {
   .seg-btn:active { transition-duration: 100ms !important; animation-duration: 100ms !important; }
+  .seg-indicator { transition-duration: 250ms !important; }
+  .tab-indicator, #settings-modal .settings-tab-indicator { transition-duration: 250ms !important; }
   #settings-modal .settings-pane.pane-flash { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
   .tab-pane-enter { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
-  html.skin-modern .win-controls { transition-duration: 150ms !important; }
+  html.skin-modern .win-controls, html.skin-modern .win-btn { transition-duration: 250ms !important; }
 }
 
 /* ============================================================
@@ -1842,19 +1873,20 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   0%   { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent); }
   100% { border-color: var(--divider); box-shadow: var(--shadow-sm); }
 }
-/* v0.21.16：设置左导航切换分区时的短暂淡入（由 activateSettingsTab 投 pane-flash）。
-   250ms ease-out 走既有三档；只动 opacity，不改变布局/滚动位置，不触碰 smooth scroll。 */
+/* v0.21.16 / v0.21.17：设置左导航切换分区时的短暂淡入（由 activateSettingsTab 投 pane-flash）。
+   250ms ease-out 走既有三档；v0.21.17 加 translateY(10px)→0（复用 modern.css .pl-main 模式），
+   仍不改变布局/滚动位置，不触碰 smooth scroll。时机移至滚动结束后投（见 core.js）。 */
 #settings-modal .settings-pane.pane-flash { animation: settings-pane-in 250ms ease-out; }
 @keyframes settings-pane-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
 }
-/* v0.21.16：主界面左 tab 切换时的视图淡入（由 switchTab 投 pane-enter）。
-   同样只动 opacity，hidden 硬切与列表加载逻辑不变。 */
+/* v0.21.16 / v0.21.17：主界面左 tab 切换时的视图淡入（由 switchTab 投 pane-enter）。
+   v0.21.17 加 translateY(10px)→0；hidden 硬切与列表加载逻辑不变。 */
 .tab-pane-enter { animation: tab-pane-in 250ms ease-out; }
 @keyframes tab-pane-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
 }
 /* 音量条：滑块与静音键均为 flex:none（v0.21.10 起中间 seek 已移除）。
    静音键与播放栏工具组四枚按钮统一 28px（原 32px 比其它按钮高一截）。 */

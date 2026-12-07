@@ -191,6 +191,7 @@
 
   <main class="layout">
     <nav class="sidebar" id="sidebar">
+      <span class="tab-indicator" aria-hidden="true"></span>
       <button class="tab-btn active" id="tab-library" type="button" data-icon="♪"><span>全部曲库</span></button>
       <!-- v0.21.0：喜爱紧随「全部曲库」，高频入口优先；无二级栏，双击整组播放。 -->
       <button class="tab-btn" id="btn-favorites" type="button" data-icon="♥"
@@ -538,6 +539,7 @@
 
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="设置分类">
+          <span class="settings-tab-indicator" aria-hidden="true"></span>
           <button class="settings-tab active" type="button" data-tab="appearance">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
             <span><strong>界面</strong><small>主题 皮肤 托盘</small></span>
@@ -581,6 +583,7 @@
         <div class="appearance-block">
           <div class="ap-label">主题模式</div>
           <div class="seg" id="ap-theme-seg">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-theme="light">浅色</button>
             <button class="seg-btn" type="button" data-theme="system" title="随 Windows 系统的浅色/深色模式自动切换">跟随系统</button>
             <button class="seg-btn" type="button" data-theme="dark">深色</button>
@@ -591,6 +594,7 @@
         <div class="appearance-block">
           <div class="ap-label">主题风格</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn active" type="button" data-visual="solid" aria-pressed="true">实心</button>
             <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">液态</button>
             <button class="seg-btn" type="button" data-visual="scifi" aria-pressed="false">科幻</button>
@@ -601,6 +605,7 @@
         <div class="appearance-block" id="ap-bg-alpha-block">
           <div class="ap-label">界面透明度</div>
           <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-alpha="100">100%</button>
             <button type="button" class="seg-btn" data-alpha="80">80%</button>
             <button type="button" class="seg-btn" data-alpha="60">60%</button>
@@ -621,6 +626,7 @@
           <div class="ap-label">列表密度</div>
           <!-- 与上方「主题模式」同款分段控件，不再用下拉。 -->
           <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适（默认）</button>
             <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
           </div>
@@ -630,6 +636,7 @@
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
           <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-opacity="100">100%</button>
             <button type="button" class="seg-btn" data-opacity="80">80%</button>
             <button type="button" class="seg-btn" data-opacity="60">60%</button>

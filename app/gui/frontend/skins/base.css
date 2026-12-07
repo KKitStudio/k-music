@@ -496,22 +496,28 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .track-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; table-layout: fixed; }
 /* 表头柔化融主题：字重 500、1px 半透明下边框、底色混入 12% 主色（保持不透明，sticky 不穿透）。
    v0.21.18 后打磨：原 600 字重 + 2px 实线 + 固定 --th-bg 显得硬且不随主题走。
-   modern 皮肤 .track-table th 的 0.5px 边框覆盖保持不动（见 modern.css）。 */
+   modern 皮肤 .track-table th 的 0.5px 边框覆盖保持不动（见 modern.css）。
+   文字默认透明（极简）：列名语义直白无需常显，hover 表头整行才显示；.col-resizer 手柄本就 hover 才显、不受影响。 */
 .track-table th {
-  text-align: left; color: var(--text-soft); font-weight: 500;
+  text-align: left; color: transparent; font-weight: 500;
   padding: 10px 12px; border-bottom: 1px solid color-mix(in srgb, var(--divider) 70%, transparent); position: sticky; top: 0;
   background: color-mix(in srgb, var(--th-bg) 88%, var(--primary) 12%); backdrop-filter: blur(6px);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 2;
+  transition: color 100ms ease-out;
 }
+/* 表头文字 hover 整行显示（鼠标在任一表头格上整行一起亮），仅视觉、不改布局。 */
+.track-table thead tr:hover th { color: var(--text-soft); }
 .track-table td {
-  padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
+  padding: 9px 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* 导入时间 / 创建时间：短格式节省列宽，完整值在 title 里；等宽数字让多行对齐。 */
 .track-table td .dt-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .track-table th.idx-col, .track-table td.idx-col {
-  width: 56px; text-align: center; color: var(--text-soft); padding-left: 6px; padding-right: 4px;
+  width: 56px; text-align: center; padding-left: 6px; padding-right: 4px;
 }
+/* 首列表头文字同样默认透明（hover 整行显字由通用 thead tr:hover th 覆盖）；数据行序号保持可见。 */
+.track-table td.idx-col { color: var(--text-soft); }
 .track-table td.idx-col { display: flex; align-items: center; justify-content: center; gap: 3px; }
 .track-table td.idx-col .idx-num { font-variant-numeric: tabular-nums; min-width: 14px; text-align: right; }
 .track-table tbody tr { cursor: pointer; }

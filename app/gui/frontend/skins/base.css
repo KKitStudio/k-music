@@ -466,7 +466,9 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .pl-head-actions .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 13px; }
 /* FR-25 第五轮·表头真机反馈：去掉顶部内边距，让 sticky 表头直接顶到详情条 / 标题栏下沿，
    滚动时歌曲行不会从表头上方的留白区露出；空态占位文字单独补回上边距。 */
-.pl-content { flex: 1; overflow: auto; padding: 0 16px 16px; }
+/* v0.21.18-after：列宽已按 clientWidth 分配，宽度足够时无横向溢出（真机硬下限 1080，
+   600px 保底表放得下）。overflow-x:hidden 只兜底子像素舍入冒出的多余横条，不影响纵向滚动。 */
+.pl-content { flex: 1; overflow-x: hidden; overflow-y: auto; padding: 0 16px 16px; }
 .pl-content > .placeholder { padding: 16px 0; }
 
 .md-btn.sm { height: var(--btn-h-sm); padding: 0 10px; font-size: 13px; }
@@ -664,7 +666,8 @@ body.col-resizing * { cursor: col-resize !important; }
 
 /* 全部曲库页：内联详情条固定在列表上方，歌曲表格在下方独立滚动区里。 */
 .list-pane { display: flex; flex-direction: column; }
-.list-scroll { flex: 1; min-height: 0; overflow: auto; }
+/* v0.21.18-after：同 .pl-content，横向 overflow 收 hidden 兜底多余横条，纵向保留。 */
+.list-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 
 /* 歌手页歌曲表：窄窗（如 900px 最小窗口）下保底宽度，避免「艺人 / 专辑」列被省略号截断；
    容器 .pl-content 已是 overflow:auto，宽度不足时横向滚动（同下载表格的既有做法）。 */

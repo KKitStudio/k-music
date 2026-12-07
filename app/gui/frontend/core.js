@@ -1210,7 +1210,10 @@ function renderAbout() {
     if (el) el.textContent = text;
   };
   set('about-name', a.name || '—');
-  set('about-version', a.version ? 'v' + a.version : '—');
+  // commit hash 与 exe 二进制绑定（build.rs 编译期注入 /api/about），便于辨认跑的是哪次构建。
+  // unknown（构建环境无 git）时不显示括号；hash 仅展示，不参与版本比较 / 更新检测。
+  const commit = a.commit && a.commit !== 'unknown' ? ' (' + a.commit + ')' : '';
+  set('about-version', a.version ? 'v' + a.version + commit : '—');
   set('about-author', a.author || '—');
   set('about-license', a.license || '—');
   set('about-tech', a.tech || '—');
@@ -1575,24 +1578,40 @@ window.addEventListener('resize', () => {
   // e.target 就是滚动容器本身；若该容器也在 BG_DRAG 里，会把「拖滚动条」误判成
   // 「拖背景」并发 drag，start_dragging() 抢走鼠标后滚动条就拖不动了。
   // 按几何位置把垂直 / 水平滚动条带排除：带宽 = offset - client（含边框），
-  // 只有确实可滚动且指针落在右 / 下带内才算命中；事件目标链与 elementFromPoint
-  // 命中链都查，兼容 WebView2 把目标给到祖先或子元素的情况。
+  // 只有确实可滚动且指针落在右 / 下带内才算命中。
+  // v0.21.18-after 修复：真机 mousedown 的 e.target 有时是祖先（body/.layout/.list-pane），
+  // 而非滚动容器本身，原逻辑只沿 e.target 祖先链查，滚动容器是后代 → 漏判 → 误拖窗口。
+  // 改为直接对一组候选滚动容器做几何判定（不依赖事件目标），并保留原目标链作为快路径。
+  const SCROLL_BAR_HOSTS = '.list-scroll, .pl-content, .ctx-menu, .settings-content, .ncm-list-wrap, .dl-list-wrap, .ov-table-wrap';
   const dragOnScrollbar = (x, y, target) => {
+    const inBar = (node) => {
+      const v = node.offsetWidth - node.clientWidth;
+      const h = node.offsetHeight - node.clientHeight;
+      if (v <= 0 && h <= 0) return false;
+      const r = node.getBoundingClientRect();
+      return (v > 0 && node.scrollHeight > node.clientHeight + 1 && x >= r.right - v && x <= r.right + 1)
+          || (h > 0 && node.scrollWidth > node.clientWidth + 1 && y >= r.bottom - h && y <= r.bottom + 1);
+    };
+    // 快路径：事件目标 / elementFromPoint 的祖先链。
     const seen = new Set();
     const roots = [target, document.elementFromPoint(x, y)];
     for (const root of roots) {
       let node = root instanceof Element ? root : null;
       while (node && !seen.has(node)) {
         seen.add(node);
-        const v = node.offsetWidth - node.clientWidth;
-        const h = node.offsetHeight - node.clientHeight;
-        if (v > 0 || h > 0) {
-          const r = node.getBoundingClientRect();
-          if ((v > 0 && node.scrollHeight > node.clientHeight + 1 && x >= r.right - v) ||
-              (h > 0 && node.scrollWidth > node.clientWidth + 1 && y >= r.bottom - h)) return true;
-        }
+        if (inBar(node)) return true;
         node = node.parentElement;
       }
+    }
+    // 兜底：真机目标落在祖先时，滚动容器不在祖先链上，直接扫可见候选容器。
+    const hosts = document.querySelectorAll(SCROLL_BAR_HOSTS);
+    for (const node of hosts) {
+      if (seen.has(node)) continue;
+      const cs = getComputedStyle(node);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const r = node.getBoundingClientRect();
+      if (x < r.left - 1 || x > r.right + 1 || y < r.top - 1 || y > r.bottom + 1) continue;
+      if (inBar(node)) return true;
     }
     return false;
   };

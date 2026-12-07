@@ -13,6 +13,9 @@ pub const APP_NAME: &str = "K music";
 pub const APP_LEGACY_NAME: &str = "musicMT";
 /// 版本号：取自 Cargo 包版本，与 `Cargo.toml` 的 `[workspace.package] version` 一致。
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 构建时 git 短 hash（由 build.rs 注入，与 exe 二进制绑定）：用于「关于」面板辨认当前跑的是哪次构建。
+/// 仅展示用，不参与版本比较 / 更新检测（后者走 APP_VERSION + /api/status）。
+pub const APP_GIT_HASH: &str = env!("KQK_GIT_HASH");
 /// **最低可运行版本**：当前版本能正确解析的配置文件格式下限。
 ///
 /// 写入配置文件时会记下两个版本号：

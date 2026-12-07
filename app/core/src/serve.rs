@@ -1269,6 +1269,7 @@ async fn about_handler() -> Response {
         "name": app::APP_NAME,
         "legacy_name": app::APP_LEGACY_NAME,
         "version": app::APP_VERSION,
+        "commit": app::APP_GIT_HASH,
         "author": app::APP_AUTHOR,
         "homepage": app::APP_HOMEPAGE,
         "license": app::APP_LICENSE,

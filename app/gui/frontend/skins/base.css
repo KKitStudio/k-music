@@ -1331,14 +1331,18 @@ input[type="radio"], input[type="checkbox"] {
 
 /* 分段控件：主题模式 */
 .seg { position: relative; display: inline-flex; background: var(--chip-bg); border-radius: 10px; padding: 4px; gap: 4px; }
-/* v0.21.17：分段选中态改为滑动指示块 pill（感知强方案）。
-   --seg-x / --seg-w 由 core.js 的 syncSegGroup / renderAppearanceUI / 点击处理写入。
-   250ms ease-out 走三档；reduce 放行见末尾豁免块。aria-hidden 纯装饰，不进无障碍树。 */
+/* v0.21.17 / v0.21.18：分段选中态改为实心滑动块 pill（感知强方案）。
+   v0.21.18 bug 修复：原实现用淡底 + 0.5px 描边的「空心框」，而更高特异性的
+   #settings-modal .seg-btn.active / html.skin-modern .seg-btn.active 仍是静态实心底，
+   两者打架造成「空心框在滑、实心不动」的卡顿感。现统一：实心块本身滑动，
+   按钮自身透明（见 1354 / 1532 与 modern.css:605），白字浮在实心块上。
+   --seg-x / --seg-w 由 core.js 写入；250ms ease-out；reduce 放行见末尾豁免块。
+   --bg-alpha 让实心块随界面透明度同步半透明（沿用 v0.20.14 口径）。aria-hidden 纯装饰。 */
 .seg-indicator {
   position: absolute; left: 0; top: 4px; height: calc(100% - 8px);
   width: var(--seg-w, 0px); transform: translateX(var(--seg-x, 0px));
-  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
-  border-radius: 7px; box-shadow: inset 0 0 0 0.5px var(--primary);
+  background: color-mix(in srgb, var(--primary) var(--bg-alpha, 100%), transparent);
+  border-radius: 7px; box-shadow: none;
   pointer-events: none; z-index: 0;
   transition: transform 250ms ease-out, width 250ms ease-out;
 }
@@ -1349,11 +1353,12 @@ input[type="radio"], input[type="checkbox"] {
 }
 /* v0.20.16：hover 态用不透明 --surface-2 兜底，避免界面透明度调低时
    分段底色过淡透出深色桌面、深字落深底看不清（浅色模式 hover「暗色」按钮）。
-   v0.21.17：active 不再自带底色/描边（交给 .seg-indicator），只保留文字色与字重。 */
+   v0.21.17 / v0.21.18：active 不再自带底色/描边（实心交由 .seg-indicator 滑动承载），
+   文字用白字浮在实心块上（高特异性处同口径），避免白字落透明底。 */
 .seg-btn:hover { color: var(--text); background: var(--surface-2); }
 .seg-btn.active {
   background: transparent; box-shadow: none;
-  color: var(--primary); font-weight: 600;
+  color: var(--on-primary, #fff); font-weight: 600;
 }
 /* v0.21.16：分段左右切换的即时按压反馈（时长走既有 transition，modern 100ms 档）。
    仅 :active 瞬间缩放，不改变选中态最终样式；reduce 放行见本文件末尾动效豁免块。 */
@@ -1526,11 +1531,11 @@ html.has-accent .pl-sidebar {
 #settings-modal .directory-picker input { height: 38px; font-size: 13px; background: var(--panel-bg-2); }
 #settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
 #settings-modal .seg { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
-/* v0.20.14 回归修复：分段选中态恢复 UI_STYLE §6「实心主色 + 白字」蓝色高亮
-   （v0.20.13 误用 12% 淡底覆盖，ID 特异性压掉 modern.css:560 的实心高亮）；
-   用 --bg-alpha 让实心蓝随界面透明度同步半透明，高亮不丢。tab 仍保持淡底描边。 */
+/* v0.20.14 实心主色口径 / v0.21.18 滑动化：实心蓝高亮交由 .seg-indicator（随 --bg-alpha 半透明）
+   承载并滑动；按钮自身透明，白字浮在滑动的实心块上。tab 仍保持淡底描边。
+   UI_STYLE §「分段实心主色」语义不变，只是承载元素从按钮移到指示块。 */
 #settings-modal .seg-btn.active {
-  background: color-mix(in srgb, var(--primary) var(--bg-alpha, 100%), transparent);
+  background: transparent;
   color: var(--on-primary, #fff); box-shadow: none; font-weight: 600;
 }
 /* v0.20.16：hover 用不透明底兜底，避免低透明度下文字对比度不足。

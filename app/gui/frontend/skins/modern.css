@@ -601,9 +601,10 @@ html.skin-modern .filter-chip.active {
   box-shadow: inset 0 0 0 0.5px var(--primary);
 }
 
-/* ---------- 分段模式切换控件：恢复实心主色选中态（用户偏好，与筛选 chip 区分） ---------- */
+/* ---------- 分段模式切换控件：实心主色选中态（v0.21.18 起由 .seg-indicator 滑动承载） ----------
+   按钮自身透明，白字浮在滑动的实心块上；UI_STYLE「分段实心」语义不变。 */
 html.skin-modern .seg-btn.active {
-  background: var(--primary); color: var(--on-primary, #fff);
+  background: transparent; color: var(--on-primary, #fff);
   box-shadow: none; font-weight: 600;
 }
 

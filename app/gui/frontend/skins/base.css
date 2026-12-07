@@ -492,10 +492,13 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 
 /* ---------- 歌曲表格 ---------- */
 .track-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; table-layout: fixed; }
+/* 表头柔化融主题：字重 500、1px 半透明下边框、底色混入 12% 主色（保持不透明，sticky 不穿透）。
+   v0.21.18 后打磨：原 600 字重 + 2px 实线 + 固定 --th-bg 显得硬且不随主题走。
+   modern 皮肤 .track-table th 的 0.5px 边框覆盖保持不动（见 modern.css）。 */
 .track-table th {
-  text-align: left; color: var(--text-soft); font-weight: 600;
-  padding: 10px 12px; border-bottom: 2px solid var(--divider); position: sticky; top: 0;
-  background: var(--th-bg); backdrop-filter: blur(6px);
+  text-align: left; color: var(--text-soft); font-weight: 500;
+  padding: 10px 12px; border-bottom: 1px solid color-mix(in srgb, var(--divider) 70%, transparent); position: sticky; top: 0;
+  background: color-mix(in srgb, var(--th-bg) 88%, var(--primary) 12%); backdrop-filter: blur(6px);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 2;
 }
 .track-table td {

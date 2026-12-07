@@ -1823,10 +1823,10 @@ function renderTracks() {
   // 状态条只与曲库视图绑定：收藏视图复用同一表格，此时状态条必须隐藏。
   const statusBox = $('track-load-status');
   if (statusBox && state.activeTab !== 'library') statusBox.hidden = true;
-  // 表头：最左侧固定 # 序号列 + 可见业务列（按 state.columns 顺序）。
+  // 表头：最左侧固定序号列（文字留空）+ 可见业务列（按 state.columns 顺序）。
   // 业务列带 data-col-key，供列宽拖拽与占比分配使用。
   const cols = visibleTrackCols();
-  head.innerHTML = '<th class="idx-col">#</th>' + trackHeadHtml(cols);
+  head.innerHTML = '<th class="idx-col"></th>' + trackHeadHtml(cols);
   // v0.20.3 C：先构建 DocumentFragment 再一次性 append，避免逐行 appendChild 反复 reflow；
   // 事件绑定已上移到 tbody 委托（initTrackRowDelegation），此处不再逐行挂监听器。
   const frag = document.createDocumentFragment();
@@ -1861,11 +1861,13 @@ function normalizedColPcts(keys) {
 // ⚠️ 基准必须用**容器**宽度，不能用表格自身宽度：table-layout:fixed 下浏览器在尚未
 // 显式设列宽时会按表头内容把表格撑宽（8 列实测撑到 1216px，而容器只有 904px），
 // 若拿这个已撑宽的值再分配列宽就形成正反馈，末尾几列会被永远挤出可视区。
-// 向下取整，保证「业务列宽 + 固定列宽 ≤ 容器宽」。
+// 且容器宽必须用 clientWidth（不含纵向滚动条）：getBoundingClientRect().width 含滚动条占宽，
+// 歌曲多到出纵滚时会多算一个滚动条宽度（实测 10px），列宽之和超出可视宽 → 底部冒出横条。
+// 向下取整，保证「业务列宽 + 固定列宽 ≤ 容器可视宽」。
 function tableAvailWidth(table) {
   const host = table.parentElement;
   const total = host
-    ? host.getBoundingClientRect().width
+    ? host.clientWidth
     : table.getBoundingClientRect().width;
   if (!total) return 0;
   let fixed = 0;
@@ -4605,7 +4607,7 @@ function renderPlaylistTracks() {
   }
   const cols = visibleTrackCols();
   let html = '<table class="track-table pl-table"><thead><tr>' +
-    '<th class="idx-col">#</th>' +
+    '<th class="idx-col"></th>' +
     trackHeadHtml(cols) +
     '<th class="pl-remove-col"></th>' +
     '</tr></thead><tbody>';
@@ -4813,7 +4815,7 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
   }
   const cols = visibleTrackCols();
   let html = '<table class="track-table pl-table"><thead><tr>' +
-    '<th class="idx-col">#</th>' +
+    '<th class="idx-col"></th>' +
     trackHeadHtml(cols) +
     '</tr></thead><tbody>';
   tracks.forEach((t, i) => {

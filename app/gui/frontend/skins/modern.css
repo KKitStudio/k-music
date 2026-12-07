@@ -599,6 +599,7 @@ html.skin-modern[data-visual-theme="scifi"] .track-table th {
     color-mix(in srgb, var(--primary) 12%, var(--panel-bg)) 30%, transparent);
   backdrop-filter: none;
   border-bottom: 0.5px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  transition: background-color 100ms ease-out;
 }
 [data-theme="dark"] html.skin-modern[data-visual-theme="scifi"] .track-table th {
   background-color: color-mix(in srgb,
@@ -610,10 +611,18 @@ html.skin-modern[data-visual-theme="liquid"] .track-table th {
     color-mix(in srgb, var(--primary) 8%, var(--panel-bg)) 30%, transparent);
   backdrop-filter: none;
   border-bottom: 0.5px solid color-mix(in srgb, #fff 26%, var(--divider));
+  transition: background-color 100ms ease-out;
 }
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .track-table th {
   background-color: color-mix(in srgb,
     color-mix(in srgb, var(--primary) 8%, var(--panel-bg)) 35%, transparent);
+}
+/* v0.21.18-after：hover 表头整行变不透明实体，遮住 C+E 半透明下滚动透出的歌曲行文字。
+   用 thead tr:hover th（鼠标在任一表头格上整行一起变），底色 panel-bg 混淡主色保留主题感；
+   与基础规则共用 100ms ease-out 过渡（移入移出都柔和）。solid 风格表头本就不透明，不动。 */
+html.skin-modern[data-visual-theme="scifi"] .track-table thead tr:hover th,
+html.skin-modern[data-visual-theme="liquid"] .track-table thead tr:hover th {
+  background-color: color-mix(in srgb, var(--primary) 10%, var(--panel-bg));
 }
 html.skin-modern .track-table td {
   border-bottom: 0.5px solid color-mix(in srgb, var(--divider) 55%, transparent);

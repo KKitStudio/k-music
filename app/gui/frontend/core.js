@@ -4296,8 +4296,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('duplicates-modal').hidden) { closeDuplicatesDialog(); return; }
   if (!$('init-wizard').hidden) return;              // 向导不可 Esc 关闭
-  if (!$('sources-modal').hidden) { closeSourceAddModal(); return; }
+  if (!$('duplicates-modal').hidden) return;         // 重复决策窗已在上分支处理
+  if (!$('ncm-organize-modal').hidden) { $('ncm-organize-cancel').click(); return; } // v0.21.24 Esc 全覆盖
   if (!$('import-modal').hidden) { $('import-modal').hidden = true; return; }
+  if (!$('pl-dialog-modal').hidden && !$('pl-dialog-input').hidden) { $('pl-dialog-cancel').click(); return; }
   if (!$('settings-modal').hidden) $('settings-modal').hidden = true;
 });
 $('set-dup-clear-history').addEventListener('click', async () => {
@@ -5201,6 +5203,7 @@ $('library-name').addEventListener('click', () => openChangeLibrary());
         }
         state.library_name = data.library_name || name;
         setHintOk('曲库名称已保存：' + state.library_name);
+        flashSaved(nameInput);
         updateLibraryName();
         await refreshStatus();
       } finally {
@@ -5539,6 +5542,7 @@ async function saveColumnVisibility() {
         input.value = String(state.autoPlaylistCount);
         $('set-auto-count-hint').textContent =
           '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
+        flashSaved(input);
         setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
       } finally { countSaving = false; }
     };
@@ -5616,6 +5620,16 @@ async function resetLibraryScopedState() {
 }
 
 async function saveLibraryDirectory() {
+  // v0.21.24：切换库会停旧库后台任务并重置作用域状态，危险操作先确认。
+  const target = $('library-dir-input').value.trim();
+  if (target && target !== state.library_dir) {
+    const yes = await showDialog({
+      title: '切换曲库',
+      text: '切换后当前曲源的播放队列、播放列表与选中态都会重置（曲库文件本身不删除）。确认切换？',
+      okText: '切换',
+    });
+    if (!yes) return;
+  }
   const button = $('library-dir-save');
   button.disabled = true;
   setHint('保存曲库目录中…');
@@ -5696,12 +5710,13 @@ $('import-run').addEventListener('click', async () => {
 
 // ==========================================================================
 // v0.12.11 曲源总览：设置子页（四块单栏：按钮 / 列表+详情 / 待处理重复 / NCM 工具）
-// + 「添加曲源」独立窗口（另建一套 add-src-* 表单，与右侧 src-* 详情互不干扰）。
+// v0.21.24：添加曲源收敛为设置页内嵌表单（src-*），不再另建 add-src-* 独立窗口。
 // 事实源 = app 级 [[sources]]（/api/sources）；旧端点 /api/import-netease、/api/netease/library-dir、
 // /api/import 与 CLI 全部保留不变。v0.12.11 起「检查 / 一键导入 / 持续监听」只读检查链下线（后端端点保留）。
 // ==========================================================================
 state.sources = [];
 state.sourcesCurrentId = '';
+state.srcCreating = false; // v0.21.24：设置页内嵌新增曲源态（收敛独立添加弹窗）
 // v0.12.12：内置特殊曲源「本地曲库」的 id，与后端 db::UNSPECIFIED_SOURCE / groups 的
 // unspecified_id 一致。它只存在于前端列表（绝不写 [[sources]] 配置），因此天然不参与
 // 曲源 CRUD 与「更新全部曲源」；曲库文件夹内由扫描登记的歌曲归到这个分组。
@@ -5787,6 +5802,7 @@ function clampImportPref(raw, max, fallback) {
         state.importPrefs.minSizeKb = Number(data.min_size_kb);
         state.importPrefs.minDurationSec = Number(data.min_duration_sec);
         renderImportPrefs();
+        flashSaved($('set-min-size'));
         setHintOk('歌曲筛选设置已保存');
       } finally { filterSaving = false; }
     };
@@ -5868,23 +5884,41 @@ window.addEventListener('resize', () => {
   srcLayoutTimer = setTimeout(syncSrcBlockLayout, 120);
 });
 
-/** 添加曲源独立窗口：重置表单后显示，焦点落在名称输入。 */
-function openSourceAddModal() {
-  $('add-src-name').value = '';
-  $('add-src-path').value = '';
-  $('add-src-netease').checked = false;
-  $('add-src-enabled').checked = true;
-  $('add-src-probe').textContent = '';
-  document.querySelectorAll('input[name="add-src-mode"]').forEach((r) => {
-    r.checked = r.value === 'copy';
-  });
-  syncSourceModeUI('add-src');
-  $('sources-modal').hidden = false;
-  $('add-src-name').focus();
+/** v0.21.24：保存反馈微提示（失焦即存字段统一调用）。 */
+function flashSaved(el, msg) {
+  if (!el) return;
+  const host = el.parentElement || el;
+  let tag = host.querySelector(':scope > .save-flash');
+  if (!tag) {
+    tag = document.createElement('span');
+    tag.className = 'save-flash';
+    host.appendChild(tag);
+  }
+  tag.textContent = msg || '✓ 已保存';
+  tag.classList.add('is-on');
+  clearTimeout(tag._timer);
+  tag._timer = setTimeout(() => tag.classList.remove('is-on'), 1200);
 }
 
-function closeSourceAddModal() {
-  $('sources-modal').hidden = true;
+/** v0.21.24：进入设置页内嵌「新增曲源」态（原独立弹窗已收敛）。 */
+function enterSourceCreate() {
+  state.srcCreating = true;
+  state.sourcesCurrentId = '';
+  const form = $('src-form');
+  form.hidden = false;
+  form.classList.remove('is-builtin');
+  setSourceFormReadonly(false);
+  $('src-detail-title').textContent = '新增曲源';
+  $('src-detail-sub').textContent = '填写目录后自动检测类型，保存即添加到曲库来源。';
+  $('src-name').value = '';
+  $('src-path').value = '';
+  $('src-netease').checked = false;
+  $('src-enabled').checked = true;
+  $('src-probe').textContent = '';
+  document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.checked = r.value === 'copy'; });
+  syncSourceModeUI('src');
+  syncSrcBlockLayout();
+  $('src-name').focus();
 }
 
 /** 拉取来源列表，顺带刷新角标与 NCM 工具状态（一次请求，无新增轮询）。 */
@@ -6114,6 +6148,7 @@ function setSourceFormReadonly(ro) {
 
 /** 右侧详情：真实曲源可编辑；内置「本地曲库」只展示只读信息，不提供任何写操作。 */
 function renderSourceForm() {
+  if (state.srcCreating) { syncSrcBlockLayout(); return; } // 新增态由 enterSourceCreate 维护，不被列表重绘覆盖
   const builtin = state.sourcesCurrentId === LOCAL_LIBRARY_ID;
   const s = builtin ? null : state.sources.find((x) => x.id === state.sourcesCurrentId);
   const L = sourceLabels();
@@ -6185,7 +6220,8 @@ async function probeSourceDir(path, quiet, p, guide) {
     : t('sources.ncm_found_pending', { _fallback: '发现 .ncm 加密文件，未安装插件时会跳过并留在源目录' }));
   const el = $(prefix + '-probe');
   if (el) el.textContent = bits.join('；');
-  if (guide && prefix === 'add-src') await maybeGuideNcmTool(data);
+  // v0.21.24：新增曲源已收敛到 src-* 前缀，guide 不再绑定 add-src。
+  if (guide) await maybeGuideNcmTool(data);
   return Object.assign({ path }, data);
 }
 
@@ -6204,7 +6240,6 @@ async function maybeGuideNcmTool(data) {
     cancelValue: 'later',
   });
   if (choice === 'later') return;
-  closeSourceAddModal();
   openSettings();
   activateSettingsTab('plugins');
   refreshPluginsPage();
@@ -6232,10 +6267,10 @@ async function sourcePayload(prefix) {
   if (!path) { setHint('请先选择或输入来源目录'); return null; }
   const probe = await probeSourceDir(path, false, prefix);
   if (!probe || !probe.exists) { setHint('来源目录不存在或不可访问'); return null; }
-  // 添加窗口以只读探测结果为准（编辑态保留用户手动更正的类型）。
-  if (prefix === 'add-src') {
-    $(prefix + '-netease').checked = !!probe.is_netease;
-    syncSourceModeUI(prefix);
+  // v0.21.24：新增态以只读探测结果为准（编辑态保留用户手动更正的类型）。
+  if (state.srcCreating) {
+    $('src-netease').checked = !!probe.is_netease;
+    syncSourceModeUI('src');
   }
   const netease = $(prefix + '-netease').checked;
   const modeInput = document.querySelector(`input[name="${prefix}-mode"]:checked`);
@@ -6248,12 +6283,24 @@ async function sourcePayload(prefix) {
   };
 }
 
-/** 右侧详情「保存设置」：只 PUT 当前曲源。 */
+/** v0.21.24：新增态 POST /api/sources，编辑态 PUT /api/sources/:id（原独立弹窗已收敛）。 */
 async function saveSource() {
-  // 内置「本地曲库」没有可写的配置记录，禁止走 sourcePayload / PUT。
-  if (!state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
   const payload = await sourcePayload('src');
   if (!payload) return;
+  if (state.srcCreating) {
+    const { data } = await api('/api/sources', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
+    state.srcCreating = false;
+    state.sources = data.sources || state.sources;
+    state.sourcesCurrentId = (data.source && data.source.id) || '';
+    setHintOk(data.duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
+    renderSourcesList(); renderSourceForm();
+    if (state.activeTab === 'sources') loadSourceGroups();
+    return;
+  }
+  if (!state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
   const { data } = await api(`/api/sources/${encodeURIComponent(state.sourcesCurrentId)}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -6263,25 +6310,6 @@ async function saveSource() {
   setHintOk('来源设置已保存');
   renderSourcesList();
   renderSourceForm();
-}
-
-/** 独立窗口「添加曲源」：POST 新曲源，成功后关闭窗口并在子页选中它。 */
-async function saveAddSource() {
-  const payload = await sourcePayload('add-src');
-  if (!payload) return;
-  const { data } = await api('/api/sources', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
-  const duplicated = !!data.duplicated;
-  state.sources = data.sources || state.sources;
-  state.sourcesCurrentId = (data.source && data.source.id) || '';
-  closeSourceAddModal();
-  setHintOk(duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
-  renderSourcesList();
-  renderSourceForm();
-  if (state.activeTab === 'sources') loadSourceGroups();
 }
 
 async function deleteSource() {
@@ -6381,25 +6409,8 @@ async function loadSourcesDuplicates() {
   renderDuplicateGroups(list, $('src-dup-groups'));
 }
 
-// ---------- v0.12.11 曲源总览子页 / 添加曲源独立窗口 / rail 曲源页事件绑定 ----------
-$('sources-close').addEventListener('click', closeSourceAddModal);
-$('add-src-cancel').addEventListener('click', closeSourceAddModal);
-$('sources-add').addEventListener('click', openSourceAddModal);
-$('add-src-browse').addEventListener('click', () => pickSourceDir('add-src'));
-$('add-src-netease').addEventListener('change', () => syncSourceModeUI('add-src'));
-document.querySelectorAll('input[name="add-src-mode"]').forEach((r) =>
-  r.addEventListener('change', () => syncSourceOptionState('add-src')));
-$('add-src-path').addEventListener('blur', async () => {
-  const p = $('add-src-path').value.trim();
-  if (!p) return;
-  const probe = await probeSourceDir(p, true, 'add-src');
-  if (probe) {
-    $('add-src-netease').checked = !!probe.is_netease;
-    if (!$('add-src-name').value.trim()) $('add-src-name').value = probe.suggested_name || '';
-    syncSourceModeUI('add-src');
-  }
-});
-$('add-src-save').addEventListener('click', saveAddSource);
+// ---------- v0.21.24：添加曲源已收敛为设置页内嵌表单，独立弹窗绑定全部移除 ----------
+$('sources-add').addEventListener('click', enterSourceCreate);
 
 $('src-browse').addEventListener('click', () => pickSourceDir('src'));
 $('src-netease').addEventListener('change', () => syncSourceModeUI('src'));
@@ -6427,89 +6438,6 @@ $('sv-list').addEventListener('dblclick', (e) => {
   if (first) startPlayback(first, 'sources', { fullGroup: true });
   else setHint('该曲源暂无可播放的歌曲');
 });
-// ---------- 下载管理（队列监控 / 控制）----------
-function openDownloads() {
-  $('downloads-panel').hidden = false;
-  loadDownloads();
-  if (state.dlTimer) clearInterval(state.dlTimer);
-  state.dlTimer = setInterval(loadDownloads, 1500);
-}
-function closeDownloads() {
-  $('downloads-panel').hidden = true;
-  if (state.dlTimer) { clearInterval(state.dlTimer); state.dlTimer = null; }
-}
-async function loadDownloads() {
-  const { data } = await api('/api/downloads');
-  if (data) renderDownloads(data.tasks || [], !!data.paused);
-}
-function renderDownloads(tasks, paused) {
-  const body = $('dl-body');
-  body.innerHTML = '';
-  if (tasks.length === 0) {
-    body.innerHTML = '<tr><td colspan="3" class="dl-empty">下载队列为空</td></tr>';
-  }
-  for (const t of tasks) {
-    const tr = document.createElement('tr');
-    const pct = t.size > 0 ? Math.round((t.progress / t.size) * 100) : 0;
-    let ctrl = '';
-    if (t.status === 'Queued' || t.status === 'Downloading') {
-      ctrl = ` <button class="dl-row-btn" data-id="${esc(t.id)}" data-act="pause">暂停</button>`;
-    } else if (t.status === 'Paused') {
-      ctrl = ` <button class="dl-row-btn" data-id="${esc(t.id)}" data-act="start">继续</button>`;
-    }
-    const statusCell =
-      esc(t.status_zh) +
-      (t.status === 'Downloading' ? ` ${pct}%` : '') +
-      ctrl +
-      (t.error ? ` <span class="dl-err" title="${esc(t.error)}">⚠</span>` : '');
-    tr.innerHTML =
-      `<td>${esc(t.name)}<br><small>${esc(t.artist)}</small></td>` +
-      `<td>${statusCell}</td>` +
-      `<td class="dl-path">${t.target_path ? esc(t.target_path) : '—'}</td>`;
-    body.appendChild(tr);
-  }
-  body.querySelectorAll('.dl-row-btn').forEach((b) =>
-    b.addEventListener('click', () => {
-      const id = b.dataset.id;
-      const act = b.dataset.act;
-      api('/api/downloads/' + (act === 'pause' ? 'pause' : 'start'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id }),
-      }).then(loadDownloads);
-    })
-  );
-  $('dl-pause-all').disabled = paused;
-  $('dl-start-all').disabled = !paused;
-}
-// 注：`btn-downloads` 入口已隐藏（下载功能保留窗口供未来复用），此处仅保留窗口内部控件逻辑。
-$('dl-close').addEventListener('click', closeDownloads);
-$('dl-pause-all').addEventListener('click', async () => {
-  await api('/api/downloads/pause', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  loadDownloads();
-});
-$('dl-start-all').addEventListener('click', async () => {
-  await api('/api/downloads/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  loadDownloads();
-});
-$('dl-clear-done').addEventListener('click', async () => {
-  await api('/api/downloads/clear-completed', { method: 'POST' });
-  loadDownloads();
-});
-$('dl-clear').addEventListener('click', async () => {
-  if (!confirm('确定清空下载列表？进行中的下载将被取消。')) return;
-  await api('/api/downloads/clear', { method: 'POST' });
-  loadDownloads();
-});
-
 // ---------- 初始化向导（首次启动 / 曲库被移除）----------
 // v0.12.0：第 3 步是通用「来源目录（可选）」；第 4 步 NCM 工具改为条件步骤，
 // 仅当所选曲库 / 来源目录被判为网易云曲库、或探测到 .ncm 文件时才出现（wizNeedNcm）。
@@ -6552,14 +6480,13 @@ function renderWizStep() {
     el.hidden = (n !== wizStep) || (n === 4 && !wizNeedNcm);
   });
   $('wiz-prev').hidden = (wizStep <= 1);
-  $('wiz-next').hidden = (wizStep >= max);
+  // v0.21.24：底栏常驻上一步/下一步，最后一步「下一步」改「完成」；导入方式由第 3 步单选卡片决定。
   const atFinish = (wizStep >= max);
-  const netease = !!$('wiz-netease').checked;
-  // 网易云只加不删：底部合并为单个「导入」按钮（走 copy），隐藏移动按钮。
-  $('wiz-finish-move').hidden = !atFinish || netease;
-  $('wiz-finish-copy').hidden = !atFinish;
-  $('wiz-finish-copy').textContent = netease ? '导入' : '复制导入';
-  $('wiz-finish-copy').title = netease ? '保留源文件，只把副本与同名歌词加入曲库' : '保留源文件，只把副本加入曲库';
+  $('wiz-next').textContent = atFinish ? '完成' : '下一步';
+  $('wiz-next').title = atFinish
+    ? (document.querySelector('input[name="wiz-mode"]:checked') || {}).value === 'move'
+      ? '源文件移入曲库，原位置不再保留' : '保留源文件，只把副本加入曲库'
+    : '';
   // 第 3 步（来源目录）与条件第 4 步（NCM 工具）都可选，可直接完成。
   $('wiz-skip').hidden = (wizStep < 3);
 }
@@ -6626,12 +6553,16 @@ $('wiz-next').addEventListener('click', async () => {
   }
   // 进入「来源目录」步骤前，先探测曲库目录本身是否含 .ncm / 是网易云曲库。
   if (wizStep === 2) await wizProbeForNcm();
-  if (wizStep < wizMaxStep()) { wizStep++; renderWizStep(); }
+  if (wizStep >= wizMaxStep()) {
+    const netease = !!$('wiz-netease').checked;
+    const checked = document.querySelector('input[name="wiz-mode"]:checked');
+    finishInit(netease ? 'copy' : (checked ? checked.value : 'copy'));
+    return;
+  }
+  wizStep++; renderWizStep();
 });
 $('wiz-prev').addEventListener('click', () => { if (wizStep > 1) { wizStep--; renderWizStep(); } });
 $('wiz-skip').addEventListener('click', finishInit);
-$('wiz-finish-copy').addEventListener('click', () => finishInit('copy'));
-$('wiz-finish-move').addEventListener('click', () => finishInit('move'));
 $('wiz-netease').addEventListener('change', () => {
   const netease = $('wiz-netease').checked;
   renderWizStep();
@@ -8136,3 +8067,38 @@ window.KQK.boot = function boot() {
   [1500, 5000, 12000].forEach((ms) => setTimeout(refreshDuplicateBadge, ms));
   setInterval(refreshDuplicateBadge, 30000);
 };
+
+// v0.21.24：统一弹窗焦点管理（WCAG 2.1.2）——打开聚焦首个可交互元素、Tab 限定在弹窗内、关闭归还触发元素。
+// 用 MutationObserver 监听 .modal-mask 的 hidden 变化，不侵入各打开函数；向导/重复决策窗同样覆盖。
+{
+  const FOCUSABLE = 'button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), '
+    + 'select:not([disabled]):not([hidden]), a[href], [tabindex]:not([tabindex="-1"])';
+  let focusReturn = null;
+  let focusModal = null;
+  const masks = document.querySelectorAll('.modal-mask');
+  const obs = new MutationObserver((muts) => {
+    for (const m of muts) {
+      const el = m.target;
+      if (!el.classList.contains('modal-mask')) continue;
+      if (!el.hidden && el !== focusModal) {
+        focusReturn = document.activeElement;
+        focusModal = el;
+        const first = el.querySelector(FOCUSABLE);
+        if (first) setTimeout(() => first.focus(), 0);
+      } else if (el.hidden && el === focusModal) {
+        focusModal = null;
+        if (focusReturn && document.contains(focusReturn)) { focusReturn.focus(); focusReturn = null; }
+      }
+    }
+  });
+  masks.forEach((el) => obs.observe(el, { attributes: true, attributeFilter: ['hidden'] }));
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || !focusModal) return;
+    const items = Array.from(focusModal.querySelectorAll(FOCUSABLE))
+      .filter((x) => x.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+}

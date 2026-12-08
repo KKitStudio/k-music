@@ -5228,8 +5228,48 @@ function cancelSettingsProgrammaticScroll() {
   }
 }
 
-// v0.21.17：设置分区入场延后定时器句柄。快速连点时清掉上一次未投的入场，避免错投到旧分区。
+// v0.21.21：设置分区入场改为 scrollend 精确触发 + 800ms 兜底双保险。
+// WebView2 基于 Chromium，scrollend 需 114+（2023-05）；老运行时走兜底。
+// 原 v0.21.17 固定 800ms 兜底会在滚动早已结束、用户开始阅读后才投入场，造成「抖一下」；
+// 原 void offsetWidth 是一次强制同步布局。改用双 rAF 重启 CSS 动画，不强制 reflow。
 let settingsFlashTimer = 0;
+let settingsFlashRaf = 0;
+let settingsFlashPane = null;
+let settingsFlashDone = false;
+let settingsScrollEndArmed = false;
+const supportsSettingsScrollEnd = !!(settingsContentEl && ('onscrollend' in settingsContentEl));
+
+// 统一投掷入口：scrollend 与兜底定时器谁先到谁投，另一路作废。
+function playFlash() {
+  if (settingsFlashDone) return;
+  settingsFlashDone = true;
+  if (settingsFlashTimer) { clearTimeout(settingsFlashTimer); settingsFlashTimer = 0; }
+  settingsScrollEndArmed = false;
+  const pane = settingsFlashPane;
+  if (!pane || !pane.classList.contains('active')) return;
+  if ($('settings-modal') && $('settings-modal').hidden) return;
+  pane.classList.remove('pane-flash');
+  if (settingsFlashRaf) cancelAnimationFrame(settingsFlashRaf);
+  // 双 rAF：让样式重算落在一帧里，再挂 class 触发动画；等价 remove+add 但不强制 reflow。
+  settingsFlashRaf = requestAnimationFrame(() => {
+    settingsFlashRaf = requestAnimationFrame(() => {
+      settingsFlashRaf = 0;
+      if (!pane.classList.contains('active')) return;
+      if ($('settings-modal') && $('settings-modal').hidden) return;
+      pane.classList.add('pane-flash');
+    });
+  });
+}
+
+// scrollend 只在程序滚动窗口内认账：用户自己滚动 / 关闭面板后的残留事件一律忽略。
+function onSettingsScrollEnd() {
+  if (!settingsScrollEndArmed) return;
+  if (Date.now() >= settingsProgScrollUntil) return;
+  playFlash();
+}
+if (settingsContentEl && supportsSettingsScrollEnd) {
+  settingsContentEl.addEventListener('scrollend', onSettingsScrollEnd);
+}
 // 点击 / 外部入口定位。opts.scrollTo=false 时只切高亮不滚动（供随后手动精确定位，如托盘 / 列设置）。
 function activateSettingsTab(key, opts) {
   const valid = Array.from(settingsTabsEl).some((t) => t.dataset.tab === key);
@@ -5240,24 +5280,21 @@ function activateSettingsTab(key, opts) {
   setSettingsActive(target);
   // v0.21.17：设置左导航指示竖条跟随 active tab 滑动。
   syncSettingsNavIndicator();
-  // v0.21.16 / v0.21.17：一次性淡入（translateY(10px)→0 + opacity）。
-  // v0.21.17 时机修复：原实现在 scrollTo 之前投，等目标滚进视口时 250ms 已播完（感知错位）。
-  // 现改为滚动结束后投：不滚动（opts.scrollTo=false）时立即投；滚动时用 800ms 兜底定时器
-  // （与 settingsProgScrollUntil 同窗），到点校验目标 pane 仍是 .active 且 modal 未关才投。
-  // 全程不碰 settingsProgScrollUntil / scrollTo / hidden / scrollTop，F2 防御纵深不受影响。
+  // v0.21.21：入场时机由 scrollend 精确触发；800ms 兜底只保无位移点击与老运行时。
+  // 不滚动（opts.scrollTo=false）时立即投；点击导航时等 scrollend（或兜底）再投。
+  // 全程不碰 settingsProgScrollUntil 的既有语义 / scrollTo / hidden / scrollTop，F2 防御纵深不受影响。
   if (settingsFlashTimer) { clearTimeout(settingsFlashTimer); settingsFlashTimer = 0; }
-  const playFlash = () => {
-    settingsFlashTimer = 0;
-    if (!pane || !pane.classList.contains('active')) return;
-    if ($('settings-modal') && $('settings-modal').hidden) return;
-    pane.classList.remove('pane-flash'); void pane.offsetWidth; pane.classList.add('pane-flash');
-  };
+  if (settingsFlashRaf) { cancelAnimationFrame(settingsFlashRaf); settingsFlashRaf = 0; }
+  settingsScrollEndArmed = false;
+  settingsFlashDone = false;
+  settingsFlashPane = pane;
   const willScroll = !!(pane && settingsContentEl && (!opts || opts.scrollTo !== false));
   if (!willScroll) playFlash();
   if (willScroll) {
     settingsProgScrollUntil = Date.now() + 800;
     settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });
     settingsFlashTimer = setTimeout(playFlash, 800);
+    if (supportsSettingsScrollEnd) settingsScrollEndArmed = true;
   }
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');

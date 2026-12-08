@@ -611,11 +611,13 @@ html.skin-modern[data-visual-theme="liquid"] .track-table thead th .th-face {
   background-color: color-mix(in srgb,
     color-mix(in srgb, var(--primary) 8%, var(--panel-bg)) 35%, transparent);
 }
-/* 表头浮层 hover 态：变不透明实体，遮住 C+E 半透明下滚动透出的歌曲行文字。
-   底色 panel-bg 混淡主色保留主题感；solid 风格表头本就不透明，不动。 */
+/* 表头浮层 hover 态：必须用不透明实底遮住下方第一行文字（浮层盖在第一行上）。
+   2026-12-08 修液态文字重叠：原用 --panel-bg 混主色，但 panel-bg 随 --bg-alpha 半透明
+   （液态实测 alpha≈0.73），第一行文字透出与表头文字重叠；改用不透明 --surface 混 10% 主色，
+   保留主题感的同时彻底遮挡。solid 风格表头本就不透明，不动。 */
 html.skin-modern[data-visual-theme="scifi"] .track-table thead tr:hover .th-face,
 html.skin-modern[data-visual-theme="liquid"] .track-table thead tr:hover .th-face {
-  background-color: color-mix(in srgb, var(--primary) 10%, var(--panel-bg));
+  background-color: color-mix(in srgb, var(--primary) 10%, var(--surface));
 }
 /* 选中态只留浅主色底（18%，比 hover 的 9% 明确但不刺眼），首列竖条去掉。 */
 html.skin-modern .track-table tbody tr.selected td:first-child { box-shadow: none; }

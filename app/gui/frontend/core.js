@@ -2794,6 +2794,9 @@ const NP_MARQUEE_SPEED = 40;      // px/s（常态）
 const NP_MARQUEE_SLOW_SPEED = 20; // px/s（减少动效：仍滚动，只是更慢）
 const NP_MARQUEE_MIN_MS = 8000;
 let npMarqueeSeq = 0;
+// v0.21.24：播放栏当前句歌词超宽跑马灯，复用标题的速度/时长/副本口径；只滚当前句，下一句不滚。
+const NP_LYRIC_MARQUEE_GAP = 24;
+let npLyricMarqueeSeq = 0;
 
 /** 重建副本并按实测宽度投射跑马灯；每次调用先清旧态，切曲 / resize 都走这里。
  *  v0.19.10：减少动效不再禁用跑马灯（用户明确要求超宽即滚），只把速度减半。 */
@@ -2835,8 +2838,50 @@ function setupNowPlayingMarquee(attempt) {
 let npMarqueeResizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(npMarqueeResizeTimer);
-  npMarqueeResizeTimer = setTimeout(setupNowPlayingMarquee, 120);
+  npMarqueeResizeTimer = setTimeout(() => {
+    setupNowPlayingMarquee();
+    setupNpLyricMarquee();
+  }, 120);
 });
+
+/** v0.21.24：当前句歌词超宽跑马灯。文本在内层 .np-lyric-text，副本挂在内层 .np-lyric-scroll；
+ *  淡入动画 .is-entering 仍在外层 .np-lyric，两者 transform 不冲突。只滚当前句，下一句不滚。
+ *  短文本清掉副本、不挂 class，降低动效时按标题口径减半速度仍滚。 */
+function setupNpLyricMarquee(attempt) {
+  const seq = ++npLyricMarqueeSeq;
+  const n = Number(attempt) || 0;
+  const np = $('now-playing');
+  if (!np) return;
+  const line = np.querySelector('.np-lyric:not(.np-lyric-next)');
+  const scroll = line && line.querySelector('.np-lyric-scroll');
+  const textEl = scroll && scroll.querySelector('.np-lyric-text');
+  if (!line || !scroll || !textEl) return;
+  line.classList.remove('is-marquee');
+  scroll.style.removeProperty('--marquee-shift');
+  scroll.style.removeProperty('--marquee-duration');
+  Array.from(scroll.children).forEach((child) => {
+    if (child.classList.contains('np-lyric-copy')) child.remove();
+  });
+  const full = Math.ceil(textEl.scrollWidth);
+  const avail = np.clientWidth;
+  if ((!full || !avail) && n < 3) {
+    setTimeout(() => { if (seq === npLyricMarqueeSeq) setupNpLyricMarquee(n + 1); }, 150);
+    return;
+  }
+  if (!full || !avail || full <= avail + 1) return;
+  const copy = document.createElement('span');
+  copy.className = 'np-lyric-copy';
+  copy.setAttribute('aria-hidden', 'true');
+  copy.textContent = textEl.textContent;
+  scroll.appendChild(copy);
+  const shift = full + NP_LYRIC_MARQUEE_GAP;
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const speed = reduced ? NP_MARQUEE_SLOW_SPEED : NP_MARQUEE_SPEED;
+  scroll.style.setProperty('--marquee-shift', shift + 'px');
+  scroll.style.setProperty('--marquee-duration',
+    Math.max(NP_MARQUEE_MIN_MS, Math.round(shift / speed * 1000)) + 'ms');
+  line.classList.add('is-marquee');
+}
 
 // v0.21.2：播放栏封面与两行文字分节点维护，写入封面绝不碰第二行歌词。
 function setNowPlayingCover(id) {
@@ -2858,16 +2903,23 @@ function setNowPlayingTitle(text, id) {
   title.className = 'np-title';
   title.textContent = text || '未在播放';
   np.appendChild(title);
-  const sub = document.createElement('span');
-  sub.className = 'np-lyric';
-  sub.textContent = '';
-  np.appendChild(sub);
+  // v0.21.24：歌词节点外层 .np-lyric 承载淡入/分层，内层 .np-lyric-scroll/.np-lyric-text 供跑马灯。
+  const makeLyric = (cls) => {
+    const line = document.createElement('span');
+    line.className = cls;
+    const scroll = document.createElement('span');
+    scroll.className = 'np-lyric-scroll';
+    const text = document.createElement('span');
+    text.className = 'np-lyric-text';
+    scroll.appendChild(text);
+    line.appendChild(scroll);
+    return line;
+  };
+  np.appendChild(makeLyric('np-lyric'));
   // v0.21.9：切曲会重建整块，第二行歌词节点须同步补回，否则下一句永远不显示。
-  const next = document.createElement('span');
-  next.className = 'np-lyric np-lyric-next';
-  next.textContent = '';
-  np.appendChild(next);
+  np.appendChild(makeLyric('np-lyric np-lyric-next'));
   setupNowPlayingMarquee();
+  setupNpLyricMarquee();
 }
 
 function playCurrent() {
@@ -3472,10 +3524,15 @@ async function loadLyrics(localId) {
   state.lyricsSource = '';
   state.lyricsLocalId = localId || null;
   // v0.21.9：切曲即清空播放栏两行歌词（新曲歌词到达前不残留上一首的歌词）。
-  const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric');
+  // v0.21.24：只清内层文本节点，保留 .np-lyric-scroll 结构供下一首跑马灯复用。
+  const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric:not(.np-lyric-next)');
   const npNext0 = $('now-playing') && $('now-playing').querySelector('.np-lyric-next');
-  if (npSub0) npSub0.textContent = '';
-  if (npNext0) npNext0.textContent = '';
+  [npSub0, npNext0].forEach((line) => {
+    const t = line && line.querySelector('.np-lyric-text');
+    if (t) t.textContent = '';
+    if (line) line.removeAttribute('title');
+  });
+  setupNpLyricMarquee();
   const srcEl = $('lyrics-source');
   const nvSrc = $('nv-src');
   if (srcEl) srcEl.textContent = '';
@@ -3541,11 +3598,16 @@ function syncLyrics() {
   const L = state.lyrics;
   const npEl = $('now-playing');
   // v0.21.9：播放栏两行歌词 = 当前句 + 下一句，textContent 写入不做 HTML 解析。
-  const npSub = npEl && npEl.querySelector('.np-lyric');
+  // v0.21.24：文本写内层 .np-lyric-text（外层留淡入 class），title 始终写外层供 hover 看全文。
+  const npSub = npEl && npEl.querySelector('.np-lyric:not(.np-lyric-next)');
   const npNext = npEl && npEl.querySelector('.np-lyric-next');
   const writeLine = (el, text) => {
-    if (!el || el.textContent === text) return;
-    el.textContent = text;
+    if (!el) return;
+    const textEl = el.querySelector('.np-lyric-text');
+    if (!textEl || textEl.textContent === text) return;
+    textEl.textContent = text;
+    if (text) el.title = text;
+    else el.removeAttribute('title');
     // 重启淡入：摘 class → 强制重排 → 加回，保证每次换行都播一次 150ms。
     el.classList.remove('is-entering');
     void el.offsetWidth;
@@ -3554,6 +3616,7 @@ function syncLyrics() {
   if (!L || !L.timed || !L.lines.length) {
     writeLine(npSub, '');
     writeLine(npNext, '');
+    setupNpLyricMarquee();
     setNpOffset('none');
     return;
   }
@@ -3568,6 +3631,7 @@ function syncLyrics() {
   state.lyricsIndex = idx;
   writeLine(npSub, idx < 0 ? '' : (L.lines[idx].text || ''));
   writeLine(npNext, idx < 0 ? '' : ((L.lines[idx + 1] && L.lines[idx + 1].text) || ''));
+  setupNpLyricMarquee();
   LYRICS_BODIES.forEach((id) => {
     const body = $(id);
     if (!body) return;

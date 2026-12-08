@@ -734,16 +734,39 @@ body.col-resizing * { cursor: col-resize !important; }
   transition: transform .25s ease-out;
 }
 /* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。
-   v0.21.9：第三行显示下一句；两行共用 .np-lyric 与 150ms 淡入。 */
+   v0.21.9：第三行显示下一句；两行共用 .np-lyric 与 150ms 淡入。
+   v0.21.24：当前句超宽跑马灯（内层 scroll 平移，外层淡入不冲突）；两行视觉分层——当前句正常、下一句更淡更小 + › 前缀。 */
 .now-playing .np-title { justify-self: start; }
 .now-playing .np-lyric {
   display: block; font-size: 11px; opacity: var(--np-lyric-alpha, .72);
   overflow: hidden; text-overflow: ellipsis;
 }
+/* 下一句靠覆盖 --np-lyric-alpha 变淡，淡入 keyframes 的 to 也读同一变量，动画结束不跳回。 */
+.now-playing .np-lyric-next {
+  --np-lyric-alpha: var(--np-lyric-next-alpha, .42);
+  font-size: 10px; opacity: var(--np-lyric-alpha);
+}
+.now-playing .np-lyric-next .np-lyric-text::before {
+  content: '› ';
+}
+.np-lyric-scroll { display: inline-block; white-space: nowrap; max-width: none; vertical-align: top; }
+.np-lyric-text { display: inline-block; white-space: nowrap; max-width: none; }
 .np-lyric.is-entering { animation: np-lyric-in 150ms ease-out; }
 @keyframes np-lyric-in {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: var(--np-lyric-alpha, .72); transform: none; }
+}
+/* 当前句跑马灯：副本间隔 24px，时长/位移由 core.js 实测写入内层变量。 */
+.np-lyric.is-marquee .np-lyric-scroll {
+  animation: np-lyric-marquee var(--marquee-duration, 10s) linear infinite;
+  will-change: transform;
+}
+.np-lyric.is-marquee:hover .np-lyric-scroll,
+.np-lyric.is-marquee:focus-within .np-lyric-scroll { animation-play-state: paused; }
+.np-lyric-copy { margin-left: 24px; }
+@keyframes np-lyric-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(calc(-1 * var(--marquee-shift, 0px))); }
 }
 /* v0.19.8：首行「曲名 — 歌手」超宽才跑马灯；短文本保持原静态省略号，不复制、不动画。
    v0.19.10：减少动效时不再把动画置 none，改由 core.js 写入更慢的时长；hover 暂停保持不变。
@@ -1772,6 +1795,11 @@ body.skin-active .init-wizard .modal-actions {
    hover 暂停规则照常生效。 */
 @media (prefers-reduced-motion: reduce) {
   .now-playing.is-marquee .np-title {
+    animation-duration: var(--marquee-duration, 20s) !important;
+    animation-iteration-count: infinite !important;
+  }
+  /* v0.21.24：歌词跑马灯同口径放行（超宽仍滚、速度由 core.js 减半写入），淡入仍随全局压扁。 */
+  .np-lyric.is-marquee .np-lyric-scroll {
     animation-duration: var(--marquee-duration, 20s) !important;
     animation-iteration-count: infinite !important;
   }

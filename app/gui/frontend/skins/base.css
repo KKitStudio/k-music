@@ -1782,7 +1782,6 @@ body.skin-active .init-wizard .modal-actions {
   .seg-btn:active { transition-duration: 100ms !important; animation-duration: 100ms !important; }
   .seg-indicator { transition-duration: 250ms !important; }
   .tab-indicator, #settings-modal .settings-tab-indicator { transition-duration: 250ms !important; }
-  #settings-modal .settings-pane.pane-flash { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
   .tab-pane-enter { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
   html.skin-modern .win-controls, html.skin-modern .win-btn { transition-duration: 250ms !important; }
 }
@@ -1921,14 +1920,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   0%   { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent); }
   100% { border-color: var(--divider); box-shadow: var(--shadow-sm); }
 }
-/* v0.21.16 / v0.21.17：设置左导航切换分区时的短暂淡入（由 activateSettingsTab 投 pane-flash）。
-   250ms ease-out 走既有三档；v0.21.17 加 translateY(10px)→0（复用 modern.css .pl-main 模式），
-   仍不改变布局/滚动位置，不触碰 smooth scroll。时机移至滚动结束后投（见 core.js）。 */
-#settings-modal .settings-pane.pane-flash { animation: settings-pane-in 250ms ease-out; }
-@keyframes settings-pane-in {
-  from { opacity: 0; transform: translateY(10px); }
-  to   { opacity: 1; transform: none; }
-}
+/* v0.21.22：设置分区入场动画整体下线（用户两轮反馈切 tab 抖动）。
+   切标签只滚动定位，不再淡入 / 位移；主视图 tab-pane-in 保留。 */
 /* v0.21.16 / v0.21.17：主界面左 tab 切换时的视图淡入（由 switchTab 投 pane-enter）。
    v0.21.17 加 translateY(10px)→0；hidden 硬切与列表加载逻辑不变。 */
 .tab-pane-enter { animation: tab-pane-in 250ms ease-out; }

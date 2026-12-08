@@ -1310,7 +1310,7 @@ input[type="radio"], input[type="checkbox"] {
   border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-2);
 }
 .eq-band { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
-.eq-gain, .eq-freq { font-size: 11px; color: var(--text-soft); white-space: nowrap; }
+.eq-gain, .eq-freq { font-size: 12px; color: var(--text-soft); white-space: nowrap; }
 .eq-band input[type="range"] {
   writing-mode: vertical-lr; direction: rtl;
   width: 18px; height: 104px; margin: 0;
@@ -1484,7 +1484,7 @@ html.has-accent .pl-sidebar {
 #settings-modal .settings-tab svg { flex: none; width: 19px; height: 19px; opacity: .85; }
 #settings-modal .settings-tab span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #settings-modal .settings-tab strong { font-size: 13px; font-weight: 600; color: inherit; }
-#settings-modal .settings-tab small { font-size: 11px; color: var(--text-soft); opacity: .85; white-space: nowrap; }
+#settings-modal .settings-tab small { font-size: 12px; color: var(--text-soft); opacity: .85; white-space: nowrap; }
 #settings-modal .settings-tab:hover { background: var(--chip-bg); color: var(--text); }
 #settings-modal .settings-tab.active {
   background: color-mix(in srgb, var(--primary) 12%, var(--surface));
@@ -1530,6 +1530,23 @@ html.has-accent .pl-sidebar {
   margin: 0 0 12px; font-size: 12px; color: var(--text-soft); line-height: 1.65;
 }
 #settings-modal .modal-hint.warn { margin: 12px 0 0; }
+/* v0.21.20：长说明分层——摘要常显、细节折叠。原生 details，无 JS、无新监听。 */
+#settings-modal .hint-detail {
+  margin: 0 0 12px; border: 0.5px solid var(--divider);
+  border-radius: var(--radius); background: var(--surface-2);
+}
+#settings-modal .hint-detail > summary {
+  padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--primary);
+  cursor: pointer; list-style: none;
+}
+#settings-modal .hint-detail > summary::-webkit-details-marker { display: none; }
+#settings-modal .hint-detail > summary::before {
+  content: "▸"; display: inline-block; margin-right: 6px;
+  transition: transform 150ms ease-out;
+}
+#settings-modal .hint-detail[open] > summary::before { transform: rotate(90deg); }
+#settings-modal .hint-detail > .modal-hint { margin: 0; padding: 0 12px 10px; }
+
 /* 只读值：纯文字展示，不加编辑框式边框/底色；用常规字号与正文色区别于灰色说明文字 */
 #settings-modal .settings-value {
   margin: 0 0 10px; font-size: 13px; color: var(--text); word-break: break-all;
@@ -1790,7 +1807,7 @@ body.skin-active .init-wizard .modal-actions {
 .dup-head .modal-hint { margin: 0; }
 .dup-body { padding: 16px 24px; overflow-y: auto; flex: 1; min-height: 120px; }
 .dup-count { font-size: 13px; font-weight: 600; color: var(--text-soft); margin-bottom: 4px; }
-.dup-path { font-size: 11px; color: var(--text-soft); opacity: .8; word-break: break-all; margin-bottom: 14px; }
+.dup-path { font-size: 12px; color: var(--text-soft); opacity: .8; word-break: break-all; margin-bottom: 14px; }
 .dup-groups { display: flex; flex-direction: column; gap: 16px; }
 .dup-group {
   border: 1px solid var(--divider); border-radius: 12px; padding: 14px;
@@ -1812,7 +1829,7 @@ body.skin-active .init-wizard .modal-actions {
 .dup-option-top input { margin-top: 3px; flex: none; }
 .dup-option-name { font-size: 13px; font-weight: 600; word-break: break-all; flex: 1; min-width: 0; }
 .dup-option-attrs {
-  margin: 8px 0 0 22px; font-size: 11px; line-height: 1.7; color: var(--text-soft);
+  margin: 8px 0 0 22px; font-size: 12px; line-height: 1.7; color: var(--text-soft);
   display: grid; grid-template-columns: auto 1fr; gap: 0 8px;
 }
 .dup-option-attrs b { font-weight: 600; color: var(--text); }
@@ -2056,7 +2073,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #sources-modal .settings-tab span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #sources-modal .settings-tab strong { font-size: 13px; font-weight: 600; color: inherit; }
 #sources-modal .settings-tab small {
-  font-size: 11px; color: var(--text-soft); opacity: .85;
+  font-size: 12px; color: var(--text-soft); opacity: .85;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #sources-modal .settings-tab:hover { background: var(--chip-bg); color: var(--text); }
@@ -2102,7 +2119,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* v0.14.9：四块统一「左内容 / 右按钮列」——永远 grid 两栏（右栏固定 160px，四块左边界对齐）。
    按钮始终在右栏；右栏内默认横排（flex row wrap）；仅当左栏自然高 >= 按钮竖排高时加 .side-actions → 右栏内改竖排（column）。 */
 #settings-modal .src-pane .src-pane-block { margin-bottom: 12px; }
-#settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--text-soft); }
+#settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft); }
 #settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
 #settings-modal .src-pane .src-block {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
@@ -2398,12 +2415,12 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #settings-modal .plugin-item-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #settings-modal .plugin-name { font-size: 14px; font-weight: 600; color: var(--text); }
-#settings-modal .plugin-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+#settings-modal .plugin-badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
 #settings-modal .plugin-badge.ok { color: #00B42A; background: rgba(0, 180, 42, .1); }
 #settings-modal .plugin-badge.warn { color: #FF7D00; background: rgba(255, 125, 0, .1); }
 #settings-modal .plugin-badge.muted { color: var(--text-soft); background: var(--divider); }
 #settings-modal .plugin-desc { margin-top: 6px; font-size: 12px; color: var(--text-soft); line-height: 1.5; }
-#settings-modal .plugin-meta { margin-top: 6px; font-size: 11px; color: var(--text-soft); }
+#settings-modal .plugin-meta { margin-top: 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .plugin-empty { padding: 16px; text-align: center; color: var(--text-soft); font-size: 12px; }
 @media (max-width: 1000px) {
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block { grid-template-columns: minmax(0, 1fr); }

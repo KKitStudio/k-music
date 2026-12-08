@@ -542,11 +542,11 @@
           <span class="settings-tab-indicator" aria-hidden="true"></span>
           <button class="settings-tab active" type="button" data-tab="appearance">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
-            <span><strong>界面</strong><small>主题 皮肤 托盘</small></span>
+            <span><strong>界面</strong><small>主题 配色 托盘</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="library">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
-            <span><strong>曲库</strong><small>位置 名称 文件结构</small></span>
+            <span><strong>曲库</strong><small>名称 目录 结构</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="import">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
@@ -558,7 +558,7 @@
           </button>
           <button class="settings-tab" type="button" data-tab="columns">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
-            <span><strong>列表</strong><small>布局 显示列 列宽</small></span>
+            <span><strong>列表</strong><small>显示列 列宽</small></span>
           </button>
           <button class="settings-tab" type="button" data-tab="playback">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
@@ -873,14 +873,16 @@
 
       <div class="settings-section">
         <h4>自动播放列表歌曲数上限</h4>
-        <p class="modal-hint">
-          在曲库 / 专辑 / 歌手页面播放歌曲时，会按当前列表顺序自动生成一个临时播放列表，
-          最多列入 <b>n</b> 首（默认 20，范围 1–200）。<br />
-          该数值<b>只影响自动生成的播放列表</b>：不会改动任何播放列表的内容、列表行数或导出文件；
-          用户自己创建的有名播放列表始终按其全量曲目播放。<br />
-          修改后，<b>下一次</b>触发播放时才生效，当前正在播放的列表不变。<br />
-          <b>双击左侧二级列表（专辑 / 歌手 / 播放列表）会播放该列表全量曲目，不受此上限约束</b>（FR-24 新增入口）。
-        </p>
+        <p class="modal-hint">在曲库 / 专辑 / 歌手页面播放歌曲时，按当前列表顺序生成临时播放列表，最多列入 <b>n</b> 首（默认 20，范围 1–200），下一次播放生效。</p>
+        <details class="hint-detail">
+          <summary>作用范围说明</summary>
+          <p class="modal-hint">
+            该数值<b>只影响自动生成的播放列表</b>：不会改动任何播放列表的内容、列表行数或导出文件；
+            用户自己创建的有名播放列表始终按其全量曲目播放。<br />
+            修改后，<b>下一次</b>触发播放时才生效，当前正在播放的列表不变。<br />
+            <b>双击左侧二级列表（专辑 / 歌手 / 播放列表）会播放该列表全量曲目，不受此上限约束</b>（FR-24 新增入口）。
+          </p>
+        </details>
         <div class="playback-count-row">
           <label for="set-auto-count">最多列入</label>
           <input id="set-auto-count" class="playback-count-input" type="number" min="1" max="200" step="1" value="20" />
@@ -941,12 +943,15 @@
 
             <div class="settings-section">
               <h4>联网总闸</h4>
-              <p class="modal-hint">
-                本应用默认<b>不联网</b>。开启总闸后，还需在下方单独打开「是否允许新版本检测」才会发起请求。
-                当前唯一联网点是启动时向 <code>api.github.com</code> 发起一次 <b>只读</b> GET，
-                获取 GitHub 正式 Release 的版本元数据（单次响应上限 256 KiB、8 秒超时、无重试、无后台轮询）。
-                <b>不上传任何曲库、机器或个人信息</b>；程序<b>不会自动下载或安装</b>任何文件，只提供下载链接由你自行决定。
-              </p>
+              <p class="modal-hint">本应用默认<b>不联网</b>。开启总闸后，还需在下方单独打开「是否允许新版本检测」才会发起请求。</p>
+              <details class="hint-detail">
+                <summary>联网范围说明</summary>
+                <p class="modal-hint">
+                  当前唯一联网点是启动时向 <code>api.github.com</code> 发起一次 <b>只读</b> GET，
+                  获取 GitHub 正式 Release 的版本元数据（单次响应上限 256 KiB、8 秒超时、无重试、无后台轮询）。
+                  <b>不上传任何曲库、机器或个人信息</b>；程序<b>不会自动下载或安装</b>任何文件，只提供下载链接由你自行决定。
+                </p>
+              </details>
               <label class="net-toggle-row" for="set-network-enabled">
                 <input id="set-network-enabled" type="checkbox" />
                 <span>允许联网功能</span>

@@ -38,7 +38,7 @@
     if (!isFinite(blur) || blur < 0 || blur > 40) blur = 18;
     root.style.setProperty('--skin-blur', Math.round(blur) + 'px');
     // v0.20.8：主题风格 + 背景通透度（40% 安全下限，防闪烁链路与 core.js 同源）。
-    var visual = ['solid', 'glass', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : 'solid';
+    var visual = ['solid', 'liquid', 'glass', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : 'scifi';
     root.setAttribute('data-visual-theme', visual);
     var alpha = Number(src.bg_alpha === undefined || src.bg_alpha === null
       ? (local && local.bgAlpha) : src.bg_alpha);
@@ -595,11 +595,11 @@
           <div class="ap-label">主题风格</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn active" type="button" data-visual="solid" aria-pressed="true">实心</button>
-            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">液态</button>
-            <button class="seg-btn" type="button" data-visual="scifi" aria-pressed="false">科幻</button>
+            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false">原野</button>
+            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true">光层</button>
+            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">潮光</button>
           </div>
-          <div class="ap-subhint">液态透出桌面并带系统模糊 + 玻璃光泽；科幻为静态渐变质感。实时生效并自动保存。</div>
+          <div class="ap-subhint">光层为静态渐变网格氛围；原野为中性实底、可调透明度；潮光透出桌面并带系统模糊 + 玻璃光泽。实时生效并自动保存。</div>
         </div>
         <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
         <div class="appearance-block" id="ap-bg-alpha-block">
@@ -611,7 +611,7 @@
             <button type="button" class="seg-btn" data-alpha="60">60%</button>
             <button type="button" class="seg-btn" data-alpha="40">40%</button>
           </div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint">仅实心主题可调；数值越低桌面透出越多，40% 为可读性下限。</div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint">仅原野主题可调；数值越低桌面透出越多，40% 为可读性下限。</div>
         </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">

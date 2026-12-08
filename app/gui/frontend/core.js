@@ -6871,7 +6871,7 @@ const LYRICS_OPACITY_MIN = 40, LYRICS_OPACITY_MAX = 100, LYRICS_OPACITY_DEFAULT 
 const SKIN_BLUR_MIN = 0, SKIN_BLUR_MAX = 40, SKIN_BLUR_DEFAULT = 18;
 // v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 自动映射为 liquid（无感迁移）。
 const VISUAL_THEMES = ['solid', 'liquid', 'scifi'];
-const VISUAL_THEME_DEFAULT = 'solid';
+const VISUAL_THEME_DEFAULT = 'scifi';
 function normalizeVisual(v) { return v === 'glass' ? 'liquid' : v; }
 // v0.20.16：透明度仅实心主题生效；液态固定透明、科幻固定不透明。
 function visualUsesAlpha(v) { return normalizeVisual(v) === 'solid'; }

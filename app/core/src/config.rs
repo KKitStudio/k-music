@@ -422,7 +422,7 @@ pub const SKIN_BLUR_DEFAULT: u32 = 18;
 /// 主题风格枚举（sanitize 只认这三种，非法值回退 solid）。
 /// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 在 sanitize 里映射为 liquid。
 pub const VISUAL_THEMES: [&str; 3] = ["solid", "liquid", "scifi"];
-pub const VISUAL_THEME_DEFAULT: &str = "solid";
+pub const VISUAL_THEME_DEFAULT: &str = "scifi";
 /// 背景不透明度下限 40：低于此值桌面图案会严重干扰文字可读性，自动钳到 40。
 pub const BG_ALPHA_MIN: u32 = 40;
 pub const BG_ALPHA_MAX: u32 = 100;

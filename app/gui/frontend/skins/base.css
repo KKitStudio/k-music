@@ -494,19 +494,29 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 
 /* ---------- 歌曲表格 ---------- */
 .track-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; table-layout: fixed; }
-/* 表头柔化融主题：字重 500、1px 半透明下边框、底色混入 12% 主色（保持不透明，sticky 不穿透）。
-   v0.21.18 后打磨：原 600 字重 + 2px 实线 + 固定 --th-bg 显得硬且不随主题走。
-   modern 皮肤 .track-table th 的 0.5px 边框覆盖保持不动（见 modern.css）。
-   文字默认透明（极简）：列名语义直白无需常显，hover 表头整行才显示；.col-resizer 手柄本就 hover 才显、不受影响。 */
+/* 表头浮层化（2026-12-08 非版本改动）：th 自身高度归零（仍留在 table-layout:fixed 流中提供列宽），
+   视觉内容搬进绝对定位的 .th-face 盖在第一行数据上；无下边框、不占位。
+   默认 face 透明且 pointer-events:none 不遮挡第一行点击；仅当鼠标进入列边界热区
+   （.col-resizer，宽 20px 跨边界 ±10px）时随 thead tr:hover 整行显现，显示后 face 接管
+   鼠标事件 → 鼠标在表头上移动 / 右键 / 拖列宽全程保持 thead tr:hover；移出即隐藏。 */
 .track-table th {
-  text-align: left; color: transparent; font-weight: 500;
-  padding: 10px 12px; border-bottom: 1px solid color-mix(in srgb, var(--divider) 70%, transparent); position: sticky; top: 0;
-  background: color-mix(in srgb, var(--th-bg) 88%, var(--primary) 12%); backdrop-filter: blur(6px);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 2;
-  transition: color 100ms ease-out;
+  text-align: left; font-weight: 500;
+  height: 0; padding: 0; border-bottom: 0; overflow: visible;
+  position: sticky; top: 0; z-index: 2;
+  white-space: nowrap;
 }
-/* 表头文字 hover 整行显示（鼠标在任一表头格上整行一起亮），仅视觉、不改布局。 */
-.track-table thead tr:hover th { color: var(--text-soft); }
+.track-table thead th .th-face {
+  position: absolute; left: 0; top: 0;
+  box-sizing: border-box; width: 100%; height: 39px;
+  display: flex; align-items: center; padding: 0 12px;
+  color: transparent; font-weight: 500;
+  background: color-mix(in srgb, var(--th-bg) 92%, var(--primary) 8%); backdrop-filter: blur(6px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 0; pointer-events: none;
+  transition: opacity 120ms ease-out, color 100ms ease-out;
+}
+.track-table thead tr:hover .th-face { color: var(--text-soft); opacity: 1; pointer-events: auto; }
+.track-table thead th.idx-col .th-face { padding: 0 4px 0 6px; justify-content: center; }
 .track-table td {
   padding: 9px 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -635,21 +645,25 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 /* ---------- 列表密度（comfortable 默认 / compact 紧凑）----------
    纯布局呈现，不改数据；两套皮肤共用（modern.css 经 @import 继承）。
    仅压缩行高 / 内边距，不触碰颜色令牌，避免与主题 / 皮肤背景冲突。 */
-body.density-compact .track-table th { padding: 6px 12px; }
 body.density-compact .track-table td { padding: 5px 12px; }
+/* 表头浮层化后 th 高度恒为 0，紧凑密度只压缩浮层高度（数据行仍按上面 5px）。 */
+body.density-compact .track-table thead th .th-face,
+body.density-compact .col-resizer { height: 31px; }
 body.density-compact .pl-list li:not(.pl-empty) { padding: 6px 12px; }
 body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 
 /* ---------- 列宽可调（表头分隔线拖拽） ---------- */
 /* 业务列（带 data-col-key）右侧放一条可拖拽的手柄；拖动时该列与右邻列宽度此消彼长，
-   总宽不变，因此不会撑破表格。列宽以「占比 %」存储，窗口缩放时按占比重新分配。 */
+   总宽不变，因此不会撑破表格。列宽以「占比 %」存储，窗口缩放时按占比重新分配。
+   2026-12-08：手柄同时作为表头浮层的触发热区——跨列边界 ±10px（宽 20px、高 39px），
+   鼠标进入即由 thead tr:hover 点亮整行表头；手柄竖线视觉仍贴在右边缘 3px 处。 */
 .track-table th.col-resizable { cursor: default; }
 .col-resizer {
-  position: absolute; top: 0; right: 0; width: 7px; height: 100%;
+  position: absolute; top: 0; right: -10px; width: 20px; height: 39px;
   cursor: col-resize; z-index: 6; user-select: none;
 }
 .col-resizer::after {
-  content: ''; position: absolute; left: 3px; top: 5px; bottom: 5px; width: 2px;
+  content: ''; position: absolute; left: 13px; top: 5px; bottom: 5px; width: 2px;
   background: transparent; border-radius: 1px; transition: background .12s;
 }
 .track-table th.col-resizable:hover .col-resizer::after,

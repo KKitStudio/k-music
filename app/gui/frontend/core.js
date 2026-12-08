@@ -237,7 +237,8 @@ function visibleTrackCols() {
   return state.columns.filter((k) => state.visible.has(k));
 }
 function trackHeadHtml(cols) {
-  return cols.map((k) => `<th data-col-key="${k}">${esc(COLUMN_DEFS[k].label)}</th>`).join('');
+  // 表头浮层化：列名裹进 .th-face（绝对定位、默认透明不占位），由 thead tr:hover 点亮。
+  return cols.map((k) => `<th data-col-key="${k}"><span class="th-face">${esc(COLUMN_DEFS[k].label)}</span></th>`).join('');
 }
 function trackCellsHtml(t, cols) {
   return cols.map((k) => `<td>${COLUMN_DEFS[k].render(t)}</td>`).join('');
@@ -1845,7 +1846,7 @@ function renderTracks() {
   // 表头：最左侧固定序号列（文字留空）+ 可见业务列（按 state.columns 顺序）。
   // 业务列带 data-col-key，供列宽拖拽与占比分配使用。
   const cols = visibleTrackCols();
-  head.innerHTML = '<th class="idx-col"></th>' + trackHeadHtml(cols);
+  head.innerHTML = '<th class="idx-col"><span class="th-face"></span></th>' + trackHeadHtml(cols);
   // v0.20.3 C：先构建 DocumentFragment 再一次性 append，避免逐行 appendChild 反复 reflow；
   // 事件绑定已上移到 tbody 委托（initTrackRowDelegation），此处不再逐行挂监听器。
   const frag = document.createDocumentFragment();
@@ -4626,9 +4627,9 @@ function renderPlaylistTracks() {
   }
   const cols = visibleTrackCols();
   let html = '<table class="track-table pl-table"><thead><tr>' +
-    '<th class="idx-col"></th>' +
+    '<th class="idx-col"><span class="th-face"></span></th>' +
     trackHeadHtml(cols) +
-    '<th class="pl-remove-col"></th>' +
+    '<th class="pl-remove-col"><span class="th-face"></span></th>' +
     '</tr></thead><tbody>';
   state.playlistTracks.forEach((t, i) => {
     html += `<tr data-id="${t.local_id}">` +
@@ -4834,7 +4835,7 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
   }
   const cols = visibleTrackCols();
   let html = '<table class="track-table pl-table"><thead><tr>' +
-    '<th class="idx-col"></th>' +
+    '<th class="idx-col"><span class="th-face"></span></th>' +
     trackHeadHtml(cols) +
     '</tr></thead><tbody>';
   tracks.forEach((t, i) => {

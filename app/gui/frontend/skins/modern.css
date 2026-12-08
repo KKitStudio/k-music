@@ -584,48 +584,39 @@ html.skin-modern .lyrics-drawer { transition-duration: 250ms; }
    歌曲信息改由悬停浮窗按需呈现（v0.21.1），不再有常驻标题。
    ============================================================ */
 
-/* ---------- 曲目列表：分隔线变细降对比 + 去选中行首列竖条 ---------- */
-html.skin-modern .track-table th {
-  border-bottom: 0.5px solid color-mix(in srgb, var(--divider) 70%, transparent);
-}
-/* v0.21.18-after：科幻/液态表头融合（C+E 方案，用户看对比截图后选定）。
+/* ---------- 曲目列表：去选中行首列竖条 ---------- */
+/* 2026-12-08 表头浮层化：下边框全部去掉（base 已删 th border-bottom），
+   现代皮肤原来的 th 0.5px 边框覆盖随之移除；选中态与 hover 底色继续负责行区分。 */
+/* v0.21.18-after：科幻/液态表头融合（C+E 方案）。
    高透明淡主色薄底：面板斜纹/网格从下方透出（约 70%），表头用极低透明度的主色混面板色弱化色块感；
-   去 backdrop-filter（blur 会糊掉 1px 网格）、去自画网格（B 方案太丑）。
-   代价：sticky 滚动时下方歌曲行会部分透过表头（用户已知并接受，深色档用 35% 稍遮盖）。
-   下边框保留主题色细线呼应面板描边。仅覆盖背景与边框，不改字重/字色/列宽/sticky 定位。 */
-html.skin-modern[data-visual-theme="scifi"] .track-table th {
+   去 backdrop-filter（blur 会糊掉 1px 网格）、去自画网格。
+   浮层化后背景落在 .th-face（hover 才显示），默认不遮挡第一行数据。 */
+html.skin-modern[data-visual-theme="scifi"] .track-table thead th .th-face {
   background-image: none;
   background-color: color-mix(in srgb,
     color-mix(in srgb, var(--primary) 12%, var(--panel-bg)) 30%, transparent);
   backdrop-filter: none;
-  border-bottom: 0.5px solid color-mix(in srgb, var(--primary) 45%, transparent);
-  transition: background-color 100ms ease-out;
 }
-[data-theme="dark"] html.skin-modern[data-visual-theme="scifi"] .track-table th {
+[data-theme="dark"] html.skin-modern[data-visual-theme="scifi"] .track-table thead th .th-face {
   background-color: color-mix(in srgb,
     color-mix(in srgb, var(--primary) 12%, var(--panel-bg)) 35%, transparent);
 }
-html.skin-modern[data-visual-theme="liquid"] .track-table th {
+html.skin-modern[data-visual-theme="liquid"] .track-table thead th .th-face {
   background-image: none;
   background-color: color-mix(in srgb,
     color-mix(in srgb, var(--primary) 8%, var(--panel-bg)) 30%, transparent);
   backdrop-filter: none;
-  border-bottom: 0.5px solid color-mix(in srgb, #fff 26%, var(--divider));
-  transition: background-color 100ms ease-out;
 }
-[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .track-table th {
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .track-table thead th .th-face {
   background-color: color-mix(in srgb,
     color-mix(in srgb, var(--primary) 8%, var(--panel-bg)) 35%, transparent);
 }
-/* v0.21.18-after：hover 表头整行变不透明实体，遮住 C+E 半透明下滚动透出的歌曲行文字。
-   用 thead tr:hover th（鼠标在任一表头格上整行一起变），底色 panel-bg 混淡主色保留主题感；
-   与基础规则共用 100ms ease-out 过渡（移入移出都柔和）。solid 风格表头本就不透明，不动。 */
-html.skin-modern[data-visual-theme="scifi"] .track-table thead tr:hover th,
-html.skin-modern[data-visual-theme="liquid"] .track-table thead tr:hover th {
+/* 表头浮层 hover 态：变不透明实体，遮住 C+E 半透明下滚动透出的歌曲行文字。
+   底色 panel-bg 混淡主色保留主题感；solid 风格表头本就不透明，不动。 */
+html.skin-modern[data-visual-theme="scifi"] .track-table thead tr:hover .th-face,
+html.skin-modern[data-visual-theme="liquid"] .track-table thead tr:hover .th-face {
   background-color: color-mix(in srgb, var(--primary) 10%, var(--panel-bg));
 }
-/* v0.21.18-after：数据行横线去掉（base.css 已删 td border-bottom），modern 的 0.5px 覆盖一并移除；
-   表头下边框保留作为表头区/数据区分界。选中态与 hover 底色继续负责行区分。 */
 /* 选中态只留浅主色底（18%，比 hover 的 9% 明确但不刺眼），首列竖条去掉。 */
 html.skin-modern .track-table tbody tr.selected td:first-child { box-shadow: none; }
 

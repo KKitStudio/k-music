@@ -18,10 +18,10 @@ use tauri::{Monitor, PhysicalPosition, PhysicalSize, Position, Size, WebviewWind
 use mt_core::{config, serve};
 
 pub const STATE_FILE: &str = "kqk-window.state";
-/// #32：与 `WebviewWindowBuilder::min_inner_size(1280, 720)` 保持一致。
-/// 重设计布局（236px rail + stage 顶栏 + 卡片内容 + 80px 播放器）在更小尺寸下
-/// 会溢出换行，因此把窗口硬下限提到「能完整显示」的 1280x720。
-pub const MIN_W: u32 = 1280;
+/// 与 `WebviewWindowBuilder::min_inner_size(1080, 720)` 保持一致。
+/// v0.21.0 移除右侧 240px 详情栏后，列表获得完整宽度；默认 / 硬下限收窄到
+/// 「能完整显示」的 1080x720，更小的窗口会让播放栏控件与列表列被挤出。
+pub const MIN_W: u32 = 1080;
 pub const MIN_H: u32 = 720;
 /// #33：首次启动 / 旧状态失效 / 取不到窗口尺寸时的默认几何，必须 ≥ 硬下限。
 /// 曾硬编码 1100x720（小于 MIN_W），「不允许更小」在首次启动就不成立。
@@ -230,8 +230,8 @@ mod tests {
 
     #[test]
     fn min_geometry_is_the_full_layout_floor() {
-        // #32：重设计布局的硬下限；builder 直接引用这两个常量，改变它即改变窗口下限。
-        assert_eq!(MIN_W, 1280);
+        // v0.21.0：移除详情栏后的硬下限；builder 直接引用这两个常量，改变它即改变窗口下限。
+        assert_eq!(MIN_W, 1080);
         assert_eq!(MIN_H, 720);
         assert!(MIN_W < MAX_W && MIN_H < MAX_H);
     }

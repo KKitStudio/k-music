@@ -987,8 +987,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let fast_scan = cfg_guard.import.fast_scan;
     let track_columns = cfg_guard.ui.track_columns.clone();
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
-    // 布局风格（4 视图各自独立）与歌曲列表列宽占比（%）。
-    let layout_styles = cfg_guard.ui.layout_styles_map();
+    // 歌曲列表列宽占比（%）。布局风格字段已于 v0.21.3 删除。
     let column_widths = cfg_guard.ui.widths_map();
     let auto_playlist_count = cfg_guard.ui.auto_playlist_count;
     // FR-24：侧栏宽度 / 收缩态 / 播放器音量（app 级 [ui]，不随曲库切换）。
@@ -1002,8 +1001,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let eq = cfg_guard.playback.eq.clone();
     // v0.18.10：启动自动播放开关（app 级 [playback]，默认关）。
     let auto_play_on_start = cfg_guard.playback.auto_play_on_start;
-    // FR-25：歌曲信息栏收起态（与侧栏 / 音量同属 app 级 [ui]）。
-    let detail_collapsed = cfg_guard.ui.detail_collapsed;
     // FR-30：联网总闸 / 版本检测（默认全关；前端 refreshStatus() 据此决定是否发起唯一一次外部 GET）。
     let network_enabled = cfg_guard.ui.network_enabled;
     let update_check_enabled = cfg_guard.ui.update_check_enabled;
@@ -1071,7 +1068,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "min_duration_sec": min_duration_sec,
             "auto_update_sources_on_start": auto_update_sources_on_start,
             "fast_scan": fast_scan,
-            "layout_styles": layout_styles,
             "column_widths": column_widths,
             "appearance": appearance,
             "auto_playlist_count": auto_playlist_count,
@@ -1083,7 +1079,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "muted": muted,
             "eq": eq,
             "auto_play_on_start": auto_play_on_start,
-            "detail_collapsed": detail_collapsed,
             "network_enabled": network_enabled,
             "update_check_enabled": update_check_enabled,
             "update_source": update_source,
@@ -1274,6 +1269,7 @@ async fn about_handler() -> Response {
         "name": app::APP_NAME,
         "legacy_name": app::APP_LEGACY_NAME,
         "version": app::APP_VERSION,
+        "commit": app::APP_GIT_HASH,
         "author": app::APP_AUTHOR,
         "homepage": app::APP_HOMEPAGE,
         "license": app::APP_LICENSE,
@@ -2619,9 +2615,9 @@ async fn update_check_log_handler(
     axum::Json(serde_json::json!({ "ok": true })).into_response()
 }
 
-// ---------- 界面偏好（布局风格 + 列宽比例）----------
+// ---------- 界面偏好（列宽比例 + 外观与交互）----------
 
-/// 读取界面偏好：各视图布局风格（1=横向 / 2=纵向）+ 歌曲列表各列宽度占比（%，总和 100）
+/// 读取界面偏好：歌曲列表各列宽度占比（%，总和 100）
 /// + 外观主题方案（theme / skin_* / lyrics_opacity / skin_blur；accent / skin_accent 为 #37 恢复的主题色字段，
 ///   前端首屏脚本 / applyAppearance() 消费；自定义皮肤图片本体不落配置）+ FR-30 联网四键（network_enabled / update_check_enabled /
 ///   update_source / update_check_interval，默认全关）。
@@ -2629,7 +2625,6 @@ async fn ui_prefs_get_handler(State(st): State<AppState>) -> Response {
     let ui = st.cfg.lock().unwrap().ui.clone();
     axum::Json(serde_json::json!({
         "ok": true,
-        "layout_styles": ui.layout_styles_map(),
         "column_widths": ui.widths_map(),
         "appearance": appearance_json(&ui),
         "auto_playlist_count": ui.auto_playlist_count,
@@ -2639,7 +2634,6 @@ async fn ui_prefs_get_handler(State(st): State<AppState>) -> Response {
         "group_collapsed": ui.group_collapsed,
         "volume": ui.volume,
         "muted": ui.muted,
-        "detail_collapsed": ui.detail_collapsed,
         "lyrics_opacity": ui.lyrics_opacity,
         "skin_blur": ui.skin_blur,
         "layout_skin": ui.layout_skin,
@@ -2679,15 +2673,13 @@ fn appearance_json(ui: &config::UiConfig) -> serde_json::Value {
 
 /// 请求体（三段均可选，只提交需要变更的部分）：
 /// ```json
-/// { "layout_styles": { "library": 1, "playlists": 2 },
-///   "column_widths": { "name": 34.5 },
+/// { "column_widths": { "name": 34.5 },
 ///   "appearance": { "theme": "dark", "accent": "#7e57c2",
 ///                   "skin_type": "preset", "skin_preset": "purple", "skin_accent": "#7e57c2",
 ///                   "lyrics_opacity": 82, "skin_blur": 18 } }
 /// ```
-/// - `layout_styles`：view → 1|2，view 取 `library` / `playlists` / `albums` / `artists`；
-///   非法 view 或非法风格值忽略（不报错，避免前端脏数据写坏配置）。
 /// - `column_widths`：列 key → 占比（%）；写入后统一归一化（总和 100，单列 ≥ 4%）。
+///   失效键（旧版 `layout_styles` / `detail_collapsed`）被静默忽略，不报错、不重建配置。
 /// - `appearance`：主题方案；非法值交给 `UiConfig::sanitize()` 回退，空串表示恢复默认。
 ///   `accent` / `skin_accent` 自 #37 起恢复消费（手动主题色 / 皮肤自动取色，均为 #RRGGBB）；
 ///   `lyrics_opacity` / `skin_blur` 为数值型，缺失时保持原值，越界由 `config::clamp_*` 钳制。
@@ -2704,14 +2696,6 @@ async fn ui_prefs_post_handler(
     let mut g = st.cfg.lock().unwrap();
     let mut ui = g.ui.clone();
 
-    // 布局风格
-    if let Some(obj) = body.get("layout_styles").and_then(|v| v.as_object()) {
-        for (view, val) in obj {
-            if let Some(style) = val.as_u64() {
-                ui.set_layout(view, style as u8);
-            }
-        }
-    }
     // 列宽占比
     if let Some(obj) = body.get("column_widths").and_then(|v| v.as_object()) {
         for (key, val) in obj {
@@ -2794,10 +2778,6 @@ async fn ui_prefs_post_handler(
     if let Some(v) = body.get("muted").and_then(|v| v.as_bool()) {
         ui.muted = v;
     }
-    // FR-25：详情栏收缩态，部分更新语义（不影响其它 [ui] 键）。
-    if let Some(v) = body.get("detail_collapsed").and_then(|v| v.as_bool()) {
-        ui.detail_collapsed = v;
-    }
     // FR-30：联网总闸 / 版本检测。部分更新语义；两个布尔只做严格 bool 判定，
     // 枚举字符串由 config::clamp_update_* 钳制（非法值回退已登记默认值），不会拼出意外 URL。
     // 注意：总闸关闭**不清零** update_check_enabled（A3：子项值保留、仅灰显禁用）。
@@ -2857,7 +2837,6 @@ async fn ui_prefs_post_handler(
     g.ui = ui.clone();
     axum::Json(serde_json::json!({
         "ok": true,
-        "layout_styles": ui.layout_styles_map(),
         "column_widths": ui.widths_map(),
         "appearance": appearance_json(&ui),
         "auto_playlist_count": ui.auto_playlist_count,
@@ -2867,7 +2846,6 @@ async fn ui_prefs_post_handler(
         "group_collapsed": ui.group_collapsed,
         "volume": ui.volume,
         "muted": ui.muted,
-        "detail_collapsed": ui.detail_collapsed,
         "lyrics_opacity": ui.lyrics_opacity,
         "skin_blur": ui.skin_blur,
         "layout_skin": ui.layout_skin,

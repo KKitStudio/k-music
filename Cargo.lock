@@ -2305,7 +2305,7 @@ dependencies = [
 
 [[package]]
 name = "mt-cli"
-version = "0.20.16"
+version = "0.21.19"
 dependencies = [
  "anyhow",
  "mt-core",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "mt-core"
-version = "0.20.16"
+version = "0.21.19"
 dependencies = [
  "anyhow",
  "axum",
@@ -2332,7 +2332,7 @@ dependencies = [
 
 [[package]]
 name = "mt-gui"
-version = "0.20.16"
+version = "0.21.19"
 dependencies = [
  "mt-core",
  "tauri",

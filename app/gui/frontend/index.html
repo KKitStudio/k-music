@@ -38,7 +38,7 @@
     if (!isFinite(blur) || blur < 0 || blur > 40) blur = 18;
     root.style.setProperty('--skin-blur', Math.round(blur) + 'px');
     // v0.20.8：主题风格 + 背景通透度（40% 安全下限，防闪烁链路与 core.js 同源）。
-    var visual = ['solid', 'glass', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : 'solid';
+    var visual = ['solid', 'liquid', 'glass', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : 'scifi';
     root.setAttribute('data-visual-theme', visual);
     var alpha = Number(src.bg_alpha === undefined || src.bg_alpha === null
       ? (local && local.bgAlpha) : src.bg_alpha);
@@ -191,17 +191,17 @@
 
   <main class="layout">
     <nav class="sidebar" id="sidebar">
+      <span class="tab-indicator" aria-hidden="true"></span>
       <button class="tab-btn active" id="tab-library" type="button" data-icon="♪"><span>全部曲库</span></button>
-      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰"><span>播放列表</span></button>
-      <button class="tab-btn" id="tab-albums" type="button" data-icon="◉"><span>专辑</span></button>
-      <button class="tab-btn" id="tab-artists" type="button" data-icon="♫"><span>歌手</span></button>
-      <!-- #32：与专辑/歌手同级的第 5 个一级 Tab；无二级栏，直接显示歌曲列表。
-           双击整组播放（FR-23 式实时推导快照，绝不写 playlists 表）。 -->
+      <!-- v0.21.0：喜爱紧随「全部曲库」，高频入口优先；无二级栏，双击整组播放。 -->
       <button class="tab-btn" id="btn-favorites" type="button" data-icon="♥"
               title="喜爱（双击整组播放）" aria-label="喜爱">
         <span>喜爱</span><span class="fav-entry-count" id="fav-count">0</span>
       </button>
-      <!-- v0.12.7：第 6 个一级 Tab「曲源」，与专辑/歌手同构的二级列表 + 三级歌曲表 -->
+      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰"><span>播放列表</span></button>
+      <button class="tab-btn" id="tab-albums" type="button" data-icon="◉"><span>专辑</span></button>
+      <button class="tab-btn" id="tab-artists" type="button" data-icon="♫"><span>歌手</span></button>
+      <!-- v0.12.7：一级 Tab「曲源」，与专辑/歌手同构的二级列表 + 三级歌曲表 -->
       <button class="tab-btn" id="tab-sources" type="button" data-icon="⇥"
               title="曲源" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
       <button class="pane-handle" id="handle-sidebar" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单">‹</button>
@@ -229,11 +229,6 @@
         <span class="fav-bar-title">♥ 喜爱</span>
         <span class="fav-bar-count" id="favorites-count">共 0 首</span>
         <button id="favorites-play" class="md-btn sm primary" type="button">播放全部</button>
-      </div>
-      <!-- 纵向：曲目详情内联到歌曲列表上方（把宽度让给列表），横向时隐藏 -->
-      <div class="inline-detail" id="lib-detail" hidden>
-        <div class="inline-cover" id="lib-detail-cover" hidden></div>
-        <div class="inline-fields" id="lib-detail-fields" hidden></div>
       </div>
       <!-- v0.16.2：曲库列表加载状态条（加载中 / 无结果 / 失败+重试），缺数据时也不清空旧表格 -->
       <div class="track-load-status" id="track-load-status" hidden></div>
@@ -272,11 +267,6 @@
             <button id="pl-delete" class="md-btn" type="button" hidden>删除列表</button>
           </div>
         </div>
-        <!-- 纵向：曲目详情内联到歌曲列表上方 -->
-        <div class="inline-detail" id="pl-detail" hidden>
-          <div class="inline-cover" id="pl-detail-cover" hidden></div>
-          <div class="inline-fields" id="pl-detail-fields" hidden></div>
-        </div>
         <div id="pl-content" class="pl-content">
           <div class="placeholder">选择一个播放列表以查看内容，或点击「新建」创建播放列表。</div>
         </div>
@@ -307,11 +297,6 @@
           <button id="al-back" class="md-btn sm" type="button" hidden aria-label="返回专辑墙">← 返回</button>
           <span id="al-title">专辑内容</span>
         </div>
-        <!-- 纵向：曲目详情内联到歌曲列表上方 -->
-        <div class="inline-detail" id="al-detail" hidden>
-          <div class="inline-cover" id="al-detail-cover" hidden></div>
-          <div class="inline-fields" id="al-detail-fields" hidden></div>
-        </div>
         <div id="al-content" class="pl-content">
           <div class="placeholder">请从左侧选择一个专辑</div>
         </div>
@@ -335,15 +320,6 @@
         <div class="pl-main-head" id="ar-main-head">
           <span id="ar-title">歌手内容</span>
         </div>
-        <!-- 歌手页内联详情条：把独立右侧详情栏的「封面 + 文字」移到歌曲列表上方，
-             让出 240px 宽度给歌曲表格，避免列宽被挤压导致文字显示不全。
-             内容按页面隔离：只展示「歌手」页自己选中的歌手 / 歌曲，
-             不会残留「全部曲库」页选中的歌曲数据。
-             横向时隐藏该条、改为显示右侧独立详情栏（与其它页面一致）。 -->
-        <div class="inline-detail ar-detail" id="ar-detail" hidden>
-          <div class="inline-cover ar-detail-cover" id="ar-detail-cover" hidden></div>
-          <div class="inline-fields ar-detail-fields" id="ar-detail-fields" hidden></div>
-        </div>
         <div id="ar-content" class="pl-content">
           <div class="placeholder">请从左侧选择一个歌手</div>
         </div>
@@ -351,7 +327,7 @@
     </div>
 
     <!-- v0.12.7 曲源页：二级列表按曲源 id 分组，三级显示由该曲源导入的歌曲。
-         刻意不复制 pane-handle / pane-mini-icon / pane-resizer，避免破坏既有「5 条细条」几何断言。 -->
+         刻意不复制 pane-handle / pane-mini-icon / pane-resizer，避免破坏既有「4 条细条」几何断言。 -->
     <div class="playlists-pane sources-view-pane" id="sources-view-pane" hidden>
       <div class="pl-sidebar">
         <div class="pl-sidebar-head">
@@ -373,54 +349,34 @@
       </div>
     </div>
 
-    <!-- FR-25 第五轮（2026-11-08）：每栏唯一的收缩 / 展开控件是贯穿栏全高的细条（collapse rail），
-         贴在该栏与相邻栏之间的 12px 间隙上，不占布局宽度、不作为列表项内嵌。
-         纵向布局时详情区是水平条，该钮随详情内容一起移到内联条并转为横贯全宽的水平细条；
-         折叠或窗口缩放都相对所属栏定位，不会漂移到歌曲表格里。 -->
-    <aside class="detail-pane" id="detail-pane">
-      <div class="detail-pane-head">
-        <span>歌曲信息</span>
-      </div>
-      <button class="pane-handle detail-handle" id="handle-detail" data-toggle="detail" type="button" data-tip="收起歌曲信息栏" aria-label="收起歌曲信息栏">›</button>
-      <div class="pane-mini-icon" aria-hidden="true">ℹ</div>
-      <!-- 内容独立滚动：头部（标题 + 伸缩图标）不随滚动条宽度变化，
-           折叠前后图标右缘始终贴栏内固定 padding，水平位置不变。 -->
-      <div class="detail-scroll">
-        <div class="cover" id="detail-cover" hidden></div>
-        <div class="detail-fields" id="detail-fields" hidden></div>
-      </div>
-    </aside>
+    <!-- v0.21.0：右侧常驻歌曲信息栏已下线，歌曲信息改由悬停 / 键盘焦点触发的浮窗按需呈现。 -->
   </main>
 
   <!-- v0.12.15：按重设计稿把播放栏分为三列（当前曲目 / 播放键+进度 / 工具组）。
        只调整容器分组与顺序，全部 id、class、事件绑定与播放状态机一字不改。 -->
   <footer class="player">
     <div class="player-info">
+      <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
+      <div class="cover np-cover" id="np-cover"><span class="np-fallback" aria-hidden="true">♫</span></div>
       <!-- v0.19.8：首行独立 .np-title 供超宽跑马灯测量，第二行 .np-lyric 由 core.js 维护。 -->
-      <div class="now-playing" id="now-playing"><span class="np-title">未在播放</span><span class="np-lyric"></span></div>
+      <div class="now-playing" id="now-playing"><span class="np-title">未在播放</span><span class="np-lyric"></span><span class="np-lyric np-lyric-next"></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">
+        <!-- v0.21.2：模式键移到上一首左侧、队列键移到下一首右侧（参考网易云）。 -->
+        <button id="btn-mode" class="md-btn sm mode-btn" type="button" data-mode="sequential" title="顺序播放：到末尾停止" aria-label="顺序播放">
+          <svg class="mode-icon mode-seq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h15m-4-4 4 4-4 4M21 5v14"/></svg>
+          <svg class="mode-icon mode-loop-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+          <svg class="mode-icon mode-loop-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><text x="12" y="16" font-size="10" font-family="sans-serif" text-anchor="middle" fill="currentColor" stroke="none">1</text></svg>
+          <svg class="mode-icon mode-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="M18 2l4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="M18 14l4 4-4 4"/></svg>
+        </button>
         <button id="btn-prev" class="md-btn round sm" type="button" title="上一首" aria-label="上一首">⏮</button>
         <button id="btn-play" class="md-btn round">▶</button>
         <button id="btn-next" class="md-btn round sm" type="button" title="下一首" aria-label="下一首">⏭</button>
-      </div>
-      <div class="seek">
-        <span id="cur-time" class="time">0:00</span>
-        <input id="seek" type="range" min="0" max="1000" value="0" />
-        <span id="dur-time" class="time">0:00</span>
+        <button id="btn-queue" class="md-btn sm queue-btn" type="button" title="播放列表" aria-label="播放列表">☰</button>
       </div>
     </div>
     <div class="player-extras">
-      <!-- v0.18.8：四态互斥单按钮（顺序/列表循环/单曲循环/随机），字形用 inline SVG 吃 currentColor，
-           data-mode 由 renderQueueUI() 按 state.playback.mode 投射，替换原 emoji 图标（CSS color 对彩色 emoji 无效）。 -->
-      <button id="btn-mode" class="md-btn sm" type="button" data-mode="sequential" title="顺序播放：到末尾停止" aria-label="顺序播放">
-        <svg class="mode-icon mode-seq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h15m-4-4 4 4-4 4M21 5v14"/></svg>
-        <svg class="mode-icon mode-loop-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-        <svg class="mode-icon mode-loop-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><text x="12" y="16" font-size="10" font-family="sans-serif" text-anchor="middle" fill="currentColor" stroke="none">1</text></svg>
-        <svg class="mode-icon mode-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="M18 2l4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="M18 14l4 4-4 4"/></svg>
-      </button>
-      <button id="btn-queue" class="md-btn sm" type="button" title="播放列表" aria-label="播放列表">☰</button>
       <button id="btn-lyrics" class="md-btn sm" type="button" title="显示歌词" aria-label="显示歌词"><span class="ch">词</span></button>
       <button id="btn-eq" class="md-btn sm" type="button" title="均衡器" aria-label="均衡器"><span class="ch">EQ</span></button>
       <!-- #29：全屏「正在播放 / 歌词」覆盖层入口；抽屉「词」按钮保持原行为不变。 -->
@@ -429,6 +385,8 @@
       <input id="volume" type="range" min="0" max="100" value="100" title="音量" aria-label="音量" />
     </div>
     <audio id="audio"></audio>
+    <!-- v0.21.10：顶部进度线悬停浮层（位置时间 / 总时长 + 对应歌词），绝对定位不参与 grid。 -->
+    <div id="player-progress-tip" class="player-progress-tip" hidden aria-hidden="true"></div>
   </footer>
 
   <!-- #29 正在播放 / 全屏歌词：覆盖主内容区（底部播放栏保留，可继续控制）。
@@ -581,6 +539,7 @@
 
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="设置分类">
+          <span class="settings-tab-indicator" aria-hidden="true"></span>
           <button class="settings-tab active" type="button" data-tab="appearance">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
             <span><strong>界面</strong><small>主题 皮肤 托盘</small></span>
@@ -624,9 +583,10 @@
         <div class="appearance-block">
           <div class="ap-label">主题模式</div>
           <div class="seg" id="ap-theme-seg">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-theme="light">浅色</button>
             <button class="seg-btn" type="button" data-theme="system" title="随 Windows 系统的浅色/深色模式自动切换">跟随系统</button>
-            <button class="seg-btn" type="button" data-theme="dark">暗色</button>
+            <button class="seg-btn" type="button" data-theme="dark">深色</button>
           </div>
           <div class="ap-subhint" id="ap-theme-hint"></div>
         </div>
@@ -634,22 +594,24 @@
         <div class="appearance-block">
           <div class="ap-label">主题风格</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
-            <button class="seg-btn active" type="button" data-visual="solid" aria-pressed="true">实心</button>
-            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">液态</button>
-            <button class="seg-btn" type="button" data-visual="scifi" aria-pressed="false">科幻</button>
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false">原野</button>
+            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true">光层</button>
+            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">潮光</button>
           </div>
-          <div class="ap-subhint">液态透出桌面并带系统模糊 + 玻璃光泽；科幻为静态渐变质感。实时生效并自动保存。</div>
+          <div class="ap-subhint">光层为静态渐变网格氛围；原野为中性实底、可调透明度；潮光透出桌面并带系统模糊 + 玻璃光泽。实时生效并自动保存。</div>
         </div>
         <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
         <div class="appearance-block" id="ap-bg-alpha-block">
           <div class="ap-label">界面透明度</div>
           <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-alpha="100">100%</button>
             <button type="button" class="seg-btn" data-alpha="80">80%</button>
             <button type="button" class="seg-btn" data-alpha="60">60%</button>
             <button type="button" class="seg-btn" data-alpha="40">40%</button>
           </div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint">仅实心主题可调；数值越低桌面透出越多，40% 为可读性下限。</div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint">仅原野主题可调；数值越低桌面透出越多，40% 为可读性下限。</div>
         </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
@@ -664,6 +626,7 @@
           <div class="ap-label">列表密度</div>
           <!-- 与上方「主题模式」同款分段控件，不再用下拉。 -->
           <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适（默认）</button>
             <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
           </div>
@@ -673,6 +636,7 @@
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
           <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">
+            <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-opacity="100">100%</button>
             <button type="button" class="seg-btn" data-opacity="80">80%</button>
             <button type="button" class="seg-btn" data-opacity="60">60%</button>
@@ -878,18 +842,9 @@
 
           <div class="settings-pane" data-pane="columns">
 
-      <div class="settings-section">
-        <h4>布局风格</h4>
-        <p class="modal-hint">
-          <b>横向</b>：曲目详情显示在窗口右侧的独立详情栏；<br />
-          <b>纵向</b>：曲目详情内联到歌曲列表上方，把宽度让给列表（长曲名 / 艺人 / 专辑不易被截断）。
-        </p>
-        <div id="layout-style-list" class="layout-style-list"></div>
-      </div>
-
       <div class="settings-section" id="set-columns-section">
         <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选要在列表中显示的列；用 ↑ / ↓ 调整显示顺序，改动即时生效并自动保存。「导入时间」默认显示，「创建时间」默认不显示。<br />也可以直接在歌曲列表<b>表头</b>上右键，快速打开本页并定位到这里。</p>
+        <p class="modal-hint">勾选要在列表中显示的列；用 ↑ / ↓ 调整显示顺序，改动即时生效并自动保存。「文件大小 / 导入时间 / 创建时间」默认不显示，勾选可开启。<br />也可以直接在歌曲列表<b>表头</b>上右键，快速打开本页并定位到这里。</p>
         <ul id="col-config-list" class="col-config-list"></ul>
         <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
       </div>

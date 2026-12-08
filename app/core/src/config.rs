@@ -398,14 +398,6 @@ fn default_log_level() -> String {
     "info".to_string()
 }
 
-/// 布局风格：**横向(1)** = 原布局（歌曲列表在左，曲目详情在右侧独立详情栏）；
-/// **纵向(2)** = 新布局（曲目详情内联到歌曲列表上方，把宽度让给列表）。
-pub const LAYOUT_STYLE_HORIZONTAL: u8 = 1;
-pub const LAYOUT_STYLE_VERTICAL: u8 = 2;
-
-/// 四个导航视图（对应左侧栏四个入口）。
-pub const VIEW_KEYS: [&str; 4] = ["library", "playlists", "albums", "artists"];
-
 // ---- FR-24：侧栏宽度 / 收缩 / 音量（app 级 [ui]，不随曲库切换）----
 pub const SIDEBAR_WIDTH_MIN: u32 = 96;
 pub const SIDEBAR_WIDTH_MAX: u32 = 320;
@@ -430,7 +422,7 @@ pub const SKIN_BLUR_DEFAULT: u32 = 18;
 /// 主题风格枚举（sanitize 只认这三种，非法值回退 solid）。
 /// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 在 sanitize 里映射为 liquid。
 pub const VISUAL_THEMES: [&str; 3] = ["solid", "liquid", "scifi"];
-pub const VISUAL_THEME_DEFAULT: &str = "solid";
+pub const VISUAL_THEME_DEFAULT: &str = "scifi";
 /// 背景不透明度下限 40：低于此值桌面图案会严重干扰文字可读性，自动钳到 40。
 pub const BG_ALPHA_MIN: u32 = 40;
 pub const BG_ALPHA_MAX: u32 = 100;
@@ -459,7 +451,7 @@ fn default_bg_alpha() -> u32 { BG_ALPHA_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
 fn default_update_interval() -> String { UPDATE_INTERVAL_DEFAULT.to_string() }
 /// 布局皮肤：v0.15.0 起唯一 modern。字段保留仅为兼容旧配置（classic 等值读时自动回退 modern）。
-/// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「布局风格」，后者换「背景图」。
+/// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「界面布局皮肤」，后者换「背景图」。
 fn default_layout_skin() -> String { "modern".to_string() }
 /// 列表密度：comfortable(舒适) / compact(紧凑)。默认 comfortable。
 fn default_list_density() -> String { "comfortable".to_string() }
@@ -610,27 +602,16 @@ pub struct UiConfig {
     /// 可选 key：name(曲名) / artist(艺人) / album(专辑) / quality_tier(音质)
     ///          / duration_ms(时长) / file_size(文件大小)
     ///          / imported_at(导入时间) / created_at(创建时间)。
-    /// 缺失时回退 `default_track_columns()`：导入时间默认显示，**创建时间默认隐藏**。
+    /// 缺失时回退 `default_track_columns()`：文件大小 / 导入时间 / 创建时间默认隐藏，
+    /// 三者仍是可选项，只能由「设置 → 列表 → 歌曲列表显示项」勾选后经 `/api/columns` 打开。
     #[serde(default = "default_track_columns")]
     pub track_columns: Vec<String>,
-    /// 是否曾由「设置 → 列表 → 应用显示设置」显式保存过显示列。
-    /// 用于区分「旧版本从未保存过（此时要按新默认规范迁移：补导入时间、不补创建时间）」与
-    /// 「用户刻意把所有时间列都关掉」——两者在 `track_columns` 的值上可能完全一样，
-    /// 必须靠这个标志判别，否则会反复把用户主动隐藏的导入时间又加回来。
+    /// 是否曾由「设置 → 列表」显式保存过显示列。
+    /// 用于区分「旧版本从未保存过（此时按新默认迁移：剔除文件大小 / 导入时间 / 创建时间，
+    /// 不补任何默认隐藏列）」与「用户刻意开启过这些列」——两者在 `track_columns` 的值上
+    /// 可能完全一样，必须靠这个标志判别，否则会反复覆盖用户主动的选择。
     #[serde(default)]
     pub track_columns_saved: bool,
-    /// 「全部曲库」页布局风格（1 = 横向 / 2 = 纵向）。默认 **横向**（原布局）。
-    #[serde(default = "default_layout_library")]
-    pub layout_library: u8,
-    /// 「播放列表」页布局风格（1 = 横向 / 2 = 纵向）。默认 **纵向**（详情内联到列表上方）。
-    #[serde(default = "default_layout_browse")]
-    pub layout_playlists: u8,
-    /// 「专辑」页布局风格（1 = 横向 / 2 = 纵向）。默认 **纵向**。
-    #[serde(default = "default_layout_browse")]
-    pub layout_albums: u8,
-    /// 「歌手」页布局风格（1 = 横向 / 2 = 纵向）。默认 **纵向**。
-    #[serde(default = "default_layout_browse")]
-    pub layout_artists: u8,
     /// 「曲名」列宽度占比（%）。八列占比之和恒为 100。
     #[serde(default = "default_width_name")]
     pub width_name: f64,
@@ -680,7 +661,7 @@ pub struct UiConfig {
     #[serde(default = "default_skin_accent")]
     pub skin_accent: String,
     /// 布局皮肤：v0.15.0 起唯一 modern；字段保留兼容旧配置，读时归一。
-    /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「布局风格」，后者换「背景图」。
+    /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「界面布局皮肤」，后者换「背景图」。
     #[serde(default = "default_layout_skin")]
     pub layout_skin: String,
     /// 列表密度（行高/内边距）：comfortable(舒适) / compact(紧凑)。默认 comfortable。
@@ -722,10 +703,6 @@ pub struct UiConfig {
     /// 静音开关（静音时保留 volume，恢复时回到该音量）。
     #[serde(default)]
     pub muted: bool,
-    /// FR-25：歌曲信息栏（右侧独立详情栏 + 纵向内联详情条，含专辑封面）收起态。
-    /// 与一级 / 二级侧栏同属 app 级偏好；收起后留小图标窄条 + 常驻展开把手。
-    #[serde(default)]
-    pub detail_collapsed: bool,
     // ---- FR-29：歌词半透明 + 皮肤底层模糊（两项均可在「设置 → 外观」拖动滑块）----
     /// 歌词面板背景不透明度（%），[40, 100]，默认 80（4 档之一）。只影响底色，不影响文字。
     #[serde(default = "default_lyrics_opacity", deserialize_with = "de_ui_u32")]
@@ -771,10 +748,6 @@ impl Default for UiConfig {
         Self {
             track_columns: default_track_columns(),
             track_columns_saved: false,
-            layout_library: default_layout_library(),
-            layout_playlists: default_layout_browse(),
-            layout_albums: default_layout_browse(),
-            layout_artists: default_layout_browse(),
             width_name: default_width_name(),
             width_artist: default_width_artist(),
             width_album: default_width_album(),
@@ -798,7 +771,6 @@ impl Default for UiConfig {
             group_collapsed: false,
             volume: default_volume(),
             muted: false,
-            detail_collapsed: false,
             lyrics_opacity: default_lyrics_opacity(),
             skin_blur: default_skin_blur(),
             visual_theme: default_visual_theme(),
@@ -814,32 +786,6 @@ impl Default for UiConfig {
 }
 
 impl UiConfig {
-    /// 取某个视图的布局风格（未知视图回退横向）。
-    pub fn layout_for(&self, view: &str) -> u8 {
-        match view {
-            "library" => self.layout_library,
-            "playlists" => self.layout_playlists,
-            "albums" => self.layout_albums,
-            "artists" => self.layout_artists,
-            _ => LAYOUT_STYLE_HORIZONTAL,
-        }
-    }
-
-    /// 设置某个视图的布局风格（非法值忽略）。
-    pub fn set_layout(&mut self, view: &str, style: u8) -> bool {
-        if style != LAYOUT_STYLE_HORIZONTAL && style != LAYOUT_STYLE_VERTICAL {
-            return false;
-        }
-        match view {
-            "library" => self.layout_library = style,
-            "playlists" => self.layout_playlists = style,
-            "albums" => self.layout_albums = style,
-            "artists" => self.layout_artists = style,
-            _ => return false,
-        }
-        true
-    }
-
     /// 取某个列 key 的宽度占比（%）；未知列返回 0。
     pub fn width_for(&self, key: &str) -> f64 {
         match key {
@@ -884,16 +830,7 @@ impl UiConfig {
         m
     }
 
-    /// 四个视图的布局风格（view → 1=横向 / 2=纵向），供接口返回。
-    pub fn layout_styles_map(&self) -> std::collections::BTreeMap<String, u8> {
-        let mut m = std::collections::BTreeMap::new();
-        for v in VIEW_KEYS {
-            m.insert(v.to_string(), self.layout_for(v));
-        }
-        m
-    }
-
-    /// 归一化：布局风格限定为 1（横向）/ 2（纵向）；列宽占比限定在 [MIN, MAX] 且总和归一到 100。
+    /// 归一化：列宽占比限定在 [MIN, MAX] 且总和归一到 100。
     ///
     /// 用户手改配置文件可能写出越界值（如占比和为 0 或 500），这里统一修正，
     /// 保证前端拿到的比例始终可用。
@@ -906,21 +843,12 @@ impl UiConfig {
         if self.track_columns.is_empty() {
             self.track_columns = default_track_columns();
         }
-        // 旧配置迁移：track_columns_saved=false 表示「从未在设置面板里显式保存过显示项」。
-        //   - 补上默认显示的「导入时间」（保留用户原有的列顺序与子集）；
-        //   - 不补「创建时间」——它默认隐藏，只能由用户勾选后经 /api/columns 打开。
-        // 显式保存过之后就完全尊重用户选择（包括把所有时间列都关掉），不再自动回填。
+        // v0.21.6 旧配置迁移：track_columns_saved=false 表示「从未在设置面板里显式保存过显示项」。
+        // 保留用户原有的列顺序与子集，但剔除新的默认隐藏列（文件大小 / 导入时间 / 创建时间）；
+        // 绝不补任何默认隐藏列。显式保存过之后就完全尊重用户选择，不再自动改写。
         if !self.track_columns_saved {
-            self.track_columns.retain(|k| k != "created_at");
-            if !self.track_columns.iter().any(|k| k == "imported_at") {
-                self.track_columns.push("imported_at".into());
-            }
-        }
-        for v in VIEW_KEYS {
-            let s = self.layout_for(v);
-            if s != LAYOUT_STYLE_HORIZONTAL && s != LAYOUT_STYLE_VERTICAL {
-                self.set_layout(v, LAYOUT_STYLE_HORIZONTAL);
-            }
+            self.track_columns.retain(|k| k != "created_at"
+                && k != "imported_at" && k != "file_size");
         }
         let keys = all_track_column_keys();
         for k in &keys {
@@ -1146,7 +1074,7 @@ impl PlaybackConfig {
         ui.auto_playlist_count = self.auto_playlist_count;
         ui.volume = self.volume;
         ui.muted = self.muted;
-        // EQ 只存 `[playback].eq`，不回写 `[ui]`（保持 UI_FIELD_ORDER 38 不变）。
+        // EQ 只存 `[playback].eq`，不回写 `[ui]`（保持 UI_FIELD_ORDER 35 项不变）。
     }
 }
 
@@ -1260,16 +1188,6 @@ pub fn is_hex_color(s: &str) -> bool {
 /// 列宽占比下限（%）：防止某列被拖到几乎不可见。
 pub const MIN_COLUMN_WIDTH_PCT: f64 = 4.0;
 
-/// 「全部曲库」页默认布局：横向（原布局）。
-fn default_layout_library() -> u8 {
-    LAYOUT_STYLE_HORIZONTAL
-}
-
-/// 「播放列表 / 专辑 / 歌手」页默认布局：纵向（详情内联到列表上方）。
-fn default_layout_browse() -> u8 {
-    LAYOUT_STYLE_VERTICAL
-}
-
 fn default_width_name() -> f64 {
     24.0
 }
@@ -1324,15 +1242,15 @@ pub fn all_track_column_keys() -> Vec<String> {
     ]
 }
 
-/// 默认可见列（按 all_track_column_keys 顺序）。
+/// 默认可见列（按 all_track_column_keys 顺序）：曲名 / 艺人 / 专辑 / 音质 / 时长。
 ///
-/// 「导入时间」默认显示；「创建时间」**默认不显示**——它仍是一个合法列，
+/// 文件大小 / 导入时间 / 创建时间**默认不显示**——三者仍是合法列，
 /// 只能由「设置 → 列表 → 歌曲列表显示项」勾选后经 `/api/columns` 显式打开。
-/// 这样既保留数据完整性，又不让默认曲目列表被额外的时间列挤占宽度。
+/// 这样既保留数据完整性，又不让默认曲目列表被额外列挤占宽度。
 fn default_track_columns() -> Vec<String> {
     all_track_column_keys()
         .into_iter()
-        .filter(|k| k != "created_at")
+        .filter(|k| k != "created_at" && k != "imported_at" && k != "file_size")
         .collect()
 }
 
@@ -1643,7 +1561,7 @@ pub fn plugin_dir() -> PathBuf {
 impl Config {
     /// 由 app 级 + 曲库级两份配置合并出运行期有效配置。
     pub fn merge(app: &AppSettings, lib: &LibrarySettings) -> Config {
-        // 界面偏好统一归一化（布局风格限定 1/2、列宽占比限定范围且总和为 100），
+        // 界面偏好统一归一化（列宽占比限定范围且总和为 100），
         // 防止用户手改配置写出越界值导致前端渲染异常。
         let mut ui = app.ui.clone();
         // v0.16.18 双读兼容：新段存在时优先，未写新段的老配置沿用 [ui] 同名键。
@@ -1902,13 +1820,9 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 40] = [
+pub const UI_FIELD_ORDER: [&str; 35] = [
     "track_columns",
     "track_columns_saved",
-    "layout_library",
-    "layout_playlists",
-    "layout_albums",
-    "layout_artists",
     "width_name",
     "width_artist",
     "width_album",
@@ -1930,7 +1844,6 @@ pub const UI_FIELD_ORDER: [&str; 40] = [
     "group_collapsed",
     "volume",
     "muted",
-    "detail_collapsed",
     "lyrics_opacity",
     "skin_blur",
     // FR-30：联网总闸 / 版本检测（新增键一律追加到段尾，保持既有键序不变）。
@@ -2117,7 +2030,7 @@ fn table_of<T: serde::Serialize>(value: &T) -> toml::Table {
         .unwrap_or_default()
 }
 
-/// 就地更新配置文件中的 `[ui]` 段（显示列 / 布局风格 / 列宽比例）。
+/// 就地更新配置文件中的 `[ui]` 段（显示列 / 列宽比例 / 外观与交互偏好）。
 pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
     upsert_section(text, "ui", &UI_FIELD_ORDER, &table_of(ui))
 }
@@ -3482,57 +3395,56 @@ track_columns = ["name", "artist"]
         assert_eq!(s.ui.track_columns, default_track_columns());
     }
 
-    // ---------- 界面偏好（布局风格 + 列宽比例）----------
+    // ---------- 界面偏好（列宽比例 + 外观与交互）----------
 
     #[test]
     fn ui_defaults_follow_spec() {
-        // 需求：主界面默认横向，播放列表/专辑/歌手默认纵向。
+        // v0.21.3：布局风格字段已下线；这里只守列宽占比之和恒为 100。
         let ui = UiConfig::default();
-        assert_eq!(ui.layout_for("library"), LAYOUT_STYLE_HORIZONTAL);
-        assert_eq!(ui.layout_for("playlists"), LAYOUT_STYLE_VERTICAL);
-        assert_eq!(ui.layout_for("albums"), LAYOUT_STYLE_VERTICAL);
-        assert_eq!(ui.layout_for("artists"), LAYOUT_STYLE_VERTICAL);
-        // 未知视图回退横向（不 panic、不给越界值）。
-        assert_eq!(ui.layout_for("unknown"), LAYOUT_STYLE_HORIZONTAL);
         // 八列占比之和恒为 100。
         let sum: f64 = all_track_column_keys().iter().map(|k| ui.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "默认列宽占比之和应为 100，实为 {sum}");
     }
 
     #[test]
-    fn created_at_column_is_hidden_by_default() {
+    fn time_and_size_columns_are_hidden_by_default() {
         let def = default_track_columns();
-        assert!(all_track_column_keys().contains(&"created_at".to_string()),
-                "创建时间必须仍是可选列（设置面板里能勾到）");
-        assert!(def.contains(&"imported_at".to_string()), "导入时间默认显示");
-        assert!(!def.contains(&"created_at".to_string()), "创建时间默认不显示");
-        assert_eq!(def.len(), all_track_column_keys().len() - 1);
+        for key in ["created_at", "imported_at", "file_size"] {
+            assert!(all_track_column_keys().contains(&key.to_string()),
+                    "{key} 必须仍是可选列（设置面板里能勾到）");
+            assert!(!def.contains(&key.to_string()), "{key} 默认不显示");
+        }
+        assert_eq!(def, vec!["name".to_string(), "artist".to_string(), "album".to_string(),
+                             "quality_tier".to_string(), "duration_ms".to_string()]);
+        assert_eq!(def.len(), all_track_column_keys().len() - 3);
     }
 
     #[test]
     fn ui_sanitize_migrates_legacy_track_columns() {
-        // 旧配置（未显式保存过）：保留用户自定义的列顺序 / 子集，补上「导入时间」，
-        // 但绝不补「创建时间」。且迁移必须幂等。
+        // 旧配置（未显式保存过）：保留用户自定义的列顺序 / 子集，
+        // 但不补任何默认隐藏列（文件大小 / 导入时间 / 创建时间）。且迁移必须幂等。
         let mut ui = UiConfig::default();
         ui.track_columns = vec!["name".into(), "album".into()];
         ui.track_columns_saved = false;
         ui.sanitize();
         assert_eq!(ui.track_columns,
-                   vec!["name".to_string(), "album".to_string(), "imported_at".to_string()]);
+                   vec!["name".to_string(), "album".to_string()]);
         ui.sanitize();
         assert_eq!(ui.track_columns,
-                   vec!["name".to_string(), "album".to_string(), "imported_at".to_string()]);
+                   vec!["name".to_string(), "album".to_string()]);
     }
 
     #[test]
-    fn ui_sanitize_strips_created_at_from_unsaved_config() {
-        // 早期版本曾把 8 列全部写进配置；未显式保存过 → 回退到「创建时间隐藏」的新默认。
+    fn ui_sanitize_strips_default_hidden_columns_from_unsaved_config() {
+        // 早期版本曾把 8 列全部写进配置；未显式保存过 → 剔除新的 3 个默认隐藏列。
         let mut ui = UiConfig::default();
         ui.track_columns = all_track_column_keys();
         ui.track_columns_saved = false;
         ui.sanitize();
-        assert!(!ui.track_columns.contains(&"created_at".to_string()));
-        assert!(ui.track_columns.contains(&"imported_at".to_string()));
+        for key in ["created_at", "imported_at", "file_size"] {
+            assert!(!ui.track_columns.contains(&key.to_string()));
+        }
+        assert_eq!(ui.track_columns, default_track_columns());
     }
 
     #[test]
@@ -3602,20 +3514,20 @@ track_columns = ["name", "artist"]
             doc["ui"].clone().try_into().unwrap()
         };
         assert_eq!(back.auto_playlist_count, 33);
-        assert_eq!(UI_FIELD_ORDER.len(), 40); // v0.20.8：visual_theme / bg_alpha 追加到段尾
-        assert_eq!(UI_FIELD_ORDER[20], "auto_playlist_count");
-        assert_eq!(UI_FIELD_ORDER[26], "muted");
-        assert_eq!(UI_FIELD_ORDER[27], "detail_collapsed");
-        assert_eq!(UI_FIELD_ORDER[28], "lyrics_opacity");
-        assert_eq!(UI_FIELD_ORDER[29], "skin_blur");
-        assert_eq!(UI_FIELD_ORDER[30], "network_enabled");
-        assert_eq!(UI_FIELD_ORDER[31], "update_check_enabled");
-        assert_eq!(UI_FIELD_ORDER[32], "update_source");
-        assert_eq!(UI_FIELD_ORDER[33], "update_check_interval");
-        assert_eq!(UI_FIELD_ORDER[34], "layout_skin");
-        assert_eq!(UI_FIELD_ORDER[35], "list_density");
-        assert_eq!(UI_FIELD_ORDER[38], "visual_theme");
-        assert_eq!(UI_FIELD_ORDER[39], "bg_alpha");
+        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项，索引顺延。
+        assert_eq!(UI_FIELD_ORDER.len(), 35);
+        assert_eq!(UI_FIELD_ORDER[16], "auto_playlist_count");
+        assert_eq!(UI_FIELD_ORDER[22], "muted");
+        assert_eq!(UI_FIELD_ORDER[23], "lyrics_opacity");
+        assert_eq!(UI_FIELD_ORDER[24], "skin_blur");
+        assert_eq!(UI_FIELD_ORDER[25], "network_enabled");
+        assert_eq!(UI_FIELD_ORDER[26], "update_check_enabled");
+        assert_eq!(UI_FIELD_ORDER[27], "update_source");
+        assert_eq!(UI_FIELD_ORDER[28], "update_check_interval");
+        assert_eq!(UI_FIELD_ORDER[29], "layout_skin");
+        assert_eq!(UI_FIELD_ORDER[30], "list_density");
+        assert_eq!(UI_FIELD_ORDER[33], "visual_theme");
+        assert_eq!(UI_FIELD_ORDER[34], "bg_alpha");
     }
 
     #[test]
@@ -3674,7 +3586,7 @@ track_columns = ["name", "artist"]
         assert_eq!(ui.volume, VOLUME_DEFAULT);
         assert_eq!(ui.lyrics_opacity, LYRICS_OPACITY_DEFAULT);
         assert_eq!(ui.skin_blur, SKIN_BLUR_DEFAULT);
-        assert!(!ui.sidebar_collapsed && !ui.group_collapsed && !ui.muted && !ui.detail_collapsed);
+        assert!(!ui.sidebar_collapsed && !ui.group_collapsed && !ui.muted);
 
         let mut changed = UiConfig::default();
         changed.sidebar_width = 200;
@@ -3683,11 +3595,10 @@ track_columns = ["name", "artist"]
         changed.group_collapsed = true;
         changed.volume = 37;
         changed.muted = true;
-        changed.detail_collapsed = true;
         changed.lyrics_opacity = 55;
         changed.skin_blur = 30;
         let text = upsert_ui_section("[ui]\n", &changed);
-        for key in ["sidebar_width", "group_width", "sidebar_collapsed", "group_collapsed", "volume", "muted", "detail_collapsed", "lyrics_opacity", "skin_blur"] {
+        for key in ["sidebar_width", "group_width", "sidebar_collapsed", "group_collapsed", "volume", "muted", "lyrics_opacity", "skin_blur"] {
             assert!(text.contains(key), "FR-24 字段 {key} 必须写入 [ui] 段：\n{text}");
         }
         let back: UiConfig = {
@@ -3696,7 +3607,7 @@ track_columns = ["name", "artist"]
         };
         assert_eq!(back.sidebar_width, 200);
         assert_eq!(back.group_width, 320);
-        assert!(back.sidebar_collapsed && back.group_collapsed && back.muted && back.detail_collapsed);
+        assert!(back.sidebar_collapsed && back.group_collapsed && back.muted);
         assert_eq!(back.volume, 37);
         assert_eq!(back.lyrics_opacity, 55);
         assert_eq!(back.skin_blur, 30);
@@ -3768,27 +3679,12 @@ track_columns = ["name", "artist"]
     }
 
     #[test]
-    fn ui_set_layout_rejects_invalid_values() {
-        let mut ui = UiConfig::default();
-        assert!(ui.set_layout("library", LAYOUT_STYLE_VERTICAL));
-        assert_eq!(ui.layout_for("library"), LAYOUT_STYLE_VERTICAL);
-        // 非法风格值（0 / 3）必须被忽略。
-        assert!(!ui.set_layout("library", 0));
-        assert!(!ui.set_layout("library", 3));
-        assert_eq!(ui.layout_for("library"), LAYOUT_STYLE_VERTICAL);
-        // 非法 view 必须被忽略。
-        assert!(!ui.set_layout("nope", LAYOUT_STYLE_HORIZONTAL));
-    }
-
-    #[test]
     fn ui_sanitize_normalizes_out_of_range_values() {
         let mut ui = UiConfig::default();
-        ui.layout_library = 9; // 非法风格
         ui.width_name = 1.0; // 低于下限 4%
         ui.width_artist = 60.0;
         ui.width_album = 60.0;
         ui.sanitize();
-        assert_eq!(ui.layout_for("library"), LAYOUT_STYLE_HORIZONTAL);
         // 归一化后每列 ≥ MIN_COLUMN_WIDTH_PCT，且总和为 100。
         let sum: f64 = all_track_column_keys().iter().map(|k| ui.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "归一化后总和应为 100，实为 {sum}");
@@ -3807,12 +3703,13 @@ track_columns = ["name", "artist"]
         let txt = r#"
 [ui]
 track_columns = ["name", "album"]
+layout_library = 2
+detail_collapsed = true
 "#;
         let doc: toml::Table = toml::from_str(txt).expect("旧配置应能解析");
         let ui: UiConfig = doc["ui"].clone().try_into().expect("[ui] 表应能转成 UiConfig");
         assert_eq!(ui.track_columns, vec!["name".to_string(), "album".to_string()]);
-        assert_eq!(ui.layout_for("library"), LAYOUT_STYLE_HORIZONTAL);
-        assert_eq!(ui.layout_for("artists"), LAYOUT_STYLE_VERTICAL);
+        // v0.21.3 清理后：失效键被 serde 静默忽略，不重建、不报错。
         let sum: f64 = all_track_column_keys().iter().map(|k| ui.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01);
     }
@@ -3837,7 +3734,6 @@ track_columns = ["name", "artist"]
 my_own_key = 42
 "#;
         let mut ui = UiConfig::default();
-        ui.set_layout("library", LAYOUT_STYLE_VERTICAL);
         ui.set_width("name", 40.0);
         let out = upsert_ui_section(orig, &ui);
         // 注释与未知键原样保留。
@@ -3846,13 +3742,14 @@ my_own_key = 42
         assert!(out.contains("my_own_key = 42"));
         assert!(out.contains("last_library_dir = 'D:\\music\\lib'"));
         assert!(out.contains("[netease]"));
-        // [ui] 段被替换为新值。
-        assert!(out.contains("layout_library = 2"));
+        // [ui] 段被替换为新值；失效的 layout_* / detail_collapsed 不再被写回。
         assert!(out.contains("width_name = 40"));
+        assert!(!out.contains("layout_library"));
+        assert!(!out.contains("detail_collapsed"));
         // 结果应能被重新解析回来。
         let doc: toml::Table = toml::from_str(&out).expect("替换后的配置应能解析");
         let back: UiConfig = doc["ui"].clone().try_into().expect("[ui] 表应能转成 UiConfig");
-        assert_eq!(back.layout_for("library"), LAYOUT_STYLE_VERTICAL);
+        assert_eq!(back.width_for("name"), 40.0);
     }
 
     #[test]
@@ -3880,7 +3777,8 @@ my_own_key = 42
         assert!(out.contains("[ui]"));
         assert!(out.contains("last_library_dir = 'D:\\music\\lib'"));
         let back: UiConfig = toml::from_str(&out).expect("应能解析");
-        assert_eq!(back.layout_for("playlists"), LAYOUT_STYLE_VERTICAL);
+        let sum: f64 = all_track_column_keys().iter().map(|k| back.width_for(k)).sum();
+        assert!((sum - 100.0).abs() < 0.01);
     }
 
     #[test]
@@ -3896,7 +3794,6 @@ my_own_key = 42
         .expect("应能写初始文件");
 
         let mut ui = UiConfig::default();
-        ui.set_layout("artists", LAYOUT_STYLE_HORIZONTAL);
         ui.set_width("album", 30.0);
         save_ui_in_place(&path, &ui).expect("保存应成功");
 
@@ -3905,9 +3802,8 @@ my_own_key = 42
         assert!(text.contains("[meta]"), "应写入 [meta] 段");
         let doc: toml::Table = toml::from_str(&text).expect("落盘文件应能解析");
         let back: UiConfig = doc["ui"].clone().try_into().expect("[ui] 表应能转成 UiConfig");
-        assert_eq!(back.layout_for("artists"), LAYOUT_STYLE_HORIZONTAL);
-        assert_eq!(back.layout_for("library"), LAYOUT_STYLE_HORIZONTAL);
-        assert_eq!(back.layout_for("albums"), LAYOUT_STYLE_VERTICAL);
+        // set_width 后统一归一化（总和 100），所以回读值不必恰等于 30，只需比默认 18 更宽。
+        assert!(back.width_for("album") > 18.0, "专辑列应比默认更宽：{}", back.width_for("album"));
         let sum: f64 = all_track_column_keys().iter().map(|k| back.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "落盘后占比之和应为 100，实为 {sum}");
         let _ = std::fs::remove_dir_all(&dir);

@@ -128,8 +128,11 @@ impl EqAnalysisQueue {
                 continue;
             }
             if let Some(pos) = inner.jobs.iter().position(|j| j.identity == job.identity) {
-                let existing = inner.jobs.remove(pos).unwrap();
-                if priority { inner.jobs.push_front(existing); }
+                if priority {
+                    let existing = inner.jobs.remove(pos).unwrap();
+                    inner.jobs.push_front(existing);
+                }
+                // 非 priority：已排队则保留原位，绝不 remove 后不回填。
                 continue;
             }
             if priority { inner.jobs.push_front(job); }
@@ -634,6 +637,24 @@ mod tests {
         q.enqueue(vec![test_job("a")], true);
         assert_eq!(q.status().pending, 0);
         q.finish(true, gen);
+    }
+
+    #[test]
+    fn normal_enqueue_keeps_existing_pending_job() {
+        let q = EqAnalysisQueue::default();
+        q.enqueue(vec![test_job("a"), test_job("b")], false);
+        assert_eq!(q.status().pending, 2);
+        // 模拟启动 / 扫描 / 导入三次普通补漏：重复身份不得丢任务、不得改变顺序。
+        q.enqueue(vec![test_job("b")], false);
+        q.enqueue(vec![test_job("a"), test_job("b")], false);
+        assert_eq!(q.status().pending, 2);
+        let (job, gen) = q.begin().unwrap();
+        assert_eq!(job.identity, "a");
+        q.finish(true, gen);
+        let (job, gen) = q.begin().unwrap();
+        assert_eq!(job.identity, "b");
+        q.finish(true, gen);
+        assert_eq!(q.status().pending, 0);
     }
 
     #[test]

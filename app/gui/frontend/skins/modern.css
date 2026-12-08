@@ -241,7 +241,7 @@ html.skin-modern .tab-btn {
 html.skin-modern .tab-btn:hover { background: var(--rail-hover); color: var(--rail-text); }
 html.skin-modern .tab-btn.active {
   background: color-mix(in srgb, var(--primary) 18%, var(--rail));
-  color: var(--rail-text); font-weight: 600;
+  color: var(--primary); font-weight: 600;
   box-shadow: none; border-radius: var(--radius);
 }
 
@@ -289,17 +289,23 @@ html.skin-modern .topbar-extras { display: none; }
    框架层贴紧、无圆角、无 gap；靠底色深浅（surface / surface-2）与
    0.5px 分隔线分块。圆角只用于控件（12px）与浮层外壳（16px）。 */
 html.skin-modern .layout { padding: 0; gap: 0; }
+/* v0.21.4：二级/三级面板之间也不留框架缝（base.css 的 12px gap 在 modern 归零）。 */
+html.skin-modern .playlists-pane { gap: 0; }
 html.skin-modern .list-pane,
 html.skin-modern .pl-sidebar,
-html.skin-modern .pl-main,
-html.skin-modern .detail-pane,
-html.skin-modern .inline-detail {
+html.skin-modern .pl-main {
   border-radius: 0; box-shadow: none;
   /* v0.20.9：消费 --panel-bg（随 --bg-alpha 透出桌面），三主题统一生效 */
   background: var(--panel-bg);
   border: 0.5px solid var(--divider);
 }
 html.skin-modern .pl-sidebar { background: var(--panel-bg-2); }
+/* v0.21.4：三级曲目表左缘贴齐面板，sticky 表头背景不再留出一条空带；
+   th/td 原有 12px + 首列 6px 内边距保留，表头文字起点恰好与 .pl-main-head 的 18px 对齐。
+   只改左右，不改 padding-top（J9 贴顶断言）与底部留白。 */
+html.skin-modern .pl-content { padding-left: 0; padding-right: 0; }
+/* 曲源页三级头原来走 10px 14px 特例，统一到 18px 与其余三级页一致。 */
+html.skin-modern .sources-view-pane .pl-main-head { padding-left: 18px; padding-right: 18px; }
 html.skin-modern .pane,
 html.skin-modern .card,
 html.skin-modern .settings-modal,
@@ -316,8 +322,16 @@ html.skin-modern .md-select { border-radius: var(--radius); }
    v0.12.15：三列网格、圆形播放键、渐变进度条均由 classic.css 继承，本段只覆盖
    height / padding；236px rail 下 1280×720 无横向溢出（T4 / R8 守护）。 */
 html.skin-modern .player {
-  height: var(--player-h); padding: 0 24px;
+  height: var(--player-h); padding: 0 12px;
   background: var(--panel-bg); border-top: 0.5px solid var(--divider);
+}
+/* v0.21.7：旧网格 316px / 1fr / auto 因右工具组仅约 232px，把中间播放键组推右约 42px。
+   >1000px 改左右等宽，中间由控件自身宽度决定 → 播放键组落在播放栏正中；
+   ≤1000px 保留 base 的 240px 左列断点，避免右工具组在窄窗溢出。 */
+@media (min-width: 1001px) {
+  html.skin-modern .player { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  html.skin-modern .player-info { width: min(100%, 316px); justify-self: start; }
+  html.skin-modern .player-extras { justify-self: end; }
 }
 html.skin-modern .controls { gap: 4px; }
 html.skin-modern .now-view { left: var(--rail-w); bottom: var(--player-h); }
@@ -341,6 +355,9 @@ html.skin-modern #albums-pane.album-wall .gcard-art { border-radius: 12px; }
 html.skin-modern #albums-pane.album-wall .gcard-name { font-size: 14px; }
 html.skin-modern #albums-pane.album-wall .pl-main {
   position: absolute; inset: 0; z-index: 2;
+  /* v0.21.2 bug 修复：80% 透明度下点专辑弹出的曲目页不能透出下方九宫格。
+     只覆盖 background-color（不用简写），保留科幻 / 液态主题的 background-image。 */
+  background-color: var(--surface);
   border-radius: var(--radius-lg); box-shadow: none;
   opacity: 0; pointer-events: none; transform: translateY(10px);
   transition: opacity 250ms ease-out, transform 250ms ease-out;
@@ -372,20 +389,28 @@ html.skin-modern #al-back { margin-right: 10px; }
 /* .win-controls 是 body 的直接子元素（不在 .topbar 内），故用 fixed 相对视口定位：
    rail 左边界恒为 0，left = rail-w - 82 使三键右端留 12px。classic 保持右上角 1:1。 */
 html.skin-modern .win-controls {
-  position: fixed; left: calc(var(--rail-w) - 82px); right: auto; top: 14px;
+  /* v0.21.6：三枚窗口键上沿与「K music」文字上沿（实测 y=22px）对齐，不再高出一行。
+     本行高度 24px、按钮垂直居中：常规 22px 按钮需 top=21，窄屏 18px 按钮需 top=19。 */
+  position: fixed; left: calc(var(--rail-w) - 82px); right: auto; top: 21px;
   height: 24px; padding: 0; gap: 2px; z-index: 34;
   color: var(--rail-text);
+  /* v0.21.16 / v0.21.17：窗口拉伸跨断点时 --rail-w 跳变，给 left/top 加过渡避免三键瞬移；
+     v0.21.17 延至 250ms 并补 width（窄屏 .win-btn 22→18px 也平滑）。250ms 是 AH9 合法档，
+     ease-out 由上方全局规则统一提供。 */
+  transition: left 250ms, top 250ms, width 250ms;
 }
 html.skin-modern .win-btn {
   width: 22px; height: 22px; font-size: 12px; border-radius: var(--radius-sm);
   color: var(--rail-muted); opacity: 1;
+  /* v0.21.17：窄屏 22→18px 时按钮尺寸也平滑缩放，250ms 走三档。 */
+  transition: width 250ms, height 250ms;
 }
 html.skin-modern .win-btn:hover { background: var(--rail-hover); color: var(--rail-text); }
 html.skin-modern .win-btn.win-close:hover { background: var(--danger, #e54d2e); color: #fcfcfc; }
 /* 必须写在基础规则之后，否则同特异性声明会被后面的覆盖（CSS 级联顺序）。
    真机硬下限 1280（CSS 视口约 1250）不命中；这里只守护 demo 的 1080/900 尺寸。 */
 @media (max-width: 1100px) {
-  html.skin-modern .win-controls { left: calc(var(--rail-w) - 60px); }
+  html.skin-modern .win-controls { left: calc(var(--rail-w) - 60px); top: 19px; }
   html.skin-modern .win-btn { width: 18px; height: 18px; font-size: 10px; }
 }
 /* 原型：「共 N 首」在列表筛选条右端，小字弱化；刷新按钮紧随其后。 */
@@ -404,7 +429,8 @@ html.skin-modern #btn-favorites .fav-entry-count {
 html.skin-modern #btn-favorites.active .fav-entry-count {
   background: color-mix(in srgb, var(--rail-text) 14%, transparent); color: var(--rail-text);
 }
-html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: var(--radius); }
+/* v0.21.4：收藏视图条是框架横向条，圆角残留归零，与筛选条 / 三级页头一致。 */
+html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: 0; }
 
 /* ============================================================
    v0.20.9：主题风格覆盖层（风格 × 明暗正交，布局令牌零改动）
@@ -419,8 +445,7 @@ html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: v
    禁止改 --surface 自身（v0.20.8 自引用 bug：主界面恒实心、设置页独透）。
    ============================================================ */
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
-html.skin-modern[data-visual-theme="scifi"] .pl-main,
-html.skin-modern[data-visual-theme="scifi"] .detail-pane {
+html.skin-modern[data-visual-theme="scifi"] .pl-main {
   /* v0.20.16：科幻渐变加强——斜向 28% + 网格 16%，一眼可辨 */
   background-image:
     linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, transparent) 0%, transparent 62%),
@@ -435,7 +460,6 @@ html.skin-modern[data-visual-theme="scifi"] .player {
     color-mix(in srgb, var(--primary) 26%, transparent) 100%);
 }
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
-html.skin-modern[data-visual-theme="scifi"] .detail-pane,
 html.skin-modern[data-visual-theme="scifi"] .player {
   border-color: color-mix(in srgb, var(--primary) 55%, var(--divider));
   box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--primary) 60%, transparent);
@@ -448,7 +472,6 @@ html.skin-modern[data-visual-theme="scifi"] #ap-bg-alpha-block { opacity: .45; p
 /* v0.20.16：液态玻璃高光——面板内顶部 1px 白色反光 + 极淡斜向光泽（静态，无 transform）。 */
 html.skin-modern[data-visual-theme="liquid"] .list-pane,
 html.skin-modern[data-visual-theme="liquid"] .pl-main,
-html.skin-modern[data-visual-theme="liquid"] .detail-pane,
 html.skin-modern[data-visual-theme="liquid"] .player {
   background-image: linear-gradient(135deg,
     rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, .02) 42%, transparent 60%);
@@ -457,7 +480,6 @@ html.skin-modern[data-visual-theme="liquid"] .player {
 }
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .list-pane,
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .pl-main,
-[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .detail-pane,
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .player {
   background-image: linear-gradient(135deg,
     rgba(255, 255, 255, .08) 0%, rgba(255, 255, 255, .01) 42%, transparent 60%);
@@ -511,8 +533,8 @@ html.skin-modern .lib-btn:hover {
   background: var(--rail-hover); color: var(--rail-text); opacity: 1; filter: none;
 }
 html.skin-modern .lib-btn svg { width: 17px; height: 17px; display: block; }
-/* v0.12.11：曲源总览改为设置子页，#sources-modal 只剩「添加曲源」独立窗口。 */
-html.skin-modern .source-add-modal { border-radius: var(--radius); }
+/* v0.12.11：曲源总览改为设置子页，#sources-modal 只剩「添加曲源」独立窗口。
+   v0.21.4：圆角由后面的 .modal 16px 统一覆盖，删掉这条冗余 12px 声明。 */
 html.skin-modern #sources-modal .settings-head,
 html.skin-modern #sources-modal .source-add-actions { background: var(--surface-2); }
 
@@ -529,7 +551,6 @@ html.skin-modern body,
 html.skin-modern .topbar,
 html.skin-modern .toolbar,
 html.skin-modern .sidebar,
-html.skin-modern .detail-pane,
 html.skin-modern .player,
 html.skin-modern .modal,
 html.skin-modern .tab-btn,
@@ -559,16 +580,44 @@ html.skin-modern .lyrics-drawer { transition-duration: 250ms; }
    只改本文件、全部规则带 html.skin-modern 前缀；不动 DOM / 文案 /
    控件尺寸 / 导航宽度 / 面板布局 / 功能入口；颜色只消费现有令牌
    （--primary* / --divider / --text*），不写死色值、不改默认色板。
-   侧栏「当前曲库 / 曲库状态 / 搜索框 / 当前 Tab」与详情栏标题
-   「歌曲信息」保持现状：前者已足够弱化、后者承担明确标识，均不重复声明。
+   侧栏「当前曲库 / 曲库状态 / 搜索框 / 当前 Tab」保持现状：已足够弱化，不重复声明。
+   歌曲信息改由悬停浮窗按需呈现（v0.21.1），不再有常驻标题。
    ============================================================ */
 
-/* ---------- 曲目列表：分隔线变细降对比 + 去选中行首列竖条 ---------- */
-html.skin-modern .track-table th {
-  border-bottom: 0.5px solid color-mix(in srgb, var(--divider) 70%, transparent);
+/* ---------- 曲目列表：去选中行首列竖条 ---------- */
+/* 2026-12-08 表头浮层化：下边框全部去掉（base 已删 th border-bottom），
+   现代皮肤原来的 th 0.5px 边框覆盖随之移除；选中态与 hover 底色继续负责行区分。 */
+/* v0.21.18-after：科幻/液态表头融合（C+E 方案）。
+   高透明淡主色薄底：面板斜纹/网格从下方透出（约 70%），表头用极低透明度的主色混面板色弱化色块感；
+   去 backdrop-filter（blur 会糊掉 1px 网格）、去自画网格。
+   浮层化后背景落在 .th-face（hover 才显示），默认不遮挡第一行数据。 */
+html.skin-modern[data-visual-theme="scifi"] .track-table thead th .th-face {
+  background-image: none;
+  background-color: color-mix(in srgb,
+    color-mix(in srgb, var(--primary) 12%, var(--panel-bg)) 30%, transparent);
+  backdrop-filter: none;
 }
-html.skin-modern .track-table td {
-  border-bottom: 0.5px solid color-mix(in srgb, var(--divider) 55%, transparent);
+[data-theme="dark"] html.skin-modern[data-visual-theme="scifi"] .track-table thead th .th-face {
+  background-color: color-mix(in srgb,
+    color-mix(in srgb, var(--primary) 12%, var(--panel-bg)) 35%, transparent);
+}
+html.skin-modern[data-visual-theme="liquid"] .track-table thead th .th-face {
+  background-image: none;
+  background-color: color-mix(in srgb,
+    color-mix(in srgb, var(--primary) 8%, var(--panel-bg)) 30%, transparent);
+  backdrop-filter: none;
+}
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .track-table thead th .th-face {
+  background-color: color-mix(in srgb,
+    color-mix(in srgb, var(--primary) 8%, var(--panel-bg)) 35%, transparent);
+}
+/* 表头浮层 hover 态：必须用不透明实底遮住下方第一行文字（浮层盖在第一行上）。
+   2026-12-08 修液态文字重叠：原用 --panel-bg 混主色，但 panel-bg 随 --bg-alpha 半透明
+   （液态实测 alpha≈0.73），第一行文字透出与表头文字重叠；改用不透明 --surface 混 10% 主色，
+   保留主题感的同时彻底遮挡。solid 风格表头本就不透明，不动。 */
+html.skin-modern[data-visual-theme="scifi"] .track-table thead tr:hover .th-face,
+html.skin-modern[data-visual-theme="liquid"] .track-table thead tr:hover .th-face {
+  background-color: color-mix(in srgb, var(--primary) 10%, var(--surface));
 }
 /* 选中态只留浅主色底（18%，比 hover 的 9% 明确但不刺眼），首列竖条去掉。 */
 html.skin-modern .track-table tbody tr.selected td:first-child { box-shadow: none; }
@@ -580,27 +629,26 @@ html.skin-modern .filter-chip.active {
   box-shadow: inset 0 0 0 0.5px var(--primary);
 }
 
-/* ---------- 分段模式切换控件：恢复实心主色选中态（用户偏好，与筛选 chip 区分） ---------- */
+/* ---------- 分段模式切换控件：实心主色选中态（v0.21.18 起由 .seg-indicator 滑动承载） ----------
+   按钮自身透明，白字浮在滑动的实心块上；UI_STYLE「分段实心」语义不变。 */
 html.skin-modern .seg-btn.active {
-  background: var(--primary); color: var(--on-primary, #fff);
+  background: transparent; color: var(--on-primary, #fff);
   box-shadow: none; font-weight: 600;
 }
-
-/* ---------- 歌曲详情栏：边框弱于列表卡片，字段层级靠字重/颜色 ---------- */
-html.skin-modern .detail-pane {
-  border: 0.5px solid color-mix(in srgb, var(--divider) 60%, transparent);
-}
-html.skin-modern .detail-fields > div,
-html.skin-modern .inline-fields > div,
-html.skin-modern .ar-detail-fields > div { color: var(--text-soft); }
-html.skin-modern .detail-fields b,
-html.skin-modern .inline-fields b,
-html.skin-modern .ar-detail-fields b { font-weight: 650; color: var(--text); }
 
 /* ---------- 底部播放器：去装饰投影 + 曲名/歌词/时间层级 ---------- */
 html.skin-modern .player { box-shadow: none; }
 html.skin-modern .now-playing { color: var(--text); font-weight: 600; }
-html.skin-modern .now-playing .np-lyric { color: var(--text-soft); opacity: .62; font-weight: 400; }
+html.skin-modern .now-playing .np-lyric { color: var(--text-soft); --np-lyric-alpha: .62; opacity: var(--np-lyric-alpha); font-weight: 400; }
+
+/* v0.21.1 信息浮窗：与主题共享 0.5px 边框语言，质量标识用主色浅底而非渐变，
+   避免 80% 透明度下浮窗透出表格文字。 */
+html.skin-modern .track-hover-card {
+  border-color: color-mix(in srgb, var(--divider) 70%, transparent);
+}
+html.skin-modern .thc-specs,
+html.skin-modern .thc-foot { border-top-color: color-mix(in srgb, var(--divider) 60%, transparent); }
+html.skin-modern .thc-quality { background: var(--primary-soft); }
 html.skin-modern .seek .time { color: var(--text-muted); }
 
 /* ---------- 首次启动向导：收紧留白 / 去步骤竖条 / 浏览与输入框等高 / 底栏同表面 ---------- */

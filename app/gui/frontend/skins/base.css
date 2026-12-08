@@ -102,7 +102,7 @@ html { background: transparent; }
 body { background: var(--bg-grad); background-attachment: fixed; display: flex; flex-direction: column; overflow: hidden; }
 
 /* 平滑切换主题 */
-body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
+body, .topbar, .toolbar, .sidebar, .player, .modal,
 .tab-btn, .track-table th, .md-btn, .pl-list li, .cover, .settings-section {
   transition: background-color .28s ease, color .28s ease, box-shadow .28s ease,
               border-color .28s ease, backdrop-filter .28s ease;
@@ -355,6 +355,15 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
 }
 .tab-btn:hover { background: var(--chip-bg); }
 .tab-btn.active { background: var(--primary); color: var(--on-primary); font-weight: 600; box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 40%, transparent); }
+/* v0.21.17：主导航滑动指示竖条。--tab-y / --tab-h 由 switchTab 读 active 按钮 offsetTop/offsetHeight 写入。
+   modern 皮肤下 .tab-btn.active 已是淡主色底，实主色竖条可见；base 实心底皮肤下竖条叠在左缘仍可见。
+   aria-hidden 纯装饰；只动 transform，250ms ease-out 走三档，reduce 放行见末尾豁免块。 */
+.tab-indicator {
+  position: absolute; left: 2px; top: 0; width: 3px; height: var(--tab-h, 42px);
+  background: var(--primary); border-radius: 2px; pointer-events: none; z-index: 1;
+  transform: translateY(var(--tab-y, 12px));
+  transition: transform 250ms ease-out;
+}
 
 .list-pane {
   flex: 1; min-width: 0; overflow: auto; padding: 4px 6px;
@@ -362,18 +371,7 @@ body, .topbar, .toolbar, .sidebar, .detail-pane, .player, .modal,
   border: 1px solid var(--divider); box-shadow: var(--shadow-sm);
 }
 .list-pane[hidden], .playlists-pane[hidden] { display: none; }
-.detail-pane {
-  /* #34：用户拍板两套皮肤统一收窄 300 → 240px，给歌曲表格多让出 60px。 */
-  width: 240px; flex: none; border-radius: var(--radius);
-  background: var(--surface); border: 1px solid var(--divider);
-  padding: 16px 8px; overflow: visible; box-shadow: var(--shadow-sm);
-  display: flex; flex-direction: column; position: relative;
-}
-/* FR-25 第五轮：滚动条只在 .detail-scroll 内容区出现；栏本体 overflow:visible 让左侧间隙里的
-   贯穿全高细条可见，且滚动条不会挤动细条的水平位置。 */
-.detail-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-/* 详情内联到内容区上方的页面（歌手页）隐藏独立右侧详情栏，把 240px 宽度让给列表。 */
-.detail-pane[hidden] { display: none; }
+/* v0.21.0：右侧 240px 详情栏已下线，列表独占剩余宽度。 */
 
 /* ---------- 播放列表面板 ---------- */
 .playlists-pane { flex: 1; display: flex; min-height: 0; gap: 12px; background: transparent; border: none; box-shadow: none; padding: 0; }
@@ -468,7 +466,9 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .pl-head-actions .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 13px; }
 /* FR-25 第五轮·表头真机反馈：去掉顶部内边距，让 sticky 表头直接顶到详情条 / 标题栏下沿，
    滚动时歌曲行不会从表头上方的留白区露出；空态占位文字单独补回上边距。 */
-.pl-content { flex: 1; overflow: auto; padding: 0 16px 16px; }
+/* v0.21.18-after：列宽已按 clientWidth 分配，宽度足够时无横向溢出（真机硬下限 1080，
+   600px 保底表放得下）。overflow-x:hidden 只兜底子像素舍入冒出的多余横条，不影响纵向滚动。 */
+.pl-content { flex: 1; overflow-x: hidden; overflow-y: auto; padding: 0 16px 16px; }
 .pl-content > .placeholder { padding: 16px 0; }
 
 .md-btn.sm { height: var(--btn-h-sm); padding: 0 10px; font-size: 13px; }
@@ -494,21 +494,40 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 
 /* ---------- 歌曲表格 ---------- */
 .track-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; table-layout: fixed; }
+/* 表头浮层化（2026-12-08 非版本改动）：th 自身高度归零（仍留在 table-layout:fixed 流中提供列宽），
+   视觉内容搬进绝对定位的 .th-face 盖在第一行数据上；无下边框、不占位。
+   默认 face 透明且 pointer-events:none 不遮挡第一行点击；仅当鼠标进入列边界热区
+   （.col-resizer，宽 20px 跨边界 ±10px）时随 thead tr:hover 整行显现，显示后 face 接管
+   鼠标事件 → 鼠标在表头上移动 / 右键 / 拖列宽全程保持 thead tr:hover；移出即隐藏。 */
 .track-table th {
-  text-align: left; color: var(--text-soft); font-weight: 600;
-  padding: 10px 12px; border-bottom: 2px solid var(--divider); position: sticky; top: 0;
-  background: var(--th-bg); backdrop-filter: blur(6px);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 2;
+  text-align: left; font-weight: 500;
+  height: 0; padding: 0; border-bottom: 0; overflow: visible;
+  position: sticky; top: 0; z-index: 2;
+  white-space: nowrap;
 }
+.track-table thead th .th-face {
+  position: absolute; left: 0; top: 0;
+  box-sizing: border-box; width: 100%; height: 39px;
+  display: flex; align-items: center; padding: 0 12px;
+  color: transparent; font-weight: 500;
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface)); backdrop-filter: blur(6px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 0; pointer-events: none;
+  transition: opacity 120ms ease-out, color 100ms ease-out;
+}
+.track-table thead tr:hover .th-face { color: var(--text-soft); opacity: 1; pointer-events: auto; }
+.track-table thead th.idx-col .th-face { padding: 0 4px 0 6px; justify-content: center; }
 .track-table td {
-  padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
+  padding: 9px 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* 导入时间 / 创建时间：短格式节省列宽，完整值在 title 里；等宽数字让多行对齐。 */
 .track-table td .dt-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .track-table th.idx-col, .track-table td.idx-col {
-  width: 56px; text-align: center; color: var(--text-soft); padding-left: 6px; padding-right: 4px;
+  width: 56px; text-align: center; padding-left: 6px; padding-right: 4px;
 }
+/* 首列表头文字同样默认透明（hover 整行显字由通用 thead tr:hover th 覆盖）；数据行序号保持可见。 */
+.track-table td.idx-col { color: var(--text-soft); }
 .track-table td.idx-col { display: flex; align-items: center; justify-content: center; gap: 3px; }
 .track-table td.idx-col .idx-num { font-variant-numeric: tabular-nums; min-width: 14px; text-align: right; }
 .track-table tbody tr { cursor: pointer; }
@@ -626,21 +645,25 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 /* ---------- 列表密度（comfortable 默认 / compact 紧凑）----------
    纯布局呈现，不改数据；两套皮肤共用（modern.css 经 @import 继承）。
    仅压缩行高 / 内边距，不触碰颜色令牌，避免与主题 / 皮肤背景冲突。 */
-body.density-compact .track-table th { padding: 6px 12px; }
 body.density-compact .track-table td { padding: 5px 12px; }
+/* 表头浮层化后 th 高度恒为 0，紧凑密度只压缩浮层高度（数据行仍按上面 5px）。 */
+body.density-compact .track-table thead th .th-face,
+body.density-compact .col-resizer { height: 31px; }
 body.density-compact .pl-list li:not(.pl-empty) { padding: 6px 12px; }
 body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 
 /* ---------- 列宽可调（表头分隔线拖拽） ---------- */
 /* 业务列（带 data-col-key）右侧放一条可拖拽的手柄；拖动时该列与右邻列宽度此消彼长，
-   总宽不变，因此不会撑破表格。列宽以「占比 %」存储，窗口缩放时按占比重新分配。 */
+   总宽不变，因此不会撑破表格。列宽以「占比 %」存储，窗口缩放时按占比重新分配。
+   2026-12-08：手柄同时作为表头浮层的触发热区——跨列边界 ±10px（宽 20px、高 39px），
+   鼠标进入即由 thead tr:hover 点亮整行表头；手柄竖线视觉仍贴在右边缘 3px 处。 */
 .track-table th.col-resizable { cursor: default; }
 .col-resizer {
-  position: absolute; top: 0; right: 0; width: 7px; height: 100%;
+  position: absolute; top: 0; right: -10px; width: 20px; height: 39px;
   cursor: col-resize; z-index: 6; user-select: none;
 }
 .col-resizer::after {
-  content: ''; position: absolute; left: 3px; top: 5px; bottom: 5px; width: 2px;
+  content: ''; position: absolute; left: 13px; top: 5px; bottom: 5px; width: 2px;
   background: transparent; border-radius: 1px; transition: background .12s;
 }
 .track-table th.col-resizable:hover .col-resizer::after,
@@ -649,7 +672,7 @@ body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 body.col-resizing { user-select: none; cursor: col-resize !important; }
 body.col-resizing * { cursor: col-resize !important; }
 
-/* ---------- 详情面板 ---------- */
+/* ---------- 通用封面容器（全屏正在播放 / 播放栏 / 曲源页）---------- */
 .cover {
   width: min(100%, 220px); aspect-ratio: 1/1; margin: 0 auto 16px;
   background: var(--surface-2); border-radius: var(--radius);
@@ -658,57 +681,13 @@ body.col-resizing * { cursor: col-resize !important; }
   border: 1px solid var(--divider);
 }
 .cover img { width: 100%; height: 100%; object-fit: cover; }
-.detail-fields > div { padding: 5px 0; font-size: 13px; line-height: 1.55; }
-.detail-fields b { font-size: 15px; }
+.cover[hidden] { display: none; }
 .placeholder { color: var(--text-muted); }
-
-/* ---------- 纵向：详情内联条（封面 + 文字）位于歌曲列表上方 ---------- */
-/* 原独立右侧详情栏（240px）会把歌曲表格挤窄，导致「艺人/专辑」列文字被省略号截断。
-   内联为横向条带后：宽度让给表格，高度只占封面高度，字段横向换行排列。
-   .inline-detail 为四个页面共用的通用类；.ar-detail 为歌手页的历史类名（保留兼容）。 */
-.inline-detail,
-.ar-detail {
-  flex: none; display: flex; align-items: center; gap: 16px; position: relative;
-  padding: 12px 18px; border-bottom: 1px solid var(--divider);
-  background: var(--surface-2);
-}
-.inline-detail[hidden] { display: none; }
-/* 详情区控件的「隐藏即消失」契约（公共组件 DetailRegion 使用）：
-   封面控件、字段区在无数据时加 hidden → 必须彻底不占位、不显示占位文字。 */
-.inline-cover[hidden],
-.ar-detail-cover[hidden],
-.inline-fields[hidden],
-.ar-detail-fields[hidden],
-.cover[hidden],
-.detail-fields[hidden] { display: none; }
-.inline-cover,
-.ar-detail-cover {
-  width: 80px; height: 80px; flex: none; overflow: hidden;
-  border-radius: var(--radius); background: var(--surface);
-  border: 1px solid var(--divider); box-shadow: var(--shadow-sm);
-  display: flex; align-items: center; justify-content: center;
-  color: var(--text-soft); font-size: 12px;
-}
-.inline-cover img,
-.ar-detail-cover img { width: 100%; height: 100%; object-fit: cover; }
-.inline-fields,
-.ar-detail-fields {
-  flex: 1; min-width: 0;
-  display: flex; flex-wrap: wrap; align-items: baseline;
-  gap: 2px 26px;
-}
-.inline-fields > div,
-.ar-detail-fields > div { font-size: 13px; line-height: 1.6; color: var(--text-soft); white-space: nowrap; }
-.inline-fields > div:first-child,
-.ar-detail-fields > div:first-child { width: 100%; }
-.inline-fields b,
-.ar-detail-fields b { font-size: 15px; color: var(--text); }
-.inline-fields .placeholder,
-.ar-detail-fields .placeholder { color: var(--text-muted); }
 
 /* 全部曲库页：内联详情条固定在列表上方，歌曲表格在下方独立滚动区里。 */
 .list-pane { display: flex; flex-direction: column; }
-.list-scroll { flex: 1; min-height: 0; overflow: auto; }
+/* v0.21.18-after：同 .pl-content，横向 overflow 收 hidden 兜底多余横条，纵向保留。 */
+.list-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 
 /* 歌手页歌曲表：窄窗（如 900px 最小窗口）下保底宽度，避免「艺人 / 专辑」列被省略号截断；
    容器 .pl-content 已是 overflow:auto，宽度不足时横向滚动（同下载表格的既有做法）。 */
@@ -724,21 +703,48 @@ body.col-resizing * { cursor: col-resize !important; }
    v0.12.15：按重设计稿迁移为三列（当前曲目 / 播放键+进度 / 工具组），
    仅调整容器分组与视觉，DOM id、事件绑定与播放状态机一字未改。
    #35 的不变式仍要守住：与中列间隙 <=14px（T3/T5）、#volume flex:none，
-   1280×720 下不得挤出内容区（R8/T1/T2/T4）。
-   v0.12.17：进度条收窄后按用户要求把左列 176px → 260px（左宽中窄），
-   窄屏断点同步 140 → 180（仍比默认窄，不倒挂）。
+   1080×720 下不得挤出内容区（R8/T1/T2/T4）。
+   v0.21.2：左侧加 44px 当前曲目封面，左列 260 → 316px；进度条上限 420 → 360px。
+   窄屏断点同步 180 → 240px（仍比默认窄，不倒挂）。
    现代皮肤经 @import 继承本段，只覆盖 height / padding。 */
 .player {
-  display: grid; grid-template-columns: 260px minmax(0, 1fr) auto;
+  display: grid; grid-template-columns: 316px minmax(0, 1fr) auto;
   gap: 12px; align-items: center;
-  height: 70px; padding: 0 22px; background: var(--surface);
-  border-top: 1px solid var(--divider); box-shadow: 0 -4px 18px rgba(20, 30, 60, 0.08);
+  height: 70px; padding: 0 12px; background: var(--surface);
+  position: relative; border-top: 1px solid var(--divider); box-shadow: 0 -4px 18px rgba(20, 30, 60, 0.08);
 }
-.player-info { width: 260px; flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.now-playing { min-width: 0; font-size: 13px; color: var(--text-soft);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。 */
-.now-playing .np-lyric { display: block; font-size: 11px; opacity: .72; }
+.player-info {
+  width: 316px; flex: none; min-width: 0;
+  display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; align-items: center;
+}
+/* v0.21.7：小封面不能继承全屏 .cover 的 margin-bottom:16px（会把小方块顶到信息区上沿），
+   这里归零并垂直居中；圆角走 8px 小控件档，去阴影，边框按 0.5px 口径。
+   v0.21.8：封面 44→56px，上沿贴播放键、下沿贴进度数字；首列同步 56px。 */
+.np-cover {
+  width: 56px; height: 56px; flex: none; margin: 0; align-self: center;
+  border-radius: var(--radius-sm); box-shadow: none; border-width: 0.5px;
+}
+/* v0.21.11：三行网格保持不变（不回退跳动修复），靠 --np-offset 下沉/浮起歌名：
+   无歌词 14px 使歌名在 56px 信息区垂直居中，有歌词 0px 浮回顶部。 */
+.now-playing {
+  min-width: 0; font-size: 13px; color: var(--text-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 18px 14px 14px; align-content: center;
+  transform: translateY(var(--np-offset, 0px));
+  transition: transform .25s ease-out;
+}
+/* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。
+   v0.21.9：第三行显示下一句；两行共用 .np-lyric 与 150ms 淡入。 */
+.now-playing .np-title { justify-self: start; }
+.now-playing .np-lyric {
+  display: block; font-size: 11px; opacity: var(--np-lyric-alpha, .72);
+  overflow: hidden; text-overflow: ellipsis;
+}
+.np-lyric.is-entering { animation: np-lyric-in 150ms ease-out; }
+@keyframes np-lyric-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: var(--np-lyric-alpha, .72); transform: none; }
+}
 /* v0.19.8：首行「曲名 — 歌手」超宽才跑马灯；短文本保持原静态省略号，不复制、不动画。
    v0.19.10：减少动效时不再把动画置 none，改由 core.js 写入更慢的时长；hover 暂停保持不变。
    --marquee-shift / --marquee-duration 由 core.js 按实测宽度写入，速度恒定、长文本更慢一圈。 */
@@ -759,16 +765,13 @@ body.col-resizing * { cursor: col-resize !important; }
    删除 .queue-title 死样式，player-info 只保留当前曲名一行。 */
 .md-btn.round.sm { width: 32px; height: 32px; font-size: 13px; }
 .md-btn.is-active { background: var(--primary); color: #fff; border-color: var(--primary); }
-/* 中列：播放键组在上、进度条在下；右列：工具组 + 音量。 */
+/* 中列：仅播放键组（v0.21.10 起进度移到顶部细线）；右列：工具组 + 音量。 */
 .controls { display: grid; gap: 2px; justify-items: center; min-width: 0; }
 .cbtns { display: flex; align-items: center; justify-content: center; gap: 4px; }
-/* v0.12.16：上限 520 → 420，避免进度条居中后左端贴住左侧曲目区（1080 宽约留白 128px）。 */
-.seek { display: flex; align-items: center; gap: 9px; width: 100%; max-width: 420px; }
-.seek .time { font-size: 10.5px; color: var(--text-soft); width: 34px; flex: none; text-align: center; }
 .player .cbtns .md-btn {
   width: 30px; height: 30px; min-width: 30px; padding: 0;
   border: 0; border-radius: 50%; background: transparent; box-shadow: none;
-  color: var(--text-soft); font-size: 13px;
+  color: var(--text-soft); font-size: 16px; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .player .cbtns .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
@@ -777,30 +780,86 @@ body.col-resizing * { cursor: col-resize !important; }
   background: var(--primary); color: var(--on-primary, #fff);
 }
 .player .cbtns #btn-play:hover { background: var(--primary-dark, var(--primary)); color: var(--on-primary, #fff); }
-/* 进度条：3px 渐变轨道 + hover/focus 才显形的圆点；--p 由 timeupdate 顺带写入。 */
-#seek {
-  flex: 1; min-width: 60px; height: 16px;
-  -webkit-appearance: none; appearance: none;
-  padding: 0; border: 0; background: transparent;
-  cursor: pointer; accent-color: var(--primary);
+/* v0.21.7：四个次要键统一 30px / 16px 图标；模式 / 队列不再常驻主色，
+   未激活与上一首 / 下一首同色，激活态才用浅主色。 */
+.player .cbtns #btn-mode,
+.player .cbtns #btn-queue {
+  width: 30px; height: 30px; min-width: 30px; border-radius: 50%;
+  background: transparent; box-shadow: none; color: var(--text-soft);
 }
-#seek::-webkit-slider-runnable-track {
-  height: 3px; border-radius: 2px;
-  background: linear-gradient(to right, var(--primary) 0 var(--p, 0%), var(--divider) var(--p, 0%) 100%);
+/* ID 选择器优先级高于上面的类悬停规则，必须显式补 hover，圆形底色才会出现。 */
+.player .cbtns #btn-mode:not(.is-active):hover,
+.player .cbtns #btn-queue:not(.is-active):hover {
+  background: var(--chip-bg); color: var(--text);
 }
-#seek::-webkit-slider-thumb {
-  -webkit-appearance: none; width: 11px; height: 11px; border-radius: 50%;
-  background: var(--primary); margin-top: -4px;
-  box-shadow: 0 0 0 3px var(--surface); opacity: 0; transition: opacity .15s;
+/* v0.21.12：模式键激活 = 功能态（浅主色底 + 主色）；队列键激活 = 抽屉态，
+   改用下划线（与播放栏另三个浮层入口一致），不再用蓝底蓝字。 */
+.player .cbtns #btn-mode.is-active {
+  background: var(--chip-bg); color: var(--primary);
 }
-#seek:hover::-webkit-slider-thumb, #seek:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.player .cbtns #btn-queue.is-active {
+  background: transparent; color: var(--text-soft);
+}
+/* v0.21.13：顶部 1px 细线即播放进度条，已播段用品牌渐变（左深右亮）；--play-progress 由 timeupdate 写入。 */
+.player::before {
+  content: ''; position: absolute; z-index: 1;
+  top: -1px; left: 0; height: 1px;
+  width: var(--play-progress, 0%);
+  background: linear-gradient(to right, var(--primary-dark), var(--primary));
+  pointer-events: none;
+  transition: width .15s linear;
+}
+/* v0.21.15：末端 6px 深一档圆点 + 紧凑主色发光（功能性例外，见 UI_STYLE 播放栏新节）。 */
+.player::after {
+  content: ''; position: absolute; z-index: 2;
+  top: -2.5px; left: calc(var(--play-progress, 0%) - 3px);
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--primary-dark);
+  box-shadow: 0 0 4px 1px color-mix(in srgb, var(--primary) 55%, transparent);
+  pointer-events: none;
+  opacity: var(--play-marker-opacity, 0);
+  transition: left .15s linear, opacity .15s;
+}
+/* 悬停预览：位置时间 / 总时长 + 对应歌词；沿用 .track-hover-card 的浮层语言。 */
+.player-progress-tip {
+  position: absolute; z-index: 81; bottom: calc(100% + 4px); left: 0;
+  pointer-events: none;
+  padding: 7px 10px;
+  display: grid; gap: 2px;
+  background: var(--surface); color: var(--text);
+  border: 0.5px solid var(--divider-strong); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  font-size: 11px; line-height: 1.4;
+  animation: ppt-in .15s ease-out;
+}
+.player-progress-tip[hidden] { display: none; }
+.ppt-times { display: flex; align-items: center; white-space: nowrap; }
+.ppt-cur { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--primary); }
+.ppt-sep { color: var(--text-soft); margin: 0 3px; }
+.ppt-total { font-variant-numeric: tabular-nums; color: var(--text-soft); }
+.ppt-lyric { color: var(--text-soft); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppt-lyric[hidden] { display: none; }
+@keyframes ppt-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .player-progress-tip { animation: none; } }
 .player-extras { display: flex; align-items: center; gap: 6px; flex: none; }
 .player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
 .player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
-.player-extras .md-btn.is-active { background: transparent; color: var(--primary); }
-/* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，常驻主色作为模式指示。
-   替代原 emoji 图标（CSS color 对彩色 emoji 无效，导致开/关图标无变化）。 */
-#btn-mode { color: var(--primary); }
+/* v0.21.12：抽屉态统一弱字色 + 1px 下划线；功能态（静音 / 自动 EQ）才用主色字。
+   下划线用伪元素而非 text-decoration（压字基线）/ box-shadow（违 UI_STYLE §10）。 */
+.player-extras .md-btn.is-active { background: transparent; color: var(--text-soft); }
+.player-extras #btn-mute.is-active { color: var(--primary); }
+#btn-lyrics.is-active, #btn-eq.is-active, #btn-now-view.is-active, #btn-queue.is-active {
+  position: relative;
+}
+#btn-lyrics.is-active::after, #btn-eq.is-active::after,
+#btn-now-view.is-active::after, #btn-queue.is-active::after {
+  content: ''; position: absolute; z-index: 1;
+  left: 50%; bottom: 5px; margin-left: -7px;
+  width: 14px; height: 1px;
+  background: var(--primary); pointer-events: none;
+}
+/* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，替代原 emoji 图标。
+   v0.21.7：未激活态与其余次要键同色，激活态由上面的 .is-active 规则给浅主色。 */
 #btn-mode .mode-icon { width: 16px; height: 16px; display: none; }
 #btn-mode[data-mode="sequential"] .mode-seq,
 #btn-mode[data-mode="loop-all"] .mode-loop-all,
@@ -1271,19 +1330,8 @@ input[type="radio"], input[type="checkbox"] {
 .eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; }
 .eq-quick-body .eq-band input[type="range"] { height: 80px; }
 .eq-quick-body .eq-actions { justify-content: flex-end; margin-top: 8px; }
-#btn-eq.is-active, #btn-lyrics.is-active { color: var(--primary); }
-
-/* ---------- 布局风格选择 ---------- */
-/* 每个页面一行：页面名 + 「横向 / 纵向」分段控件。 */
-.layout-style-list { display: flex; flex-direction: column; gap: 10px; }
-.layout-style-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 12px; border: 1px solid var(--divider); border-radius: 10px;
-  background: var(--surface-2);
-}
-.layout-style-label { font-size: 14px; }
-.layout-style-row .seg { flex: none; }
-.layout-style-row .seg-btn { padding: 6px 16px; }
+/* v0.21.12：自动套用开启 = 功能态主色，优先级高于抽屉态弱字色（两者可并存）。 */
+#btn-eq.eq-auto-on, #btn-eq.eq-auto-on.is-active { color: var(--primary); }
 
 /* ---------- 列宽比例显示 ---------- */
 .col-width-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--divider); border-radius: 10px; overflow: hidden; }
@@ -1308,20 +1356,39 @@ input[type="radio"], input[type="checkbox"] {
 .ap-subhint { margin-top: 8px; font-size: 12px; color: var(--text-soft); opacity: .85; }
 
 /* 分段控件：主题模式 */
-.seg { display: inline-flex; background: var(--chip-bg); border-radius: 10px; padding: 4px; gap: 4px; }
+.seg { position: relative; display: inline-flex; background: var(--chip-bg); border-radius: 10px; padding: 4px; gap: 4px; }
+/* v0.21.17 / v0.21.18：分段选中态改为实心滑动块 pill（感知强方案）。
+   v0.21.18 bug 修复：原实现用淡底 + 0.5px 描边的「空心框」，而更高特异性的
+   #settings-modal .seg-btn.active / html.skin-modern .seg-btn.active 仍是静态实心底，
+   两者打架造成「空心框在滑、实心不动」的卡顿感。现统一：实心块本身滑动，
+   按钮自身透明（见 1354 / 1532 与 modern.css:605），白字浮在实心块上。
+   --seg-x / --seg-w 由 core.js 写入；250ms ease-out；reduce 放行见末尾豁免块。
+   --bg-alpha 让实心块随界面透明度同步半透明（沿用 v0.20.14 口径）。aria-hidden 纯装饰。 */
+.seg-indicator {
+  position: absolute; left: 0; top: 4px; height: calc(100% - 8px);
+  width: var(--seg-w, 0px); transform: translateX(var(--seg-x, 0px));
+  background: color-mix(in srgb, var(--primary) var(--bg-alpha, 100%), transparent);
+  border-radius: 7px; box-shadow: none;
+  pointer-events: none; z-index: 0;
+  transition: transform 250ms ease-out, width 250ms ease-out;
+}
 .seg-btn {
+  position: relative; z-index: 1;
   border: none; background: transparent; color: var(--text-soft); cursor: pointer;
   padding: 7px 18px; border-radius: 7px; font-size: 13px; transition: all .18s;
 }
 /* v0.20.16：hover 态用不透明 --surface-2 兜底，避免界面透明度调低时
    分段底色过淡透出深色桌面、深字落深底看不清（浅色模式 hover「暗色」按钮）。
-   .seg-btn.active 规则在本条之后，同特异性后写者优先，实心高亮不受影响。 */
+   v0.21.17 / v0.21.18：active 不再自带底色/描边（实心交由 .seg-indicator 滑动承载），
+   文字用白字浮在实心块上（高特异性处同口径），避免白字落透明底。 */
 .seg-btn:hover { color: var(--text); background: var(--surface-2); }
 .seg-btn.active {
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
-  color: var(--primary); font-weight: 600;
-  box-shadow: inset 0 0 0 0.5px var(--primary);
+  background: transparent; box-shadow: none;
+  color: var(--on-primary, #fff); font-weight: 600;
 }
+/* v0.21.16：分段左右切换的即时按压反馈（时长走既有 transition，modern 100ms 档）。
+   仅 :active 瞬间缩放，不改变选中态最终样式；reduce 放行见本文件末尾动效豁免块。 */
+.seg-btn:active { transform: scale(.97); }
 /* #33：布局 / 列表密度复用同一分段控件；文案较长时允许换行，不溢出设置面板。 */
 .appearance-block .seg { max-width: 100%; flex-wrap: wrap; }
 
@@ -1403,6 +1470,7 @@ html.has-accent .pl-sidebar {
 
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
+  position: relative;
   flex: none; width: 176px; padding: 14px 10px;
   border-right: 1px solid var(--divider); background: var(--panel-bg-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
@@ -1425,6 +1493,14 @@ html.has-accent .pl-sidebar {
 }
 #settings-modal .settings-tab.active small { color: var(--primary); opacity: .8; }
 #settings-modal .settings-tab.active svg { opacity: 1; }
+/* v0.21.17：设置左导航滑动指示竖条。--tab-y / --tab-h 由 activateSettingsTab 读 active tab 写入。
+   设置导航本身就是淡主色底，实主色竖条贴左缘可见；只动 transform，reduce 放行见末尾豁免块。 */
+#settings-modal .settings-tab-indicator {
+  position: absolute; left: 2px; top: 0; width: 3px; height: var(--tab-h, 42px);
+  background: var(--primary); border-radius: 2px; pointer-events: none; z-index: 1;
+  transform: translateY(var(--tab-y, 14px));
+  transition: transform 250ms ease-out;
+}
 
 #settings-modal .settings-content {
   flex: 1; min-width: 0; overflow-y: auto; padding: 20px 16px 26px;
@@ -1481,16 +1557,23 @@ html.has-accent .pl-sidebar {
 #settings-modal .directory-picker input { height: 38px; font-size: 13px; background: var(--panel-bg-2); }
 #settings-modal .directory-picker .md-btn { height: var(--btn-h-md); font-size: 13px; }
 #settings-modal .seg { background: color-mix(in srgb, var(--chip-bg) var(--bg-alpha, 100%), transparent); }
-/* v0.20.14 回归修复：分段选中态恢复 UI_STYLE §6「实心主色 + 白字」蓝色高亮
-   （v0.20.13 误用 12% 淡底覆盖，ID 特异性压掉 modern.css:560 的实心高亮）；
-   用 --bg-alpha 让实心蓝随界面透明度同步半透明，高亮不丢。tab 仍保持淡底描边。 */
+/* v0.20.14 实心主色口径 / v0.21.18 滑动化：实心蓝高亮交由 .seg-indicator（随 --bg-alpha 半透明）
+   承载并滑动；按钮自身透明，白字浮在滑动的实心块上。tab 仍保持淡底描边。
+   UI_STYLE §「分段实心主色」语义不变，只是承载元素从按钮移到指示块。 */
 #settings-modal .seg-btn.active {
-  background: color-mix(in srgb, var(--primary) var(--bg-alpha, 100%), transparent);
+  background: transparent;
   color: var(--on-primary, #fff); box-shadow: none; font-weight: 600;
 }
-#settings-modal .settings-tab.active { background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg)); }
-/* v0.20.16：同 seg-btn，hover 用不透明底兜底，避免低透明度下文字对比度不足。 */
+/* v0.20.16：hover 用不透明底兜底，避免低透明度下文字对比度不足。
+   v0.21.16 bug 修复：hover 规则必须排在 active 之前——二者特异性相同，
+   原先后写的 hover 覆盖了 active 的 color，导致点击后鼠标停在原 tab 上
+   只看到 hover 文字色（--text）而非选中主色（--primary）。 */
 #settings-modal .settings-tab:hover { background: var(--surface-2); color: var(--text); }
+#settings-modal .settings-tab.active {
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg));
+  color: var(--primary);
+  box-shadow: inset 0 0 0 0.5px var(--primary);
+}
 /* v0.16.11：曲源目录栏内「…」小按钮（替代原独立「浏览」按钮），与输入框等高、正方形、右对齐 */
 #settings-modal .directory-picker .src-pick-btn {
   flex: none; width: 38px; height: 38px; padding: 0; line-height: 1;
@@ -1675,6 +1758,17 @@ body.skin-active .init-wizard .modal-actions {
     animation-iteration-count: infinite !important;
   }
 }
+/* v0.21.16 用户拍板「放行」：仅本轮新增的三处交互动效豁免 reduce 总闸
+   （上面的全局 !important 会把 .001ms 注入），用更高特异性 + !important 覆盖。
+   既有动画（两行歌词 AL9 / 歌名浮起 AG16）不放行，其双环境断言口径保持不变。 */
+@media (prefers-reduced-motion: reduce) {
+  .seg-btn:active { transition-duration: 100ms !important; animation-duration: 100ms !important; }
+  .seg-indicator { transition-duration: 250ms !important; }
+  .tab-indicator, #settings-modal .settings-tab-indicator { transition-duration: 250ms !important; }
+  #settings-modal .settings-pane.pane-flash { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
+  .tab-pane-enter { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
+  html.skin-modern .win-controls, html.skin-modern .win-btn { transition-duration: 250ms !important; }
+}
 
 /* ============================================================
    FR-22 重复文件角标 + 批量对比决策窗
@@ -1740,7 +1834,7 @@ body.pane-resizing { cursor: col-resize; user-select: none; }
    每栏唯一，贴在该栏与相邻栏之间的 12px 间隙上，从栏顶贯穿到栏底，箭头垂直居中。
    仍是各栏内 position:absolute（不复活 v0.7.1 的 .edge-handle flex 直接子项，故不占布局宽度），
    相对所属栏定位 → 折叠、窗口缩放都不漂移，收起态窄条里也常驻可点。
-   纵向布局时详情区是水平条，该钮随之转为横贯全宽的水平细条（箭头 ⌃/⌄）。
+   v0.21.0 起仅一级栏与二级栏保留该细条（共 4 条），统一左右箭头。
    宽度统一由 --pane-rail-w 控制（默认 12px；改成 28px 即为加粗版，一处即可切换）。 */
 .pane-handle {
   position: absolute; z-index: 5;
@@ -1765,10 +1859,6 @@ body.pane-resizing { cursor: col-resize; user-select: none; }
 }
 .pane-handle:hover::after,
 .pane-handle:focus-visible::after { opacity: 1; visibility: visible; }
-/* 纵向布局的水平细条：气泡改到细条下方，避免盖住歌曲详情内容。 */
-body.detail-inline .detail-handle::after {
-  left: 50%; top: calc(100% + 8px); transform: translateX(-50%);
-}
 .pane-mini-icon { display: none; font-size: 20px; text-align: center; color: var(--primary); padding: 10px 0; }
 /* 收起态：栏体整体隐藏（宽 / 内边距 / 边框 / 背景全部归零），只留栏间间隙里那条
    贯穿全高细条作为唯一展开入口 —— 把宽度全部让给歌曲列表（FR-25 第五轮·第二轮反馈）。 */
@@ -1785,16 +1875,6 @@ body.group-collapsed .pl-sidebar .pl-sidebar-head,
 body.group-collapsed .pl-sidebar .pl-list,
 body.group-collapsed .pl-sidebar .pane-resizer,
 body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
-
-/* ============================================================
-   FR-25 第五轮：歌曲信息栏收缩（右侧独立栏 + 纵向内联条，含专辑封面）
-   收起后该栏留 48px 窄条，唯一展开入口是贯穿全高的细条（不再嵌在内容里）。
-   ============================================================ */
-.detail-pane-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-bottom: 12px; font-size: 13px; font-weight: 600; color: var(--text-soft);
-}
-.detail-pane > .pane-mini-icon { display: none; }
 
 /* ============================================================
    交互增强 b 级：窗口与托盘开关（设置 → 界面）
@@ -1815,50 +1895,39 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .ap-tray-hint:empty { display: none; }
 .ap-tray-hint.warn { color: #c0392b; }
 /* 贯穿全高细条：相对所属栏（position:relative）绝对定位，外移一个 --pane-rail-w
-   正好落在该栏与相邻栏的 12px 间隙上，不占布局宽度、不压列表文字与计数徽标。
-   一级栏/二级栏贴右间隙、详情栏贴左间隙；折叠前后横向偏移恒定。 */
+   正好落在该栏与相邻栏的 12px 间隙上，不占布局宽度、不压列表文字与计数徽标。 */
 #handle-sidebar,
 .pane-handle.group-handle { right: calc(-1 * var(--pane-rail-w)); }
-.detail-handle { left: calc(-1 * var(--pane-rail-w)); }
-/* 纵向布局：详情按钮被移到当前页内联水平条，转为横贯全宽的水平细条贴在条下缘，
-   正好夹在「歌曲详情」与「歌曲列表」之间（不是压在详情上面），箭头 ⌃/⌄ 居中。
-   absolute 不参与流、不加额外 padding → 表头不被往下挤（FR-25 第五轮·表头真机反馈）。 */
-body.detail-inline .detail-handle {
-  left: 0; right: 0; bottom: 0; top: auto;
-  width: auto; height: var(--pane-rail-w);
-}
-/* 收起态：详情栏整体隐藏，只留左间隙里的贯穿全高细条。
-   .detail-scroll 仍是独立滚动容器，栏本体 overflow:visible 让栏外细条可见。 */
-body.detail-collapsed .detail-pane {
-  width: 0; min-width: 0; min-height: 0; padding: 0; border: 1px solid transparent; box-shadow: none; background: transparent;
-}
-body.detail-collapsed .detail-pane .detail-pane-head,
-body.detail-collapsed .detail-pane .cover,
-body.detail-collapsed .detail-pane .detail-fields,
-body.detail-collapsed .detail-pane .detail-scroll,
-body.detail-collapsed .detail-pane .pane-mini-icon { display: none; }
-/* 纵向布局的内联详情条同样收起：压成 12px 高，只留底部横贯全宽的水平细条。 */
-body.detail-collapsed .inline-detail {
-  height: var(--pane-rail-w); min-height: 0; padding: 0; border: 0; background: transparent;
-}
-body.detail-collapsed .inline-detail > *:not(.pane-handle) { display: none; }
-body.detail-collapsed .inline-detail::before { display: none; }
 /* 表头右键定位到「歌曲列表显示项」时的短暂高亮。 */
 #settings-modal .settings-section.focus-flash { animation: settings-focus-flash 1.8s ease-out; }
 @keyframes settings-focus-flash {
   0%   { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent); }
   100% { border-color: var(--divider); box-shadow: var(--shadow-sm); }
 }
-/* 音量条：滑块与静音键均为 flex:none，#seek 保住 min-width:60px 不被挤破。
+/* v0.21.16 / v0.21.17：设置左导航切换分区时的短暂淡入（由 activateSettingsTab 投 pane-flash）。
+   250ms ease-out 走既有三档；v0.21.17 加 translateY(10px)→0（复用 modern.css .pl-main 模式），
+   仍不改变布局/滚动位置，不触碰 smooth scroll。时机移至滚动结束后投（见 core.js）。 */
+#settings-modal .settings-pane.pane-flash { animation: settings-pane-in 250ms ease-out; }
+@keyframes settings-pane-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+/* v0.21.16 / v0.21.17：主界面左 tab 切换时的视图淡入（由 switchTab 投 pane-enter）。
+   v0.21.17 加 translateY(10px)→0；hidden 硬切与列表加载逻辑不变。 */
+.tab-pane-enter { animation: tab-pane-in 250ms ease-out; }
+@keyframes tab-pane-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+/* 音量条：滑块与静音键均为 flex:none（v0.21.10 起中间 seek 已移除）。
    静音键与播放栏工具组四枚按钮统一 28px（原 32px 比其它按钮高一截）。 */
 .volume-mute-btn { width: 28px; height: 28px; padding: 0; font-size: 14px; flex: none; }
 #volume { width: 92px; flex: none; accent-color: var(--primary); height: 6px; cursor: pointer; }
-/* #35：断点值必须比默认 260px 更窄，否则窄屏反而比默认态更宽（倒挂）。
-   v0.12.15：三列布局下列宽必须与文字区同步收窄，否则留白会把 T3 的 <=14px 间隙撑破。
-   v0.12.17：默认左列 176 → 260，此处同步 140 → 180。 */
+/* #35：断点值必须比默认 316px 更窄，否则窄屏反而比默认态更宽（倒挂）。
+   v0.21.2：默认左列 316px（含 44px 封面），窄屏同步 180 → 240px。 */
 @media (max-width: 1000px) {
-  .player { grid-template-columns: 180px minmax(0, 1fr) auto; }
-  .player-info { width: 180px; }
+  .player { grid-template-columns: 240px minmax(0, 1fr) auto; }
+  .player-info { width: 240px; }
   .controls { gap: 4px; }
   #volume { width: 64px; }
 }
@@ -2381,6 +2450,68 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 .pill-count { font-variant-numeric: tabular-nums; font-weight: 600; }
 .pill-status { color: var(--text-soft); }
 @media (prefers-reduced-motion: reduce) { .progress-pill { transition: none; } }
+
+/* ============================================================
+   v0.21.1 歌曲信息浮窗（hover / 键盘焦点共用）
+   连续平面语言：实底 + 0.5px 分隔线 + 圆角令牌；价格标签式质量标识。
+   pointer-events:none 保证浮窗不拦截点击、滚动与右键菜单。
+   ============================================================ */
+.track-hover-card {
+  position: fixed; z-index: 80; pointer-events: none;
+  width: 300px; max-width: calc(100vw - 24px);
+  padding: 12px 14px;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px 12px;
+  background: var(--surface); color: var(--text);
+  border: 0.5px solid var(--divider-strong); border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  font-size: 12px; line-height: 1.55;
+  animation: thc-in .16s ease-out;
+}
+.track-hover-card[hidden] { display: none; }
+@keyframes thc-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.thc-cover {
+  grid-row: span 2; width: 44px; height: 44px; overflow: hidden;
+  border-radius: var(--radius-sm); background: var(--surface-2);
+  border: 0.5px solid var(--divider);
+}
+.thc-cover[hidden] { display: none; }
+.thc-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thc-main { min-width: 0; }
+.thc-title {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  font-size: 13px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.thc-quality {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: var(--primary-soft);
+  /* WCAG AA：主色浅底上的文字需 ≥4.5:1，故在 --primary-dark 基础上再压暗。 */
+  color: color-mix(in srgb, var(--primary-dark) 82%, #000);
+  font-size: 11px; font-weight: 600; line-height: 1.5;
+}
+.thc-meta {
+  color: var(--text-soft); font-size: 11px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.thc-specs {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 14px; padding-top: 8px; border-top: 0.5px solid var(--divider);
+}
+.thc-spec { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.thc-spec-label { flex: none; color: var(--text-soft); }
+.thc-spec-value {
+  min-width: 0; text-align: right; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.thc-foot {
+  grid-column: 1 / -1; padding-top: 6px; border-top: 0.5px solid var(--divider);
+  color: var(--text-soft); font-size: 11px;
+}
+/* WCAG 2.4.7：可聚焦歌曲行必须有可见焦点环（键盘用户靠 Tab 触发信息浮窗）。 */
+.track-table tbody tr[data-id]:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: -2px;
+}
+@media (prefers-reduced-motion: reduce) { .track-hover-card { animation: none; } }
 
 /* 曲源总览：工具栏 / 发现提示 / 6 列表格，全部在 .settings-content 内部滚动 */
 .ov-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }

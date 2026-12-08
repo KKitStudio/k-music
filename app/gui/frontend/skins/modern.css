@@ -697,7 +697,7 @@ html.skin-modern #settings-modal .settings-section {
 html.skin-modern #settings-modal .settings-head { border-bottom: 0.5px solid var(--divider); }
 html.skin-modern #settings-modal .settings-nav { border-right: 0.5px solid var(--divider); }
 html.skin-modern #settings-modal .settings-tab { border-radius: var(--radius); }
-html.skin-modern #settings-modal .settings-pane + .settings-pane { margin-top: 14px; }
+html.skin-modern #settings-modal .settings-pane + .settings-pane { margin-top: 10px; }
 html.skin-modern .directory-picker input {
   border: 0.5px solid var(--divider);
   border-radius: var(--radius);

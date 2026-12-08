@@ -1044,14 +1044,14 @@ body.col-resizing * { cursor: col-resize !important; }
 .modal-mask[hidden] { display: none; }
 .modal {
   /* v0.20.12：设置面板与主界面同步半透明（随 --bg-alpha 透出桌面） */
-  background: var(--panel-bg); color: var(--text); border-radius: 16px; padding: 26px; width: 320px;
+  background: var(--panel-bg); color: var(--text); border-radius: 16px; padding: 20px; width: 320px;
   text-align: left; box-shadow: var(--shadow-lg); border: 1px solid var(--divider);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 40px);  /* 内容超高时改为弹框内部滚动，不越出视口 */
   overflow-y: auto;
 }
 .modal h3 { margin: 0 0 8px; font-size: 18px; line-height: 1.35; }
-.modal-hint { font-size: 12px; color: var(--text-soft); margin: 0 0 16px; line-height: 1.65; }
+.modal-hint { font-size: 12px; color: var(--text-soft); margin: 0 0 12px; line-height: 1.55; }
 .library-dir-modal { width: min(520px, calc(100vw - 32px)); }
 .library-dir-modal label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
 /* 目录输入框：提升为全局统一（原先只覆盖 library-dir / settings，初始化向导 4 个输入框漏样式）。
@@ -1177,7 +1177,7 @@ body.skin-active .import-modal .imp-option { background: var(--surface-glass); }
 #qr-status { font-size: 13px; color: var(--text-soft); margin-bottom: 16px; }
 
 /* ---------- 初始化向导 / 设置面板 ---------- */
-.init-wizard, .settings-modal { width: min(580px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow-y: auto; }
+.init-wizard, .settings-modal { width: min(540px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow-y: auto; }
 .wizard-step { margin: 8px 0 4px; }
 /* 向导标题与设置面板卡片标题同层级：主色竖条 + 统一字号 */
 /* 向导头部 / 底栏分区见文件末尾「弹框视觉一致性统一」块 */
@@ -1237,7 +1237,7 @@ input[type="radio"], input[type="checkbox"] {
 .modal-hint.warn { color: var(--warn-text); background: var(--warn-bg); padding: 9px 11px; border-radius: 8px; }
 
 /* ---------- 下载管理面板 ---------- */
-.downloads-modal { width: min(660px, calc(100vw - 32px)); text-align: left; }
+.downloads-modal { width: min(600px, calc(100vw - 32px)); text-align: left; }
 .dl-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
 .dl-list-wrap { max-height: 50vh; overflow-y: auto; border: 1px solid var(--divider); border-radius: 10px; }
 .dl-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -1451,7 +1451,7 @@ html.has-accent .pl-sidebar {
    仅作用于 #settings-modal，所有控件 ID 与功能保持不变。
    ============================================================ */
 #settings-modal .settings-modal {
-  width: min(680px, calc(100vw - 32px));
+  width: min(620px, calc(100vw - 32px));
   max-height: min(86vh, 780px);
   padding: 0; overflow: hidden;
   display: flex; flex-direction: column;
@@ -1459,7 +1459,7 @@ html.has-accent .pl-sidebar {
 }
 #settings-modal .settings-head {
   flex: none; display: flex; align-items: center; gap: 16px;
-  padding: 18px 24px; border-bottom: 1px solid var(--divider);
+  padding: 14px 18px; border-bottom: 1px solid var(--divider);
   background: var(--panel-bg-2); cursor: move;
 }
 #settings-modal .settings-head button { cursor: pointer; }
@@ -1471,7 +1471,7 @@ html.has-accent .pl-sidebar {
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
   position: relative;
-  flex: none; width: 176px; padding: 14px 10px;
+  flex: none; width: 148px; padding: 12px 8px;
   border-right: 1px solid var(--divider); background: var(--panel-bg-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
 }
@@ -1503,23 +1503,23 @@ html.has-accent .pl-sidebar {
 }
 
 #settings-modal .settings-content {
-  flex: 1; min-width: 0; overflow-y: auto; padding: 20px 16px 26px;
+  flex: 1; min-width: 0; overflow-y: auto; padding: 14px 12px 16px;
 }
 /* v0.20.0 scrollspy 锚点目录：8 个 pane 不再互斥，纵向堆叠进同一滚动流；
    .active 仅表示「当前视口所在分区」（scrollspy 高亮由 core.js 维护），不再控制显隐。 */
 #settings-modal .settings-pane { display: block; }
-#settings-modal .settings-pane + .settings-pane { margin-top: 22px; }
+#settings-modal .settings-pane + .settings-pane { margin-top: 14px; }
 
 /* 卡片化分区：统一间距、标题层级与卡片外观 */
 #settings-modal .settings-section,
 #settings-modal .settings-section:first-of-type {
-  padding: 16px 14px; margin: 0 0 14px; border-top: none;
+  padding: 12px 12px; margin: 0 0 10px; border-top: none;
   border: 1px solid var(--divider); border-radius: 12px;
   background: var(--panel-bg); box-shadow: var(--shadow-sm);
 }
 #settings-modal .settings-section:last-child { margin-bottom: 0; }
 #settings-modal .settings-section h4 {
-  margin: 0 0 12px; padding-left: 10px; position: relative;
+  margin: 0 0 8px; padding-left: 10px; position: relative;
   font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .2px;
 }
 #settings-modal .settings-section h4::before {
@@ -1527,25 +1527,26 @@ html.has-accent .pl-sidebar {
   width: 3px; border-radius: 2px; background: var(--primary);
 }
 #settings-modal .modal-hint {
-  margin: 0 0 12px; font-size: 12px; color: var(--text-soft); line-height: 1.65;
+  margin: 0 0 8px; font-size: 12px; color: var(--text-soft); line-height: 1.55;
 }
 #settings-modal .modal-hint.warn { margin: 12px 0 0; }
-/* v0.21.20：长说明分层——摘要常显、细节折叠。原生 details，无 JS、无新监听。 */
-#settings-modal .hint-detail {
+/* v0.21.20：长说明分层——摘要常显、细节折叠。原生 details，无 JS、无新监听。
+   v0.21.23：选择器去掉 #settings-modal 前缀，初始化向导的版权提示同样复用。 */
+.hint-detail {
   margin: 0 0 12px; border: 0.5px solid var(--divider);
   border-radius: var(--radius); background: var(--surface-2);
 }
-#settings-modal .hint-detail > summary {
+.hint-detail > summary {
   padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--primary);
   cursor: pointer; list-style: none;
 }
-#settings-modal .hint-detail > summary::-webkit-details-marker { display: none; }
-#settings-modal .hint-detail > summary::before {
+.hint-detail > summary::-webkit-details-marker { display: none; }
+.hint-detail > summary::before {
   content: "▸"; display: inline-block; margin-right: 6px;
   transition: transform 150ms ease-out;
 }
-#settings-modal .hint-detail[open] > summary::before { transform: rotate(90deg); }
-#settings-modal .hint-detail > .modal-hint { margin: 0; padding: 0 12px 10px; }
+.hint-detail[open] > summary::before { transform: rotate(90deg); }
+.hint-detail > .modal-hint { margin: 0; padding: 0 12px 10px; }
 
 /* 只读值：纯文字展示，不加编辑框式边框/底色；用常规字号与正文色区别于灰色说明文字 */
 #settings-modal .settings-value {
@@ -1640,7 +1641,7 @@ body.skin-active #settings-modal .settings-head { background: color-mix(in srgb,
 
 /* ---------- 重点：发现散落的 .ncm 文件 ---------- */
 #ncm-organize-modal .ncm-organize-modal {
-  width: min(560px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
   max-height: calc(100vh - 40px);
   padding: 0; overflow: hidden; text-align: left;
   display: flex; flex-direction: column;
@@ -2572,19 +2573,24 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 .ov-state.st-error::before { background: #DC2626; }
 .ov-row.is-off { opacity: .55; }
 
-/* 纯 tooltip：仅两处「?」，不加任何常驻说明文字 */
+/* 纯 tooltip：仅两处「?」，不加任何常驻说明文字。
+   v0.21.23：data-tip 只驱动视觉气泡，另置视觉隐藏的 role=tooltip 文本供 aria-describedby 读取。 */
+.tip-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 .src-tip {
   display: inline-flex; align-items: center; justify-content: center;
   width: 15px; height: 15px; margin-left: 5px; border-radius: 50%;
   border: 1px solid var(--divider); color: var(--text-soft);
-  font-size: 10px; font-weight: 600; cursor: help; position: relative; vertical-align: middle;
+  font-size: 12px; font-weight: 600; cursor: help; position: relative; vertical-align: middle;
 }
 .src-tip:hover, .src-tip:focus { color: var(--primary); border-color: var(--primary); outline: none; }
 .src-tip::after {
   content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px);
   transform: translateX(-50%); width: max-content; max-width: 260px;
   padding: 8px 10px; border-radius: 8px; background: var(--text); color: var(--surface);
-  font-size: 11.5px; font-weight: 400; line-height: 1.5; white-space: normal; text-align: left;
+  font-size: 12px; font-weight: 400; line-height: 1.5; white-space: normal; text-align: left;
   box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 90;
 }
 .src-tip:hover::after, .src-tip:focus::after { opacity: 1; }

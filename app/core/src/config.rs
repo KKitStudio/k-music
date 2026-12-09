@@ -3014,11 +3014,6 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     cfg
 }
 
-/// 曲库根 = .mt 父目录，运行时推导（不持久化绝对路径，移动硬盘换盘符只需重新指定）。
-pub fn resolve_download_root(app_data: &Path) -> PathBuf {
-    app_data.parent().unwrap_or(app_data).to_path_buf()
-}
-
 /// 在 `<exe目录>/plugin/` 下检测 ncm 解密工具（候选名）。找到返回其路径。
 pub fn detect_ncm_tool() -> Option<PathBuf> {
     let dir = plugin_dir();

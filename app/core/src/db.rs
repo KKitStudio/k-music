@@ -60,7 +60,7 @@ pub struct ScanStats {
     pub loose_ncm: Vec<String>,
 }
 
-/// 扫描时一次读入内存的文件级增量清单（替代逐文件 `get_cached_file_info` 查询）。
+/// 扫描时一次读入内存的文件级增量清单（供增量门控判断是否需重新抽取音质元数据）。
 #[derive(Debug, Clone)]
 pub struct ScanIndexEntry {
     pub size: i64,
@@ -274,8 +274,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
     // 旧记录没有这两列 → 回填近似值，保证升级后列表立刻有内容可显示：
     //   imported_at ← downloaded_at（datetime('now') 是 UTC 文本，strftime('%s') 按 UTC 解析），
     //                 缺失时退到 file_mtime；
-    //   created_at  ← file_mtime（文件修改时间，秒）；后续扫描会把门控命中的记录
-    //                 逐步校正为真实的文件系统创建时间（见 refresh_created_at）。
+    //   created_at  ← file_mtime（文件修改时间，秒）。
     for col in ["imported_at", "created_at"] {
         let has: bool = conn
             .query_row(
@@ -583,20 +582,6 @@ pub fn mark_ncm_processed(
         "INSERT OR REPLACE INTO ncm_processed(source_key, ncm_name, ncm_size, processed_at)
          VALUES(?1, ?2, ?3, ?4)",
         params![source_key, ncm_name, ncm_size, now_ms],
-    )?;
-    Ok(())
-}
-
-/// 只在该值与库中不同（或库中为空）时刷新文件创建时间。
-///
-/// 增量门控命中「文件未变更」时也会调用，用于把旧库迁移时回填的 `file_mtime` 近似值
-/// 逐步校正为真实的文件系统创建时间；值没变化则不会产生任何写入。
-pub fn refresh_created_at(conn: &Connection, file_path: &str, created_ms: i64) -> Result<()> {
-    conn.execute(
-        "UPDATE download_records SET created_at=?1
-         WHERE file_path=?2 AND status='downloaded'
-           AND (created_at IS NULL OR created_at<>?1)",
-        params![created_ms, file_path],
     )?;
     Ok(())
 }
@@ -944,34 +929,6 @@ pub fn delete_track(conn: &Connection, local_id: i64) -> Result<u32> {
     }
     tx.commit()?;
     Ok(items)
-}
-
-/// 取某 file_path 已缓存的 (file_size, file_mtime)，供扫描增量门控判断是否需重新抽取音质元数据。
-/// file_mtime 可能为 NULL（旧记录），此时返回 None 的 mtime，调用方应视为「未缓存」而下探抽取。
-pub fn get_cached_file_info(conn: &Connection, file_path: &str) -> Result<Option<(i64, Option<i64>)>> {
-    let opt = conn
-        .query_row(
-            "SELECT file_size, file_mtime FROM download_records WHERE file_path=?1 AND status='downloaded'",
-            params![file_path],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
-        )
-        .optional()?;
-    Ok(opt)
-}
-
-/// #28：判断该文件的记录是否已抽取过流派 / 年份标签。
-/// 约定 `genre IS NOT NULL` = 已尝试（文件无标签时落空串）；NULL = 迁移前的旧记录，
-/// 扫描增量门控据此下探一次 lofty 抽取回填，之后不再产生额外 I/O。
-pub fn tags_extracted(conn: &Connection, file_path: &str) -> Result<bool> {
-    let missing = conn
-        .query_row(
-            "SELECT 1 FROM download_records
-             WHERE file_path=?1 AND status='downloaded' AND genre IS NULL",
-            params![file_path],
-            |_| Ok(true),
-        )
-        .optional()?;
-    Ok(!missing.unwrap_or(false))
 }
 
 /// 一次查询把扫描所需的 `(size, mtime, created_at, 是否已抽取标签)` 全部读进内存。

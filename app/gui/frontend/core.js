@@ -1583,7 +1583,7 @@ window.addEventListener('resize', () => {
   // v0.21.18-after 修复：真机 mousedown 的 e.target 有时是祖先（body/.layout/.list-pane），
   // 而非滚动容器本身，原逻辑只沿 e.target 祖先链查，滚动容器是后代 → 漏判 → 误拖窗口。
   // 改为直接对一组候选滚动容器做几何判定（不依赖事件目标），并保留原目标链作为快路径。
-  const SCROLL_BAR_HOSTS = '.list-scroll, .pl-content, .ctx-menu, .settings-content, .ncm-list-wrap, .dl-list-wrap, .ov-table-wrap';
+  const SCROLL_BAR_HOSTS = '.list-scroll, .pl-content, .ctx-menu, .settings-content, .ncm-list-wrap';
   const dragOnScrollbar = (x, y, target) => {
     const inBar = (node) => {
       const v = node.offsetWidth - node.clientWidth;
@@ -2448,12 +2448,6 @@ function resetEqFlat() {
   applyEqGains();
   renderEqUI();
   saveEqPrefs(true);
-}
-function closeEqQuick() {
-  const box = $('eq-quick');
-  if (box) box.hidden = true;
-  const btn = $('btn-eq');
-  if (btn) btn.classList.remove('is-active');
 }
 // v0.18.10：四个浮层统一互斥——打开任一浮层前关掉其余三个。
 // 同步 hidden / 按钮 is-active / 全屏层会话态，避免关掉全屏后露出底层抽屉。
@@ -6875,7 +6869,6 @@ function clampBgAlpha(v) {
 // Radix 色阶与映射统一来自 radix.js（index.html 首屏脚本与 core.js 共用，禁止各自复制色表）。
 const RADIX = window.Radix || null;
 if (!RADIX) console.error('radix.js 未加载：主题色无法套用 Radix 色阶');
-function mapToRadixScale(hex, theme) { return RADIX ? RADIX.map(hex, theme) : null; }
 function radixAccent(hex, theme) {
   if (RADIX) return RADIX.accent(hex, theme);
   return { scale: 'blue', shade: 9, vars: { '--primary': '#0090ff', '--primary-dark': '#0588f0' },
@@ -7044,111 +7037,12 @@ function syncAppearanceFromStatus(cfg) {
   }
 }
 
-// ---------- #37：主题色工具（FR-29 前实现，按用户拍板恢复）----------
-function hexToRgb(hex) {
-  let s = String(hex).replace('#', '');
-  if (s.length === 3) s = s.split('').map((c) => c + c).join('');
-  const n = parseInt(s, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function rgbToHex(r, g, b) {
-  const h = (x) => ('0' + Math.round(Math.max(0, Math.min(255, x))).toString(16)).slice(-2);
-  return '#' + h(r) + h(g) + h(b);
-}
-function rgbToHsl(r, g, b) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  let h = 0, s = 0, l = (max + min) / 2;
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    switch (max) {
-      case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-      case g: h = (b - r) / d + 2; break;
-      case b: h = (r - g) / d + 4; break;
-    }
-    h /= 6;
-  }
-  return [h, s, l];
-}
-function hslToRgb(h, s, l) {
-  let r, g, b;
-  if (s === 0) { r = g = b = l; }
-  else {
-    const hue2rgb = (p, q, t) => {
-      if (t < 0) t += 1; if (t > 1) t -= 1;
-      if (t < 1 / 6) return p + (q - p) * 6 * t;
-      if (t < 1 / 2) return q;
-      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-      return p;
-    };
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    const p = 2 * l - q;
-    r = hue2rgb(p, q, h + 1 / 3); g = hue2rgb(p, q, h); b = hue2rgb(p, q, h - 1 / 3);
-  }
-  return [r * 255, g * 255, b * 255];
-}
-/** 从图片取稳定主色：保留色相，规范化饱和度/明度，再近似映射到最近 Radix 色阶（选图时一次性执行）。 */
-function extractDominantColor(img, theme) {
-  const c = document.createElement('canvas');
-  const w = (c.width = 64), h = (c.height = 64);
-  const ctx = c.getContext('2d');
-  try { ctx.drawImage(img, 0, 0, w, h); } catch (e) { return null; }
-  const data = ctx.getImageData(0, 0, w, h).data;
-  let r = 0, g = 0, b = 0, count = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] < 125) continue; // 跳过透明像素
-    r += data[i]; g += data[i + 1]; b += data[i + 2]; count++;
-  }
-  if (!count) return null;
-  const avgR = Math.round(r / count), avgG = Math.round(g / count), avgB = Math.round(b / count);
-  let [hue, sat] = rgbToHsl(avgR, avgG, avgB);
-  if (sat < 0.12) {
-    // UI STYLE：近灰阶按 Radix 规范映射到 gray 对应明度阶（非 blue）；map() 内部已按 sat 判定。
-    const mapped = mapToRadixScale(rgbToHex(avgR, avgG, avgB), theme);
-    if (mapped) return mapped.hex;
-    const steps = RADIX.NEUTRAL[theme === 'dark' ? 'dark' : 'light'];
-    const lig = rgbToHsl(avgR, avgG, avgB)[2];
-    let best = 0, bestD = Infinity;
-    for (let i = 0; i < steps.length; i++) {
-      const d = Math.abs(rgbToHsl.apply(null, RADIX.hexToRgb(steps[i]))[2] - lig);
-      if (d < bestD) { bestD = d; best = i; }
-    }
-    return steps[best];
-  }
-  sat = 0.58;
-  const lig = theme === 'dark' ? 0.62 : 0.48;
-  const [nr, ng, nb] = hslToRgb(hue, sat, lig);
-  const mapped = mapToRadixScale(rgbToHex(nr, ng, nb), theme);
-  // 映射不可用时回退到该主题 Radix blue 9 阶出厂色，不吐自调 hex。
-  return mapped ? mapped.hex : RADIX.SCALES.blue[theme === 'dark' ? 'dark' : 'light'][8];
-}
 /** 只接受 #RRGGBB（与后端 is_hex_color 同口径），避免脏数据写进 CSS 变量。 */
 function isAccentHex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }
 
-// 将用户选择的图片压缩为适合做背景的数据 URL（控制 localStorage 体积）。
-function fileToSkinDataURL(file, maxDim, cb) {
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(img.width * scale));
-      c.height = Math.max(1, Math.round(img.height * scale));
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      cb(c.toDataURL('image/jpeg', 0.82));
-    };
-    img.onerror = () => cb(null);
-    img.src = reader.result;
-  };
-  reader.onerror = () => cb(null);
-  reader.readAsDataURL(file);
-}
-
 // ---------- 原生窗口标题栏颜色同步 ----------
 // WebView 内容里的 .topbar 用 --primary 渐变着色，而窗口标题栏由 Windows DWM 绘制。
-// #37：每次外观变化都上报当前生效的 --primary（含主题色/皮肤自动取色），保持同色。
+// #37：每次外观变化都上报当前生效的 --primary（主题色），保持同色。
 // CLI serve / 浏览器预览下没有原生窗口，请求失败静默忽略。
 function syncNativeTitlebar(hex, effective) {
   try {
@@ -7894,15 +7788,13 @@ function renderNetworkUI(hasUpdate, gate) {
   if (srcSel) srcSel.value = UPDATE_SOURCES[state.updateSource] ? state.updateSource : 'github';
   const intSel = $('set-update-interval');
   if (intSel) intSel.value = UPDATE_INTERVALS[state.updateInterval] ? state.updateInterval : 'daily';
-  // 总闸关闭 → 子项整体灰显 + 逐控件 disabled（值保留不清零）；TODO 项恒 disabled。
+  // 总闸关闭 → 子项整体灰显 + 逐控件 disabled（值保留不清零）。
   const box = $('set-network-subitems');
   if (box) box.classList.toggle('is-disabled', !on);
   ['set-update-check-enabled', 'set-update-source', 'set-update-interval', 'set-update-check-now'].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = !on;
   });
-  const todo = $('set-lyrics-remote-todo');
-  if (todo) todo.disabled = true;
   // 状态信息已迁至「关于」页（仅开启检测时可见），此处仅同步控制项。
 }
 

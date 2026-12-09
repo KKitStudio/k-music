@@ -546,35 +546,35 @@
           <span class="settings-tab-indicator" aria-hidden="true"></span>
           <button class="settings-tab active" type="button" data-tab="appearance">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
-            <span><strong>界面</strong><small>主题 配色 托盘</small></span>
+            <span><strong>界面</strong></span>
           </button>
           <button class="settings-tab" type="button" data-tab="library">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
-            <span><strong>曲库</strong><small>名称 目录 结构</small></span>
+            <span><strong>曲库</strong></span>
           </button>
           <button class="settings-tab" type="button" data-tab="import">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            <span><strong data-i18n="sources.title">曲源</strong><small>总览 重复 历史</small></span>
+            <span><strong data-i18n="sources.title">曲源</strong></span>
           </button>
           <button class="settings-tab" type="button" data-tab="plugins">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
-            <span><strong>插件</strong><small>自定义插件</small></span>
+            <span><strong>插件</strong></span>
           </button>
           <button class="settings-tab" type="button" data-tab="columns">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
-            <span><strong>列表</strong><small>显示列 列宽</small></span>
+            <span><strong>列表</strong></span>
           </button>
           <button class="settings-tab" type="button" data-tab="playback">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
-            <span><strong>播放</strong><small>自动播放 均衡器</small></span>
+            <span><strong>播放</strong></span>
           </button>
           <button class="settings-tab has-dot" type="button" data-tab="network">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z" /></svg>
-            <span><strong>联网</strong><small>总闸 更新检测</small></span>
+            <span><strong>联网</strong></span>
           </button>
           <button class="settings-tab has-dot" type="button" data-tab="about">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
-            <span><strong>关于</strong><small>版本 更新 配置</small></span>
+            <span><strong>关于</strong></span>
             <!-- FR-30：关于红点常驻（有更新且未升级就一直在），点开页面不熄灭。 -->
             <i id="update-dot-about" class="update-dot" hidden></i>
           </button>
@@ -586,28 +586,29 @@
             <div class="settings-section">
         <div class="appearance-block">
           <div class="ap-label">主题模式</div>
+          <div class="ap-subhint" id="ap-theme-hint"></div>
           <div class="seg" id="ap-theme-seg">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-theme="light">浅色</button>
             <button class="seg-btn" type="button" data-theme="system" title="随 Windows 系统的浅色/深色模式自动切换">跟随系统</button>
             <button class="seg-btn" type="button" data-theme="dark">深色</button>
           </div>
-          <div class="ap-subhint" id="ap-theme-hint"></div>
         </div>
         <!-- v0.20.8：主题风格与明暗正交，切换即时生效无需重启。 -->
         <div class="appearance-block">
           <div class="ap-label">主题风格</div>
+          <div class="ap-subhint">切换整体视觉风格；光层与潮光透明度固定。</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false">原野</button>
             <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true">光层</button>
             <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">潮光</button>
           </div>
-          <div class="ap-subhint">光层为静态渐变网格氛围；原野为中性实底、可调透明度；潮光透出桌面并带系统模糊 + 玻璃光泽。实时生效并自动保存。</div>
         </div>
         <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
         <div class="appearance-block" id="ap-bg-alpha-block">
           <div class="ap-label">界面透明度</div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint">调整界面透明度；仅原野主题可调，40% 为可读性下限。</div>
           <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-alpha="100">100%</button>
@@ -615,30 +616,30 @@
             <button type="button" class="seg-btn" data-alpha="60">60%</button>
             <button type="button" class="seg-btn" data-alpha="40">40%</button>
           </div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint">仅原野主题可调；数值越低桌面透出越多，40% 为可读性下限。</div>
         </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
           <div class="ap-label">配色</div>
+          <div class="ap-subhint">调整按钮、选中态与顶栏配色；左侧栏保持中性深底。</div>
           <div class="accent-row">
             <div class="swatches" id="ap-accent-swatches"></div>
             <label class="custom-color"><input type="color" id="ap-accent-custom" /> 自定义</label>
           </div>
-          <div class="ap-subhint">影响按钮、选中态、顶栏与左侧栏。</div>
         </div>
         <div class="appearance-block">
           <div class="ap-label">列表密度</div>
+          <div class="ap-subhint">调整列表行高与内边距。</div>
           <!-- 与上方「主题模式」同款分段控件，不再用下拉。 -->
           <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适（默认）</button>
             <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
           </div>
-          <div class="ap-subhint">调整曲库 / 列表行高与内边距，实时生效并自动保存，下次启动沿用。</div>
         </div>
         <!-- v0.20.13：歌词透明度 4 档分段（100/80/60/40），点按一次写入一次。 -->
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
+          <div class="ap-subhint">调整面板底色；文字始终不透明，40% 最透。</div>
           <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-opacity="100">100%</button>
@@ -646,25 +647,24 @@
             <button type="button" class="seg-btn" data-opacity="60">60%</button>
             <button type="button" class="seg-btn" data-opacity="40">40%</button>
           </div>
-          <div class="ap-subhint">只调整歌词与均衡器快捷面板底色，文字始终不透明；40% 最透、100% 完全不透明。</div>
         </div>
       </div>
 
         <div class="settings-section" id="ap-tray-section">
           <h4 data-i18n="settings.tray.title">窗口与托盘</h4>
           <div class="appearance-block">
+            <div class="ap-subhint" data-i18n="settings.tray.close_hint">关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。</div>
             <label class="switch-row">
               <span data-i18n="settings.tray.close">关闭时最小化到托盘</span>
               <input type="checkbox" id="ap-close-to-tray" />
             </label>
-            <div class="ap-subhint" data-i18n="settings.tray.close_hint">关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。</div>
           </div>
           <div class="appearance-block">
+            <div class="ap-subhint" data-i18n="settings.tray.minimize_hint">最小化主窗口时隐藏到托盘（任务栏按钮消失），仅托盘可唤回。</div>
             <label class="switch-row">
               <span data-i18n="settings.tray.minimize">最小化时隐藏到托盘</span>
               <input type="checkbox" id="ap-minimize-to-tray" />
             </label>
-            <div class="ap-subhint" data-i18n="settings.tray.minimize_hint">最小化主窗口时隐藏到托盘（任务栏按钮消失），仅托盘可唤回。</div>
           </div>
           <div class="ap-tray-hint" id="ap-tray-hint"></div>
         </div>
@@ -716,7 +716,7 @@
           </div>
         </div>
         <div class="lib-block-actions">
-          <button id="set-apply-scheme" class="md-btn primary" type="button">应用并重排</button>
+          <button id="set-apply-scheme" class="md-btn" type="button">应用并重排</button>
           <p class="modal-hint warn lib-warn-hint">整体移动 / 重命名文件，重组可暂停或回滚</p>
         </div>
       </div>
@@ -851,18 +851,39 @@
 
           </div><!-- /pane: import -->
 
+          <!-- 插件管理页：左栏插件列表 + 右栏竖排按钮；当前仅自定义插件一项。 -->
+          <div class="settings-pane" data-pane="plugins">
+
+            <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
+            <div class="plugin-global-actions" id="plugin-global-actions">
+              <button id="plugin-install" class="md-btn" type="button">安装插件</button>
+              <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
+              <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
+            </div>
+
+            <div class="settings-section plugin-block" id="plugin-block">
+              <div class="plugin-block-main">
+                <div id="plugin-list" class="plugin-list"></div>
+              </div>
+              <div class="plugin-block-actions">
+                <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
+                <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>
+              </div>
+            </div>
+          </div><!-- /pane: plugins -->
+
           <div class="settings-pane" data-pane="columns">
 
       <div class="settings-section" id="set-columns-section">
         <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选显示列，↑ / ↓ 调顺序，改动即存；默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
+        <p class="modal-hint">勾选显示列并用 ↑ / ↓ 调顺序；默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
         <ul id="col-config-list" class="col-config-list"></ul>
         <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
       </div>
 
       <div class="settings-section">
         <h4>歌曲列表列宽比例</h4>
-        <p class="modal-hint">拖动表头分隔线调整列宽，比例自动保存，下次启动恢复。</p>
+        <p class="modal-hint">拖动表头分隔线调整列宽。</p>
         <ul id="col-width-list" class="col-width-list"></ul>
         <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
       </div>
@@ -921,27 +942,6 @@
         </div>
       </div>
           </div><!-- /pane: playback -->
-
-          <!-- 插件管理页（L1 伪插件）：左栏插件列表 + 右栏竖排按钮；当前仅 NCM 转换器一项。 -->
-          <div class="settings-pane" data-pane="plugins">
-
-            <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
-            <div class="plugin-global-actions" id="plugin-global-actions">
-              <button id="plugin-install" class="md-btn" type="button">安装插件</button>
-              <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
-              <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
-            </div>
-
-            <div class="settings-section plugin-block" id="plugin-block">
-              <div class="plugin-block-main">
-                <div id="plugin-list" class="plugin-list"></div>
-              </div>
-              <div class="plugin-block-actions">
-                <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
-                <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>
-              </div>
-            </div>
-          </div><!-- /pane: plugins -->
 
           <!-- FR-30：联网设置页。默认全部关闭；总闸关闭时子项只灰显禁用、值保留不清零。 -->
           <div class="settings-pane" data-pane="network">

@@ -6880,15 +6880,14 @@ function radixAccent(hex, theme) {
 // UI STYLE：hex 不再硬编码复制，统一取自 radix.js 色表 9 阶（单一事实源）。
 // v0.15.5：色板按暖→冷重排；去掉纯灰 NEUTRAL，银灰 slate 改名「灰」，暖白 sand 色值不变。
 // radix.js::map() 对精确 hex 命中色系，低饱和灰预设不会被近似规则误判为 gray。
-// v0.20.6：色板首位新增「默认」（hex 空串 = 无主题色：出厂深底侧栏 #222/#191919 + CSS 默认蓝），
-// 同时移除「灰」slate——出厂深底观感取代之；slate 色阶保留在 radix.js 供自定义取色近似映射。
+// v0.21.25：删除独立「默认」圆点，蓝色即出厂默认（点击写空 accent，保留 CSS 默认蓝）。
+// 旧配置里的 #0090ff 仍按默认蓝回显，不强制重写；侧栏恒中性，不随主色变化。
 const ACCENT_PRESETS = [
-  { name: '默认', hex: '' },
   { name: '暖棕', hex: RADIX.SCALES.tomato.light[8], scale: 'tomato' },
   { name: '暖白', hex: RADIX.SCALES.sand.light[8], scale: 'sand' },
   { name: '绿', hex: RADIX.SCALES.green.light[8], scale: 'green' },
   { name: '青', hex: RADIX.SCALES.cyan.light[8], scale: 'cyan' },
-  { name: '蓝', hex: RADIX.SCALES.blue.light[8], scale: 'blue' },
+  { name: '蓝', hex: RADIX.SCALES.blue.light[8], scale: 'blue', default: true },
   { name: '紫', hex: RADIX.SCALES.violet.light[8], scale: 'violet' },
 ];
 
@@ -7225,21 +7224,23 @@ function renderAppearanceUI() {
     ACCENT_PRESETS.forEach((p) => {
       const el = document.createElement('button');
       el.className = 'swatch'; el.type = 'button'; el.title = p.name;
-      el.style.background = p.hex || '#222222'; // 「默认」色块用出厂深底示意（点击清空 accent）
+      el.style.background = p.hex;
       el.dataset.hex = p.hex;
       el.addEventListener('click', () => {
         const aa = loadAppearance();
-        aa.accent = p.hex;
+        aa.accent = p.default ? '' : p.hex;
         saveAppearance(aa); applyAppearance(); renderAppearanceUI();
       });
       sw.appendChild(el);
     });
   }
-  const curAccent = a.accent || '';
+  const curAccent = (a.accent || '').toLowerCase();
+  // 蓝色即默认：空 accent 与旧配置 #0090ff 都高亮蓝色，不额外制造「默认」圆点。
+  const isDefaultAccent = curAccent === '' || curAccent === '#0090ff';
   if (sw) sw.querySelectorAll('.swatch').forEach((el) => {
-    const isDefault = el.dataset.hex === '';
-    el.classList.toggle('active', isDefault ? curAccent === ''
-      : curAccent !== '' && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
+    const isBlue = el.dataset.hex.toLowerCase() === '#0090ff';
+    el.classList.toggle('active', isDefaultAccent ? isBlue
+      : curAccent === el.dataset.hex.toLowerCase());
   });
   const cc = $('ap-accent-custom');
   if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#0090ff';

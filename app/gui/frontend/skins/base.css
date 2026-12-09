@@ -1456,26 +1456,26 @@ html.has-accent {
 #settings-modal .settings-nav {
   position: relative;
   flex: none; width: 148px; padding: 12px 8px;
-  border-right: 1px solid var(--rail-line); background: var(--rail);
+  border-right: 1px solid var(--divider); background: var(--panel-bg-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
 }
 #settings-modal .settings-tab {
   position: relative; display: flex; align-items: center; gap: 11px;
   width: 100%; padding: 10px 12px; border: none; border-radius: 10px;
-  background: transparent; color: var(--rail-muted); cursor: pointer;
+  background: transparent; color: var(--text-soft); cursor: pointer;
   text-align: left; transition: background .15s, color .15s, box-shadow .15s;
 }
 #settings-modal .settings-tab svg { flex: none; width: 19px; height: 19px; opacity: .85; }
 #settings-modal .settings-tab span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #settings-modal .settings-tab strong { font-size: 13px; font-weight: 600; color: inherit; }
-#settings-modal .settings-tab:hover { background: var(--rail-hover); color: var(--rail-text); }
+#settings-modal .settings-tab:hover { background: var(--chip-bg); color: var(--text); }
 #settings-modal .settings-tab.active {
-  background: color-mix(in srgb, var(--primary) 12%, var(--rail));
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg-2));
   color: var(--primary);
   box-shadow: inset 0 0 0 0.5px var(--primary);
 }
 #settings-modal .settings-tab.active svg { opacity: 1; }
-/* v0.21.25：设置左导航与主 rail 共用中性深底（--rail），仅主色竖条贴左缘；只动 transform，reduce 放行见末尾豁免块。 */
+/* v0.21.26：设置左导航跟随面板底色（与主 rail 的中性深底解耦），仅主色竖条贴左缘；只动 transform，reduce 放行见末尾豁免块。 */
 #settings-modal .settings-tab-indicator {
   position: absolute; left: 2px; top: 0; width: 2px; height: var(--tab-h, 42px);
   background: var(--primary); border-radius: 2px; pointer-events: none; z-index: 1;

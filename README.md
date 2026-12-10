@@ -24,7 +24,7 @@
      ```
 
      首次编译需联网下载 crates.io 依赖，较慢属正常；
-  3. 产物为 `target/release/mt-gui.exe`（编译期自动把前端同步到 `dist/frontend`，从磁盘提供、不嵌入 exe），直接双击即可使用。
+  3. 产物为 `target/release/mt-gui.exe`（编译期自动把前端同步到 `dist/frontend`，从磁盘提供、不嵌入 exe），直接双击即可使用；官方打包脚本会把它改名为 `k_music.exe`。
 
 
 

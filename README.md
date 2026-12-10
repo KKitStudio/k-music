@@ -51,9 +51,9 @@
 
 ![主界面](screenshots/main.png)
 
-| 歌词面板 | 设置面板 |
+| 全屏歌词 | 设置面板 |
 |---|---|
-| ![歌词面板](screenshots/lyrics.png) | ![设置面板](screenshots/settings.png) |
+| ![全屏歌词](screenshots/lyrics-full.png) | ![设置面板](screenshots/settings.png) |
 
 ## 许可证与作者
 

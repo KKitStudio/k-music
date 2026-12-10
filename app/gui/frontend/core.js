@@ -79,7 +79,7 @@ const state = {
   library_config_compat: '',
   library_config_conflict: '',
   app_version: '',
-  // FR-30：联网四键（权威源 = /api/status 下发的 app 级 [ui]，默认全部关闭）。
+  // FR-30：更新检查三键 + 旧版总闸兼容位（权威源 = /api/status 下发的 app 级 [ui]）。
   networkEnabled: false,
   updateCheckEnabled: false,
   updateSource: 'github',
@@ -1045,10 +1045,14 @@ async function refreshStatus(prefetchedTracks) {
     // #34：左侧品牌区第二行显示编译期版本号，与窗口标题 / 设置·关于同源，升级版本自动跟随。
     const brandVer = $('brand-version');
     if (brandVer) brandVer.textContent = state.app_version ? 'v' + state.app_version : '';
-    // FR-30：联网四键。后端 sanitize() 已把枚举钳到已登记值，这里再兜一层：
-    // 未下发（老版本服务）一律保持「全部关闭」，绝不因字段缺失而隐式联网。
+    // v0.21.30：总闸 UI 已移除，network_enabled 仅作旧配置兼容：
+    // 旧配置「总闸关 + 子项开」不再隐式联网，改为落盘关闭自动检查。
     state.networkEnabled = data.network_enabled === true;
     state.updateCheckEnabled = data.update_check_enabled === true;
+    if (!state.networkEnabled && state.updateCheckEnabled) {
+      state.updateCheckEnabled = false;
+      saveNetworkPrefs({ update_check_enabled: false });
+    }
     // 当前仅登记 GitHub 一个更新源；未登记值一律回落 github。
     state.updateSource = data.update_source === 'github' ? 'github' : 'github';
     state.updateInterval = ['daily', 'weekly', 'monthly'].includes(data.update_check_interval)
@@ -1621,6 +1625,11 @@ window.addEventListener('resize', () => {
   // v0.16.14：设置弹窗打开时遮罩盖住整窗，标题栏空白区作为等价拖动把手（关闭按钮除外）。
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.detail > 1) return;
+    // v0.21.30：设置弹窗遮罩空白区也是拖动把手（BG_BLOCK 后面会排除 .modal-mask，需先放行）。
+    if (e.target instanceof Element && e.target.id === 'settings-modal') {
+      windowControl('drag');
+      return;
+    }
     if (e.target.closest('#settings-modal .settings-head')) {
       if (e.target.closest('button, input, select, textarea, a, label, [contenteditable]')) return;
       windowControl('drag');
@@ -5225,16 +5234,16 @@ function activateSettingsTab(key, opts) {
   syncSettingsNavIndicator();
   syncSettingsPagerFoot();
   if (settingsContentEl) settingsContentEl.scrollTop = 0;
+  // v0.21.30：所有入口（点击 / 滚轮 / PageUp / Ctrl+Tab / 方向键）统一在这里取数，
+  // 避免首次非点击进入插件页时 state.plugins 仍为空、误显示「未发现插件」。
+  if (target === 'import') refreshSourcesPage();
+  if (target === 'plugins') refreshPluginsPage();
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');
 if (settingsNav) settingsNav.setAttribute('role', 'tablist');
 settingsTabsEl.forEach((tab) => {
   tab.setAttribute('role', 'tab');
-  tab.addEventListener('click', () => {
-    if (tab.dataset.tab === 'import') refreshSourcesPage();
-    if (tab.dataset.tab === 'plugins') refreshPluginsPage();
-    activateSettingsTab(tab.dataset.tab);
-  });
+  tab.addEventListener('click', () => activateSettingsTab(tab.dataset.tab));
 });
 settingsPanesEl.forEach((pane) => pane.setAttribute('role', 'tabpanel'));
 // 固定高度下底部常驻页码与下一页名，短页不会出现「空白像没加载完」。
@@ -6645,16 +6654,19 @@ function pluginNcm() {
   return (state.plugins || []).find((p) => p.id === 'ncm') || null;
 }
 
-/** 渲染插件页：左栏列表 + 右栏按钮（依安装/启用状态切换文案与显隐）。 */
-function renderPluginsPage() {
+/** 渲染插件页：loading 态先给反馈，检测完成后再显示真实列表。 */
+function renderPluginsPage(opts) {
   const list = $('plugin-list');
   if (!list) return;
-  const p = pluginNcm();
+  const loading = !!(opts && opts.loading);
+  const p = loading ? null : pluginNcm();
   if (!p) {
     list.textContent = '';
     list.classList.add('plugin-empty');
     const empty = document.createElement('div');
-    empty.innerHTML = '<p>未发现插件</p><button class="md-btn" type="button" id="plugin-empty-install">安装插件</button>';
+    empty.innerHTML = loading
+      ? '<p>检测中…</p>'
+      : '<p>未发现插件</p><button class="md-btn" type="button" id="plugin-empty-install">安装插件</button>';
     list.appendChild(empty);
     const emptyInstall = $('plugin-empty-install');
     if (emptyInstall) emptyInstall.addEventListener('click', () => {
@@ -6708,10 +6720,11 @@ function renderPluginsPage() {
   // 原始 .ncm 留在源曲源，用户通过「更新曲源」/「处理散落 .ncm」显式转换。
 }
 
-/** 重取插件列表。v0.17.0：返回是否成功，供「重新检测」区分提示；失败不渲染、不假成功。 */
+/** 重取插件列表。v0.21.30：先显示「检测中…」，有结果后再落到真实列表 / 空状态。 */
 async function refreshPluginsPage() {
+  renderPluginsPage({ loading: true });
   const { data } = await api('/api/plugins');
-  if (!data || !data.ok) return false;
+  if (!data || !data.ok) { renderPluginsPage(); return false; }
   state.plugins = data.plugins || [];
   renderPluginsPage();
   return true;
@@ -7554,13 +7567,13 @@ function bindGroupDoubleClick(listId, view) {
   });
 }
 
-// ---------- FR-30：联网总闸 / 远程版本检测（本应用唯一联网点，默认全关） ----------
-// 设计约束（用户 2026-11-08 拍板）：
+// ---------- FR-30：版本更新检测（本应用唯一联网点，自动检查默认关闭） ----------
+// 设计约束（用户 2026-11-08 拍板，v0.21.30 精简总闸）：
 //   · 仅向 api.github.com 发起一次简单 GET，取 Release 元数据；不读 assets[]、不下载、不安装、不写盘。
 //   · 响应 256 KiB 流式上限 + 8s 硬超时 + 零自定义头；失败 / 404 / 限流 / 超限 / 非法 tag 一律静默。
 //   · 频率 = 启动触发 + 间隔节流（daily 24h / weekly 7d / monthly 滚动 30 天），无后台定时器、无轮询。
-//   · 总闸关闭时禁止一切非本机请求；子项值保留不清零，仅灰显禁用；关闭立即隐藏提示条与两个红点。
-//   · 设置红点持久已读（seenFor），关于红点在「本地版本 < 远端版本」期间常驻，查看页面不熄灭。
+//   · 自动检查只受 update_check_enabled 约束；「立即检查」由用户主动触发，可无视频率与自动开关。
+//   · 关闭自动检查立即隐藏提示条与两个红点；设置红点持久已读（seenFor），关于红点常驻至本地版本追平。
 //   · 缓存 / 已读标记 / 稍后状态放 localStorage，不污染 kqk-app.toml。
 const UPDATE_SOURCES = {
   github: {
@@ -7657,9 +7670,8 @@ let updateCheckInFlight = false;
  */
 async function checkForUpdate(opts) {
   const o = opts || {};
-  // A3：总闸是硬门禁。关闭时绝不发出任何非本机请求，子项值仍保留。
-  if (!state.networkEnabled || !state.updateCheckEnabled) {
-    if (o.manual) setNetHint('请先开启联网总闸与「是否允许新版本检测」');
+  // v0.21.30：自动检查只受 update_check_enabled 约束；manual 由用户主动触发，视为已授权。
+  if (!state.updateCheckEnabled && !o.manual) {
     return { ok: false, reason: 'disabled' };
   }
   const cache = readUpdateCache();
@@ -7719,9 +7731,9 @@ function applyUpdateUI() {
   const remote = String(cache.latestVersion || '');
   const cmp = (remote && local) ? compareVersions(remote, local) : null;
   const hasUpdate = cmp !== null && cmp > 0;
-  const gate = !!(state.networkEnabled && state.updateCheckEnabled);
+  const gate = !!state.updateCheckEnabled;
 
-  // 提示条：总闸关闭立即隐藏；「稍后」只在本次会话隐藏，重启按 A6 重现。
+  // 提示条：自动检查关闭立即隐藏；「稍后」只在本次会话隐藏，重启按 A6 重现。
   const bar = $('update-bar');
   const showBar = gate && hasUpdate && !state.updateBarDismissed;
   if (bar) bar.hidden = !showBar;
@@ -7773,23 +7785,13 @@ function renderAboutUpdateUI(hasUpdate, gate) {
 }
 
 function renderNetworkUI(hasUpdate, gate) {
-  const on = !!state.networkEnabled;
-  const toggle = $('set-network-enabled');
-  if (toggle) toggle.checked = on;
   const sub = $('set-update-check-enabled');
   if (sub) sub.checked = !!state.updateCheckEnabled;
   const srcSel = $('set-update-source');
   if (srcSel) srcSel.value = UPDATE_SOURCES[state.updateSource] ? state.updateSource : 'github';
   const intSel = $('set-update-interval');
   if (intSel) intSel.value = UPDATE_INTERVALS[state.updateInterval] ? state.updateInterval : 'daily';
-  // 总闸关闭 → 子项整体灰显 + 逐控件 disabled（值保留不清零）。
-  const box = $('set-network-subitems');
-  if (box) box.classList.toggle('is-disabled', !on);
-  ['set-update-check-enabled', 'set-update-source', 'set-update-interval', 'set-update-check-now'].forEach((id) => {
-    const el = $(id);
-    if (el) el.disabled = !on;
-  });
-  // 状态信息已迁至「关于」页（仅开启检测时可见），此处仅同步控制项。
+  // v0.21.30：总闸已移除，控件不再灰显；关闭自动检查只隐藏提示与红点。
 }
 
 function saveNetworkPrefs(patch) {
@@ -7798,7 +7800,7 @@ function saveNetworkPrefs(patch) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   }).then(({ data }) => {
-    if (!data || !data.ok) setHint((data && data.error) || '保存联网偏好失败');
+    if (!data || !data.ok) setHint((data && data.error) || '保存更新偏好失败');
   }).catch(() => {});
 }
 
@@ -7833,22 +7835,13 @@ function openExternal(url) {
 }
 
 function initUpdateEvents() {
-  const master = $('set-network-enabled');
-  if (master) master.addEventListener('change', (e) => {
-    state.networkEnabled = !!e.target.checked;
-    // A3：关闭总闸立即隐藏提示条与两个红点；开启总闸**不自动打开**检测子项。
-    applyUpdateUI();
-    saveNetworkPrefs({ network_enabled: state.networkEnabled });
-    setNetHint('');
-    // 总闸 + 子项都已开启时按正常节流规则尝试一次（不会绕过频率、不会在关闭态发请求）。
-    if (state.networkEnabled && state.updateCheckEnabled) checkForUpdate({});
-  });
   const sub = $('set-update-check-enabled');
   if (sub) sub.addEventListener('change', (e) => {
     state.updateCheckEnabled = !!e.target.checked;
     applyUpdateUI();
     saveNetworkPrefs({ update_check_enabled: state.updateCheckEnabled });
-    if (state.networkEnabled && state.updateCheckEnabled) checkForUpdate({});
+    setNetHint('');
+    if (state.updateCheckEnabled) checkForUpdate({});
   });
   const src = $('set-update-source');
   if (src) src.addEventListener('change', (e) => {
@@ -7903,8 +7896,8 @@ function startUpdateCheckOnce() {
   applyUpdateUI();
   if (updateStartupChecked) return;
   updateStartupChecked = true;
-  // refreshStatus() 已读回 [ui]；只有总闸 + 子项都开才发请求，异步不阻塞首屏。
-  if (state.networkEnabled && state.updateCheckEnabled) checkForUpdate({});
+  // refreshStatus() 已读回 [ui]；仅自动检查开启时才发请求，异步不阻塞首屏。
+  if (state.updateCheckEnabled) checkForUpdate({});
 }
 
 // ---------- 初始化 ----------
@@ -7930,7 +7923,7 @@ window.KQK.boot = function boot() {
   // 等窗口材质 IPC 完成并绘制首帧即可显示，数据随后填充，缩短点击到出界面的空窗。
   notifyFirstFramePainted();
   loadAbout();
-  // FR-30：联网页交互绑定先于 refreshStatus()，保证读回 [ui] 后所有投射函数都已就绪。
+  // FR-30：更新页交互绑定先于 refreshStatus()，保证读回 [ui] 后所有投射函数都已就绪。
   initUpdateEvents();
   renderNetworkUI();
   // FR-24：侧栏 / 音量交互绑定与初始状态（refreshStatus 读回配置后会再投射一次）。

@@ -540,7 +540,7 @@
         </div>
         <div class="settings-head-pager" aria-hidden="true">
           <span id="settings-pager-page">1 / 8</span>
-          <span class="pager-next" id="settings-pager-next">继续向下 · 曲库</span>
+          <span class="pager-next" id="settings-pager-next">继续向下 · 播放</span>
         </div>
         <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" title="关闭">关闭</button>
       </div>
@@ -551,6 +551,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
             <span><strong>界面</strong></span>
           </button>
+          <button class="settings-tab" type="button" data-tab="playback" title="播放">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
+            <span><strong>播放</strong></span>
+          </button>
           <button class="settings-tab" type="button" data-tab="library" title="曲库">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
             <span><strong>曲库</strong></span>
@@ -559,21 +563,17 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
             <span><strong data-i18n="sources.title">曲源</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="plugins" title="插件">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
-            <span><strong>插件</strong></span>
-          </button>
           <button class="settings-tab" type="button" data-tab="columns" title="列表">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
             <span><strong>列表</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="playback" title="播放">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
-            <span><strong>播放</strong></span>
+          <button class="settings-tab" type="button" data-tab="plugins" title="插件">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
+            <span><strong>插件</strong></span>
           </button>
-          <button class="settings-tab has-dot" type="button" data-tab="network" title="联网">
+          <button class="settings-tab has-dot" type="button" data-tab="network" title="更新">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z" /></svg>
-            <span><strong>联网</strong></span>
+            <span><strong>更新</strong></span>
           </button>
           <button class="settings-tab has-dot" type="button" data-tab="about" title="关于">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
@@ -589,7 +589,6 @@
             <div class="settings-section">
         <div class="appearance-block">
           <div class="ap-label">主题模式</div>
-          <div class="ap-subhint" id="ap-theme-hint"></div>
           <div class="seg" id="ap-theme-seg">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-theme="light">浅色</button>
@@ -600,7 +599,6 @@
         <!-- v0.20.8：主题风格与明暗正交，切换即时生效无需重启。 -->
         <div class="appearance-block">
           <div class="ap-label">主题风格</div>
-          <div class="ap-subhint" title="光层与潮光透明度固定">切换整体视觉风格。</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false">原野</button>
@@ -611,7 +609,7 @@
         <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
         <div class="appearance-block" id="ap-bg-alpha-block">
           <div class="ap-label">窗口背景不透明度</div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint" title="40% 为可读性下限">仅原野主题可调，其它风格固定。</div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint" title="40% 为可读性下限">仅原野主题可调</div>
           <div class="seg" id="ap-bg-alpha-seg" aria-label="窗口背景不透明度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-alpha="100">100%</button>
@@ -623,26 +621,14 @@
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
           <div class="ap-label">配色</div>
-          <div class="ap-subhint">调整按钮、选中态与顶栏配色；左侧栏保持中性深底。</div>
           <div class="accent-row">
             <div class="swatches" id="ap-accent-swatches"></div>
             <label class="custom-color"><input type="color" id="ap-accent-custom" /> 自定义</label>
           </div>
         </div>
-        <div class="appearance-block">
-          <div class="ap-label">列表密度</div>
-          <div class="ap-subhint">调整列表行高与内边距。</div>
-          <!-- 与上方「主题模式」同款分段控件，不再用下拉。 -->
-          <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
-            <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适</button>
-            <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
-          </div>
-        </div>
         <!-- v0.20.13：歌词透明度 4 档分段（100/80/60/40），点按一次写入一次。 -->
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
-          <div class="ap-subhint">调整面板底色；文字始终不透明，40% 最透。</div>
           <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-opacity="100">100%</button>
@@ -651,10 +637,17 @@
             <button type="button" class="seg-btn" data-opacity="40">40%</button>
           </div>
         </div>
+        <div class="appearance-block">
+          <div class="ap-label">列表密度</div>
+          <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适</button>
+            <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
+          </div>
+        </div>
       </div>
 
         <div class="settings-section" id="ap-tray-section">
-          <h4 data-i18n="settings.tray.title">窗口与托盘</h4>
           <div class="appearance-block">
             <div class="ap-label" id="ap-close-action-label" data-i18n="settings.tray.close">关闭窗口时</div>
             <div class="seg" id="ap-close-action-seg" role="group" aria-labelledby="ap-close-action-label">
@@ -662,7 +655,6 @@
               <button class="seg-btn active" type="button" data-close-action="tray" data-i18n="settings.tray.close_tray">最小化到托盘</button>
               <button class="seg-btn" type="button" data-close-action="exit" data-i18n="settings.tray.close_exit">退出程序</button>
             </div>
-            <div class="ap-subhint" data-i18n="settings.tray.close_hint">× / Alt+F4 / 任务栏右键关闭均适用</div>
             <input type="checkbox" id="ap-close-to-tray" hidden />
           </div>
           <div class="appearance-block">
@@ -672,12 +664,65 @@
               <button class="seg-btn active" type="button" data-min-action="taskbar" data-i18n="settings.tray.min_taskbar">保留任务栏</button>
               <button class="seg-btn" type="button" data-min-action="tray" data-i18n="settings.tray.min_tray">隐藏到托盘</button>
             </div>
-            <div class="ap-subhint" data-i18n="settings.tray.minimize_hint">隐藏到托盘后仅托盘可唤回</div>
             <input type="checkbox" id="ap-minimize-to-tray" hidden />
           </div>
           <div class="ap-tray-hint" id="ap-tray-hint"></div>
         </div>
           </div><!-- /pane: appearance -->
+
+          <div class="settings-pane" data-pane="playback">
+
+      <div class="settings-section" id="autoplay-on-start-section">
+        <h4>启动后自动播放</h4>
+        <p class="modal-hint">开启后启动即从上次歌曲开头播放；关闭时只恢复队列、不出声。</p>
+        <label class="copy-opt"><input id="set-auto-play-on-start" type="checkbox" /> 启动后自动播放上次歌曲</label>
+      </div>
+
+      <div class="settings-section">
+        <h4>自动播放列表歌曲数上限</h4>
+        <p class="modal-hint">曲库 / 专辑 / 歌手页按列表顺序生成临时队列，最多 <b>n</b> 首（1–200），下次播放生效。</p>
+        <details class="hint-detail">
+          <summary>作用范围说明</summary>
+          <p class="modal-hint">
+            该数值<b>只影响自动生成的播放列表</b>：不会改动任何播放列表的内容、列表行数或导出文件；
+            用户自己创建的有名播放列表始终按其全量曲目播放。<br />
+            修改后，<b>下一次</b>触发播放时才生效，当前正在播放的列表不变。<br />
+            <b>双击左侧二级列表（专辑 / 歌手 / 播放列表）会播放该列表全量曲目，不受此上限约束</b>（FR-24 新增入口）。
+          </p>
+        </details>
+        <div class="playback-count-row">
+          <label for="set-auto-count">最多列入</label>
+          <input id="set-auto-count" class="playback-count-input" type="number" min="1" max="200" step="1" value="20" />
+          <span>首</span>
+          <!-- v0.20.1：「应用」按钮移除，输入失焦即存（clamp 复用） -->
+        </div>
+        <p class="modal-hint" id="set-auto-count-hint"></p>
+      </div>
+
+      <div class="settings-section" id="eq-section">
+        <h4>均衡器</h4>
+        <div class="eq-switches">
+          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
+          <div class="eq-preset-row">
+            <label for="eq-preset">预设</label>
+            <select id="eq-preset" class="eq-select"></select>
+          </div>
+        </div>
+        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
+        <div id="eq-analysis-status" class="eq-analysis-status"></div>
+        <div class="eq-bands" id="eq-bands"></div>
+        <div class="eq-preamp-row">
+          <label for="eq-preamp">前级</label>
+          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" title="前级增益" />
+          <span id="eq-preamp-value">0 dB</span>
+        </div>
+        <div class="eq-actions">
+          <!-- v0.20.1：「应用」删除——滑块拖动本就实时 applyEqGains + saveEqPrefs，按钮为纯冗余 -->
+          <button id="eq-reset" class="md-btn" type="button">重置</button>
+          <button id="eq-reanalyze" class="md-btn" type="button">重新分析</button>
+        </div>
+      </div>
+          </div><!-- /pane: playback -->
 
           <div class="settings-pane" data-pane="library">
 
@@ -860,6 +905,23 @@
 
           </div><!-- /pane: import -->
 
+          <div class="settings-pane" data-pane="columns">
+
+      <div class="settings-section" id="set-columns-section">
+        <h4>歌曲列表显示项</h4>
+        <p class="modal-hint">勾选显示列并用 ↑ / ↓ 调顺序；默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
+        <ul id="col-config-list" class="col-config-list"></ul>
+        <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
+      </div>
+
+      <div class="settings-section">
+        <h4>歌曲列表列宽比例</h4>
+        <p class="modal-hint">拖动表头分隔线调整列宽。</p>
+        <ul id="col-width-list" class="col-width-list"></ul>
+        <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
+      </div>
+          </div><!-- /pane: columns -->
+
           <!-- 插件管理页：标题行放全局操作，插件条目与单项操作共用同一右栏。 -->
           <div class="settings-pane" data-pane="plugins">
             <div class="settings-section plugin-block" id="plugin-block">
@@ -881,83 +943,12 @@
             </div>
           </div><!-- /pane: plugins -->
 
-          <div class="settings-pane" data-pane="columns">
-
-      <div class="settings-section" id="set-columns-section">
-        <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选显示列并用 ↑ / ↓ 调顺序；默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
-        <ul id="col-config-list" class="col-config-list"></ul>
-        <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
-      </div>
-
-      <div class="settings-section">
-        <h4>歌曲列表列宽比例</h4>
-        <p class="modal-hint">拖动表头分隔线调整列宽。</p>
-        <ul id="col-width-list" class="col-width-list"></ul>
-        <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
-      </div>
-          </div><!-- /pane: columns -->
-
-          <div class="settings-pane" data-pane="playback">
-
-      <div class="settings-section" id="autoplay-on-start-section">
-        <h4>启动后自动播放</h4>
-        <p class="modal-hint">开启后启动即从上次歌曲开头播放；关闭时只恢复队列、不出声。</p>
-        <label class="copy-opt"><input id="set-auto-play-on-start" type="checkbox" /> 启动后自动播放上次歌曲</label>
-      </div>
-
-      <div class="settings-section">
-        <h4>自动播放列表歌曲数上限</h4>
-        <p class="modal-hint">曲库 / 专辑 / 歌手页按列表顺序生成临时队列，最多 <b>n</b> 首（1–200），下次播放生效。</p>
-        <details class="hint-detail">
-          <summary>作用范围说明</summary>
-          <p class="modal-hint">
-            该数值<b>只影响自动生成的播放列表</b>：不会改动任何播放列表的内容、列表行数或导出文件；
-            用户自己创建的有名播放列表始终按其全量曲目播放。<br />
-            修改后，<b>下一次</b>触发播放时才生效，当前正在播放的列表不变。<br />
-            <b>双击左侧二级列表（专辑 / 歌手 / 播放列表）会播放该列表全量曲目，不受此上限约束</b>（FR-24 新增入口）。
-          </p>
-        </details>
-        <div class="playback-count-row">
-          <label for="set-auto-count">最多列入</label>
-          <input id="set-auto-count" class="playback-count-input" type="number" min="1" max="200" step="1" value="20" />
-          <span>首</span>
-          <!-- v0.20.1：「应用」按钮移除，输入失焦即存（clamp 复用） -->
-        </div>
-        <p class="modal-hint" id="set-auto-count-hint"></p>
-      </div>
-
-      <div class="settings-section" id="eq-section">
-        <h4>均衡器</h4>
-        <div class="eq-switches">
-          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
-          <div class="eq-preset-row">
-            <label for="eq-preset">预设</label>
-            <select id="eq-preset" class="eq-select"></select>
-          </div>
-        </div>
-        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
-        <div id="eq-analysis-status" class="eq-analysis-status"></div>
-        <div class="eq-bands" id="eq-bands"></div>
-        <div class="eq-preamp-row">
-          <label for="eq-preamp">前级</label>
-          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" title="前级增益" />
-          <span id="eq-preamp-value">0 dB</span>
-        </div>
-        <div class="eq-actions">
-          <!-- v0.20.1：「应用」删除——滑块拖动本就实时 applyEqGains + saveEqPrefs，按钮为纯冗余 -->
-          <button id="eq-reset" class="md-btn" type="button">重置</button>
-          <button id="eq-reanalyze" class="md-btn" type="button">重新分析</button>
-        </div>
-      </div>
-          </div><!-- /pane: playback -->
-
-          <!-- FR-30：联网设置页。默认全部关闭；总闸关闭时子项只灰显禁用、值保留不清零。 -->
+          <!-- FR-30：更新设置页。自动检查默认关闭；「立即检查」由用户主动触发。 -->
           <div class="settings-pane" data-pane="network">
 
             <div class="settings-section">
-              <h4>联网总闸</h4>
-              <p class="modal-hint">默认<b>不联网</b>；开总闸后还需单独打开「新版本检测」才会请求。</p>
+              <h4>版本更新</h4>
+              <p class="modal-hint">默认关闭自动检查；开启后启动时检查一次，按所选频率节流，不后台轮询。</p>
               <details class="hint-detail">
                 <summary>联网范围说明</summary>
                 <p class="modal-hint">
@@ -966,18 +957,14 @@
                   <b>不上传任何曲库、机器或个人信息</b>；程序<b>不会自动下载或安装</b>任何文件，只提供下载链接由你自行决定。
                 </p>
               </details>
-              <label class="net-toggle-row" for="set-network-enabled">
-                <input id="set-network-enabled" type="checkbox" />
-                <span>允许联网功能</span>
+              <label class="net-toggle-row" for="set-update-check-enabled">
+                <input id="set-update-check-enabled" type="checkbox" />
+                <span>启动后自动检查</span>
               </label>
             </div>
 
             <div class="settings-section" id="set-network-subitems">
-              <h4>版本更新检测</h4>
-              <label class="net-toggle-row" for="set-update-check-enabled">
-                <input id="set-update-check-enabled" type="checkbox" />
-                <span>是否允许新版本检测</span>
-              </label>
+              <h4>检查设置</h4>
               <div class="net-field-row">
                 <label>更新源</label>
                 <span class="settings-value">GitHub 正式 Release</span>
@@ -991,7 +978,6 @@
                   <option value="monthly">每月（30 天）</option>
                 </select>
               </div>
-              <p class="modal-hint">启动后触发 + 间隔节流，不后台轮询；总闸关闭时本区灰显、值保留。</p>
             </div>
 
             <div class="settings-section">

@@ -764,11 +764,14 @@ html.skin-modern #settings-modal .appearance-block > .ap-label{grid-area:label;m
 html.skin-modern #settings-modal .appearance-block > .ap-subhint{grid-area:hint;margin:0;max-width:54ch;font-size:12px;line-height:1.6;color:var(--text-soft);opacity:1}
 html.skin-modern #settings-modal .appearance-block > .seg,
 html.skin-modern #settings-modal .appearance-block > .accent-row{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:block;padding:0;margin:0 0 16px;border-top:none}
+html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:grid;grid-template-columns:200px minmax(0,1fr);
+  grid-template-areas:"label ctrl";column-gap:20px;align-items:center;padding:0;margin:0 0 16px;border-top:none}
+html.skin-modern #settings-modal #ap-tray-section .appearance-block > .ap-label{grid-area:label;margin:0;padding:0}
+html.skin-modern #settings-modal #ap-tray-section .appearance-block > .seg{grid-area:ctrl;justify-self:start}
 html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:200px minmax(0,1fr);
   column-gap:20px;align-items:center;font-size:13px;font-weight:600;color:var(--text)}
 html.skin-modern #settings-modal #ap-tray-section .switch-row input[type="checkbox"]{justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .ap-subhint{margin:4px 0 0;padding-left:220px;max-width:66ch}
+html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{margin:4px 0 0;padding-left:220px;max-width:66ch;font-size:12px;color:var(--text-soft)}
 
 /* 按钮并入标题行 */
 html.skin-modern #settings-modal .src-block,
@@ -876,7 +879,8 @@ html.skin-modern #settings-modal .settings-content{padding:14px 18px 18px}
 html.skin-modern #settings-modal .appearance-block{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
 html.skin-modern #settings-modal .appearance-block > .ap-subhint{max-width:100%}
 html.skin-modern #settings-modal #ap-tray-section .switch-row{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
-html.skin-modern #settings-modal #ap-tray-section .ap-subhint{padding-left:calc(var(--label-col) + 14px);max-width:100%}
+html.skin-modern #settings-modal #ap-tray-section .appearance-block{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
+html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{padding-left:calc(var(--label-col) + 14px);max-width:100%}
 html.skin-modern #settings-modal #src-filter-block .src-block-main{grid-template-columns:var(--label-col) 140px;column-gap:14px}
 html.skin-modern #settings-modal #src-filter-block .filter-input{width:140px}
 html.skin-modern #settings-modal .col-config-list,
@@ -905,7 +909,8 @@ html.skin-modern #settings-modal .scheme-options label.is-checked{background:col
   border-color:color-mix(in srgb,var(--primary) 45%,var(--divider));box-shadow:none;margin-left:0}
 
 /* 插件页：标题行 + 单行插件条目 + 同一操作列，不再空乱 */
-html.skin-modern #settings-modal .plugin-block-head{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;margin-bottom:12px}
+html.skin-modern #settings-modal .plugin-block-head{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;
+  padding-bottom:10px;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);margin-bottom:12px}
 html.skin-modern #settings-modal .plugin-block-head h4{margin:0}
 html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content:flex-end}
 @media (min-width:1001px){

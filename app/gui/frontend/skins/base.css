@@ -1263,24 +1263,26 @@ input[type="radio"], input[type="checkbox"] {
 .ncm-list .ncm-name { font-size: 14px; font-weight: 500; word-break: break-all; }
 .ncm-list .ncm-path { grid-column: 2; font-size: 12px; color: var(--text-soft); word-break: break-all; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
 
-/* ---------- 歌曲列表显示项配置 ---------- */
+/* ---------- 歌曲列表显示项配置（v0.21.31：融合列宽比例，握把拖拽调序 + 占比条） ---------- */
 .col-config-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--divider); border-radius: 10px; overflow: hidden; }
 .col-config-list li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--divider) 60%, transparent); }
 .col-config-list li:last-child { border-bottom: none; }
 .col-config-list .col-label { flex: 1; font-size: 14px; }
 .col-config-list .col-vis { width: 16px; height: 16px; accent-color: var(--primary); }
-.col-config-list .col-move { width: 30px; height: 28px; padding: 0; font-size: 14px; line-height: 1; }
-.col-config-list .col-move:disabled { opacity: .3; cursor: not-allowed; }
+/* 六点握把：拖拽调序的行首把手（键盘可达：tabindex + Alt+↑/↓） */
+.col-config-list .col-drag { flex: none; width: 20px; text-align: center; font-size: 13px; line-height: 1; color: var(--text-soft); cursor: grab; user-select: none; touch-action: none; border-radius: 4px; }
+.col-config-list .col-drag:hover { color: var(--text); background: var(--chip-bg); }
+.col-config-list .col-drag:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.col-config-list li.is-dragging { opacity: .6; z-index: 1; position: relative; }
+.col-config-list li.is-hidden-col .col-label,
+.col-config-list li.is-hidden-col .col-bar,
+.col-config-list li.is-hidden-col .col-pct { opacity: .45; }
+/* 融合自旧「列宽比例」列表的占比条与百分比 */
+.col-config-list .col-bar { flex: 1; max-width: 220px; height: 6px; border-radius: 999px; background: var(--chip-bg); overflow: hidden; }
+.col-config-list .col-bar i { display: block; height: 100%; background: var(--primary); border-radius: 999px; }
+.col-config-list .col-pct { flex: none; width: 52px; text-align: right; font-size: 13px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
 
-/* 设置 → 播放：自动播放列表上限 n */
-.playback-count-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
-.playback-count-row label { color: var(--text-soft); }
-.playback-count-input {
-  width: 92px; height: 34px; padding: 0 10px; font-size: 14px;
-  border: 1px solid var(--divider); border-radius: 8px;
-  background: var(--surface); color: var(--text);
-}
-.playback-count-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+/* 设置 → 播放：自动播放列表上限 n（v0.21.31 设置项已删除，样式留作历史注释可移除） */
 
 /* v0.18.0 b 级：设置 → 播放 → 均衡器（10 段图示 EQ，全部走现有 CSS 令牌） */
 /* v0.18.3：自动开关在左、预设/重置在右同排；自动开启时预设灰显禁用。 */
@@ -1332,17 +1334,7 @@ input[type="radio"], input[type="checkbox"] {
 /* v0.21.12：自动套用开启 = 功能态主色，优先级高于抽屉态弱字色（两者可并存）。 */
 #btn-eq.eq-auto-on, #btn-eq.eq-auto-on.is-active { color: var(--primary); }
 
-/* ---------- 列宽比例显示 ---------- */
-.col-width-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--divider); border-radius: 10px; overflow: hidden; }
-.col-width-list li {
-  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
-}
-.col-width-list li:last-child { border-bottom: none; }
-.col-width-list .col-label { flex: none; width: 72px; font-size: 14px; }
-.col-width-list .col-bar { flex: 1; height: 6px; border-radius: 999px; background: var(--chip-bg); overflow: hidden; }
-.col-width-list .col-bar i { display: block; height: 100%; background: var(--primary); border-radius: 999px; }
-.col-width-list .col-pct { flex: none; width: 52px; text-align: right; font-size: 13px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+/* ---------- 列宽比例显示：v0.21.31 已融合进 .col-config-list 单列表，样式并入其上，此处仅留注释 ---------- */
 
 /* ============================================================
    外观设置（主题 / 换肤）UI
@@ -2232,9 +2224,9 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* v0.16.14：曲库信息块 —— 标题「曲库信息」+ 两行左标签/控件、右按钮同行对齐 */
 #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block { display: block; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4 { margin: 0 0 12px; }
-/* v0.21.24：紧凑键值表——标签 76px / 内容 / 操作 100px，标题保留；无操作行的内容跨列。 */
+/* v0.21.31：标签列统一严格 200px（原 76px），与界面页 appearance-block 同源；modern 皮肤覆写同口径。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row {
-  display: grid; grid-template-columns: 76px minmax(0, 1fr) 100px; gap: 10px;
+  display: grid; grid-template-columns: 200px minmax(0, 1fr) 100px; gap: 10px;
   align-items: center; margin-bottom: 10px;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row:last-child { margin-bottom: 0; }

@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const FILE_NAME: &str = "playstate.json";
-/// 队列最大长度（与 `auto_playlist_count` 上限一致；有名列表全量可能更长，故放宽到 5000）。
+/// 队列最大长度（v0.21.31 起 auto_playlist_count 上限 999，仍被 5000 覆盖；有名列表全量可能更长）。
 const MAX_QUEUE_LEN: usize = 5000;
 
 pub fn state_path(cfg: &Config) -> PathBuf {

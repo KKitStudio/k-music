@@ -477,7 +477,7 @@
         <div class="directory-picker">
           <input id="wiz-name-input" type="text" autocomplete="off" placeholder="给本曲库起个名字（便于区分多个曲库）" />
         </div>
-        <label class="copy-opt"><input id="wiz-eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
+        <label class="copy-opt"><input id="wiz-eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征</label>
       </div>
 
       <div class="wizard-step" data-step="2" hidden>
@@ -666,38 +666,20 @@
             </div>
             <input type="checkbox" id="ap-minimize-to-tray" hidden />
           </div>
-          <div class="ap-tray-hint" id="ap-tray-hint"></div>
         </div>
           </div><!-- /pane: appearance -->
 
           <div class="settings-pane" data-pane="playback">
 
+      <!-- v0.21.31：播放/更新/关于子页行式统一为界面页同款两列网格（标签列 200px 左、控件右）。 -->
       <div class="settings-section" id="autoplay-on-start-section">
-        <h4>启动后自动播放</h4>
-        <p class="modal-hint">开启后启动即从上次歌曲开头播放；关闭时只恢复队列、不出声。</p>
-        <label class="copy-opt"><input id="set-auto-play-on-start" type="checkbox" /> 启动后自动播放上次歌曲</label>
+        <div class="appearance-block">
+          <div class="ap-label"><label for="set-auto-play-on-start">启动后自动播放</label></div>
+          <label class="copy-opt"><input id="set-auto-play-on-start" type="checkbox" /> 启动后自动播放上次歌曲</label>
+        </div>
       </div>
 
-      <div class="settings-section">
-        <h4>自动播放列表歌曲数上限</h4>
-        <p class="modal-hint">曲库 / 专辑 / 歌手页按列表顺序生成临时队列，最多 <b>n</b> 首（1–200），下次播放生效。</p>
-        <details class="hint-detail">
-          <summary>作用范围说明</summary>
-          <p class="modal-hint">
-            该数值<b>只影响自动生成的播放列表</b>：不会改动任何播放列表的内容、列表行数或导出文件；
-            用户自己创建的有名播放列表始终按其全量曲目播放。<br />
-            修改后，<b>下一次</b>触发播放时才生效，当前正在播放的列表不变。<br />
-            <b>双击左侧二级列表（专辑 / 歌手 / 播放列表）会播放该列表全量曲目，不受此上限约束</b>（FR-24 新增入口）。
-          </p>
-        </details>
-        <div class="playback-count-row">
-          <label for="set-auto-count">最多列入</label>
-          <input id="set-auto-count" class="playback-count-input" type="number" min="1" max="200" step="1" value="20" />
-          <span>首</span>
-          <!-- v0.20.1：「应用」按钮移除，输入失焦即存（clamp 复用） -->
-        </div>
-        <p class="modal-hint" id="set-auto-count-hint"></p>
-      </div>
+      <!-- v0.21.31：「自动播放列表歌曲数上限」设置项已删除；配置文件 [ui].auto_playlist_count（1–999）是唯一入口，改后重启生效。 -->
 
       <div class="settings-section" id="eq-section">
         <h4>均衡器</h4>
@@ -708,7 +690,7 @@
             <select id="eq-preset" class="eq-select"></select>
           </div>
         </div>
-        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
+        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征</label>
         <div id="eq-analysis-status" class="eq-analysis-status"></div>
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
@@ -907,17 +889,11 @@
 
           <div class="settings-pane" data-pane="columns">
 
+      <!-- v0.21.31：显示项与列宽比例融合为一张列表（勾选显示 + 六点握把拖拽调序 + 宽度条），id 保留作断言锚点。 -->
       <div class="settings-section" id="set-columns-section">
         <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选显示列并用 ↑ / ↓ 调顺序；默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
+        <p class="modal-hint">勾选显示列，按住行首 ⠿ 拖动调顺序（键盘 Alt+↑/↓ 亦可）；列宽拖表头分隔线调整，右侧为当前占比。默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
         <ul id="col-config-list" class="col-config-list"></ul>
-        <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
-      </div>
-
-      <div class="settings-section">
-        <h4>歌曲列表列宽比例</h4>
-        <p class="modal-hint">拖动表头分隔线调整列宽。</p>
-        <ul id="col-width-list" class="col-width-list"></ul>
         <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
       </div>
           </div><!-- /pane: columns -->
@@ -947,31 +923,23 @@
           <div class="settings-pane" data-pane="network">
 
             <div class="settings-section">
-              <h4>版本更新</h4>
-              <p class="modal-hint">默认关闭自动检查；开启后启动时检查一次，按所选频率节流，不后台轮询。</p>
-              <details class="hint-detail">
-                <summary>联网范围说明</summary>
-                <p class="modal-hint">
-                  当前唯一联网点是启动时向 <code>api.github.com</code> 发起一次 <b>只读</b> GET，
-                  获取 GitHub 正式 Release 的版本元数据（单次响应上限 256 KiB、8 秒超时、无重试、无后台轮询）。
-                  <b>不上传任何曲库、机器或个人信息</b>；程序<b>不会自动下载或安装</b>任何文件，只提供下载链接由你自行决定。
-                </p>
-              </details>
-              <label class="net-toggle-row" for="set-update-check-enabled">
-                <input id="set-update-check-enabled" type="checkbox" />
-                <span>启动后自动检查</span>
-              </label>
+              <div class="appearance-block">
+                <div class="ap-label">启动后自动检查</div>
+                <label class="net-toggle-row" for="set-update-check-enabled">
+                  <input id="set-update-check-enabled" type="checkbox" />
+                  <span>默认关闭；开启后启动时检查一次，按所选频率节流，不后台轮询</span>
+                </label>
+              </div>
             </div>
 
             <div class="settings-section" id="set-network-subitems">
-              <h4>检查设置</h4>
-              <div class="net-field-row">
-                <label>更新源</label>
+              <div class="appearance-block">
+                <div class="ap-label">更新源</div>
                 <span class="settings-value">GitHub 正式 Release</span>
                 <select id="set-update-source" hidden><option value="github">GitHub</option></select>
               </div>
-              <div class="net-field-row">
-                <label for="set-update-interval">检查频率</label>
+              <div class="appearance-block">
+                <div class="ap-label"><label for="set-update-interval">检查频率</label></div>
                 <select id="set-update-interval">
                   <option value="daily">每天（默认）</option>
                   <option value="weekly">每周</option>
@@ -981,10 +949,12 @@
             </div>
 
             <div class="settings-section">
-              <h4>检查状态</h4>
-              <div class="net-check-actions">
-                <button id="set-update-check-now" class="md-btn" type="button">立即检查</button>
-                <span class="net-check-hint" id="net-check-hint"></span>
+              <div class="appearance-block">
+                <div class="ap-label">检查状态</div>
+                <div class="net-check-actions">
+                  <button id="set-update-check-now" class="md-btn" type="button">立即检查</button>
+                  <span class="net-check-hint" id="net-check-hint"></span>
+                </div>
               </div>
             </div>
           </div><!-- /pane: network -->
@@ -1017,9 +987,13 @@
       </div>
 
       <div class="settings-section">
-        <h4>配置文件</h4>
-        <p id="cfg-summary" class="modal-hint cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
-        <details class="hint-detail"><summary>高级：配置文件详情</summary>
+        <div class="appearance-block">
+          <div class="ap-label">配置摘要</div>
+          <p id="cfg-summary" class="modal-hint cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
+        </div>
+        <div class="appearance-block cfg-detail-block">
+          <div class="ap-label"><label for="cfg-detail-toggle">高级</label></div>
+          <details class="hint-detail" id="cfg-detail-toggle"><summary>配置文件详情</summary>
         <div id="cfg-detail" hidden>
           <p class="modal-hint">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
             仅按需更新版本信息；只有出现结构或字段不兼容时才会重建（原文件备份为 <code>*.conflict-<版本>.bak</code>）。</p>
@@ -1032,6 +1006,7 @@
           </dl>
         </div>
         </details>
+        </div>
         <p class="modal-hint config-conflict" id="cfg-conflict" hidden></p>
       </div>
           </div><!-- /pane: about -->

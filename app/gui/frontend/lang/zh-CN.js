@@ -11,7 +11,6 @@
     'settings.tray.min_tray': '隐藏到托盘',
     'settings.tray.close': '关闭窗口时',
     'settings.tray.minimize': '最小化时',
-    'settings.playback.auto_count': '当前：{count} 首',
     // v0.12.2：顶栏入口改纯图标后，此键仍供 title / aria-label 悬浮提示使用。
     // v0.12.7：术语统一为「曲源」，旧词「曲库来源」「导入文件夹」退役。
     // v0.12.11：曲源总览改为设置子页；「检查 / 一键导入 / 持续监听」只读检查链下线，

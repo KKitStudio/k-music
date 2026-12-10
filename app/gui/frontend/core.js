@@ -49,11 +49,12 @@ const DEFAULT_VISIBLE_COLUMN_KEYS = ALL_COLUMN_KEYS.filter(
   (k) => k !== 'created_at' && k !== 'imported_at' && k !== 'file_size'
 );
 
-// 自动（无名）播放列表上限 n：app 级设置，默认 20 / 下限 1 / 上限 200。
+// 自动（无名）播放列表上限 n：app 级设置，默认 20 / 下限 1 / 上限 999（v0.21.31 起设置页无入口，
+// 配置文件 [ui].auto_playlist_count 是唯一修改入口，改后重启生效）。
 // 只允许 autoPlaylistLimit() 这个唯一入口读取，且只用于「生成队列」，绝不用于表格 / 导出。
 const AUTO_COUNT_DEFAULT = 20;
 const AUTO_COUNT_MIN = 1;
-const AUTO_COUNT_MAX = 200;
+const AUTO_COUNT_MAX = 999;
 function clampAutoCount(v) {
   const n = Number(v);
   if (!isFinite(n) || n < AUTO_COUNT_MIN) return AUTO_COUNT_DEFAULT;
@@ -1259,15 +1260,27 @@ function renderConfigStatus() {
       : '配置文件状态：存在兼容性提示，详见下方版本信息';
   }
   const detail = $('cfg-detail');
-  if (detail) detail.hidden = normal;
-  if (!normal) {
-    set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
-    set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
-    set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
-    set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
-    const label = COMPAT_LABELS[state.config_compat] || state.config_compat || '—';
-    const libLabel = COMPAT_LABELS[state.library_config_compat];
-    set('cfg-compat', libLabel ? label + ' / 曲库：' + libLabel : label);
+  // v0.21.31 修复：正常态不再强制 hidden——details 默认收起，用户展开后字段必须有值；
+  // 此前 `detail.hidden = normal` 导致「高级：配置文件详情」展开后内容为空。
+  if (detail) {
+    if (normal) {
+      set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
+      set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
+      set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
+      const labelN = COMPAT_LABELS[state.config_compat] || '兼容（已保留既有配置）';
+      const libLabelN = COMPAT_LABELS[state.library_config_compat] || '兼容（已保留既有配置）';
+      set('cfg-compat', labelN + ' / 曲库：' + libLabelN);
+      set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
+    } else {
+      set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
+      set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
+      set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
+      set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
+      const label = COMPAT_LABELS[state.config_compat] || state.config_compat || '—';
+      const libLabel = COMPAT_LABELS[state.library_config_compat];
+      set('cfg-compat', libLabel ? label + ' / 曲库：' + libLabel : label);
+    }
+    detail.hidden = false;
   }
   // 冲突原因：明确展示（app 级与曲库级都列出）。
   const reasons = [];
@@ -5347,13 +5360,7 @@ function openSettings() {
   renderConfigStatus();
   const autoPlayBox = $('set-auto-play-on-start');
   if (autoPlayBox) autoPlayBox.checked = !!state.autoPlayOnStart;
-  $('set-auto-count').value = String(state.autoPlaylistCount);
-  $('set-auto-count-hint').textContent = (typeof window.KQK.t === 'function')
-    ? window.KQK.t('settings.playback.auto_count', {
-        count: state.autoPlaylistCount,
-        _fallback: '当前：' + state.autoPlaylistCount + ' 首'
-      })
-    : ('当前：' + state.autoPlaylistCount + ' 首');
+  // v0.21.31：自动播放列表上限设置项已删除（配置文件唯一入口）；n 仍从 /api/status 读回供队列构造。
 }
 
 // ---------- FR-25：歌曲列表表头右键 → 设置 → 列表 → 歌曲列表显示项 ----------
@@ -5380,51 +5387,40 @@ document.addEventListener('contextmenu', (e) => {
   openSettingsColumns();
 });
 
-// 渲染「歌曲列表显示项」配置（勾选可见 + ↑/↓ 调整顺序）。
+// 渲染「歌曲列表显示项」配置（v0.21.31：与列宽比例融合为一张列表——
+// 行 = 显示勾选 + 列名 + 六点握把拖拽调序 + 宽度占比条；隐藏列整行灰显、宽度保留）。
 function renderColConfig() {
   const ul = $('col-config-list');
-  ul.innerHTML = '';
-  state.columns.forEach((key, idx) => {
-    const def = COLUMN_DEFS[key];
-    const li = document.createElement('li');
-    li.dataset.key = key;
-    li.innerHTML =
-      `<input class="col-vis" type="checkbox" ${state.visible.has(key) ? 'checked' : ''} data-act="vis" />` +
-      `<span class="col-label">${esc(def.label)}</span>` +
-      `<button class="md-btn col-move" data-act="up" ${idx === 0 ? 'disabled' : ''}>↑</button>` +
-      `<button class="md-btn col-move" data-act="down" ${idx === state.columns.length - 1 ? 'disabled' : ''}>↓</button>`;
-    ul.appendChild(li);
-  });
-}
-
-// 渲染「列宽比例」列表（各列当前占比 + 占比条）。
-function renderColWidthUI() {
-  const ul = $('col-width-list');
-  if (!ul) return;
   ul.innerHTML = '';
   state.columns.forEach((key) => {
     const def = COLUMN_DEFS[key];
     const pct = Number(state.columnWidths[key]) || 0;
     const li = document.createElement('li');
     li.dataset.key = key;
+    li.classList.toggle('is-hidden-col', !state.visible.has(key));
     li.innerHTML =
+      `<span class="col-drag" data-act="drag" title="拖动调整列顺序（键盘 Alt+↑/↓）" tabindex="0" role="button" aria-label="拖动调整「${esc(def.label)}」列顺序">⠿</span>` +
+      `<input class="col-vis" type="checkbox" ${state.visible.has(key) ? 'checked' : ''} data-act="vis" aria-label="显示「${esc(def.label)}」列" />` +
       `<span class="col-label">${esc(def.label)}</span>` +
-      `<span class="col-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>` +
+      `<span class="col-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>` +
       `<span class="col-pct">${pct.toFixed(1)}%</span>`;
     ul.appendChild(li);
   });
 }
 
+// 渲染「列宽比例」列表：v0.21.31 已融合进 renderColConfig 的单列表，此函数保留为别名兼容旧调用点。
+function renderColWidthUI() { renderColConfig(); }
+
 // 恢复默认列宽比例。
 $('set-reset-widths').addEventListener('click', async () => {
   state.columnWidths = Object.assign({}, DEFAULT_COL_WIDTHS);
-  renderColWidthUI();
+  renderColConfig();
   scheduleColumnWidths();
   await saveColumnWidths();
   setHintOk('已恢复默认列宽比例');
 });
 
-// 列配置交互：勾选切换可见、↑/↓ 调整顺序。
+// 列配置交互：勾选切换可见、握把拖拽（或 Alt+↑/↓ 键盘）调整顺序。
 // v0.20.1：即时保存——150ms 防抖合并连点、请求序号守卫丢弃过期响应、空列拦截回滚、失败恢复上次成功快照；
 // 本地 change / 排序即重绘列表，POST 成功且回包与本地一致时跳过二次重绘（避免点击中途 DOM 被换）。
 let colSaveSeq = 0;
@@ -5435,24 +5431,80 @@ function scheduleColumnVisibilitySave() {
   clearTimeout(colSaveTimer);
   colSaveTimer = setTimeout(saveColumnVisibility, 150);
 }
-$('col-config-list').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-act]');
-  if (!btn) return;
-  const li = btn.closest('li');
-  const key = li.dataset.key;
-  const idx = state.columns.indexOf(key);
-  let moved = false;
-  if (btn.dataset.act === 'up' && idx > 0) {
-    [state.columns[idx - 1], state.columns[idx]] = [state.columns[idx], state.columns[idx - 1]];
-    moved = true;
-  } else if (btn.dataset.act === 'down' && idx < state.columns.length - 1) {
-    [state.columns[idx + 1], state.columns[idx]] = [state.columns[idx], state.columns[idx + 1]];
-    moved = true;
-  }
-  if (!moved) return;
+// v0.20.1 的 ↑/↓ 点击调序：v0.21.31 改握把拖拽 + 键盘 Alt+↑/↓；此 click 委托移除，
+// 排序统一走 moveColumnAt()（交换逻辑与保存通道不变）。
+function moveColumnAt(idx, dir) {
+  const to = idx + dir;
+  if (to < 0 || to >= state.columns.length) return false;
+  [state.columns[idx], state.columns[to]] = [state.columns[to], state.columns[idx]];
   renderColLocal();
   scheduleColumnVisibilitySave();
+  return true;
+}
+// 键盘可达：握把聚焦后 Alt+↑/↓ 移动（拖拽的无障碍等价通道）。
+$('col-config-list').addEventListener('keydown', (e) => {
+  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  const handle = e.target.closest('.col-drag');
+  if (!handle) return;
+  e.preventDefault();
+  const li = handle.closest('li');
+  const idx = state.columns.indexOf(li.dataset.key);
+  if (moveColumnAt(idx, e.key === 'ArrowUp' ? -1 : 1)) {
+    handle.focus();   // 重绘后焦点回归握把，连续操作不丢焦点
+  }
 });
+// 六点握把 pointer 拖拽：按住握把 → 整行跟随 → 按行高中线计算目标插入位 → 松手落位重排。
+{
+  const ul = $('col-config-list');
+  let drag = null;
+  ul.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.col-drag');
+    if (!handle || e.button !== 0) return;
+    e.preventDefault();
+    const li = handle.closest('li');
+    drag = {
+      li, key: li.dataset.key,
+      startY: e.clientY,
+      fromIdx: state.columns.indexOf(li.dataset.key),
+      targetIdx: state.columns.indexOf(li.dataset.key),
+    };
+    li.classList.add('is-dragging');
+    try { ul.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无真实 pointer，忽略 */ }
+  });
+  ul.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    drag.li.style.transform = `translateY(${e.clientY - drag.startY}px)`;
+    // 目标位：被拖行中心越过相邻行中线即落位到该侧（与 DOM 视觉一致）。
+    const selfRect = drag.li.getBoundingClientRect();
+    const selfMid = selfRect.top + selfRect.height / 2;
+    let target = drag.fromIdx;
+    const rows = Array.from(ul.children);
+    rows.forEach((row, i) => {
+      if (row === drag.li) return;
+      const r = row.getBoundingClientRect();
+      const mid = r.top + r.height / 2;
+      if (i < drag.fromIdx && selfMid < mid) target = Math.min(target, i);
+      if (i > drag.fromIdx && selfMid > mid) target = Math.max(target, i);
+    });
+    drag.targetIdx = target;
+  });
+  const finishDrag = (e) => {
+    if (!drag) return;
+    const { li, key, fromIdx, targetIdx } = drag;
+    li.classList.remove('is-dragging');
+    li.style.transform = '';
+    try { ul.releasePointerCapture(e.pointerId); } catch (err) { /* 同上 */ }
+    drag = null;
+    if (targetIdx === fromIdx) return;
+    // 统一落位：从 state.columns 移除后插入目标位（复用既有保存通道）。
+    state.columns.splice(fromIdx, 1);
+    state.columns.splice(targetIdx, 0, key);
+    renderColLocal();
+    scheduleColumnVisibilitySave();
+  };
+  ul.addEventListener('pointerup', finishDrag);
+  ul.addEventListener('pointercancel', finishDrag);
+}
 $('col-config-list').addEventListener('change', (e) => {
   const cb = e.target.closest('input[data-act="vis"]');
   if (!cb) return;
@@ -5496,41 +5548,8 @@ async function saveColumnVisibility() {
   setHintOk('歌曲列表显示设置已保存');
 }
 
-// 设置 → 播放：n 写 app 级 [playback] 段，下次生成队列才生效（当前队列的 n 已快照）。
-// v0.20.1：原「应用」按钮移除，输入失焦即存；失败恢复上次成功值。
-{
-  const input = $('set-auto-count');
-  if (input) {
-    let countSaving = false;
-    const saveCount = async () => {
-      if (countSaving) return;
-      const n = clampAutoCount(input.value);
-      input.value = String(n);
-      if (n === state.autoPlaylistCount) return;
-      countSaving = true;
-      try {
-        const { data } = await api('/api/playback-prefs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ auto_playlist_count: n }),
-        });
-        if (!data || !data.ok) {
-          input.value = String(state.autoPlaylistCount);
-          $('set-auto-count-hint').textContent = (data && data.error) || '保存失败';
-          setHint('自动播放列表上限保存失败');
-          return;
-        }
-        state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
-        input.value = String(state.autoPlaylistCount);
-        $('set-auto-count-hint').textContent =
-          '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
-        flashSaved(input);
-        setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
-      } finally { countSaving = false; }
-    };
-    input.addEventListener('change', saveCount);
-  }
-}
+// v0.21.31：设置 → 播放的「自动播放列表歌曲数上限」输入行与保存逻辑已删除；
+// 配置文件 [ui].auto_playlist_count 是唯一修改入口（钳制 [1,999]），前端只从 /api/status 读回。
 
 // v0.18.10：启动自动播放开关，change 即写 [playback]；失败回滚勾选。
 {

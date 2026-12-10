@@ -741,9 +741,9 @@ html.skin-modern #settings-modal .settings-content{padding:14px 20px 20px;backgr
 html.skin-modern #settings-modal .settings-pane{display:none}
 html.skin-modern #settings-modal .settings-pane.active{display:block}
 html.skin-modern #settings-modal .settings-pane + .settings-pane{margin-top:0;padding-top:0;border-top:none}
-html.skin-modern #settings-modal .settings-pager-foot{flex:none;height:34px;padding:0 20px;display:flex;align-items:center;
-  justify-content:space-between;gap:12px;border-top:0.5px solid var(--divider);font-size:12px;color:var(--text-soft)}
-html.skin-modern #settings-modal .settings-pager-foot .pager-next{color:var(--primary)}
+html.skin-modern #settings-modal .settings-head-pager{margin-left:auto;margin-right:10px;display:flex;align-items:center;gap:10px;
+  font-size:12px;color:var(--text-soft)}
+html.skin-modern #settings-modal .settings-head-pager .pager-next{color:var(--primary)}
 
 /* 无卡分区：细线分隔 */
 html.skin-modern #settings-modal .settings-section,
@@ -852,3 +852,78 @@ html.skin-modern #settings-modal .hint-detail{border:0;border-left:2px solid col
   border-radius:0;background:transparent;padding-left:12px}
 html.skin-modern #settings-modal .about-row{border-bottom:0.5px solid var(--divider)}
 html.skin-modern #settings-modal .settings-section.focus-flash{animation:settings-focus-flash 1.8s ease-out}
+
+/* ============================================================
+   v0.21.29 审美打磨（用户选 B + 举一反三）
+   ------------------------------------------------------------
+   128px 图标文字横排导航 / 140px 标签列 / 116px 统一操作列；
+   头部恢复 0.5px 分隔线并把页码并入标题栏；插件页改紧凑行式；
+   单选选中态去贴脸竖线，改浅底细描边。全部 0.5px 线口径。
+   ============================================================ */
+html.skin-modern #settings-modal{--nav-w:128px;--label-col:140px;--action-col:116px}
+html.skin-modern #settings-modal .settings-modal{height:min(78vh,660px)}
+html.skin-modern #settings-modal .settings-head{border-bottom:0.5px solid var(--divider)}
+
+/* 导航：图标 + 文字横排，首次可识别且不似移动端竖排 */
+html.skin-modern #settings-modal .settings-nav{width:var(--nav-w);padding:10px 8px;gap:4px}
+html.skin-modern #settings-modal .settings-nav .settings-tab{flex-direction:row;justify-content:flex-start;gap:10px;padding:8px 10px;border-radius:10px}
+html.skin-modern #settings-modal .settings-nav .settings-tab svg{width:18px;height:18px}
+html.skin-modern #settings-modal .settings-nav .settings-tab strong{font-size:13px;font-weight:500;letter-spacing:0}
+html.skin-modern #settings-modal .settings-nav .settings-tab > .update-dot{top:6px;right:6px}
+
+/* 内容：标签列收窄，列表不越出统一操作列 */
+html.skin-modern #settings-modal .settings-content{padding:14px 18px 18px}
+html.skin-modern #settings-modal .appearance-block{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
+html.skin-modern #settings-modal .appearance-block > .ap-subhint{max-width:100%}
+html.skin-modern #settings-modal #ap-tray-section .switch-row{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
+html.skin-modern #settings-modal #ap-tray-section .ap-subhint{padding-left:calc(var(--label-col) + 14px);max-width:100%}
+html.skin-modern #settings-modal #src-filter-block .src-block-main{grid-template-columns:var(--label-col) 140px;column-gap:14px}
+html.skin-modern #settings-modal #src-filter-block .filter-input{width:140px}
+html.skin-modern #settings-modal .col-config-list,
+html.skin-modern #settings-modal .col-width-list,
+html.skin-modern #settings-modal .scheme-options,
+html.skin-modern #settings-modal .src-pane .sources-list{max-width:100%}
+
+/* 宽屏：所有操作按钮共用一条右栏，消除“更改曲库 / 应用并重排”错位 */
+@media (min-width:1001px){
+  html.skin-modern #settings-modal .src-block,
+  html.skin-modern #settings-modal .plugin-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{display:grid;grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px;align-items:start}
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-column:1/-1;grid-template-columns:76px minmax(0,1fr) var(--action-col);column-gap:10px;align-items:center}
+  html.skin-modern #settings-modal .lib-info-row.lib-history-row .lib-info-main{grid-column:1/-1}
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-actions{grid-column:3;justify-self:end}
+  html.skin-modern #settings-modal .lib-warn-hint{width:100%}
+  html.skin-modern #settings-modal .lib-block-actions{align-self:center;margin-top:0}
+}
+
+/* 单选选中态：浅底 + 0.5px 主色描边，去掉贴着圆点的竖线 */
+html.skin-modern #settings-modal .scheme-options label{padding:10px;border:0.5px solid transparent;border-radius:8px;box-shadow:none}
+html.skin-modern #settings-modal .scheme-options label:has(input:checked),
+html.skin-modern #settings-modal .scheme-options label.is-checked{background:color-mix(in srgb,var(--primary) 8%,transparent);
+  border-color:color-mix(in srgb,var(--primary) 45%,var(--divider));box-shadow:none;margin-left:0}
+
+/* 插件页：标题行 + 单行插件条目 + 同一操作列，不再空乱 */
+html.skin-modern #settings-modal .plugin-block-head{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;margin-bottom:12px}
+html.skin-modern #settings-modal .plugin-block-head h4{margin:0}
+html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content:flex-end}
+@media (min-width:1001px){
+  html.skin-modern #settings-modal .plugin-block-main{grid-column:1;grid-row:2}
+  html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:2;align-self:center;margin-top:0}
+}
+@media (max-width:1000px){
+  html.skin-modern #settings-modal .src-block,
+  html.skin-modern #settings-modal .plugin-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{grid-template-columns:minmax(0,1fr)}
+  html.skin-modern #settings-modal .plugin-block-head,
+  html.skin-modern #settings-modal .plugin-block-main,
+  html.skin-modern #settings-modal .plugin-block-actions{grid-column:1;grid-row:auto}
+  html.skin-modern #settings-modal .plugin-block-actions{justify-self:end;margin-top:8px}
+}
+html.skin-modern #settings-modal .plugin-list{margin:0}
+html.skin-modern #settings-modal .plugin-item{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:2px;padding:12px 0}
+html.skin-modern #settings-modal .plugin-item-head{grid-column:1;grid-row:1;justify-content:flex-start;gap:8px}
+html.skin-modern #settings-modal .plugin-desc{grid-column:1/-1;grid-row:2;font-size:12px;line-height:1.5;color:var(--text-soft)}
+html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-size:11px;color:var(--text-muted)}

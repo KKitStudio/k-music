@@ -6640,7 +6640,7 @@ async function finishInit(requestedMode = 'copy') {
   loadTracks($('search').value);
 }
 
-// ---------- 插件管理（L1 伪插件：当前仅 NCM 转换器）----------
+// ---------- 插件管理（L1 伪插件：当前仅自定义插件）----------
 function pluginNcm() {
   return (state.plugins || []).find((p) => p.id === 'ncm') || null;
 }
@@ -6681,14 +6681,14 @@ function renderPluginsPage() {
   head.className = 'plugin-item-head';
   const name = document.createElement('span');
   name.className = 'plugin-name';
-  name.textContent = p.name || 'NCM 转换器';
+  name.textContent = p.id === 'ncm' ? '自定义插件' : (p.name || '自定义插件');
   const badge = document.createElement('span');
   badge.className = 'plugin-badge ' + statusCls;
   badge.textContent = statusText;
   head.append(name, badge);
   const desc = document.createElement('div');
   desc.className = 'plugin-desc';
-  desc.textContent = p.description || '';
+  desc.textContent = p.id === 'ncm' ? '调用外部 ncmdump 工具读取加密音频文件；工具需自行准备。' : (p.description || '');
   const meta = document.createElement('div');
   meta.className = 'plugin-meta';
   const metaBits = [];

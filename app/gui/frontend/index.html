@@ -538,6 +538,10 @@
         <div class="settings-head-text">
           <h3>设置</h3>
         </div>
+        <div class="settings-head-pager" aria-hidden="true">
+          <span id="settings-pager-page">1 / 8</span>
+          <span class="pager-next" id="settings-pager-next">继续向下 · 曲库</span>
+        </div>
         <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" title="关闭">关闭</button>
       </div>
 
@@ -856,17 +860,17 @@
 
           </div><!-- /pane: import -->
 
-          <!-- 插件管理页：左栏插件列表 + 右栏竖排按钮；当前仅自定义插件一项。 -->
+          <!-- 插件管理页：标题行放全局操作，插件条目与单项操作共用同一右栏。 -->
           <div class="settings-pane" data-pane="plugins">
-
-            <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
-            <div class="plugin-global-actions" id="plugin-global-actions">
-              <button id="plugin-install" class="md-btn" type="button">安装插件</button>
-              <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
-              <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
-            </div>
-
             <div class="settings-section plugin-block" id="plugin-block">
+              <div class="plugin-block-head">
+                <h4>插件管理</h4>
+                <div class="plugin-global-actions" id="plugin-global-actions">
+                  <button id="plugin-install" class="md-btn" type="button">安装插件</button>
+                  <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
+                  <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
+                </div>
+              </div>
               <div class="plugin-block-main">
                 <div id="plugin-list" class="plugin-list"></div>
               </div>
@@ -1046,12 +1050,7 @@
       </div>
           </div><!-- /pane: about -->
         </div><!-- /settings-content -->
-      </div><!-- /settings-layout -->
-      <div class="settings-pager-foot" aria-hidden="true">
-        <span id="settings-pager-page">1 / 8</span>
-        <span class="pager-next" id="settings-pager-next">继续向下 · 曲库</span>
-      </div>
-    </div>
+      </div><!-- /settings-layout -->    </div>
   </div>
 
   <!-- 播放列表面板：统一播放上下文的可视化（有名 / 无名列表共用） -->

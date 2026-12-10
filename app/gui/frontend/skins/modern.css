@@ -711,3 +711,144 @@ html.skin-modern .progress-pill {
 }
 html.skin-modern .lyric-line { border-radius: var(--radius-sm); }
 html.skin-modern .now-view { border-bottom: 0.5px solid var(--divider); }
+
+/* ============================================================
+   设置面板 v3（基于 v0.21.28）
+   左图标轨道 + 分页内容；无卡分区 + 行式控件（200px 项名列）；
+   曲源/插件操作组并入分区标题行；全细线、去框、固定高度。
+   头部沿用 v0.21.27：10/12 内边距、16px 标题、28px 关闭键、无底部分隔线。
+   ============================================================ */
+html.skin-modern #settings-modal .settings-modal{
+  width:min(720px,calc(100vw - 32px));height:min(86vh,720px);
+  border-radius:16px;border:0.5px solid color-mix(in srgb,var(--divider) 92%,transparent);
+  box-shadow:0 24px 60px -30px rgba(4,10,24,.4),0 8px 22px -18px rgba(4,10,24,.22);overflow:hidden}
+html.skin-modern #settings-modal #settings-close{height:var(--btn-h-sm);padding:0 10px;font-size:12px}
+
+/* 左导航图标轨道 */
+html.skin-modern #settings-modal .settings-nav{width:88px;padding:14px 10px;gap:6px;
+  background:color-mix(in srgb,var(--surface-2) 58%,var(--panel-bg-2));border-right:0.5px solid var(--divider)}
+html.skin-modern #settings-modal .settings-nav .settings-tab{position:relative;flex-direction:column;align-items:center;
+  justify-content:center;gap:6px;padding:10px 2px 8px;border-radius:12px;color:var(--text-soft)}
+html.skin-modern #settings-modal .settings-nav .settings-tab svg{width:21px;height:21px;opacity:.9}
+html.skin-modern #settings-modal .settings-nav .settings-tab span{align-items:center}
+html.skin-modern #settings-modal .settings-nav .settings-tab strong{font-size:12px;font-weight:600;letter-spacing:.4px}
+html.skin-modern #settings-modal .settings-nav .settings-tab:hover{background:color-mix(in srgb,var(--primary) 7%,var(--surface-2));color:var(--text)}
+html.skin-modern #settings-modal .settings-nav .settings-tab.active{background:color-mix(in srgb,var(--primary) 13%,var(--surface));color:var(--primary);box-shadow:none}
+html.skin-modern #settings-modal .settings-nav .settings-tab > .update-dot{top:9px;right:12px}
+
+/* 分页 */
+html.skin-modern #settings-modal .settings-content{padding:14px 20px 20px;background:transparent}
+html.skin-modern #settings-modal .settings-pane{display:none}
+html.skin-modern #settings-modal .settings-pane.active{display:block}
+html.skin-modern #settings-modal .settings-pane + .settings-pane{margin-top:0;padding-top:0;border-top:none}
+html.skin-modern #settings-modal .settings-pager-foot{flex:none;height:34px;padding:0 20px;display:flex;align-items:center;
+  justify-content:space-between;gap:12px;border-top:0.5px solid var(--divider);font-size:12px;color:var(--text-soft)}
+html.skin-modern #settings-modal .settings-pager-foot .pager-next{color:var(--primary)}
+
+/* 无卡分区：细线分隔 */
+html.skin-modern #settings-modal .settings-section,
+html.skin-modern #settings-modal .settings-section:first-of-type{background:transparent;border:none;border-radius:0;padding:0;margin:0 0 22px}
+html.skin-modern #settings-modal .settings-section + .settings-section{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:20px}
+html.skin-modern #settings-modal .settings-section:last-child{margin-bottom:0}
+html.skin-modern #settings-modal .settings-section h4{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.8px;color:var(--text-soft)}
+html.skin-modern #settings-modal .modal-hint{margin:0 0 12px;max-width:72ch;font-size:12px;line-height:1.72;color:var(--text-soft)}
+html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block,
+html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block:last-child{padding:0;margin:0 0 20px;background:transparent;border:none}
+
+/* 行式控件 */
+html.skin-modern #settings-modal .appearance-block{display:grid;grid-template-columns:200px minmax(0,1fr);
+  grid-template-areas:"label ctrl" "label hint";column-gap:20px;row-gap:6px;align-items:start;padding:12px 0;
+  border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent)}
+html.skin-modern #settings-modal .appearance-block:first-of-type{border-top:none;padding-top:0}
+html.skin-modern #settings-modal .appearance-block > .ap-label{grid-area:label;margin:0;padding-top:8px;font-size:13px;font-weight:600;color:var(--text)}
+html.skin-modern #settings-modal .appearance-block > .ap-subhint{grid-area:hint;margin:0;max-width:54ch;font-size:12px;line-height:1.6;color:var(--text-soft);opacity:1}
+html.skin-modern #settings-modal .appearance-block > .seg,
+html.skin-modern #settings-modal .appearance-block > .accent-row{grid-area:ctrl;justify-self:start}
+html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:block;padding:0;margin:0 0 16px;border-top:none}
+html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:200px minmax(0,1fr);
+  column-gap:20px;align-items:center;font-size:13px;font-weight:600;color:var(--text)}
+html.skin-modern #settings-modal #ap-tray-section .switch-row input[type="checkbox"]{justify-self:start}
+html.skin-modern #settings-modal #ap-tray-section .ap-subhint{margin:4px 0 0;padding-left:220px;max-width:66ch}
+
+/* 按钮并入标题行 */
+html.skin-modern #settings-modal .src-block,
+html.skin-modern #settings-modal .plugin-block,
+html.skin-modern #settings-modal .lib-block{background:transparent;border:none;box-shadow:none;border-radius:0;padding:0}
+html.skin-modern #settings-modal .src-block{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:8px;align-items:start}
+html.skin-modern #settings-modal .src-block > .src-block-main{display:contents}
+html.skin-modern #settings-modal .src-block-main > h4{grid-column:1;grid-row:1;align-self:center;margin:0}
+html.skin-modern #settings-modal .src-block-main > *:not(h4){grid-column:1/-1}
+html.skin-modern #settings-modal .src-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;margin:0}
+html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:1/-1;grid-row:auto;justify-self:end;margin-top:4px}
+html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn,
+html.skin-modern #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
+html.skin-modern #settings-modal .plugin-block{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:8px;align-items:start}
+html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;
+  margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+html.skin-modern #settings-modal .plugin-block-main{grid-column:1/-1;grid-row:2}
+html.skin-modern #settings-modal #src-delete,
+html.skin-modern #settings-modal #set-dup-clear-history,
+html.skin-modern #settings-modal #set-apply-scheme{height:var(--btn-h-md);padding:0 16px}
+html.skin-modern #settings-modal .md-btn.danger{color:#c62828;border:0.5px solid color-mix(in srgb,#c62828 55%,var(--divider));background:transparent;box-shadow:none}
+html.skin-modern #settings-modal .md-btn.danger:hover{background:color-mix(in srgb,#c62828 10%,var(--surface));color:#a31515;filter:none}
+
+/* 筛选：200px 标签 + 180px 输入，两行两列 */
+html.skin-modern #settings-modal #src-filter-block .src-block-main{display:grid;grid-template-columns:200px 180px;
+  column-gap:20px;row-gap:10px;align-items:center}
+html.skin-modern #settings-modal #src-filter-block .src-block-main > h4{grid-column:1/-1}
+html.skin-modern #settings-modal #src-filter-block .filter-row{display:contents}
+html.skin-modern #settings-modal #src-filter-block .src-label{margin:0;font-size:13px;color:var(--text)}
+html.skin-modern #settings-modal #src-filter-block .filter-input{width:180px}
+
+/* 列表与控件 */
+html.skin-modern #settings-modal .col-config-list,
+html.skin-modern #settings-modal .col-width-list,
+html.skin-modern #settings-modal .scheme-options,
+html.skin-modern #settings-modal .src-pane .sources-list{max-width:620px}
+html.skin-modern #settings-modal .col-config-list,
+html.skin-modern #settings-modal .col-width-list{border:none;border-radius:0;margin:0 0 14px}
+html.skin-modern #settings-modal .col-config-list li,
+html.skin-modern #settings-modal .col-width-list li{padding:10px 0;gap:10px;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent)}
+html.skin-modern #settings-modal .col-config-list li:last-child,
+html.skin-modern #settings-modal .col-width-list li:last-child{border-bottom:none}
+html.skin-modern #settings-modal .col-config-list .col-label{flex:1;font-size:13px}
+html.skin-modern #settings-modal .col-config-list .col-move{width:26px;height:26px;padding:0;flex:none;border:none;border-radius:7px;
+  background:transparent;box-shadow:none;color:var(--text-soft);font-size:13px}
+html.skin-modern #settings-modal .col-config-list .col-move:hover{background:var(--surface-2);color:var(--text);filter:none;box-shadow:none}
+html.skin-modern #settings-modal .seg{padding:5px;gap:4px;border-radius:12px;border:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+  background:color-mix(in srgb,var(--chip-bg) var(--bg-alpha,100%),transparent)}
+html.skin-modern #settings-modal .seg-btn{padding:7px 15px;font-size:13px;border-radius:8px}
+html.skin-modern #settings-modal .seg-indicator{top:5px;height:calc(100% - 10px);border-radius:8px;
+  background:color-mix(in srgb,var(--primary-dark) 78%,#001733);box-shadow:0 3px 10px -3px color-mix(in srgb,var(--primary) 60%,transparent)}
+[data-theme="dark"] html.skin-modern #settings-modal .seg-indicator{background:var(--primary)}
+html.skin-modern #settings-modal .swatch{width:26px;height:26px;border:none;box-shadow:none}
+html.skin-modern #settings-modal .swatch.active{transform:none;box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--primary)}
+html.skin-modern #settings-modal .swatch.active::after{content:none}
+html.skin-modern #settings-modal input[type="checkbox"]{-webkit-appearance:none;appearance:none;flex:none;width:17px;height:17px;margin:0;
+  border:0.5px solid var(--divider-strong);border-radius:6px;background:var(--surface) center/11px 11px no-repeat;cursor:pointer}
+html.skin-modern #settings-modal input[type="checkbox"]:hover{border-color:var(--primary)}
+html.skin-modern #settings-modal input[type="checkbox"]:checked{border-color:var(--primary);background-color:var(--primary);
+  background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5 9.5 17.5 19.5 6.5'/%3E%3C/svg%3E")}
+html.skin-modern #settings-modal .settings-content::-webkit-scrollbar{width:8px}
+html.skin-modern #settings-modal .settings-content::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--text-soft) 26%,transparent);border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+
+/* 去框：布局容器一律 0.5px 线、无底色、无阴影 */
+html.skin-modern #settings-modal .src-pane .src-workbench{border:0;background:transparent;box-shadow:none;border-radius:0;padding:0;margin:0 0 20px}
+html.skin-modern #settings-modal .src-pane #src-info-block{border-top:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);padding-top:16px;margin-top:16px}
+html.skin-modern #settings-modal .scheme-options label{border:0;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+  border-radius:0;background:transparent;box-shadow:none;padding:10px 0;font-size:13px}
+html.skin-modern #settings-modal .scheme-options label:has(input:checked),
+html.skin-modern #settings-modal .scheme-options label.is-checked{background:color-mix(in srgb,var(--primary) 8%,transparent);
+  box-shadow:inset 2px 0 0 var(--primary);border-color:var(--divider)}
+html.skin-modern #settings-modal .plugin-item{border:0;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+  border-radius:0;background:transparent;padding:10px 0}
+html.skin-modern #settings-modal .plugin-item:last-child{border-bottom:0}
+html.skin-modern #settings-modal .dup-group{border:0;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+  border-radius:0;background:transparent;padding:14px 0}
+html.skin-modern #settings-modal .dup-group:last-child{border-bottom:0}
+html.skin-modern #settings-modal .eq-bands{border:0;border-top:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+  border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);border-radius:0;background:transparent}
+html.skin-modern #settings-modal .hint-detail{border:0;border-left:2px solid color-mix(in srgb,var(--primary) 55%,transparent);
+  border-radius:0;background:transparent;padding-left:12px}
+html.skin-modern #settings-modal .about-row{border-bottom:0.5px solid var(--divider)}
+html.skin-modern #settings-modal .settings-section.focus-flash{animation:settings-focus-flash 1.8s ease-out}

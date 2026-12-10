@@ -538,41 +538,40 @@
         <div class="settings-head-text">
           <h3>设置</h3>
         </div>
-        <button id="settings-close" class="md-btn" type="button">关闭</button>
+        <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" title="关闭">关闭</button>
       </div>
 
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="设置分类">
-          <span class="settings-tab-indicator" aria-hidden="true"></span>
-          <button class="settings-tab active" type="button" data-tab="appearance">
+          <button class="settings-tab active" type="button" data-tab="appearance" title="界面">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
             <span><strong>界面</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="library">
+          <button class="settings-tab" type="button" data-tab="library" title="曲库">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
             <span><strong>曲库</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="import">
+          <button class="settings-tab" type="button" data-tab="import" title="曲源">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
             <span><strong data-i18n="sources.title">曲源</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="plugins">
+          <button class="settings-tab" type="button" data-tab="plugins" title="插件">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
             <span><strong>插件</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="columns">
+          <button class="settings-tab" type="button" data-tab="columns" title="列表">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
             <span><strong>列表</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="playback">
+          <button class="settings-tab" type="button" data-tab="playback" title="播放">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
             <span><strong>播放</strong></span>
           </button>
-          <button class="settings-tab has-dot" type="button" data-tab="network">
+          <button class="settings-tab has-dot" type="button" data-tab="network" title="联网">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z" /></svg>
             <span><strong>联网</strong></span>
           </button>
-          <button class="settings-tab has-dot" type="button" data-tab="about">
+          <button class="settings-tab has-dot" type="button" data-tab="about" title="关于">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
             <span><strong>关于</strong></span>
             <!-- FR-30：关于红点常驻（有更新且未升级就一直在），点开页面不熄灭。 -->
@@ -597,7 +596,7 @@
         <!-- v0.20.8：主题风格与明暗正交，切换即时生效无需重启。 -->
         <div class="appearance-block">
           <div class="ap-label">主题风格</div>
-          <div class="ap-subhint">切换整体视觉风格；光层与潮光透明度固定。</div>
+          <div class="ap-subhint" title="光层与潮光透明度固定">切换整体视觉风格。</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false">原野</button>
@@ -607,9 +606,9 @@
         </div>
         <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
         <div class="appearance-block" id="ap-bg-alpha-block">
-          <div class="ap-label">界面透明度</div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint">调整界面透明度；仅原野主题可调，40% 为可读性下限。</div>
-          <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
+          <div class="ap-label">窗口背景不透明度</div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint" title="40% 为可读性下限">仅原野主题可调，其它风格固定。</div>
+          <div class="seg" id="ap-bg-alpha-seg" aria-label="窗口背景不透明度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-alpha="100">100%</button>
             <button type="button" class="seg-btn" data-alpha="80">80%</button>
@@ -632,7 +631,7 @@
           <!-- 与上方「主题模式」同款分段控件，不再用下拉。 -->
           <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适（默认）</button>
+            <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适</button>
             <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
           </div>
         </div>
@@ -653,18 +652,24 @@
         <div class="settings-section" id="ap-tray-section">
           <h4 data-i18n="settings.tray.title">窗口与托盘</h4>
           <div class="appearance-block">
-            <div class="ap-subhint" data-i18n="settings.tray.close_hint">关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。</div>
-            <label class="switch-row">
-              <span data-i18n="settings.tray.close">关闭时最小化到托盘</span>
-              <input type="checkbox" id="ap-close-to-tray" />
-            </label>
+            <div class="ap-label" id="ap-close-action-label" data-i18n="settings.tray.close">关闭窗口时</div>
+            <div class="seg" id="ap-close-action-seg" role="group" aria-labelledby="ap-close-action-label">
+              <span class="seg-indicator" aria-hidden="true"></span>
+              <button class="seg-btn active" type="button" data-close-action="tray" data-i18n="settings.tray.close_tray">最小化到托盘</button>
+              <button class="seg-btn" type="button" data-close-action="exit" data-i18n="settings.tray.close_exit">退出程序</button>
+            </div>
+            <div class="ap-subhint" data-i18n="settings.tray.close_hint">× / Alt+F4 / 任务栏右键关闭均适用</div>
+            <input type="checkbox" id="ap-close-to-tray" hidden />
           </div>
           <div class="appearance-block">
-            <div class="ap-subhint" data-i18n="settings.tray.minimize_hint">最小化主窗口时隐藏到托盘（任务栏按钮消失），仅托盘可唤回。</div>
-            <label class="switch-row">
-              <span data-i18n="settings.tray.minimize">最小化时隐藏到托盘</span>
-              <input type="checkbox" id="ap-minimize-to-tray" />
-            </label>
+            <div class="ap-label" id="ap-minimize-action-label" data-i18n="settings.tray.minimize">最小化时</div>
+            <div class="seg" id="ap-minimize-action-seg" role="group" aria-labelledby="ap-minimize-action-label">
+              <span class="seg-indicator" aria-hidden="true"></span>
+              <button class="seg-btn active" type="button" data-min-action="taskbar" data-i18n="settings.tray.min_taskbar">保留任务栏</button>
+              <button class="seg-btn" type="button" data-min-action="tray" data-i18n="settings.tray.min_tray">隐藏到托盘</button>
+            </div>
+            <div class="ap-subhint" data-i18n="settings.tray.minimize_hint">隐藏到托盘后仅托盘可唤回</div>
+            <input type="checkbox" id="ap-minimize-to-tray" hidden />
           </div>
           <div class="ap-tray-hint" id="ap-tray-hint"></div>
         </div>
@@ -743,7 +748,7 @@
               <div class="src-block-actions">
                 <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动） -->
                 <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
-                <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">立即全量</button>
+                <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
               </div>
             </div>
 
@@ -792,8 +797,8 @@
                 </div>
                 <div class="modal-actions src-actions">
                   <button id="src-save" class="md-btn" type="button">保存设置</button>
-                  <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新</button>
-                  <button id="src-delete" class="md-btn" type="button">删除曲源</button>
+                  <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新曲源</button>
+                  <button id="src-delete" class="md-btn danger" type="button" title="不影响已导入的歌曲">删除曲源</button>
                 </div>
               </div>
             </div>
@@ -845,7 +850,7 @@
                 </div>
               </div>
               <div class="src-block-actions">
-                <button id="set-dup-clear-history" class="md-btn" type="button">清除历史</button>
+                <button id="set-dup-clear-history" class="md-btn danger" type="button" title="清除后可重新对比同一首歌">清除历史</button>
               </div>
             </div>
 
@@ -938,7 +943,7 @@
         <div class="eq-actions">
           <!-- v0.20.1：「应用」删除——滑块拖动本就实时 applyEqGains + saveEqPrefs，按钮为纯冗余 -->
           <button id="eq-reset" class="md-btn" type="button">重置</button>
-          <button id="eq-reanalyze" class="md-btn" type="button">重新分析全部</button>
+          <button id="eq-reanalyze" class="md-btn" type="button">重新分析</button>
         </div>
       </div>
           </div><!-- /pane: playback -->
@@ -970,10 +975,9 @@
                 <span>是否允许新版本检测</span>
               </label>
               <div class="net-field-row">
-                <label for="set-update-source">更新源</label>
-                <select id="set-update-source">
-                  <option value="github">GitHub（api.github.com）</option>
-                </select>
+                <label>更新源</label>
+                <span class="settings-value">GitHub 正式 Release</span>
+                <select id="set-update-source" hidden><option value="github">GitHub</option></select>
               </div>
               <div class="net-field-row">
                 <label for="set-update-interval">检查频率</label>
@@ -1025,6 +1029,7 @@
       <div class="settings-section">
         <h4>配置文件</h4>
         <p id="cfg-summary" class="modal-hint cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
+        <details class="hint-detail"><summary>高级：配置文件详情</summary>
         <div id="cfg-detail" hidden>
           <p class="modal-hint">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
             仅按需更新版本信息；只有出现结构或字段不兼容时才会重建（原文件备份为 <code>*.conflict-<版本>.bak</code>）。</p>
@@ -1036,11 +1041,16 @@
             <div class="about-row"><dt>曲库配置版本</dt><dd id="cfg-library-version">—</dd></div>
           </dl>
         </div>
+        </details>
         <p class="modal-hint config-conflict" id="cfg-conflict" hidden></p>
       </div>
           </div><!-- /pane: about -->
         </div><!-- /settings-content -->
       </div><!-- /settings-layout -->
+      <div class="settings-pager-foot" aria-hidden="true">
+        <span id="settings-pager-page">1 / 8</span>
+        <span class="pager-next" id="settings-pager-next">继续向下 · 曲库</span>
+      </div>
     </div>
   </div>
 

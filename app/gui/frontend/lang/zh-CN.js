@@ -6,10 +6,14 @@
   'use strict';
   var dict = {
     'settings.tray.title': '窗口与托盘',
-    'settings.tray.close': '关闭时最小化到托盘',
-    'settings.tray.close_hint': '关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。',
-    'settings.tray.minimize': '最小化时隐藏到托盘',
-    'settings.tray.minimize_hint': '最小化主窗口时隐藏到托盘（任务栏按钮消失），仅托盘可唤回。',
+    'settings.tray.close_tray': '最小化到托盘',
+    'settings.tray.close_exit': '退出程序',
+    'settings.tray.min_taskbar': '保留任务栏',
+    'settings.tray.min_tray': '隐藏到托盘',
+    'settings.tray.close': '关闭窗口时',
+    'settings.tray.close_hint': '× / Alt+F4 / 任务栏右键关闭均适用',
+    'settings.tray.minimize': '最小化时',
+    'settings.tray.minimize_hint': '隐藏到托盘后仅托盘可唤回',
     'settings.playback.auto_count': '当前：{count} 首',
     // v0.12.2：顶栏入口改纯图标后，此键仍供 title / aria-label 悬浮提示使用。
     // v0.12.7：术语统一为「曲源」，旧词「曲库来源」「导入文件夹」退役。
@@ -32,7 +36,7 @@
     'sources.refresh': '刷新',
     'sources.tracks_title': '曲源歌曲',
     'sources.update_all': '全部更新',
-    'sources.import_once': '更新',
+    'sources.import_once': '更新曲源',
     // v0.12.12：曲库文件夹内由扫描登记的歌曲来源明确，显示名由「未指定来源」改为「本地曲库」；
     // 并在曲源总览常显为内置特殊曲源（不可改名 / 不可删除 / 不参与更新）。内部 id 仍为 local_scan。
     'sources.local_library': '本地曲库',

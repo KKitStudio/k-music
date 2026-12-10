@@ -3460,15 +3460,8 @@ document.addEventListener('scroll', (e) => {
   // 菜单自身滚动（播放列表很多时）不能误关菜单。
   if (e.target === $('track-context-menu') ||
       (e.target.closest && e.target.closest('#track-context-menu'))) return;
-  // v0.20.4：忽略「隐藏的设置面板」派发的程序性 scroll。
-  // 根因：activateSettingsTab 的 behavior:smooth 滚动在 settings-modal 隐藏后动画挂起，
-  // 随后苏醒派发残留 scroll（target=#settings-modal .settings-content），被本捕获监听
-  // 当成用户滚动误关刚打开的右键菜单（F2 间歇 FAIL，诊断 menuHidden=true）。
-  // 真正的用户滚轮发生在可见元素上，不受影响；菜单打开期间设置面板应不可见。
-  // v0.20.4b：防御纵深——右键菜单打开期间，设置面板派生的任何 scroll 一律忽略。
-  // 实测 v0.20.4 的 hidden 检查仍有缝隙（E10→F 组间 cancelSettingsProgrammaticScroll
-  // 的 instant scrollTo 自身派发、挂起动画苏醒等时序路径），间歇误关菜单；真机语义
-  // 上菜单开着时设置面板必隐藏、其 scroll 必为程序残留，忽略 100% 安全。
+  // 右键菜单打开期间，设置面板派生的任何 scroll 一律忽略：真机语义上菜单开着时
+  // 设置面板必隐藏，其 scroll 必为程序残留（v0.21.28 起面板分页，无程序性滚动）。
   const t = e.target;
   if (t && t.closest && t.closest('#settings-modal')) {
     const menu = $('track-context-menu');
@@ -5084,9 +5077,6 @@ async function loadArtistTracks(name) {
 
 $('btn-settings').addEventListener('click', openSettings);
 $('settings-close').addEventListener('click', () => {
-  // v0.20.0：先在面板仍可见时终结未完成的定位平滑滚动（display:none 只会挂起动画、
-  // 不会中止——残留 scroll 事件可能在后续交互如右键菜单刚打开时误关菜单），再隐藏。
-  cancelSettingsProgrammaticScroll();
   $('settings-modal').hidden = true;
 });
 /**
@@ -5159,7 +5149,6 @@ async function removeLibraryHistory(path) {
 
 // 打开「更改 / 切换曲库」对话框（设置内按钮与顶栏 ✎ 共用同一流程）。
 function openChangeLibrary(prefill) {
-  cancelSettingsProgrammaticScroll();   // v0.20.0：同 settings-close，须在面板可见时终结平滑滚动
   $('settings-modal').hidden = true;
   $('library-dir-modal').hidden = false;
   $('library-dir-input').value = prefill || state.library_dir;
@@ -5215,26 +5204,12 @@ $('library-name').addEventListener('click', () => openChangeLibrary());
 $('set-apply-scheme').addEventListener('click', applyScheme);
 
 // ---------- 设置面板：左侧导航 ↔ 右侧滚动内容（v0.20.0 scrollspy 锚点目录） ----------
-// Win11 设置式交互：8 个 pane 不再互斥，纵向堆叠进同一滚动流（CSS 全部 display:block）；
-// 点击导航平滑滚动定位，滚动时左侧高亮自动跟随当前视口所在分区（rAF 节流）。
-// 兼容约束：高亮仍同步投到 tab 与 pane 的 .active（demo H2/J2/X3/AA1 断言依赖）；
-// activateSettingsTab(key, opts?) 签名向后兼容，外部入口（托盘定位 / 表头右键 / 曲源页 / 插件引导）语义不变。
+// 设置面板分页（v0.21.28）：8 个 pane 互斥显示；点击导航 / 触底续滚 / 键盘切页。
+// 兼容约束：高亮同步投到 tab 与 pane 的 .active（demo H2/J2/X3/AA1 断言依赖）；
+// activateSettingsTab(key, opts?) 签名向后兼容，外部入口语义不变。
 const settingsContentEl = document.querySelector('#settings-modal .settings-content');
 const settingsTabsEl = document.querySelectorAll('#settings-modal .settings-nav > .settings-tab');
 const settingsPanesEl = document.querySelectorAll('#settings-modal .settings-content > .settings-pane');
-// 程序滚动窗口：点击导航触发的平滑滚动期间抑制 scrollspy 回写，防止途经分区来回闪跳。
-let settingsProgScrollUntil = 0;
-// 打开设置后每轮首次滚入曲源 / 插件区时刷新一次数据（原「点 tab 才刷新」的滚动跟随等价物）。
-let settingsSpyRefreshed = null;
-
-// pane 顶部对应的目标 scrollTop（视口内留 8px 呼吸，与既有 section 定位口径一致）。
-function settingsPaneTop(pane) {
-  if (!settingsContentEl || !pane) return 0;
-  const delta = pane.getBoundingClientRect().top - settingsContentEl.getBoundingClientRect().top;
-  return Math.max(0, settingsContentEl.scrollTop + delta - 8);
-}
-
-// 高亮同步：tab 与 pane 同投 .active（语义 = 当前视口所在分区）。
 function setSettingsActive(key) {
   settingsTabsEl.forEach((t) => {
     const on = t.dataset.tab === key;
@@ -5243,85 +5218,95 @@ function setSettingsActive(key) {
   });
   settingsPanesEl.forEach((p) => p.classList.toggle('active', p.dataset.pane === key));
 }
-
-// 滚动跟随时的懒刷新：每轮打开设置，曲源 / 插件区首次滚入才刷新一次（点击导航总是刷新）。
-function settingsSpyMaybeRefresh(key) {
-  if (key !== 'import' && key !== 'plugins') return;
-  if (!settingsSpyRefreshed) settingsSpyRefreshed = {};
-  if (settingsSpyRefreshed[key]) return;
-  settingsSpyRefreshed[key] = true;
-  if (key === 'import') refreshSourcesPage(); else refreshPluginsPage();
-}
-
-// scrollspy：取视口顶 48px 基准线（越过 padding 与卡片顶部才算进入），命中最后一个已越线分区。
-let settingsSpyRaf = 0;
-function settingsSpyUpdate() {
-  if (!settingsContentEl) return;
-  const base = settingsContentEl.getBoundingClientRect().top;
-  let current = settingsPanesEl[0];
-  settingsPanesEl.forEach((p) => {
-    if (p.getBoundingClientRect().top - base <= 48) current = p;
-  });
-  if (current) {
-    setSettingsActive(current.dataset.pane);
-    settingsSpyMaybeRefresh(current.dataset.pane);
-  }
-}
-function onSettingsScroll() {
-  if (Date.now() < settingsProgScrollUntil) return;   // 平滑滚动窗口内不回写高亮
-  if (settingsSpyRaf) return;
-  settingsSpyRaf = requestAnimationFrame(() => { settingsSpyRaf = 0; settingsSpyUpdate(); });
-}
-if (settingsContentEl) settingsContentEl.addEventListener('scroll', onSettingsScroll, { passive: true });
-
-// 关闭面板 / 隐藏内容前终结未完成的定位平滑滚动：display:none 不会中止 smooth 动画，
-// 挂起的动画可能在随后任意时刻「苏醒」完成并派发残留 scroll 事件
-// （document 捕获监听会据此关闭右键菜单，造成间歇性抖动）。
-// 关键：instant 赋值会 abort 进行中的 smooth 滚动（即使目标值相同），必须在面板仍可见时调用。
-function cancelSettingsProgrammaticScroll() {
-  settingsProgScrollUntil = 0;
-  if (settingsContentEl) {
-    try {
-      settingsContentEl.scrollTo({ top: settingsContentEl.scrollTop, left: 0, behavior: 'instant' });
-    } catch (e) {
-      try { settingsContentEl.scrollTop = settingsContentEl.scrollTop; } catch (e2) { /* 忽略 */ }
-    }
-  }
-}
-
-// v0.21.22：设置分区入场动画整体下线（用户两轮反馈切 tab「抖一下」）。
-// 切标签只做滚动定位与高亮，不再投淡入 / 位移动画，也不再注册额外监听或定时器。
-// settingsProgScrollUntil 的滚动窗口保留：抑制 scrollspy 回写，避免途经分区来回闪跳（F2 防御不变）。
-// 点击 / 外部入口定位。opts.scrollTo=false 时只切高亮不滚动（供随后手动精确定位，如托盘 / 列设置）。
 function activateSettingsTab(key, opts) {
   const valid = Array.from(settingsTabsEl).some((t) => t.dataset.tab === key);
   const target = valid ? key : 'appearance';
-  const pane = settingsContentEl
-    ? settingsContentEl.querySelector('.settings-pane[data-pane="' + target + '"]')
-    : null;
   setSettingsActive(target);
-  // v0.21.17：设置左导航指示竖条跟随 active tab 滑动。
   syncSettingsNavIndicator();
-  const willScroll = !!(pane && settingsContentEl && (!opts || opts.scrollTo !== false));
-  if (willScroll) {
-    settingsProgScrollUntil = Date.now() + 800;
-    settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });
-  }
+  syncSettingsPagerFoot();
+  if (settingsContentEl) settingsContentEl.scrollTop = 0;
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');
 if (settingsNav) settingsNav.setAttribute('role', 'tablist');
 settingsTabsEl.forEach((tab) => {
   tab.setAttribute('role', 'tab');
   tab.addEventListener('click', () => {
-    // v0.12.11：曲源 / 插件子页数据常显，点击进入时刷新；滚动跟随的首次滚入由 settingsSpyMaybeRefresh 负责。
     if (tab.dataset.tab === 'import') refreshSourcesPage();
     if (tab.dataset.tab === 'plugins') refreshPluginsPage();
     activateSettingsTab(tab.dataset.tab);
   });
 });
-settingsPanesEl.forEach((pane) => {
-  pane.setAttribute('role', 'tabpanel');
+settingsPanesEl.forEach((pane) => pane.setAttribute('role', 'tabpanel'));
+// 固定高度下底部常驻页码与下一页名，短页不会出现「空白像没加载完」。
+function syncSettingsPagerFoot() {
+  const page = $('settings-pager-page'), next = $('settings-pager-next');
+  const tabs = Array.from(settingsTabsEl);
+  const idx = Math.max(0, tabs.findIndex((t) => t.classList.contains('active')));
+  if (page) page.textContent = (idx + 1) + ' / ' + tabs.length;
+  if (next) {
+    const n = tabs[idx + 1];
+    const label = n ? (n.querySelector('strong') ? n.querySelector('strong').textContent : n.dataset.tab) : '';
+    next.textContent = n ? ('继续向下 · ' + label) : '已到最后一页';
+  }
+}
+// 触底续滚：48px 累积 + 450ms 冷却 + 300ms 静默（触控板惯性不连翻两页）。
+let settingsPagerCoolUntil = 0, settingsPagerAcc = 0, settingsPagerQuietUntil = 0;
+function settingsPagerStep(dir) {
+  const tabs = Array.from(settingsTabsEl);
+  const idx = tabs.findIndex((t) => t.classList.contains('active'));
+  const next = tabs[idx + dir];
+  if (!next) return false;
+  activateSettingsTab(next.dataset.tab, { scrollTo: false });
+  return true;
+}
+if (settingsContentEl) {
+  settingsContentEl.addEventListener('wheel', (e) => {
+    if (!e.deltaY) return;
+    const now = Date.now();
+    if (now < settingsPagerCoolUntil || now < settingsPagerQuietUntil) { settingsPagerAcc = 0; return; }
+    const el = settingsContentEl;
+    const down = e.deltaY > 0;
+    const atBottom = el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+    const atTop = el.scrollTop <= 2;
+    if (!((down && atBottom) || (!down && atTop))) { settingsPagerAcc = 0; return; }
+    settingsPagerAcc += Math.abs(e.deltaY);
+    if (settingsPagerAcc < 48) return;
+    settingsPagerAcc = 0;
+    if (settingsPagerStep(down ? 1 : -1)) {
+      settingsPagerCoolUntil = now + 450;
+      settingsPagerQuietUntil = now + 300;
+      e.preventDefault();
+    }
+  }, { passive: false });
+}
+// 键盘：PageDown / Ctrl+Tab 下一页，PageUp / Ctrl+Shift+Tab 上一页；导航内 ↑/↓ 移动 tab。
+document.addEventListener('keydown', (e) => {
+  const modal = $('settings-modal');
+  if (!modal || modal.hidden) return;
+  const t = e.target;
+  if (t && (t.matches && (t.matches('input,textarea,select') || t.isContentEditable))) return;
+  if (e.key === 'PageDown' || (e.ctrlKey && !e.shiftKey && e.key === 'Tab')) {
+    if (settingsPagerStep(1)) e.preventDefault();
+  } else if (e.key === 'PageUp' || (e.ctrlKey && e.shiftKey && e.key === 'Tab')) {
+    if (settingsPagerStep(-1)) e.preventDefault();
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && settingsNav && settingsNav.contains(t)) {
+    const dir = e.key === 'ArrowDown' ? 1 : -1;
+    const tabs = Array.from(settingsTabsEl);
+    const i = tabs.findIndex((x) => x === t);
+    const n = tabs[i + dir];
+    if (n) { n.focus(); activateSettingsTab(n.dataset.tab); e.preventDefault(); }
+  }
 });
+// 托盘两组互斥选择：隐藏 checkbox 保留原 state / 持久化链路。
+function syncTraySegs() {
+  const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
+  const cSeg = $('ap-close-action-seg'), mSeg = $('ap-minimize-action-seg');
+  if (cSeg && ctt) cSeg.querySelectorAll('.seg-btn').forEach((b) =>
+    b.classList.toggle('active', b.dataset.closeAction === (ctt.checked ? 'tray' : 'exit')));
+  if (mSeg && mtt) mSeg.querySelectorAll('.seg-btn').forEach((b) =>
+    b.classList.toggle('active', b.dataset.minAction === (mtt.checked ? 'tray' : 'taskbar')));
+  syncAllSegIndicators();
+}
 
 // 文件结构方案：卡片选中态（:has() 为主，.is-checked 兼容旧 WebView）
 function syncSchemeOptionState() {
@@ -5337,10 +5322,8 @@ document.querySelectorAll('#set-scheme-options input').forEach((r) =>
 // 设置里预选当前方案
 function openSettings() {
   $('settings-modal').hidden = false;
-  // v0.20.0 scrollspy：打开设置回到顶部并高亮「界面」，不记忆上次浏览位置（用户拍板口径）。
-  settingsSpyRefreshed = null;
-  if (settingsContentEl) settingsContentEl.scrollTop = 0;
-  setSettingsActive('appearance');
+  // 打开设置固定回「界面」页，不记忆上次浏览位置。
+  activateSettingsTab('appearance');
   $('set-library-path').textContent = state.library_dir || '（未设置）';
   renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
@@ -5370,13 +5353,9 @@ function openSettings() {
 let colSectionFlashTimer = 0;
 function openSettingsColumns() {
   openSettings();
-  // v0.20.0 scrollspy：只切高亮不自动滚动，随后手动定位到「歌曲列表显示项」并 flash。
   activateSettingsTab('columns', { scrollTo: false });
-  const content = document.querySelector('#settings-modal .settings-content');
   const section = $('set-columns-section');
-  if (!content || !section) return;
-  const delta = section.getBoundingClientRect().top - content.getBoundingClientRect().top;
-  content.scrollTop = Math.max(0, content.scrollTop + delta - 8);
+  if (!section) return;
   section.classList.remove('focus-flash');
   void section.offsetWidth;   // 强制重排，连续右键时动画也能重播。
   section.classList.add('focus-flash');
@@ -5891,7 +5870,7 @@ function flashSaved(el, msg) {
   tag.textContent = msg || '✓ 已保存';
   tag.classList.add('is-on');
   clearTimeout(tag._timer);
-  tag._timer = setTimeout(() => tag.classList.remove('is-on'), 1200);
+  tag._timer = setTimeout(() => tag.classList.remove('is-on'), 800);
 }
 
 /** v0.21.24：进入设置页内嵌「新增曲源」态（原独立弹窗已收敛）。 */
@@ -6672,8 +6651,15 @@ function renderPluginsPage() {
   if (!list) return;
   const p = pluginNcm();
   if (!p) {
-    list.textContent = '未找到插件信息';
+    list.textContent = '';
     list.classList.add('plugin-empty');
+    const empty = document.createElement('div');
+    empty.innerHTML = '<p>未发现插件</p><button class="md-btn" type="button" id="plugin-empty-install">安装插件</button>';
+    list.appendChild(empty);
+    const emptyInstall = $('plugin-empty-install');
+    if (emptyInstall) emptyInstall.addEventListener('click', () => {
+      const inst = $('plugin-install'); if (inst) inst.click();
+    });
     // v0.17.0：插件信息缺失时同步隐藏右栏单项按钮，避免上一次渲染的显隐残留。
     ['plugin-toggle', 'plugin-remove'].forEach((id) => {
       const btn = $(id);
@@ -7179,13 +7165,7 @@ function syncNavIndicator(navSel, indicatorSel, tabSel) {
 }
 function syncMainNavIndicator() { syncNavIndicator('sidebar', '.tab-indicator', '.tab-btn'); }
 function syncSettingsNavIndicator() {
-  const nav = document.querySelector('#settings-modal .settings-nav');
-  if (!nav) return;
-  const indicator = nav.querySelector('.settings-tab-indicator');
-  const active = nav.querySelector('.settings-tab.active');
-  if (!indicator || !active) return;
-  nav.style.setProperty('--tab-y', active.offsetTop + 'px');
-  nav.style.setProperty('--tab-h', active.offsetHeight + 'px');
+  // v0.21.28：图标轨道无滑动指示条，保留空实现以兼容外部调用。
 }
 
 function syncSegGroup(groupId, dataKey, value) {
@@ -7252,12 +7232,11 @@ function renderAppearanceUI() {
     Math.abs(x - v) < Math.abs(best - v) ? x : best, 100);
   syncSegGroup('ap-bg-alpha-seg', 'alpha', String(snapAlpha(clampBgAlpha(a.bgAlpha))));
   syncSegGroup('ap-lyrics-opacity-seg', 'opacity', String(snapAlpha(clampLyricsOpacity(a.lyricsOpacity))));
-  // 交互增强 b 级：托盘开关回显。
+  // 托盘互斥选择回显（隐藏 checkbox 保留原 state / 持久化链路）。
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
   if (ctt) ctt.checked = !!state.closeToTray;
   if (mtt) mtt.checked = !!state.minimizeToTray;
-  // v0.21.17：主题模式分段不经过 syncSegGroup，这里统一重算全部 5 组指示块位置。
-  syncAllSegIndicators();
+  syncTraySegs();
 }
 
 // ---------- 布局皮肤（v0.15.0 起唯一 modern）----------
@@ -7362,6 +7341,20 @@ function initAppearanceEvents() {
   if (mtt) mtt.addEventListener('change', () => {
     state.minimizeToTray = mtt.checked;
     savePanePrefs({ minimize_to_tray: mtt.checked });
+  });
+  const cSeg = $('ap-close-action-seg');
+  if (cSeg) cSeg.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    const box = $('ap-close-to-tray');
+    if (box) { box.checked = b.dataset.closeAction === 'tray'; box.dispatchEvent(new Event('change')); }
+    syncTraySegs();
+  });
+  const mSeg = $('ap-minimize-action-seg');
+  if (mSeg) mSeg.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    const box = $('ap-minimize-to-tray');
+    if (box) { box.checked = b.dataset.minAction === 'tray'; box.dispatchEvent(new Event('change')); }
+    syncTraySegs();
   });
 
   const themeBtn = $('btn-theme');

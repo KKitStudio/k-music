@@ -183,18 +183,6 @@ pub fn import_folder_with_progress(
 
 /// 带曲源归属的导入：`source_id` 写入每首候选，最终落到 `download_records.source_kind`。
 /// 手工选择文件夹 / 扫描 / NCM 回补走 `import_folder_with_progress`（传 None）。
-pub fn import_folder_with_progress_from_source(
-    cfg: &Config,
-    conn: &Connection,
-    src: &Path,
-    mode: ImportMode,
-    origin: Origin,
-    source_id: Option<&str>,
-    tracker: &ProgressTracker,
-) -> Result<ImportResult> {
-    import_folder_with_progress_from_source_options(cfg, conn, src, mode, origin, source_id, tracker, false)
-}
-
 /// v0.19.1：`force=true` 忽略曲源候选缓存、重新抽取并重写缓存。
 pub fn import_folder_with_progress_from_source_options(
     cfg: &Config,
@@ -288,11 +276,7 @@ fn collect_sources_into(dir: &Path, out: &mut Vec<SourceItem>) {
 /// 从「本地网易云音乐曲库目录」增量合并到 musicMT 曲库（本地操作，不联网、不登录）。
 /// 单方向、只加不删：仅把曲库中没有的歌曲复制进来，绝不反向删除原曲库文件
 /// （docs/02 FR-12、docs/05 §13）。`origin=netease-sync` 保留同大小静默跳过的快速通道（P2）。
-pub fn import_netease_library(cfg: &Config, conn: &Connection) -> Result<ImportResult> {
-    import_netease_library_with_progress(cfg, conn, &ProgressTracker::new())
-}
-
-/// 带进度上报的网易云本地曲库增量合并（见 [`import_netease_library`]）。
+/// 带进度上报的网易云本地曲库增量合并。
 pub fn import_netease_library_with_progress(
     cfg: &Config,
     conn: &Connection,
@@ -979,16 +963,6 @@ fn fname_of(p: &Path) -> PathBuf {
         .map(|n| n.to_os_string())
         .unwrap_or_default()
         .into()
-}
-
-/// 按模式复制/移动源文件到目标。
-fn copy_or_move(mode: ImportMode, src: &Path, dst: &Path) -> Result<()> {
-    if let ImportMode::Copy = mode {
-        std::fs::copy(src, dst)?;
-    } else {
-        std::fs::rename(src, dst)?;
-    }
-    Ok(())
 }
 
 /// 有工具：把 .ncm **复制**一份到 `<曲库>/.mt/convert/` 中转 → 调外部工具解密 →

@@ -5,7 +5,6 @@
 use crate::app;
 use crate::config::{self, Config};
 use crate::db;
-use crate::downloads::DownloadManager;
 use crate::duplicates::{self, DecisionInput, Origin};
 use crate::import::{self, ImportMode};
 use crate::library;
@@ -39,9 +38,6 @@ struct AppState {
     app_config_path: Arc<Mutex<PathBuf>>,
     /// 配置文件版本状态（生成版本 / 最低兼容版本 / 兼容判定 / 冲突原因）。
     config_status: Arc<Mutex<crate::config::ConfigStatus>>,
-    /// 下载任务队列（内存 + 持久化 .mt/download_queue.json）。下载管理界面保留供未来复用
-    /// （当前同步能力未启用；窗口与队列状态机保留）。
-    downloads: Arc<DownloadManager>,
     /// 最近一次扫描（含启动自动扫描）发现的散落 .ncm 文件路径。
     /// status 返回给前端弹窗询问；organize 处理后清空。
     last_ncm_found: Arc<Mutex<Vec<String>>>,
@@ -497,7 +493,6 @@ fn build_router(
     library_configured: bool,
     config_status: crate::config::ConfigStatus,
 ) -> Router {
-    let downloads = Arc::new(DownloadManager::new(&config_path));
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
     let import_progress = crate::progress::ProgressTracker::new();
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
@@ -535,7 +530,6 @@ fn build_router(
         config_path: Arc::new(Mutex::new(config_path)),
         app_config_path: Arc::new(Mutex::new(app_config_path)),
         config_status: Arc::new(Mutex::new(config_status)),
-        downloads,
         last_ncm_found,
         import_progress,
         eq_analysis: eq_analysis.clone(),
@@ -643,11 +637,6 @@ fn build_router(
         .route("/api/tray/state", post(tray_state_handler))
         .route("/api/about", get(about_handler))
         .route("/api/appearance/titlebar", post(titlebar_color_handler))
-        .route("/api/downloads", get(downloads_handler))
-        .route("/api/downloads/start", post(downloads_start_handler))
-        .route("/api/downloads/pause", post(downloads_pause_handler))
-        .route("/api/downloads/clear-completed", post(downloads_clear_completed_handler))
-        .route("/api/downloads/clear", post(downloads_clear_handler))
         // 入口 HTML 由服务端注入首屏外观（权威源 = kqk-app.toml [ui]），
         // 其余静态资源仍交给 ServeDir。放在 with_state 之前以便读取 AppState。
         .route("/", get(index_handler))
@@ -3054,55 +3043,6 @@ async fn window_prefs_post_handler(
     pref.apply_to_ui(&mut g.ui);
     g.window = pref.clone();
     axum::Json(window_prefs_json(&pref)).into_response()
-}
-
-// ---------- 下载管理（队列控制）----------
-
-async fn downloads_handler(State(st): State<AppState>) -> Response {
-    let tasks = st.downloads.list();
-    axum::Json(serde_json::json!({
-        "tasks": tasks,
-        "paused": st.downloads.is_paused()
-    }))
-    .into_response()
-}
-
-#[derive(Deserialize)]
-struct DlControl {
-    #[serde(default)]
-    id: Option<String>,
-}
-
-async fn downloads_start_handler(
-    State(st): State<AppState>,
-    axum::Json(body): axum::Json<DlControl>,
-) -> Response {
-    match body.id {
-        Some(id) => st.downloads.resume_one(&id),
-        None => st.downloads.resume_all(),
-    }
-    axum::Json(serde_json::json!({ "ok": true })).into_response()
-}
-
-async fn downloads_pause_handler(
-    State(st): State<AppState>,
-    axum::Json(body): axum::Json<DlControl>,
-) -> Response {
-    match body.id {
-        Some(id) => st.downloads.pause_one(&id),
-        None => st.downloads.pause_all(),
-    }
-    axum::Json(serde_json::json!({ "ok": true })).into_response()
-}
-
-async fn downloads_clear_completed_handler(State(st): State<AppState>) -> Response {
-    st.downloads.clear_completed();
-    axum::Json(serde_json::json!({ "ok": true })).into_response()
-}
-
-async fn downloads_clear_handler(State(st): State<AppState>) -> Response {
-    st.downloads.clear();
-    axum::Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 /// 通用文件夹选择：弹出原生目录选择对话框，返回绝对路径（导入源/曲库目录等复用）。

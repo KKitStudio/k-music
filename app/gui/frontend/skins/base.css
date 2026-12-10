@@ -734,16 +734,39 @@ body.col-resizing * { cursor: col-resize !important; }
   transition: transform .25s ease-out;
 }
 /* v0.14.10：播放栏第二行显示当前歌词行（替代 v0.14.9 的暂停提示），两套皮肤经 @import 同效。
-   v0.21.9：第三行显示下一句；两行共用 .np-lyric 与 150ms 淡入。 */
+   v0.21.9：第三行显示下一句；两行共用 .np-lyric 与 150ms 淡入。
+   v0.21.24：当前句超宽跑马灯（内层 scroll 平移，外层淡入不冲突）；两行视觉分层——当前句正常、下一句更淡更小 + › 前缀。 */
 .now-playing .np-title { justify-self: start; }
 .now-playing .np-lyric {
   display: block; font-size: 11px; opacity: var(--np-lyric-alpha, .72);
   overflow: hidden; text-overflow: ellipsis;
 }
+/* 下一句靠覆盖 --np-lyric-alpha 变淡，淡入 keyframes 的 to 也读同一变量，动画结束不跳回。 */
+.now-playing .np-lyric-next {
+  --np-lyric-alpha: var(--np-lyric-next-alpha, .42);
+  font-size: 10px; opacity: var(--np-lyric-alpha);
+}
+.now-playing .np-lyric-next .np-lyric-text::before {
+  content: '› ';
+}
+.np-lyric-scroll { display: inline-block; white-space: nowrap; max-width: none; vertical-align: top; }
+.np-lyric-text { display: inline-block; white-space: nowrap; max-width: none; }
 .np-lyric.is-entering { animation: np-lyric-in 150ms ease-out; }
 @keyframes np-lyric-in {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: var(--np-lyric-alpha, .72); transform: none; }
+}
+/* 当前句跑马灯：副本间隔 24px，时长/位移由 core.js 实测写入内层变量。 */
+.np-lyric.is-marquee .np-lyric-scroll {
+  animation: np-lyric-marquee var(--marquee-duration, 10s) linear infinite;
+  will-change: transform;
+}
+.np-lyric.is-marquee:hover .np-lyric-scroll,
+.np-lyric.is-marquee:focus-within .np-lyric-scroll { animation-play-state: paused; }
+.np-lyric-copy { margin-left: 24px; }
+@keyframes np-lyric-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(calc(-1 * var(--marquee-shift, 0px))); }
 }
 /* v0.19.8：首行「曲名 — 歌手」超宽才跑马灯；短文本保持原静态省略号，不复制、不动画。
    v0.19.10：减少动效时不再把动画置 none，改由 core.js 写入更慢的时长；hover 暂停保持不变。
@@ -887,7 +910,6 @@ body.col-resizing * { cursor: col-resize !important; }
 .queue-list li:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
 .queue-list li.is-current { background: color-mix(in srgb, var(--primary) 16%, transparent);
   font-weight: 600; }
-.queue-list li.is-invalid { opacity: .55; }
 .queue-list .q-idx { width: 26px; flex: none; text-align: right; color: var(--text-soft); }
 .queue-list .q-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queue-list .q-artist { width: 100px; flex: none; color: var(--text-soft);
@@ -927,7 +949,7 @@ body.col-resizing * { cursor: col-resize !important; }
 #pl-dialog-text { white-space: pre-line; }
 
 /* ---------- 播放列表通用对话框 ---------- */
-.pl-dialog { width: min(520px, calc(100vw - 36px)); }
+.pl-dialog { width: min(480px, calc(100vw - 36px)); }
 .pl-dialog-head { padding: 18px 20px 8px; }
 .pl-dialog-head h3 { margin: 0; font-size: 17px; }
 .pl-dialog-body { padding: 6px 20px 12px; }
@@ -1044,15 +1066,15 @@ body.col-resizing * { cursor: col-resize !important; }
 .modal-mask[hidden] { display: none; }
 .modal {
   /* v0.20.12：设置面板与主界面同步半透明（随 --bg-alpha 透出桌面） */
-  background: var(--panel-bg); color: var(--text); border-radius: 16px; padding: 26px; width: 320px;
+  background: var(--panel-bg); color: var(--text); border-radius: 16px; padding: 20px; width: 320px;
   text-align: left; box-shadow: var(--shadow-lg); border: 1px solid var(--divider);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 40px);  /* 内容超高时改为弹框内部滚动，不越出视口 */
   overflow-y: auto;
 }
 .modal h3 { margin: 0 0 8px; font-size: 18px; line-height: 1.35; }
-.modal-hint { font-size: 12px; color: var(--text-soft); margin: 0 0 16px; line-height: 1.65; }
-.library-dir-modal { width: min(520px, calc(100vw - 32px)); }
+.modal-hint { font-size: 12px; color: var(--text-soft); margin: 0 0 12px; line-height: 1.55; }
+.library-dir-modal { width: min(480px, calc(100vw - 32px)); }
 .library-dir-modal label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
 /* 目录输入框：提升为全局统一（原先只覆盖 library-dir / settings，初始化向导 4 个输入框漏样式）。
    更具体的 #settings-modal / .import-modal 规则在后面，优先级更高，仍各自生效。 */
@@ -1167,17 +1189,8 @@ body.col-resizing * { cursor: col-resize !important; }
   border-radius: 0 0 16px 16px;
 }
 .import-modal .imp-actions .md-btn { height: var(--btn-h-md); padding: 0 16px; font-size: 13px; }
-/* 换肤玻璃态下，导入弹窗内部区块保持可读 */
-body.skin-active .import-modal .imp-head,
-body.skin-active .import-modal .imp-actions { background: color-mix(in srgb, var(--surface-glass) 92%, var(--primary) 8%); }
-body.skin-active .import-modal .imp-option { background: var(--surface-glass); }
-
-.qr { display: flex; justify-content: center; margin-bottom: 12px; }
-.qr img { width: 220px; height: 220px; border: 1px solid var(--divider); border-radius: 8px; }
-#qr-status { font-size: 13px; color: var(--text-soft); margin-bottom: 16px; }
-
 /* ---------- 初始化向导 / 设置面板 ---------- */
-.init-wizard, .settings-modal { width: min(580px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow-y: auto; }
+.init-wizard, .settings-modal { width: min(540px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow-y: auto; }
 .wizard-step { margin: 8px 0 4px; }
 /* 向导标题与设置面板卡片标题同层级：主色竖条 + 统一字号 */
 /* 向导头部 / 底栏分区见文件末尾「弹框视觉一致性统一」块 */
@@ -1235,20 +1248,6 @@ input[type="radio"], input[type="checkbox"] {
 .cfg-summary { margin: 0; }
 .ncm-status { font-size: 13px; color: var(--text-soft); margin-bottom: 8px; }
 .modal-hint.warn { color: var(--warn-text); background: var(--warn-bg); padding: 9px 11px; border-radius: 8px; }
-
-/* ---------- 下载管理面板 ---------- */
-.downloads-modal { width: min(660px, calc(100vw - 32px)); text-align: left; }
-.dl-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
-.dl-list-wrap { max-height: 50vh; overflow-y: auto; border: 1px solid var(--divider); border-radius: 10px; }
-.dl-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.dl-table th, .dl-table td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--divider); vertical-align: top; }
-.dl-table th { position: sticky; top: 0; background: var(--th-bg); color: var(--text-soft); font-weight: 600; backdrop-filter: blur(6px); }
-.dl-table small { color: var(--text-soft); }
-.dl-table .dl-path { word-break: break-all; color: var(--text-soft); font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; }
-.dl-empty { text-align: center; color: var(--text-soft); padding: 18px; }
-.dl-row-btn { margin-left: 4px; padding: 3px 9px; font-size: 12px; border: 1px solid var(--divider); border-radius: 6px; background: var(--surface); color: var(--primary); cursor: pointer; }
-.dl-row-btn:hover { background: var(--surface-2); }
-.dl-err { color: #e53935; cursor: help; }
 
 /* ---------- 散落 .ncm 列表 ---------- */
 .ncm-list-wrap { max-height: 46vh; overflow-y: auto; border: 1px solid var(--divider); border-radius: 10px; }
@@ -1310,7 +1309,7 @@ input[type="radio"], input[type="checkbox"] {
   border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-2);
 }
 .eq-band { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
-.eq-gain, .eq-freq { font-size: 11px; color: var(--text-soft); white-space: nowrap; }
+.eq-gain, .eq-freq { font-size: 12px; color: var(--text-soft); white-space: nowrap; }
 .eq-band input[type="range"] {
   writing-mode: vertical-lr; direction: rtl;
   width: 18px; height: 104px; margin: 0;
@@ -1353,7 +1352,7 @@ input[type="radio"], input[type="checkbox"] {
    小一档（13px/600/主色），两者都加粗、层级靠字号与竖条区分，避免同页粗细不一。 */
 .ap-label { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 8px; }
 /* 主题模式说明（跟随系统时显示「系统当前：深色/浅色」） */
-.ap-subhint { margin-top: 8px; font-size: 12px; color: var(--text-soft); opacity: .85; }
+.ap-subhint { margin: 0 0 8px; font-size: 12px; color: var(--text-soft); opacity: .85; }
 
 /* 分段控件：主题模式 */
 .seg { position: relative; display: inline-flex; background: var(--chip-bg); border-radius: 10px; padding: 4px; gap: 4px; }
@@ -1415,26 +1414,11 @@ input[type="radio"], input[type="checkbox"] {
 .custom-color input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 .custom-color input[type="color"]::-webkit-color-swatch { border: 2px solid var(--divider); border-radius: 50%; }
 
-/* #37：仅在用户设定主题色（或皮肤自动取色）时改写派生令牌与侧栏底色。
+/* #37：仅在用户设定主题色（或皮肤自动取色）时改写派生令牌，侧栏恒中性。
    html.has-accent 由首屏脚本 + applyAppearance() 同步维护；未设置时 classic 1:1 不变。 */
 html.has-accent {
   --primary-soft: color-mix(in srgb, var(--primary) 14%, transparent);
   --chip-bg: color-mix(in srgb, var(--primary) 9%, transparent);
-}
-html.has-accent .sidebar,
-html.has-accent .pl-sidebar {
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
-}
-
-/* 歌词不透明度与皮肤模糊两个数值滑块共用这一行布局。 */
-.ap-range-row { display: flex; align-items: center; gap: 12px; }
-.ap-range-row input[type="range"] {
-  flex: 1 1 auto; min-width: 120px; max-width: 320px;
-  accent-color: var(--primary); cursor: pointer;
-}
-.ap-range-value {
-  flex: none; width: 52px; text-align: right; font-size: 13px;
-  color: var(--text); font-variant-numeric: tabular-nums;
 }
 
 /* v0.20.8：主题风格系统
@@ -1451,7 +1435,7 @@ html.has-accent .pl-sidebar {
    仅作用于 #settings-modal，所有控件 ID 与功能保持不变。
    ============================================================ */
 #settings-modal .settings-modal {
-  width: min(680px, calc(100vw - 32px));
+  width: min(620px, calc(100vw - 32px));
   max-height: min(86vh, 780px);
   padding: 0; overflow: hidden;
   display: flex; flex-direction: column;
@@ -1459,19 +1443,19 @@ html.has-accent .pl-sidebar {
 }
 #settings-modal .settings-head {
   flex: none; display: flex; align-items: center; gap: 16px;
-  padding: 18px 24px; border-bottom: 1px solid var(--divider);
-  background: var(--panel-bg-2); cursor: move;
+  padding: 10px 12px; border-bottom: 0;
+  background: var(--panel-bg); cursor: move;
 }
 #settings-modal .settings-head button { cursor: pointer; }
 #settings-modal .settings-head-text { flex: 1; min-width: 0; }
-#settings-modal .settings-head h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; }
+#settings-modal .settings-head h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
 #settings-modal .settings-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
-#settings-modal .settings-head .md-btn { height: var(--btn-h-sm); padding: 0 16px; font-size: 13px; }
+#settings-modal .settings-head .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 12px; }
 
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
   position: relative;
-  flex: none; width: 176px; padding: 14px 10px;
+  flex: none; width: 148px; padding: 12px 8px;
   border-right: 1px solid var(--divider); background: var(--panel-bg-2);
   display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
 }
@@ -1484,42 +1468,39 @@ html.has-accent .pl-sidebar {
 #settings-modal .settings-tab svg { flex: none; width: 19px; height: 19px; opacity: .85; }
 #settings-modal .settings-tab span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #settings-modal .settings-tab strong { font-size: 13px; font-weight: 600; color: inherit; }
-#settings-modal .settings-tab small { font-size: 11px; color: var(--text-soft); opacity: .85; white-space: nowrap; }
 #settings-modal .settings-tab:hover { background: var(--chip-bg); color: var(--text); }
 #settings-modal .settings-tab.active {
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel-bg-2));
   color: var(--primary);
   box-shadow: inset 0 0 0 0.5px var(--primary);
 }
-#settings-modal .settings-tab.active small { color: var(--primary); opacity: .8; }
 #settings-modal .settings-tab.active svg { opacity: 1; }
-/* v0.21.17：设置左导航滑动指示竖条。--tab-y / --tab-h 由 activateSettingsTab 读 active tab 写入。
-   设置导航本身就是淡主色底，实主色竖条贴左缘可见；只动 transform，reduce 放行见末尾豁免块。 */
+/* v0.21.26：设置左导航跟随面板底色（与主 rail 的中性深底解耦），仅主色竖条贴左缘；只动 transform，reduce 放行见末尾豁免块。 */
 #settings-modal .settings-tab-indicator {
-  position: absolute; left: 2px; top: 0; width: 3px; height: var(--tab-h, 42px);
+  position: absolute; left: 2px; top: 0; width: 2px; height: var(--tab-h, 42px);
   background: var(--primary); border-radius: 2px; pointer-events: none; z-index: 1;
   transform: translateY(var(--tab-y, 14px));
   transition: transform 250ms ease-out;
 }
 
 #settings-modal .settings-content {
-  flex: 1; min-width: 0; overflow-y: auto; padding: 20px 16px 26px;
+  flex: 1; min-width: 0; overflow-y: auto; padding: 14px 12px 16px;
 }
 /* v0.20.0 scrollspy 锚点目录：8 个 pane 不再互斥，纵向堆叠进同一滚动流；
    .active 仅表示「当前视口所在分区」（scrollspy 高亮由 core.js 维护），不再控制显隐。 */
 #settings-modal .settings-pane { display: block; }
-#settings-modal .settings-pane + .settings-pane { margin-top: 22px; }
+#settings-modal .settings-pane + .settings-pane { margin-top: 14px; }
 
 /* 卡片化分区：统一间距、标题层级与卡片外观 */
 #settings-modal .settings-section,
 #settings-modal .settings-section:first-of-type {
-  padding: 16px 14px; margin: 0 0 14px; border-top: none;
+  padding: 12px 12px; margin: 0 0 10px; border-top: none;
   border: 1px solid var(--divider); border-radius: 12px;
   background: var(--panel-bg); box-shadow: var(--shadow-sm);
 }
 #settings-modal .settings-section:last-child { margin-bottom: 0; }
 #settings-modal .settings-section h4 {
-  margin: 0 0 12px; padding-left: 10px; position: relative;
+  margin: 0 0 8px; padding-left: 10px; position: relative;
   font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .2px;
 }
 #settings-modal .settings-section h4::before {
@@ -1527,22 +1508,39 @@ html.has-accent .pl-sidebar {
   width: 3px; border-radius: 2px; background: var(--primary);
 }
 #settings-modal .modal-hint {
-  margin: 0 0 12px; font-size: 12px; color: var(--text-soft); line-height: 1.65;
+  margin: 0 0 8px; font-size: 12px; color: var(--text-soft); line-height: 1.55;
 }
 #settings-modal .modal-hint.warn { margin: 12px 0 0; }
+/* v0.21.20：长说明分层——摘要常显、细节折叠。原生 details，无 JS、无新监听。
+   v0.21.23：选择器去掉 #settings-modal 前缀，初始化向导的版权提示同样复用。 */
+.hint-detail {
+  margin: 0 0 12px; border: 0.5px solid var(--divider);
+  border-radius: var(--radius); background: var(--surface-2);
+}
+.hint-detail > summary {
+  padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--primary);
+  cursor: pointer; list-style: none;
+}
+.hint-detail > summary::-webkit-details-marker { display: none; }
+.hint-detail > summary::before {
+  content: "▸"; display: inline-block; margin-right: 6px;
+  transition: transform 150ms ease-out;
+}
+.hint-detail[open] > summary::before { transform: rotate(90deg); }
+.hint-detail > .modal-hint { margin: 0; padding: 0 12px 10px; }
+
 /* 只读值：纯文字展示，不加编辑框式边框/底色；用常规字号与正文色区别于灰色说明文字 */
 #settings-modal .settings-value {
   margin: 0 0 10px; font-size: 13px; color: var(--text); word-break: break-all;
 }
 /* 控件统一：按钮成行、输入框高度/圆角一致、单选卡片化 */
 #settings-modal .settings-section > .md-btn { margin: 10px 8px 0 0; }
-/* v0.15.2：设置子界面「专属功能按钮」宽度统一（v0.16.14 由 120px 缩至 100px、高度取紧凑档 28px）。
+/* v0.15.2：设置子界面「专属功能按钮」宽度统一 100px（v0.16.14 由 120px 缩档；v0.21.25 高度改标准档 38px）。
    仅下列 ID 命中；关闭 / 确认 / 取消 / 稍后处理等全局通用按钮、.src-history-summary 专用折叠控件
    不在此列，保持自适应；清除历史按钮 v0.16.1 起进右栏，由 .src-block-actions .md-btn 规则同口径统一。 */
-#settings-modal #ap-skin-pick, #settings-modal #ap-skin-clear,
-#settings-modal #set-change-library, #settings-modal #set-name-apply, #settings-modal #set-apply-scheme,
-#settings-modal #set-apply-columns, #settings-modal #set-reset-widths,
-#settings-modal #set-apply-playback, #settings-modal #eq-apply, #settings-modal #eq-reset, #settings-modal #eq-reanalyze,
+#settings-modal #set-change-library, #settings-modal #set-apply-scheme,
+#settings-modal #set-reset-widths,
+#settings-modal #eq-reset, #settings-modal #eq-reanalyze,
 #settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
 #settings-modal #src-save, #settings-modal #src-import,
@@ -1550,7 +1548,7 @@ html.has-accent .pl-sidebar {
 #settings-modal #set-apply-filter,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh,
 #settings-modal #plugin-toggle, #settings-modal #plugin-remove {
-  width: 100px; height: var(--btn-h-sm); text-align: center; padding: 0 10px;
+  width: 100px; height: var(--btn-h-md); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
 /* v0.20.13：设置面板内所有底色统一随界面透明度半透明（逐条改，不用变量重定向避免自引用） */
@@ -1610,10 +1608,6 @@ html.has-accent .pl-sidebar {
 #settings-modal .about-row:last-child { border-bottom: none; }
 #settings-modal .about-row dt { width: 132px; }
 #settings-modal .config-conflict { margin-top: 12px; }
-/* 换肤玻璃态下保证卡片可读 */
-body.skin-active #settings-modal .settings-section { background: var(--surface-glass); }
-body.skin-active #settings-modal .settings-nav,
-body.skin-active #settings-modal .settings-head { background: color-mix(in srgb, var(--surface-glass) 92%, var(--primary) 8%); }
 
 /* ============================================================
    弹框 / 浮层视觉一致性统一（2026-11-05）
@@ -1623,7 +1617,7 @@ body.skin-active #settings-modal .settings-head { background: color-mix(in srgb,
 
 /* ---------- 重点：发现散落的 .ncm 文件 ---------- */
 #ncm-organize-modal .ncm-organize-modal {
-  width: min(560px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
   max-height: calc(100vh - 40px);
   padding: 0; overflow: hidden; text-align: left;
   display: flex; flex-direction: column;
@@ -1661,26 +1655,9 @@ body.skin-active #settings-modal .settings-head { background: color-mix(in srgb,
   font-size: 13px; line-height: 1.4; white-space: normal;
   max-width: 100%; text-align: center;
 }
-body.skin-active #ncm-organize-modal .ncm-head,
-body.skin-active #ncm-organize-modal .ncm-actions {
-  background: color-mix(in srgb, var(--surface-glass) 92%, var(--primary) 8%);
-}
-/* 统计条是 sticky 表头：保留 blur 保证滚动时文字不透底，但降低不透明度，
-   避免亮色皮肤下呈现一条突兀的纯白纸片 */
-body.skin-active #ncm-organize-modal .ncm-list-count {
-  background: color-mix(in srgb, var(--surface-glass) 72%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
-
-/* ---------- 其余弹框：标题层级、表格窄窗、状态卡片 ---------- */
-.library-dir-modal > h3,
-.downloads-modal > h3 { padding-bottom: 12px; border-bottom: 1px solid var(--divider); }
+/* ---------- 其余弹框：标题层级、状态卡片 ---------- */
+.library-dir-modal > h3 { padding-bottom: 12px; border-bottom: 1px solid var(--divider); }
 .library-dir-modal .directory-picker { margin-bottom: 4px; }
-/* 下载表格窄窗横向滚动，而不是挤压列或撑破弹框 */
-.downloads-modal .dl-list-wrap { overflow-x: auto; }
-.downloads-modal .dl-table { min-width: 460px; }
-body.skin-active .init-wizard .scheme-options label { background: var(--surface-glass); }
 /* 向导内的控件标签原本复用 .modal-hint，层级偏弱，这里提升为正式字段标签 */
 .init-wizard label.modal-hint {
   display: block; margin: 10px 0 6px;
@@ -1710,10 +1687,6 @@ body.skin-active .init-wizard .scheme-options label { background: var(--surface-
   border-top: 1px solid var(--divider); background: var(--surface-2);
   border-radius: 0 0 16px 16px;
 }
-body.skin-active .init-wizard .modal-actions {
-  background: color-mix(in srgb, var(--surface-glass) 92%, var(--primary) 8%);
-}
-
 /* ---------- 浮层：限制高度并允许 flex 子项收缩，避免小窗口遮挡 ---------- */
 .progress-panel { max-height: calc(100vh - 36px); }
 .progress-panel .pp-log { min-height: 0; flex: 0 1 auto; }
@@ -1730,7 +1703,6 @@ body.skin-active .init-wizard .modal-actions {
   #settings-modal .settings-tab small { display: none; }
 }
 @media (max-height: 620px) {
-  .downloads-modal .dl-list-wrap { max-height: 34vh; }
   .progress-panel .pp-log { max-height: 100px; }
 }
 
@@ -1757,6 +1729,11 @@ body.skin-active .init-wizard .modal-actions {
     animation-duration: var(--marquee-duration, 20s) !important;
     animation-iteration-count: infinite !important;
   }
+  /* v0.21.24：歌词跑马灯同口径放行（超宽仍滚、速度由 core.js 减半写入），淡入仍随全局压扁。 */
+  .np-lyric.is-marquee .np-lyric-scroll {
+    animation-duration: var(--marquee-duration, 20s) !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 /* v0.21.16 用户拍板「放行」：仅本轮新增的三处交互动效豁免 reduce 总闸
    （上面的全局 !important 会把 .001ms 注入），用更高特异性 + !important 覆盖。
@@ -1765,7 +1742,6 @@ body.skin-active .init-wizard .modal-actions {
   .seg-btn:active { transition-duration: 100ms !important; animation-duration: 100ms !important; }
   .seg-indicator { transition-duration: 250ms !important; }
   .tab-indicator, #settings-modal .settings-tab-indicator { transition-duration: 250ms !important; }
-  #settings-modal .settings-pane.pane-flash { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
   .tab-pane-enter { animation-duration: 250ms !important; animation-iteration-count: 1 !important; }
   html.skin-modern .win-controls, html.skin-modern .win-btn { transition-duration: 250ms !important; }
 }
@@ -1773,8 +1749,6 @@ body.skin-active .init-wizard .modal-actions {
 /* ============================================================
    FR-22 重复文件角标 + 批量对比决策窗
    ============================================================ */
-.dup-badge-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.dup-badge-btn[hidden] { display: none; }
 .dup-badge {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
@@ -1782,15 +1756,15 @@ body.skin-active .init-wizard .modal-actions {
   line-height: 1;
 }
 .dup-modal {
-  width: min(900px, calc(100vw - 32px)); padding: 0; text-align: left;
+  width: min(760px, calc(100vw - 32px)); padding: 0; text-align: left;
   display: flex; flex-direction: column; overflow: hidden;
 }
-.dup-head { padding: 22px 24px 10px; border-bottom: 1px solid var(--divider); }
+.dup-head { padding: 14px 18px 10px; border-bottom: 1px solid var(--divider); }
 .dup-head h3 { margin: 0 0 6px; }
 .dup-head .modal-hint { margin: 0; }
 .dup-body { padding: 16px 24px; overflow-y: auto; flex: 1; min-height: 120px; }
 .dup-count { font-size: 13px; font-weight: 600; color: var(--text-soft); margin-bottom: 4px; }
-.dup-path { font-size: 11px; color: var(--text-soft); opacity: .8; word-break: break-all; margin-bottom: 14px; }
+.dup-path { font-size: 12px; color: var(--text-soft); opacity: .8; word-break: break-all; margin-bottom: 14px; }
 .dup-groups { display: flex; flex-direction: column; gap: 16px; }
 .dup-group {
   border: 1px solid var(--divider); border-radius: 12px; padding: 14px;
@@ -1812,7 +1786,7 @@ body.skin-active .init-wizard .modal-actions {
 .dup-option-top input { margin-top: 3px; flex: none; }
 .dup-option-name { font-size: 13px; font-weight: 600; word-break: break-all; flex: 1; min-width: 0; }
 .dup-option-attrs {
-  margin: 8px 0 0 22px; font-size: 11px; line-height: 1.7; color: var(--text-soft);
+  margin: 8px 0 0 22px; font-size: 12px; line-height: 1.7; color: var(--text-soft);
   display: grid; grid-template-columns: auto 1fr; gap: 0 8px;
 }
 .dup-option-attrs b { font-weight: 600; color: var(--text); }
@@ -1904,14 +1878,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   0%   { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent); }
   100% { border-color: var(--divider); box-shadow: var(--shadow-sm); }
 }
-/* v0.21.16 / v0.21.17：设置左导航切换分区时的短暂淡入（由 activateSettingsTab 投 pane-flash）。
-   250ms ease-out 走既有三档；v0.21.17 加 translateY(10px)→0（复用 modern.css .pl-main 模式），
-   仍不改变布局/滚动位置，不触碰 smooth scroll。时机移至滚动结束后投（见 core.js）。 */
-#settings-modal .settings-pane.pane-flash { animation: settings-pane-in 250ms ease-out; }
-@keyframes settings-pane-in {
-  from { opacity: 0; transform: translateY(10px); }
-  to   { opacity: 1; transform: none; }
-}
+/* v0.21.22：设置分区入场动画整体下线（用户两轮反馈切 tab 抖动）。
+   切标签只滚动定位，不再淡入 / 位移；主视图 tab-pane-in 保留。 */
 /* v0.21.16 / v0.21.17：主界面左 tab 切换时的视图淡入（由 switchTab 投 pane-enter）。
    v0.21.17 加 translateY(10px)→0；hidden 硬切与列表加载逻辑不变。 */
 .tab-pane-enter { animation: tab-pane-in 250ms ease-out; }
@@ -1994,8 +1962,6 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .update-note { color: #ef4444; font-size: 12px; font-weight: 600; margin: 8px 0 0; }
 .about-update-download { display: inline-flex; align-items: center; justify-content: center; margin-top: 10px; text-decoration: none; }
 .settings-section[hidden], .update-note[hidden], .about-update-download[hidden] { display: none; }
-/* 皮肤激活时提示条仍要保证文字可读（玻璃拟态下补一层实底）。 */
-body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft) 88%, var(--surface)); }
 
 /* ============================================================
    v0.12.0 曲库来源管理 —— 顶栏操作组 + 独立弹窗
@@ -2023,86 +1989,12 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #sources-badge[hidden], #sources-nav-badge[hidden] { display: none; }
 
-/* 弹窗与设置面板同构：现有 .settings-* 规则以 #settings-modal 限定，故显式对齐一份。 */
-#sources-modal .settings-modal {
-  /* v0.12.7：固定宽高，切分页只换右侧内容；内容过长由 .settings-content 内部滚动 */
-  width: min(880px, calc(100vw - 32px)); height: min(86vh, 780px); max-height: min(86vh, 780px);
-  padding: 0; overflow: hidden; display: flex; flex-direction: column; text-align: left;
-}
-#sources-modal .settings-head {
-  flex: none; display: flex; align-items: center; gap: 16px;
-  padding: 18px 24px; border-bottom: 1px solid var(--divider); background: var(--surface-2);
-}
-#sources-modal .settings-head-text { flex: 1; min-width: 0; }
-#sources-modal .settings-head h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; }
-#sources-modal .settings-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
-#sources-modal .settings-head .md-btn { height: var(--btn-h-sm); padding: 0 16px; font-size: 13px; }
-#sources-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
-#sources-modal .settings-nav {
-  flex: none; width: 216px; padding: 14px 10px; border-right: 1px solid var(--divider);
-  background: var(--surface-2); display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
-}
-#sources-modal .sources-list { display: flex; flex-direction: column; gap: 4px; }
-#sources-modal .sources-fixed-group {
-  display: flex; flex-direction: column; gap: 4px;
-  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--divider);
-}
-#sources-modal .settings-tab {
-  position: relative; display: flex; align-items: center; gap: 11px; width: 100%;
-  padding: 10px 12px; border: none; border-radius: 10px; background: transparent;
-  color: var(--text-soft); cursor: pointer; text-align: left;
-  transition: background .15s, color .15s, box-shadow .15s;
-}
-#sources-modal .settings-tab span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-#sources-modal .settings-tab strong { font-size: 13px; font-weight: 600; color: inherit; }
-#sources-modal .settings-tab small {
-  font-size: 11px; color: var(--text-soft); opacity: .85;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-#sources-modal .settings-tab:hover { background: var(--chip-bg); color: var(--text); }
-#sources-modal .settings-tab.active {
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
-  color: var(--primary); box-shadow: inset 3px 0 0 var(--primary);
-}
-#sources-modal .settings-tab.is-off { opacity: .55; }
-#sources-modal .settings-tab .dup-badge { margin-left: auto; }
-#sources-modal .sources-add { margin-top: auto; flex: none; }
-#sources-modal .settings-content { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 24px 26px; }
-#sources-modal .settings-pane { display: none; }
-#sources-modal .settings-pane.active { display: block; }
-#sources-modal .settings-pane-head { margin: 0 0 16px; }
-#sources-modal .settings-pane-head h4 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
-#sources-modal .settings-pane-head p { margin: 4px 0 0; font-size: 12px; color: var(--text-soft); }
-#sources-modal .settings-section {
-  padding: 16px 18px; margin: 0 0 14px; border: 1px solid var(--divider);
-  border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm);
-}
-#sources-modal .settings-section h4 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--text); }
-#sources-modal .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
-#sources-modal #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
-#sources-modal .src-actions { justify-content: flex-start; flex-wrap: wrap; }
-#sources-modal .sources-empty {
-  padding: 36px 20px; border: 1px dashed var(--divider); border-radius: var(--radius);
-  text-align: center; color: var(--text-soft); font-size: 13px; background: var(--surface-2);
-}
-#sources-modal #src-dup-groups { max-height: 40vh; overflow-y: auto; }
-#sources-modal .settings-value { margin-bottom: 10px; }
-
-/* ---------- v0.12.11 曲源总览子页 / 添加曲源独立窗口（只追加，不改既有规则） ----------
-   设置→曲源总览是普通子页：四块单栏纵向堆叠；第 2 块内部左列表 + 右详情（可编辑）。
-   添加曲源独立窗口沿用 #sources-modal 的 .settings-* 同构样式，仅收窄宽高。 */
-#sources-modal .source-add-modal { width: min(560px, calc(100vw - 32px)); height: auto; max-height: min(86vh, 720px); }
-#sources-modal .source-add-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 4px; }
-#sources-modal .source-add-actions {
-  flex: none; justify-content: flex-end; gap: 8px;
-  padding: 14px 22px; border-top: 1px solid var(--divider); background: var(--surface-2);
-}
-#sources-modal #add-src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
+/* ---------- 曲源总览子页（v0.12.11 起为设置子页，非独立弹窗） ---------- */
 
 /* v0.14.9：四块统一「左内容 / 右按钮列」——永远 grid 两栏（右栏固定 160px，四块左边界对齐）。
    按钮始终在右栏；右栏内默认横排（flex row wrap）；仅当左栏自然高 >= 按钮竖排高时加 .side-actions → 右栏内改竖排（column）。 */
 #settings-modal .src-pane .src-pane-block { margin-bottom: 12px; }
-#settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--text-soft); }
+#settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft); }
 #settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
 #settings-modal .src-pane .src-block {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
@@ -2126,9 +2018,9 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-block .src-block-actions .modal-actions { margin-top: 0; }
 /* v0.14.12：右栏按钮统一固定宽度、文字居中（原 v0.14.11 的 width:auto 按文字长短撑宽导致大小不一）。
    作用域为曲源总览三块的 .src-block-actions 内按钮；v0.16.1 起历史清除按钮也进该右栏统一，
-   v0.16.14 起宽度 120→100px、高度统一 28px 紧凑档；其它弹窗不受影响。 */
+   v0.16.14 起宽度 120→100px、v0.21.25 高度改标准档 38px；其它弹窗不受影响。 */
 #settings-modal .src-pane .src-block .src-block-actions .md-btn {
-  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px;
+  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px;
 }
 /* v0.14.11：竖排时按钮保持原生宽度、整体右对齐（不再 stretch 拉满 240px） */
 #settings-modal .src-pane .src-block.side-actions .src-block-actions {
@@ -2186,8 +2078,6 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 #settings-modal .src-pane .src-history-body[hidden] { display: none; }
 #settings-modal .src-pane[hidden] { display: none; }
 /* NCM 路径输入框：未配置时 hidden（DOM 保留供 JS 取值）；选中工具后 JS 解除 hidden。 */
-#settings-modal .src-pane #src-ncm-input[hidden] { display: none; }
-#settings-modal .src-pane #src-ncm-input { width: 100%; }
 /* v0.12.12：内置「本地曲库」只读态 —— 隐藏操作按钮、禁用字段。动作按钮已移到右栏，
    故隐藏作用域从 #src-form 改为块② .is-builtin；左栏字段仍按 #src-form.is-builtin。 */
 #settings-modal .src-pane #src-info-block.is-builtin .src-actions,
@@ -2278,9 +2168,34 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* ---------- 曲源总览整页紧凑化：只压本页四块，作用域限于 #settings-modal .src-pane ----------
    目标一屏尽量看完：收紧卡片 padding / 块间距 / 标题留白、分栏 gap、列表高度与表单行距。
    modern.css 经 @import 继承本段；不触碰设置弹窗全局尺寸与其它子页。 */
+/* v0.21.24：曲源总览 + 曲源列表同框——wrapper 承担卡片外观，两 block 去边框/底色。 */
+#settings-modal .src-pane .src-workbench {
+  border: 1px solid var(--divider); border-radius: 12px;
+  background: var(--panel-bg); box-shadow: var(--shadow-sm);
+  padding: 12px 14px; margin-bottom: 10px;
+}
+#settings-modal .src-pane .src-workbench > .src-pane-block {
+  padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none;
+}
+#settings-modal .src-pane .src-workbench > #src-info-block {
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider);
+}
 #settings-modal .src-pane .settings-section.src-pane-block { padding: 10px 14px; margin-bottom: 8px; }
 #settings-modal .src-pane .settings-section.src-pane-block:last-child { margin-bottom: 0; }
 #settings-modal .src-pane .settings-section.src-pane-block h4 { margin-bottom: 8px; }
+/* v0.21.24：歌曲筛选右栏小输入框 */
+#settings-modal .src-pane .filter-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 10px;
+  align-items: center; margin-bottom: 8px;
+}
+#settings-modal .src-pane .filter-row .src-label { margin: 0; }
+#settings-modal .src-pane .filter-row .src-label small { display: block; font-size: 12px; color: var(--text-muted); }
+#settings-modal .src-pane .filter-input {
+  width: 100%; height: 30px; padding: 0 8px; text-align: right;
+  border: 1px solid var(--divider); border-radius: 8px;
+  background: var(--surface-2); color: var(--text); font-size: 13px;
+}
+#settings-modal .src-pane .filter-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
 #settings-modal .src-pane .src-split { gap: 10px; }
 #settings-modal .src-pane .sources-list { max-height: 32vh; }
 #settings-modal .src-pane .src-label { margin: 6px 0 4px; }
@@ -2303,7 +2218,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   margin-top: 32px;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
-  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
 /* v0.16.12：标题旁小字说明（与曲源总览 src-block-hint 同款，正文栈 12px 下限） */
 #settings-modal .settings-pane[data-pane="library"] .lib-block-hint {
@@ -2317,20 +2232,28 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* v0.16.14：曲库信息块 —— 标题「曲库信息」+ 两行左标签/控件、右按钮同行对齐 */
 #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block { display: block; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4 { margin: 0 0 12px; }
+/* v0.21.24：紧凑键值表——标签 76px / 内容 / 操作 100px，标题保留；无操作行的内容跨列。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px;
-  align-items: center; margin-bottom: 12px;
+  display: grid; grid-template-columns: 76px minmax(0, 1fr) 100px; gap: 10px;
+  align-items: center; margin-bottom: 10px;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row:last-child { margin-bottom: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main { min-width: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-label {
-  display: block; margin: 0 0 6px; font-size: 12px; color: var(--text-soft);
+  display: block; margin: 0; font-size: 12px; color: var(--text-soft); line-height: 1.4;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-label .lib-block-hint { margin-left: 8px; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-label .lib-block-hint { margin-left: 5px; cursor: help; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker { margin: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker input { flex: none; width: 200px; height: 30px; font-size: 12px; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-main .settings-value {
+  margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal;
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-history-row { grid-template-columns: minmax(0, 1fr); }
+#settings-modal .settings-pane[data-pane="library"] .lib-history-row .lib-info-main { grid-column: 1 / -1; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions {
   display: flex; justify-content: flex-end;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; width: 100px; height: var(--btn-h-md); }
 /* v0.19.7：最近曲库列表（弹窗与设置页共用）。选中态沿用浅底描边，不用实心 primary。 */
 .library-history { margin: 0 0 12px; }
 .library-history-title { font-size: 12px; color: var(--text-soft); margin-bottom: 6px; }
@@ -2369,13 +2292,13 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 /* ---------- v0.16.0 设置→插件子页：左栏插件列表 + 右栏竖排按钮(160px) ----------
    风格对齐曲源总览 / 曲库子页；固定竖排，无需 JS 高度仲裁；窄屏单栏回退。 */
 /* 通用插件操作条：面向整个插件体系（非 NCM 单项），刻意不放进阴影卡片，避免视觉绑定。
-   无 border / 无 box-shadow / 透明背景；按钮沿用设置子页 100×28 规范。 */
+   无 border / 无 box-shadow / 透明背景；按钮沿用设置子页 100×38 规范。 */
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
   gap: 8px; margin: 0 0 14px;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions .md-btn {
-  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
@@ -2388,7 +2311,7 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
   margin-top: 10px;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
-  width: 100px; height: var(--btn-h-sm); flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
 /* v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 链路取消）。 */
 #settings-modal .plugin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
@@ -2398,12 +2321,12 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 #settings-modal .plugin-item-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #settings-modal .plugin-name { font-size: 14px; font-weight: 600; color: var(--text); }
-#settings-modal .plugin-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+#settings-modal .plugin-badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
 #settings-modal .plugin-badge.ok { color: #00B42A; background: rgba(0, 180, 42, .1); }
 #settings-modal .plugin-badge.warn { color: #FF7D00; background: rgba(255, 125, 0, .1); }
 #settings-modal .plugin-badge.muted { color: var(--text-soft); background: var(--divider); }
 #settings-modal .plugin-desc { margin-top: 6px; font-size: 12px; color: var(--text-soft); line-height: 1.5; }
-#settings-modal .plugin-meta { margin-top: 6px; font-size: 11px; color: var(--text-soft); }
+#settings-modal .plugin-meta { margin-top: 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .plugin-empty { padding: 16px; text-align: center; color: var(--text-soft); font-size: 12px; }
 @media (max-width: 1000px) {
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block { grid-template-columns: minmax(0, 1fr); }
@@ -2513,68 +2436,30 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 }
 @media (prefers-reduced-motion: reduce) { .track-hover-card { animation: none; } }
 
-/* 曲源总览：工具栏 / 发现提示 / 6 列表格，全部在 .settings-content 内部滚动 */
+/* 曲源总览：工具栏 + 汇总反馈，全部在 .settings-content 内部滚动 */
 .ov-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
 .ov-summary { font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums; margin-bottom: 6px; }
 /* v0.16.2：汇总行仅作为操作反馈显示，空闲态隐藏不占位 */
 .ov-summary[hidden] { display: none; }
-.ov-found {
-  display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, #D97706 40%, var(--divider));
-  border-radius: var(--radius); background: color-mix(in srgb, #D97706 10%, var(--surface));
-  color: #D97706; font-size: 13px;
-}
-.ov-found[hidden] { display: none; }
-.ov-found-mark {
-  flex: none; width: 18px; height: 18px; line-height: 18px; text-align: center;
-  border-radius: 50%; background: #D97706; color: #fff; font-size: 12px; font-weight: 700;
-}
-.ov-found #ov-found-text { flex: 1; min-width: 0; }
-.ov-table-wrap { overflow-x: auto; }
-.ov-table { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
-.ov-table th, .ov-table td {
-  padding: 9px 8px; text-align: left; vertical-align: middle;
-  border-bottom: 1px solid var(--divider); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ov-table th { font-size: 11.5px; font-weight: 600; color: var(--text-soft); background: var(--surface-2); }
-.ov-table tbody tr:hover { background: var(--chip-bg); }
-.ov-table th:nth-child(1), .ov-table td:nth-child(1) { width: 17%; }
-.ov-table th:nth-child(2), .ov-table td:nth-child(2) { width: 22%; }
-.ov-table th:nth-child(3), .ov-table td:nth-child(3) { width: 10%; }
-.ov-table th:nth-child(4), .ov-table td:nth-child(4) { width: 10%; }
-.ov-table th:nth-child(5), .ov-table td:nth-child(5) { width: 8%; }
-.ov-table th:nth-child(6), .ov-table td:nth-child(6) { width: 11%; }
-.ov-table th:nth-child(7), .ov-table td:nth-child(7) { width: 22%; }
-.ov-name-input {
-  width: 100%; height: 26px; padding: 0 7px; box-sizing: border-box;
-  border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); font-size: 12.5px;
-}
-.ov-name-input:hover, .ov-name-input:focus { border-color: var(--divider); background: var(--surface); outline: none; }
-.ov-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
-.ov-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-.ov-actions .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; flex: none; }
-.ov-watch { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--text-soft); white-space: nowrap; }
-.ov-watch input { margin: 0; }
-.ov-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; }
-.ov-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #64748B; flex: none; }
-.ov-state.st-running::before { background: var(--primary); }
-.ov-state.st-done::before { background: #16A34A; }
-.ov-state.st-error::before { background: #DC2626; }
-.ov-row.is-off { opacity: .55; }
 
-/* 纯 tooltip：仅两处「?」，不加任何常驻说明文字 */
+/* 纯 tooltip：仅两处「?」，不加任何常驻说明文字。
+   v0.21.23：data-tip 只驱动视觉气泡，另置视觉隐藏的 role=tooltip 文本供 aria-describedby 读取。 */
+.tip-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 .src-tip {
   display: inline-flex; align-items: center; justify-content: center;
   width: 15px; height: 15px; margin-left: 5px; border-radius: 50%;
   border: 1px solid var(--divider); color: var(--text-soft);
-  font-size: 10px; font-weight: 600; cursor: help; position: relative; vertical-align: middle;
+  font-size: 12px; font-weight: 600; cursor: help; position: relative; vertical-align: middle;
 }
 .src-tip:hover, .src-tip:focus { color: var(--primary); border-color: var(--primary); outline: none; }
 .src-tip::after {
   content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px);
   transform: translateX(-50%); width: max-content; max-width: 260px;
   padding: 8px 10px; border-radius: 8px; background: var(--text); color: var(--surface);
-  font-size: 11.5px; font-weight: 400; line-height: 1.5; white-space: normal; text-align: left;
+  font-size: 12px; font-weight: 400; line-height: 1.5; white-space: normal; text-align: left;
   box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 90;
 }
 .src-tip:hover::after, .src-tip:focus::after { opacity: 1; }
@@ -2601,3 +2486,17 @@ body.skin-active .update-bar { background: color-mix(in srgb, var(--primary-soft
 .sources-view-pane .pl-content { overflow: auto; }
 .sources-view-pane .placeholder { padding: 32px 16px; text-align: center; color: var(--text-soft); font-size: 13px; }
 
+
+/* v0.21.24：保存反馈微提示（失焦即存字段统一调用 flashSaved） */
+.save-flash {
+  display: inline-block; margin-left: 8px; font-size: 12px; color: var(--primary);
+  opacity: 0; transition: opacity .18s ease-out; pointer-events: none;
+}
+.save-flash.is-on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .save-flash { transition: none; } }
+/* v0.21.24：向导最后一步导入方式二选一卡片 */
+.wiz-mode-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.wiz-mode-options .imp-option { padding: 9px 11px; }
+.wiz-mode-options .imp-option-desc { display: block; margin-top: 2px; font-size: 12px; color: var(--text-soft); }
+/* v0.21.24：通用对话框纯确认场景可隐藏取消键 */
+#pl-dialog-cancel[hidden] { display: none; }

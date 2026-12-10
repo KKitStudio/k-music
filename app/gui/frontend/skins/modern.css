@@ -30,9 +30,9 @@
   --divider-strong: #d9d9d9; /* gray 6 */
   --chip-bg: #e6f4fe;        /* blue 3 */
   /* #30 rail 令牌（重设计稿左侧深色导航）；
-     #37：--rail-base 是「无主题色」时的出厂深底，has-accent 时与 --primary 混合染色。 */
+     v0.21.25：侧栏只按明暗主题取中性深底，不随主题色变化。 */
   --rail-base: #222222;      /* gray dark 3：rail 为导航组件表面，按 Radix 规范取 step 3 */
-  --rail: #222222;
+  --rail: var(--rail-base);
   --rail-text: #eeeeee;      /* gray dark 12 */
   --rail-muted: #b4b4b4;     /* gray dark 11 */
   --rail-line: rgba(255, 255, 255, 0.09);
@@ -62,7 +62,7 @@
   --divider-strong: #3a3a3a; /* gray dark 6 */
   --chip-bg: #0d2847;        /* blue dark 3 */
   --rail-base: #191919;      /* gray dark 2：深色主题比浅色主题暗一阶 */
-  --rail: #191919;
+  --rail: var(--rail-base);
   --rail-text: #eeeeee;      /* gray dark 12 */
   --rail-muted: #7b7b7b;     /* gray dark 10 */
 }
@@ -82,12 +82,10 @@ html.skin-modern {
   --player-h: 80px;
 }
 
-/* ---------- #37：主题色联动（rail 底色派生 + 侧栏跟随）----------
-   仅 html.has-accent（手动选色或皮肤自动取色）时改写，无主题色则用上面 Radix gray dark 出厂色。
-   rail 连续深底由 html::before 提供，改 --rail 一处即整体生效；激活项 / 品牌 K 方块
-   本来就消费 --primary，会同步跟随。 */
+/* ---------- v0.21.25：主题色只派生控件令牌，rail 恒中性 ----------
+   --rail 在 :root / [data-theme="dark"] 固定为 #222 / #191919；has-accent 仅改写选中态等派生令牌，
+   不再给主侧栏或设置左栏染色。 */
 html.skin-modern.has-accent {
-  --rail: color-mix(in srgb, var(--primary) 26%, var(--rail-base));
   /* :root 里三个派生令牌写死具体色，自定义主题色后会残留旧色，统一改为从 --primary 派生。 */
   --primary-soft: color-mix(in srgb, var(--primary) 14%, transparent);
   --primary-glow: color-mix(in srgb, var(--primary) 35%, transparent);
@@ -96,19 +94,6 @@ html.skin-modern.has-accent {
 html.skin-modern.has-accent[data-theme="dark"] {
   --primary-soft: color-mix(in srgb, var(--primary) 16%, transparent);
   --chip-bg: color-mix(in srgb, var(--primary) 12%, transparent);
-}
-/* v0.15.5：中性灰两系（slate「灰」/ sand「暖白」）选为主色时，rail 不再用 26% 主色混深底，
-   改用该系自身 6 阶为底、11/12 阶为字：浅色主题得到浅灰白侧栏（解决「侧栏太深」），且 slate↔sand
-   在 6 阶色差 ΔE≈5.2 可辨（3 阶仅 2.1 看不出），深色主题自动切到该系深阶；
-   rail 全部文字/描边/hover 均走令牌，故一处改写整体生效。
-   v0.15.4 的纯灰 NEUTRAL 预设已移除；彩色 5 系不命中本规则，仍走 26% 混深底，出厂观感不变。 */
-html.skin-modern.has-accent[data-radix-scale="slate"],
-html.skin-modern.has-accent[data-radix-scale="sand"] {
-  --rail: var(--radix-6);
-  --rail-text: var(--radix-12);
-  --rail-muted: var(--radix-11);
-  --rail-line: color-mix(in srgb, var(--radix-8) 55%, transparent);
-  --rail-hover: color-mix(in srgb, var(--radix-9) 14%, transparent);
 }
 
 /* ============================================================
@@ -533,11 +518,6 @@ html.skin-modern .lib-btn:hover {
   background: var(--rail-hover); color: var(--rail-text); opacity: 1; filter: none;
 }
 html.skin-modern .lib-btn svg { width: 17px; height: 17px; display: block; }
-/* v0.12.11：曲源总览改为设置子页，#sources-modal 只剩「添加曲源」独立窗口。
-   v0.21.4：圆角由后面的 .modal 16px 统一覆盖，删掉这条冗余 12px 声明。 */
-html.skin-modern #sources-modal .settings-head,
-html.skin-modern #sources-modal .source-add-actions { background: var(--surface-2); }
-
 /* ============================================================
    v0.13.0：交互动效统一为 100 / 150 / 250ms 三档 ease-out。
    不削减动画数量；spinner 等必要 animation 完全不动。
@@ -640,6 +620,8 @@ html.skin-modern .seg-btn.active {
 html.skin-modern .player { box-shadow: none; }
 html.skin-modern .now-playing { color: var(--text); font-weight: 600; }
 html.skin-modern .now-playing .np-lyric { color: var(--text-soft); --np-lyric-alpha: .62; opacity: var(--np-lyric-alpha); font-weight: 400; }
+/* v0.21.24：下一句在皮肤下也要更淡（复用 base 的 --np-lyric-alpha 变量口径）。 */
+html.skin-modern .now-playing .np-lyric-next { --np-lyric-alpha: var(--np-lyric-next-alpha, .36); }
 
 /* v0.21.1 信息浮窗：与主题共享 0.5px 边框语言，质量标识用主色浅底而非渐变，
    避免 80% 透明度下浮窗透出表格文字。 */
@@ -694,10 +676,9 @@ html.skin-modern #settings-modal .settings-section {
   border-radius: var(--radius);
   box-shadow: none;
 }
-html.skin-modern #settings-modal .settings-head { border-bottom: 0.5px solid var(--divider); }
 html.skin-modern #settings-modal .settings-nav { border-right: 0.5px solid var(--divider); }
 html.skin-modern #settings-modal .settings-tab { border-radius: var(--radius); }
-html.skin-modern #settings-modal .settings-pane + .settings-pane { margin-top: 14px; }
+html.skin-modern #settings-modal .settings-pane + .settings-pane { margin-top: 10px; }
 html.skin-modern .directory-picker input {
   border: 0.5px solid var(--divider);
   border-radius: var(--radius);

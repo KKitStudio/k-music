@@ -1583,7 +1583,7 @@ window.addEventListener('resize', () => {
   // v0.21.18-after 修复：真机 mousedown 的 e.target 有时是祖先（body/.layout/.list-pane），
   // 而非滚动容器本身，原逻辑只沿 e.target 祖先链查，滚动容器是后代 → 漏判 → 误拖窗口。
   // 改为直接对一组候选滚动容器做几何判定（不依赖事件目标），并保留原目标链作为快路径。
-  const SCROLL_BAR_HOSTS = '.list-scroll, .pl-content, .ctx-menu, .settings-content, .ncm-list-wrap, .dl-list-wrap, .ov-table-wrap';
+  const SCROLL_BAR_HOSTS = '.list-scroll, .pl-content, .ctx-menu, .settings-content, .ncm-list-wrap';
   const dragOnScrollbar = (x, y, target) => {
     const inBar = (node) => {
       const v = node.offsetWidth - node.clientWidth;
@@ -2449,12 +2449,6 @@ function resetEqFlat() {
   renderEqUI();
   saveEqPrefs(true);
 }
-function closeEqQuick() {
-  const box = $('eq-quick');
-  if (box) box.hidden = true;
-  const btn = $('btn-eq');
-  if (btn) btn.classList.remove('is-active');
-}
 // v0.18.10：四个浮层统一互斥——打开任一浮层前关掉其余三个。
 // 同步 hidden / 按钮 is-active / 全屏层会话态，避免关掉全屏后露出底层抽屉。
 const FLOATING_PANELS = [
@@ -2794,6 +2788,9 @@ const NP_MARQUEE_SPEED = 40;      // px/s（常态）
 const NP_MARQUEE_SLOW_SPEED = 20; // px/s（减少动效：仍滚动，只是更慢）
 const NP_MARQUEE_MIN_MS = 8000;
 let npMarqueeSeq = 0;
+// v0.21.24：播放栏当前句歌词超宽跑马灯，复用标题的速度/时长/副本口径；只滚当前句，下一句不滚。
+const NP_LYRIC_MARQUEE_GAP = 24;
+let npLyricMarqueeSeq = 0;
 
 /** 重建副本并按实测宽度投射跑马灯；每次调用先清旧态，切曲 / resize 都走这里。
  *  v0.19.10：减少动效不再禁用跑马灯（用户明确要求超宽即滚），只把速度减半。 */
@@ -2835,8 +2832,50 @@ function setupNowPlayingMarquee(attempt) {
 let npMarqueeResizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(npMarqueeResizeTimer);
-  npMarqueeResizeTimer = setTimeout(setupNowPlayingMarquee, 120);
+  npMarqueeResizeTimer = setTimeout(() => {
+    setupNowPlayingMarquee();
+    setupNpLyricMarquee();
+  }, 120);
 });
+
+/** v0.21.24：当前句歌词超宽跑马灯。文本在内层 .np-lyric-text，副本挂在内层 .np-lyric-scroll；
+ *  淡入动画 .is-entering 仍在外层 .np-lyric，两者 transform 不冲突。只滚当前句，下一句不滚。
+ *  短文本清掉副本、不挂 class，降低动效时按标题口径减半速度仍滚。 */
+function setupNpLyricMarquee(attempt) {
+  const seq = ++npLyricMarqueeSeq;
+  const n = Number(attempt) || 0;
+  const np = $('now-playing');
+  if (!np) return;
+  const line = np.querySelector('.np-lyric:not(.np-lyric-next)');
+  const scroll = line && line.querySelector('.np-lyric-scroll');
+  const textEl = scroll && scroll.querySelector('.np-lyric-text');
+  if (!line || !scroll || !textEl) return;
+  line.classList.remove('is-marquee');
+  scroll.style.removeProperty('--marquee-shift');
+  scroll.style.removeProperty('--marquee-duration');
+  Array.from(scroll.children).forEach((child) => {
+    if (child.classList.contains('np-lyric-copy')) child.remove();
+  });
+  const full = Math.ceil(textEl.scrollWidth);
+  const avail = np.clientWidth;
+  if ((!full || !avail) && n < 3) {
+    setTimeout(() => { if (seq === npLyricMarqueeSeq) setupNpLyricMarquee(n + 1); }, 150);
+    return;
+  }
+  if (!full || !avail || full <= avail + 1) return;
+  const copy = document.createElement('span');
+  copy.className = 'np-lyric-copy';
+  copy.setAttribute('aria-hidden', 'true');
+  copy.textContent = textEl.textContent;
+  scroll.appendChild(copy);
+  const shift = full + NP_LYRIC_MARQUEE_GAP;
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const speed = reduced ? NP_MARQUEE_SLOW_SPEED : NP_MARQUEE_SPEED;
+  scroll.style.setProperty('--marquee-shift', shift + 'px');
+  scroll.style.setProperty('--marquee-duration',
+    Math.max(NP_MARQUEE_MIN_MS, Math.round(shift / speed * 1000)) + 'ms');
+  line.classList.add('is-marquee');
+}
 
 // v0.21.2：播放栏封面与两行文字分节点维护，写入封面绝不碰第二行歌词。
 function setNowPlayingCover(id) {
@@ -2858,16 +2897,23 @@ function setNowPlayingTitle(text, id) {
   title.className = 'np-title';
   title.textContent = text || '未在播放';
   np.appendChild(title);
-  const sub = document.createElement('span');
-  sub.className = 'np-lyric';
-  sub.textContent = '';
-  np.appendChild(sub);
+  // v0.21.24：歌词节点外层 .np-lyric 承载淡入/分层，内层 .np-lyric-scroll/.np-lyric-text 供跑马灯。
+  const makeLyric = (cls) => {
+    const line = document.createElement('span');
+    line.className = cls;
+    const scroll = document.createElement('span');
+    scroll.className = 'np-lyric-scroll';
+    const text = document.createElement('span');
+    text.className = 'np-lyric-text';
+    scroll.appendChild(text);
+    line.appendChild(scroll);
+    return line;
+  };
+  np.appendChild(makeLyric('np-lyric'));
   // v0.21.9：切曲会重建整块，第二行歌词节点须同步补回，否则下一句永远不显示。
-  const next = document.createElement('span');
-  next.className = 'np-lyric np-lyric-next';
-  next.textContent = '';
-  np.appendChild(next);
+  np.appendChild(makeLyric('np-lyric np-lyric-next'));
   setupNowPlayingMarquee();
+  setupNpLyricMarquee();
 }
 
 function playCurrent() {
@@ -3472,10 +3518,15 @@ async function loadLyrics(localId) {
   state.lyricsSource = '';
   state.lyricsLocalId = localId || null;
   // v0.21.9：切曲即清空播放栏两行歌词（新曲歌词到达前不残留上一首的歌词）。
-  const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric');
+  // v0.21.24：只清内层文本节点，保留 .np-lyric-scroll 结构供下一首跑马灯复用。
+  const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric:not(.np-lyric-next)');
   const npNext0 = $('now-playing') && $('now-playing').querySelector('.np-lyric-next');
-  if (npSub0) npSub0.textContent = '';
-  if (npNext0) npNext0.textContent = '';
+  [npSub0, npNext0].forEach((line) => {
+    const t = line && line.querySelector('.np-lyric-text');
+    if (t) t.textContent = '';
+    if (line) line.removeAttribute('title');
+  });
+  setupNpLyricMarquee();
   const srcEl = $('lyrics-source');
   const nvSrc = $('nv-src');
   if (srcEl) srcEl.textContent = '';
@@ -3541,11 +3592,16 @@ function syncLyrics() {
   const L = state.lyrics;
   const npEl = $('now-playing');
   // v0.21.9：播放栏两行歌词 = 当前句 + 下一句，textContent 写入不做 HTML 解析。
-  const npSub = npEl && npEl.querySelector('.np-lyric');
+  // v0.21.24：文本写内层 .np-lyric-text（外层留淡入 class），title 始终写外层供 hover 看全文。
+  const npSub = npEl && npEl.querySelector('.np-lyric:not(.np-lyric-next)');
   const npNext = npEl && npEl.querySelector('.np-lyric-next');
   const writeLine = (el, text) => {
-    if (!el || el.textContent === text) return;
-    el.textContent = text;
+    if (!el) return;
+    const textEl = el.querySelector('.np-lyric-text');
+    if (!textEl || textEl.textContent === text) return;
+    textEl.textContent = text;
+    if (text) el.title = text;
+    else el.removeAttribute('title');
     // 重启淡入：摘 class → 强制重排 → 加回，保证每次换行都播一次 150ms。
     el.classList.remove('is-entering');
     void el.offsetWidth;
@@ -3554,6 +3610,7 @@ function syncLyrics() {
   if (!L || !L.timed || !L.lines.length) {
     writeLine(npSub, '');
     writeLine(npNext, '');
+    setupNpLyricMarquee();
     setNpOffset('none');
     return;
   }
@@ -3568,6 +3625,7 @@ function syncLyrics() {
   state.lyricsIndex = idx;
   writeLine(npSub, idx < 0 ? '' : (L.lines[idx].text || ''));
   writeLine(npNext, idx < 0 ? '' : ((L.lines[idx + 1] && L.lines[idx + 1].text) || ''));
+  setupNpLyricMarquee();
   LYRICS_BODIES.forEach((id) => {
     const body = $(id);
     if (!body) return;
@@ -4232,8 +4290,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('duplicates-modal').hidden) { closeDuplicatesDialog(); return; }
   if (!$('init-wizard').hidden) return;              // 向导不可 Esc 关闭
-  if (!$('sources-modal').hidden) { closeSourceAddModal(); return; }
+  if (!$('duplicates-modal').hidden) return;         // 重复决策窗已在上分支处理
+  if (!$('ncm-organize-modal').hidden) { $('ncm-organize-cancel').click(); return; } // v0.21.24 Esc 全覆盖
   if (!$('import-modal').hidden) { $('import-modal').hidden = true; return; }
+  if (!$('pl-dialog-modal').hidden && !$('pl-dialog-input').hidden) { $('pl-dialog-cancel').click(); return; }
   if (!$('settings-modal').hidden) $('settings-modal').hidden = true;
 });
 $('set-dup-clear-history').addEventListener('click', async () => {
@@ -5137,6 +5197,7 @@ $('library-name').addEventListener('click', () => openChangeLibrary());
         }
         state.library_name = data.library_name || name;
         setHintOk('曲库名称已保存：' + state.library_name);
+        flashSaved(nameInput);
         updateLibraryName();
         await refreshStatus();
       } finally {
@@ -5228,8 +5289,9 @@ function cancelSettingsProgrammaticScroll() {
   }
 }
 
-// v0.21.17：设置分区入场延后定时器句柄。快速连点时清掉上一次未投的入场，避免错投到旧分区。
-let settingsFlashTimer = 0;
+// v0.21.22：设置分区入场动画整体下线（用户两轮反馈切 tab「抖一下」）。
+// 切标签只做滚动定位与高亮，不再投淡入 / 位移动画，也不再注册额外监听或定时器。
+// settingsProgScrollUntil 的滚动窗口保留：抑制 scrollspy 回写，避免途经分区来回闪跳（F2 防御不变）。
 // 点击 / 外部入口定位。opts.scrollTo=false 时只切高亮不滚动（供随后手动精确定位，如托盘 / 列设置）。
 function activateSettingsTab(key, opts) {
   const valid = Array.from(settingsTabsEl).some((t) => t.dataset.tab === key);
@@ -5240,24 +5302,10 @@ function activateSettingsTab(key, opts) {
   setSettingsActive(target);
   // v0.21.17：设置左导航指示竖条跟随 active tab 滑动。
   syncSettingsNavIndicator();
-  // v0.21.16 / v0.21.17：一次性淡入（translateY(10px)→0 + opacity）。
-  // v0.21.17 时机修复：原实现在 scrollTo 之前投，等目标滚进视口时 250ms 已播完（感知错位）。
-  // 现改为滚动结束后投：不滚动（opts.scrollTo=false）时立即投；滚动时用 800ms 兜底定时器
-  // （与 settingsProgScrollUntil 同窗），到点校验目标 pane 仍是 .active 且 modal 未关才投。
-  // 全程不碰 settingsProgScrollUntil / scrollTo / hidden / scrollTop，F2 防御纵深不受影响。
-  if (settingsFlashTimer) { clearTimeout(settingsFlashTimer); settingsFlashTimer = 0; }
-  const playFlash = () => {
-    settingsFlashTimer = 0;
-    if (!pane || !pane.classList.contains('active')) return;
-    if ($('settings-modal') && $('settings-modal').hidden) return;
-    pane.classList.remove('pane-flash'); void pane.offsetWidth; pane.classList.add('pane-flash');
-  };
   const willScroll = !!(pane && settingsContentEl && (!opts || opts.scrollTo !== false));
-  if (!willScroll) playFlash();
   if (willScroll) {
     settingsProgScrollUntil = Date.now() + 800;
     settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });
-    settingsFlashTimer = setTimeout(playFlash, 800);
   }
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');
@@ -5488,6 +5536,7 @@ async function saveColumnVisibility() {
         input.value = String(state.autoPlaylistCount);
         $('set-auto-count-hint').textContent =
           '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
+        flashSaved(input);
         setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
       } finally { countSaving = false; }
     };
@@ -5565,6 +5614,16 @@ async function resetLibraryScopedState() {
 }
 
 async function saveLibraryDirectory() {
+  // v0.21.24：切换库会停旧库后台任务并重置作用域状态，危险操作先确认。
+  const target = $('library-dir-input').value.trim();
+  if (target && target !== state.library_dir) {
+    const yes = await showDialog({
+      title: '切换曲库',
+      text: '切换后当前曲源的播放队列、播放列表与选中态都会重置（曲库文件本身不删除）。确认切换？',
+      okText: '切换',
+    });
+    if (!yes) return;
+  }
   const button = $('library-dir-save');
   button.disabled = true;
   setHint('保存曲库目录中…');
@@ -5645,12 +5704,13 @@ $('import-run').addEventListener('click', async () => {
 
 // ==========================================================================
 // v0.12.11 曲源总览：设置子页（四块单栏：按钮 / 列表+详情 / 待处理重复 / NCM 工具）
-// + 「添加曲源」独立窗口（另建一套 add-src-* 表单，与右侧 src-* 详情互不干扰）。
+// v0.21.24：添加曲源收敛为设置页内嵌表单（src-*），不再另建 add-src-* 独立窗口。
 // 事实源 = app 级 [[sources]]（/api/sources）；旧端点 /api/import-netease、/api/netease/library-dir、
 // /api/import 与 CLI 全部保留不变。v0.12.11 起「检查 / 一键导入 / 持续监听」只读检查链下线（后端端点保留）。
 // ==========================================================================
 state.sources = [];
 state.sourcesCurrentId = '';
+state.srcCreating = false; // v0.21.24：设置页内嵌新增曲源态（收敛独立添加弹窗）
 // v0.12.12：内置特殊曲源「本地曲库」的 id，与后端 db::UNSPECIFIED_SOURCE / groups 的
 // unspecified_id 一致。它只存在于前端列表（绝不写 [[sources]] 配置），因此天然不参与
 // 曲源 CRUD 与「更新全部曲源」；曲库文件夹内由扫描登记的歌曲归到这个分组。
@@ -5736,6 +5796,7 @@ function clampImportPref(raw, max, fallback) {
         state.importPrefs.minSizeKb = Number(data.min_size_kb);
         state.importPrefs.minDurationSec = Number(data.min_duration_sec);
         renderImportPrefs();
+        flashSaved($('set-min-size'));
         setHintOk('歌曲筛选设置已保存');
       } finally { filterSaving = false; }
     };
@@ -5817,23 +5878,41 @@ window.addEventListener('resize', () => {
   srcLayoutTimer = setTimeout(syncSrcBlockLayout, 120);
 });
 
-/** 添加曲源独立窗口：重置表单后显示，焦点落在名称输入。 */
-function openSourceAddModal() {
-  $('add-src-name').value = '';
-  $('add-src-path').value = '';
-  $('add-src-netease').checked = false;
-  $('add-src-enabled').checked = true;
-  $('add-src-probe').textContent = '';
-  document.querySelectorAll('input[name="add-src-mode"]').forEach((r) => {
-    r.checked = r.value === 'copy';
-  });
-  syncSourceModeUI('add-src');
-  $('sources-modal').hidden = false;
-  $('add-src-name').focus();
+/** v0.21.24：保存反馈微提示（失焦即存字段统一调用）。 */
+function flashSaved(el, msg) {
+  if (!el) return;
+  const host = el.parentElement || el;
+  let tag = host.querySelector(':scope > .save-flash');
+  if (!tag) {
+    tag = document.createElement('span');
+    tag.className = 'save-flash';
+    host.appendChild(tag);
+  }
+  tag.textContent = msg || '✓ 已保存';
+  tag.classList.add('is-on');
+  clearTimeout(tag._timer);
+  tag._timer = setTimeout(() => tag.classList.remove('is-on'), 1200);
 }
 
-function closeSourceAddModal() {
-  $('sources-modal').hidden = true;
+/** v0.21.24：进入设置页内嵌「新增曲源」态（原独立弹窗已收敛）。 */
+function enterSourceCreate() {
+  state.srcCreating = true;
+  state.sourcesCurrentId = '';
+  const form = $('src-form');
+  form.hidden = false;
+  form.classList.remove('is-builtin');
+  setSourceFormReadonly(false);
+  $('src-detail-title').textContent = '新增曲源';
+  $('src-detail-sub').textContent = '填写目录后自动检测类型，保存即添加到曲库来源。';
+  $('src-name').value = '';
+  $('src-path').value = '';
+  $('src-netease').checked = false;
+  $('src-enabled').checked = true;
+  $('src-probe').textContent = '';
+  document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.checked = r.value === 'copy'; });
+  syncSourceModeUI('src');
+  syncSrcBlockLayout();
+  $('src-name').focus();
 }
 
 /** 拉取来源列表，顺带刷新角标与 NCM 工具状态（一次请求，无新增轮询）。 */
@@ -6063,6 +6142,7 @@ function setSourceFormReadonly(ro) {
 
 /** 右侧详情：真实曲源可编辑；内置「本地曲库」只展示只读信息，不提供任何写操作。 */
 function renderSourceForm() {
+  if (state.srcCreating) { syncSrcBlockLayout(); return; } // 新增态由 enterSourceCreate 维护，不被列表重绘覆盖
   const builtin = state.sourcesCurrentId === LOCAL_LIBRARY_ID;
   const s = builtin ? null : state.sources.find((x) => x.id === state.sourcesCurrentId);
   const L = sourceLabels();
@@ -6134,7 +6214,8 @@ async function probeSourceDir(path, quiet, p, guide) {
     : t('sources.ncm_found_pending', { _fallback: '发现 .ncm 加密文件，未安装插件时会跳过并留在源目录' }));
   const el = $(prefix + '-probe');
   if (el) el.textContent = bits.join('；');
-  if (guide && prefix === 'add-src') await maybeGuideNcmTool(data);
+  // v0.21.24：新增曲源已收敛到 src-* 前缀，guide 不再绑定 add-src。
+  if (guide) await maybeGuideNcmTool(data);
   return Object.assign({ path }, data);
 }
 
@@ -6153,7 +6234,6 @@ async function maybeGuideNcmTool(data) {
     cancelValue: 'later',
   });
   if (choice === 'later') return;
-  closeSourceAddModal();
   openSettings();
   activateSettingsTab('plugins');
   refreshPluginsPage();
@@ -6181,10 +6261,10 @@ async function sourcePayload(prefix) {
   if (!path) { setHint('请先选择或输入来源目录'); return null; }
   const probe = await probeSourceDir(path, false, prefix);
   if (!probe || !probe.exists) { setHint('来源目录不存在或不可访问'); return null; }
-  // 添加窗口以只读探测结果为准（编辑态保留用户手动更正的类型）。
-  if (prefix === 'add-src') {
-    $(prefix + '-netease').checked = !!probe.is_netease;
-    syncSourceModeUI(prefix);
+  // v0.21.24：新增态以只读探测结果为准（编辑态保留用户手动更正的类型）。
+  if (state.srcCreating) {
+    $('src-netease').checked = !!probe.is_netease;
+    syncSourceModeUI('src');
   }
   const netease = $(prefix + '-netease').checked;
   const modeInput = document.querySelector(`input[name="${prefix}-mode"]:checked`);
@@ -6197,12 +6277,24 @@ async function sourcePayload(prefix) {
   };
 }
 
-/** 右侧详情「保存设置」：只 PUT 当前曲源。 */
+/** v0.21.24：新增态 POST /api/sources，编辑态 PUT /api/sources/:id（原独立弹窗已收敛）。 */
 async function saveSource() {
-  // 内置「本地曲库」没有可写的配置记录，禁止走 sourcePayload / PUT。
-  if (!state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
   const payload = await sourcePayload('src');
   if (!payload) return;
+  if (state.srcCreating) {
+    const { data } = await api('/api/sources', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
+    state.srcCreating = false;
+    state.sources = data.sources || state.sources;
+    state.sourcesCurrentId = (data.source && data.source.id) || '';
+    setHintOk(data.duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
+    renderSourcesList(); renderSourceForm();
+    if (state.activeTab === 'sources') loadSourceGroups();
+    return;
+  }
+  if (!state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
   const { data } = await api(`/api/sources/${encodeURIComponent(state.sourcesCurrentId)}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -6212,25 +6304,6 @@ async function saveSource() {
   setHintOk('来源设置已保存');
   renderSourcesList();
   renderSourceForm();
-}
-
-/** 独立窗口「添加曲源」：POST 新曲源，成功后关闭窗口并在子页选中它。 */
-async function saveAddSource() {
-  const payload = await sourcePayload('add-src');
-  if (!payload) return;
-  const { data } = await api('/api/sources', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
-  const duplicated = !!data.duplicated;
-  state.sources = data.sources || state.sources;
-  state.sourcesCurrentId = (data.source && data.source.id) || '';
-  closeSourceAddModal();
-  setHintOk(duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
-  renderSourcesList();
-  renderSourceForm();
-  if (state.activeTab === 'sources') loadSourceGroups();
 }
 
 async function deleteSource() {
@@ -6330,25 +6403,8 @@ async function loadSourcesDuplicates() {
   renderDuplicateGroups(list, $('src-dup-groups'));
 }
 
-// ---------- v0.12.11 曲源总览子页 / 添加曲源独立窗口 / rail 曲源页事件绑定 ----------
-$('sources-close').addEventListener('click', closeSourceAddModal);
-$('add-src-cancel').addEventListener('click', closeSourceAddModal);
-$('sources-add').addEventListener('click', openSourceAddModal);
-$('add-src-browse').addEventListener('click', () => pickSourceDir('add-src'));
-$('add-src-netease').addEventListener('change', () => syncSourceModeUI('add-src'));
-document.querySelectorAll('input[name="add-src-mode"]').forEach((r) =>
-  r.addEventListener('change', () => syncSourceOptionState('add-src')));
-$('add-src-path').addEventListener('blur', async () => {
-  const p = $('add-src-path').value.trim();
-  if (!p) return;
-  const probe = await probeSourceDir(p, true, 'add-src');
-  if (probe) {
-    $('add-src-netease').checked = !!probe.is_netease;
-    if (!$('add-src-name').value.trim()) $('add-src-name').value = probe.suggested_name || '';
-    syncSourceModeUI('add-src');
-  }
-});
-$('add-src-save').addEventListener('click', saveAddSource);
+// ---------- v0.21.24：添加曲源已收敛为设置页内嵌表单，独立弹窗绑定全部移除 ----------
+$('sources-add').addEventListener('click', enterSourceCreate);
 
 $('src-browse').addEventListener('click', () => pickSourceDir('src'));
 $('src-netease').addEventListener('change', () => syncSourceModeUI('src'));
@@ -6376,89 +6432,6 @@ $('sv-list').addEventListener('dblclick', (e) => {
   if (first) startPlayback(first, 'sources', { fullGroup: true });
   else setHint('该曲源暂无可播放的歌曲');
 });
-// ---------- 下载管理（队列监控 / 控制）----------
-function openDownloads() {
-  $('downloads-panel').hidden = false;
-  loadDownloads();
-  if (state.dlTimer) clearInterval(state.dlTimer);
-  state.dlTimer = setInterval(loadDownloads, 1500);
-}
-function closeDownloads() {
-  $('downloads-panel').hidden = true;
-  if (state.dlTimer) { clearInterval(state.dlTimer); state.dlTimer = null; }
-}
-async function loadDownloads() {
-  const { data } = await api('/api/downloads');
-  if (data) renderDownloads(data.tasks || [], !!data.paused);
-}
-function renderDownloads(tasks, paused) {
-  const body = $('dl-body');
-  body.innerHTML = '';
-  if (tasks.length === 0) {
-    body.innerHTML = '<tr><td colspan="3" class="dl-empty">下载队列为空</td></tr>';
-  }
-  for (const t of tasks) {
-    const tr = document.createElement('tr');
-    const pct = t.size > 0 ? Math.round((t.progress / t.size) * 100) : 0;
-    let ctrl = '';
-    if (t.status === 'Queued' || t.status === 'Downloading') {
-      ctrl = ` <button class="dl-row-btn" data-id="${esc(t.id)}" data-act="pause">暂停</button>`;
-    } else if (t.status === 'Paused') {
-      ctrl = ` <button class="dl-row-btn" data-id="${esc(t.id)}" data-act="start">继续</button>`;
-    }
-    const statusCell =
-      esc(t.status_zh) +
-      (t.status === 'Downloading' ? ` ${pct}%` : '') +
-      ctrl +
-      (t.error ? ` <span class="dl-err" title="${esc(t.error)}">⚠</span>` : '');
-    tr.innerHTML =
-      `<td>${esc(t.name)}<br><small>${esc(t.artist)}</small></td>` +
-      `<td>${statusCell}</td>` +
-      `<td class="dl-path">${t.target_path ? esc(t.target_path) : '—'}</td>`;
-    body.appendChild(tr);
-  }
-  body.querySelectorAll('.dl-row-btn').forEach((b) =>
-    b.addEventListener('click', () => {
-      const id = b.dataset.id;
-      const act = b.dataset.act;
-      api('/api/downloads/' + (act === 'pause' ? 'pause' : 'start'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id }),
-      }).then(loadDownloads);
-    })
-  );
-  $('dl-pause-all').disabled = paused;
-  $('dl-start-all').disabled = !paused;
-}
-// 注：`btn-downloads` 入口已隐藏（下载功能保留窗口供未来复用），此处仅保留窗口内部控件逻辑。
-$('dl-close').addEventListener('click', closeDownloads);
-$('dl-pause-all').addEventListener('click', async () => {
-  await api('/api/downloads/pause', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  loadDownloads();
-});
-$('dl-start-all').addEventListener('click', async () => {
-  await api('/api/downloads/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  loadDownloads();
-});
-$('dl-clear-done').addEventListener('click', async () => {
-  await api('/api/downloads/clear-completed', { method: 'POST' });
-  loadDownloads();
-});
-$('dl-clear').addEventListener('click', async () => {
-  if (!confirm('确定清空下载列表？进行中的下载将被取消。')) return;
-  await api('/api/downloads/clear', { method: 'POST' });
-  loadDownloads();
-});
-
 // ---------- 初始化向导（首次启动 / 曲库被移除）----------
 // v0.12.0：第 3 步是通用「来源目录（可选）」；第 4 步 NCM 工具改为条件步骤，
 // 仅当所选曲库 / 来源目录被判为网易云曲库、或探测到 .ncm 文件时才出现（wizNeedNcm）。
@@ -6501,14 +6474,13 @@ function renderWizStep() {
     el.hidden = (n !== wizStep) || (n === 4 && !wizNeedNcm);
   });
   $('wiz-prev').hidden = (wizStep <= 1);
-  $('wiz-next').hidden = (wizStep >= max);
+  // v0.21.24：底栏常驻上一步/下一步，最后一步「下一步」改「完成」；导入方式由第 3 步单选卡片决定。
   const atFinish = (wizStep >= max);
-  const netease = !!$('wiz-netease').checked;
-  // 网易云只加不删：底部合并为单个「导入」按钮（走 copy），隐藏移动按钮。
-  $('wiz-finish-move').hidden = !atFinish || netease;
-  $('wiz-finish-copy').hidden = !atFinish;
-  $('wiz-finish-copy').textContent = netease ? '导入' : '复制导入';
-  $('wiz-finish-copy').title = netease ? '保留源文件，只把副本与同名歌词加入曲库' : '保留源文件，只把副本加入曲库';
+  $('wiz-next').textContent = atFinish ? '完成' : '下一步';
+  $('wiz-next').title = atFinish
+    ? (document.querySelector('input[name="wiz-mode"]:checked') || {}).value === 'move'
+      ? '源文件移入曲库，原位置不再保留' : '保留源文件，只把副本加入曲库'
+    : '';
   // 第 3 步（来源目录）与条件第 4 步（NCM 工具）都可选，可直接完成。
   $('wiz-skip').hidden = (wizStep < 3);
 }
@@ -6575,12 +6547,16 @@ $('wiz-next').addEventListener('click', async () => {
   }
   // 进入「来源目录」步骤前，先探测曲库目录本身是否含 .ncm / 是网易云曲库。
   if (wizStep === 2) await wizProbeForNcm();
-  if (wizStep < wizMaxStep()) { wizStep++; renderWizStep(); }
+  if (wizStep >= wizMaxStep()) {
+    const netease = !!$('wiz-netease').checked;
+    const checked = document.querySelector('input[name="wiz-mode"]:checked');
+    finishInit(netease ? 'copy' : (checked ? checked.value : 'copy'));
+    return;
+  }
+  wizStep++; renderWizStep();
 });
 $('wiz-prev').addEventListener('click', () => { if (wizStep > 1) { wizStep--; renderWizStep(); } });
 $('wiz-skip').addEventListener('click', finishInit);
-$('wiz-finish-copy').addEventListener('click', () => finishInit('copy'));
-$('wiz-finish-move').addEventListener('click', () => finishInit('move'));
 $('wiz-netease').addEventListener('change', () => {
   const netease = $('wiz-netease').checked;
   renderWizStep();
@@ -6893,7 +6869,6 @@ function clampBgAlpha(v) {
 // Radix 色阶与映射统一来自 radix.js（index.html 首屏脚本与 core.js 共用，禁止各自复制色表）。
 const RADIX = window.Radix || null;
 if (!RADIX) console.error('radix.js 未加载：主题色无法套用 Radix 色阶');
-function mapToRadixScale(hex, theme) { return RADIX ? RADIX.map(hex, theme) : null; }
 function radixAccent(hex, theme) {
   if (RADIX) return RADIX.accent(hex, theme);
   return { scale: 'blue', shade: 9, vars: { '--primary': '#0090ff', '--primary-dark': '#0588f0' },
@@ -6905,15 +6880,14 @@ function radixAccent(hex, theme) {
 // UI STYLE：hex 不再硬编码复制，统一取自 radix.js 色表 9 阶（单一事实源）。
 // v0.15.5：色板按暖→冷重排；去掉纯灰 NEUTRAL，银灰 slate 改名「灰」，暖白 sand 色值不变。
 // radix.js::map() 对精确 hex 命中色系，低饱和灰预设不会被近似规则误判为 gray。
-// v0.20.6：色板首位新增「默认」（hex 空串 = 无主题色：出厂深底侧栏 #222/#191919 + CSS 默认蓝），
-// 同时移除「灰」slate——出厂深底观感取代之；slate 色阶保留在 radix.js 供自定义取色近似映射。
+// v0.21.25：删除独立「默认」圆点，蓝色即出厂默认（点击写空 accent，保留 CSS 默认蓝）。
+// 旧配置里的 #0090ff 仍按默认蓝回显，不强制重写；侧栏恒中性，不随主色变化。
 const ACCENT_PRESETS = [
-  { name: '默认', hex: '' },
   { name: '暖棕', hex: RADIX.SCALES.tomato.light[8], scale: 'tomato' },
   { name: '暖白', hex: RADIX.SCALES.sand.light[8], scale: 'sand' },
   { name: '绿', hex: RADIX.SCALES.green.light[8], scale: 'green' },
   { name: '青', hex: RADIX.SCALES.cyan.light[8], scale: 'cyan' },
-  { name: '蓝', hex: RADIX.SCALES.blue.light[8], scale: 'blue' },
+  { name: '蓝', hex: RADIX.SCALES.blue.light[8], scale: 'blue', default: true },
   { name: '紫', hex: RADIX.SCALES.violet.light[8], scale: 'violet' },
 ];
 
@@ -7062,111 +7036,12 @@ function syncAppearanceFromStatus(cfg) {
   }
 }
 
-// ---------- #37：主题色工具（FR-29 前实现，按用户拍板恢复）----------
-function hexToRgb(hex) {
-  let s = String(hex).replace('#', '');
-  if (s.length === 3) s = s.split('').map((c) => c + c).join('');
-  const n = parseInt(s, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function rgbToHex(r, g, b) {
-  const h = (x) => ('0' + Math.round(Math.max(0, Math.min(255, x))).toString(16)).slice(-2);
-  return '#' + h(r) + h(g) + h(b);
-}
-function rgbToHsl(r, g, b) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  let h = 0, s = 0, l = (max + min) / 2;
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    switch (max) {
-      case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-      case g: h = (b - r) / d + 2; break;
-      case b: h = (r - g) / d + 4; break;
-    }
-    h /= 6;
-  }
-  return [h, s, l];
-}
-function hslToRgb(h, s, l) {
-  let r, g, b;
-  if (s === 0) { r = g = b = l; }
-  else {
-    const hue2rgb = (p, q, t) => {
-      if (t < 0) t += 1; if (t > 1) t -= 1;
-      if (t < 1 / 6) return p + (q - p) * 6 * t;
-      if (t < 1 / 2) return q;
-      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-      return p;
-    };
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    const p = 2 * l - q;
-    r = hue2rgb(p, q, h + 1 / 3); g = hue2rgb(p, q, h); b = hue2rgb(p, q, h - 1 / 3);
-  }
-  return [r * 255, g * 255, b * 255];
-}
-/** 从图片取稳定主色：保留色相，规范化饱和度/明度，再近似映射到最近 Radix 色阶（选图时一次性执行）。 */
-function extractDominantColor(img, theme) {
-  const c = document.createElement('canvas');
-  const w = (c.width = 64), h = (c.height = 64);
-  const ctx = c.getContext('2d');
-  try { ctx.drawImage(img, 0, 0, w, h); } catch (e) { return null; }
-  const data = ctx.getImageData(0, 0, w, h).data;
-  let r = 0, g = 0, b = 0, count = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] < 125) continue; // 跳过透明像素
-    r += data[i]; g += data[i + 1]; b += data[i + 2]; count++;
-  }
-  if (!count) return null;
-  const avgR = Math.round(r / count), avgG = Math.round(g / count), avgB = Math.round(b / count);
-  let [hue, sat] = rgbToHsl(avgR, avgG, avgB);
-  if (sat < 0.12) {
-    // UI STYLE：近灰阶按 Radix 规范映射到 gray 对应明度阶（非 blue）；map() 内部已按 sat 判定。
-    const mapped = mapToRadixScale(rgbToHex(avgR, avgG, avgB), theme);
-    if (mapped) return mapped.hex;
-    const steps = RADIX.NEUTRAL[theme === 'dark' ? 'dark' : 'light'];
-    const lig = rgbToHsl(avgR, avgG, avgB)[2];
-    let best = 0, bestD = Infinity;
-    for (let i = 0; i < steps.length; i++) {
-      const d = Math.abs(rgbToHsl.apply(null, RADIX.hexToRgb(steps[i]))[2] - lig);
-      if (d < bestD) { bestD = d; best = i; }
-    }
-    return steps[best];
-  }
-  sat = 0.58;
-  const lig = theme === 'dark' ? 0.62 : 0.48;
-  const [nr, ng, nb] = hslToRgb(hue, sat, lig);
-  const mapped = mapToRadixScale(rgbToHex(nr, ng, nb), theme);
-  // 映射不可用时回退到该主题 Radix blue 9 阶出厂色，不吐自调 hex。
-  return mapped ? mapped.hex : RADIX.SCALES.blue[theme === 'dark' ? 'dark' : 'light'][8];
-}
 /** 只接受 #RRGGBB（与后端 is_hex_color 同口径），避免脏数据写进 CSS 变量。 */
 function isAccentHex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }
 
-// 将用户选择的图片压缩为适合做背景的数据 URL（控制 localStorage 体积）。
-function fileToSkinDataURL(file, maxDim, cb) {
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(img.width * scale));
-      c.height = Math.max(1, Math.round(img.height * scale));
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      cb(c.toDataURL('image/jpeg', 0.82));
-    };
-    img.onerror = () => cb(null);
-    img.src = reader.result;
-  };
-  reader.onerror = () => cb(null);
-  reader.readAsDataURL(file);
-}
-
 // ---------- 原生窗口标题栏颜色同步 ----------
 // WebView 内容里的 .topbar 用 --primary 渐变着色，而窗口标题栏由 Windows DWM 绘制。
-// #37：每次外观变化都上报当前生效的 --primary（含主题色/皮肤自动取色），保持同色。
+// #37：每次外观变化都上报当前生效的 --primary（主题色），保持同色。
 // CLI serve / 浏览器预览下没有原生窗口，请求失败静默忽略。
 function syncNativeTitlebar(hex, effective) {
   try {
@@ -7349,21 +7224,23 @@ function renderAppearanceUI() {
     ACCENT_PRESETS.forEach((p) => {
       const el = document.createElement('button');
       el.className = 'swatch'; el.type = 'button'; el.title = p.name;
-      el.style.background = p.hex || '#222222'; // 「默认」色块用出厂深底示意（点击清空 accent）
+      el.style.background = p.hex;
       el.dataset.hex = p.hex;
       el.addEventListener('click', () => {
         const aa = loadAppearance();
-        aa.accent = p.hex;
+        aa.accent = p.default ? '' : p.hex;
         saveAppearance(aa); applyAppearance(); renderAppearanceUI();
       });
       sw.appendChild(el);
     });
   }
-  const curAccent = a.accent || '';
+  const curAccent = (a.accent || '').toLowerCase();
+  // 蓝色即默认：空 accent 与旧配置 #0090ff 都高亮蓝色，不额外制造「默认」圆点。
+  const isDefaultAccent = curAccent === '' || curAccent === '#0090ff';
   if (sw) sw.querySelectorAll('.swatch').forEach((el) => {
-    const isDefault = el.dataset.hex === '';
-    el.classList.toggle('active', isDefault ? curAccent === ''
-      : curAccent !== '' && curAccent.toLowerCase() === el.dataset.hex.toLowerCase());
+    const isBlue = el.dataset.hex.toLowerCase() === '#0090ff';
+    el.classList.toggle('active', isDefaultAccent ? isBlue
+      : curAccent === el.dataset.hex.toLowerCase());
   });
   const cc = $('ap-accent-custom');
   if (cc) cc.value = isAccentHex(a.accent) ? a.accent : '#0090ff';
@@ -7912,15 +7789,13 @@ function renderNetworkUI(hasUpdate, gate) {
   if (srcSel) srcSel.value = UPDATE_SOURCES[state.updateSource] ? state.updateSource : 'github';
   const intSel = $('set-update-interval');
   if (intSel) intSel.value = UPDATE_INTERVALS[state.updateInterval] ? state.updateInterval : 'daily';
-  // 总闸关闭 → 子项整体灰显 + 逐控件 disabled（值保留不清零）；TODO 项恒 disabled。
+  // 总闸关闭 → 子项整体灰显 + 逐控件 disabled（值保留不清零）。
   const box = $('set-network-subitems');
   if (box) box.classList.toggle('is-disabled', !on);
   ['set-update-check-enabled', 'set-update-source', 'set-update-interval', 'set-update-check-now'].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = !on;
   });
-  const todo = $('set-lyrics-remote-todo');
-  if (todo) todo.disabled = true;
   // 状态信息已迁至「关于」页（仅开启检测时可见），此处仅同步控制项。
 }
 
@@ -8085,3 +7960,38 @@ window.KQK.boot = function boot() {
   [1500, 5000, 12000].forEach((ms) => setTimeout(refreshDuplicateBadge, ms));
   setInterval(refreshDuplicateBadge, 30000);
 };
+
+// v0.21.24：统一弹窗焦点管理（WCAG 2.1.2）——打开聚焦首个可交互元素、Tab 限定在弹窗内、关闭归还触发元素。
+// 用 MutationObserver 监听 .modal-mask 的 hidden 变化，不侵入各打开函数；向导/重复决策窗同样覆盖。
+{
+  const FOCUSABLE = 'button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), '
+    + 'select:not([disabled]):not([hidden]), a[href], [tabindex]:not([tabindex="-1"])';
+  let focusReturn = null;
+  let focusModal = null;
+  const masks = document.querySelectorAll('.modal-mask');
+  const obs = new MutationObserver((muts) => {
+    for (const m of muts) {
+      const el = m.target;
+      if (!el.classList.contains('modal-mask')) continue;
+      if (!el.hidden && el !== focusModal) {
+        focusReturn = document.activeElement;
+        focusModal = el;
+        const first = el.querySelector(FOCUSABLE);
+        if (first) setTimeout(() => first.focus(), 0);
+      } else if (el.hidden && el === focusModal) {
+        focusModal = null;
+        if (focusReturn && document.contains(focusReturn)) { focusReturn.focus(); focusReturn = null; }
+      }
+    }
+  });
+  masks.forEach((el) => obs.observe(el, { attributes: true, attributeFilter: ['hidden'] }));
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || !focusModal) return;
+    const items = Array.from(focusModal.querySelectorAll(FOCUSABLE))
+      .filter((x) => x.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+}

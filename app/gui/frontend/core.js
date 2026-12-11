@@ -157,7 +157,7 @@ const state = {
   // v0.18.10：启动后自动播放上次歌曲（app 级 [playback]，默认关，由 /api/status 读回）。
   autoPlayOnStart: false,
   // 歌曲筛选设置（app 级 [import]；0 = 不启用）。
-  importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false, fastScan: false },
+  importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false },
   // FR-24：侧栏宽度（px）/ 收缩态 / 播放器音量，均为 app 级 [ui] 偏好（换曲库不变）。
   sidebarWidth: 144,
   groupWidth: 230,
@@ -1080,7 +1080,6 @@ async function refreshStatus(prefetchedTracks) {
     if (data.auto_update_sources_on_start !== undefined) {
       state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
     }
-    if (data.fast_scan !== undefined) state.importPrefs.fastScan = !!data.fast_scan;
     renderImportPrefs();
     // 解析歌曲列表显示列配置（持久化的是可见列有序列表；补齐缺失列并保留顺序）。
     // 后端 UiConfig::sanitize() 已做过旧配置迁移，这里再兜一层：
@@ -5899,9 +5898,7 @@ function renderImportPrefs() {
     dur.value = String(state.importPrefs.minDurationSec);
   }
   const autoSeg = $('ov-auto-update-seg');
-  const fastSeg = $('ov-fast-scan-seg');
   if (autoSeg) syncSpinSeg('ov-auto-update-seg', !!state.importPrefs.autoUpdateSourcesOnStart);
-  if (fastSeg) syncSpinSeg('ov-fast-scan-seg', !!state.importPrefs.fastScan);
 }
 
 function clampImportPref(raw, max, fallback) {
@@ -5965,22 +5962,6 @@ function clampImportPref(raw, max, fallback) {
     state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
     syncSpinSeg('ov-auto-update-seg', state.importPrefs.autoUpdateSourcesOnStart);
     setHintOk(state.importPrefs.autoUpdateSourcesOnStart ? '已开启启动后自动更新曲源' : '已关闭启动后自动更新曲源');
-  });
-  bindSpinSeg('ov-fast-scan-seg', async (on) => {
-    syncSpinSeg('ov-fast-scan-seg', on);
-    const { data } = await api('/api/import-prefs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fast_scan: on }),
-    });
-    if (!data || !data.ok) {
-      setHint((data && data.error) || '保存快速扫描设置失败');
-      syncSpinSeg('ov-fast-scan-seg', !!state.importPrefs.fastScan);
-      return;
-    }
-    state.importPrefs.fastScan = !!data.fast_scan;
-    syncSpinSeg('ov-fast-scan-seg', state.importPrefs.fastScan);
-    setHintOk(state.importPrefs.fastScan ? '已开启快速扫描（未变目录跳过检查）' : '已关闭快速扫描');
   });
   const full = $('ov-full-scan');
   if (full) full.addEventListener('click', async () => {

@@ -778,6 +778,8 @@ html.skin-modern #settings-modal .src-block,
 html.skin-modern #settings-modal .plugin-block,
 html.skin-modern #settings-modal .lib-block{background:transparent;border:none;box-shadow:none;border-radius:0;padding:0}
 html.skin-modern #settings-modal .src-block{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:8px;align-items:start}
+/* v0.22.1：待处理重复块空态隐藏须压过本条 grid（与 base.css 同口径显式声明）。 */
+html.skin-modern #settings-modal .src-pane-block[hidden]{display:none!important}
 html.skin-modern #settings-modal .src-block > .src-block-main{display:contents}
 html.skin-modern #settings-modal .src-block-main > h4{grid-column:1;grid-row:1;align-self:center;margin:0}
 html.skin-modern #settings-modal .src-block-main > *:not(h4){grid-column:1/-1}

@@ -4426,6 +4426,7 @@ document.addEventListener('keydown', (e) => {
   if (!$('pl-dialog-modal').hidden && !$('pl-dialog-input').hidden) { $('pl-dialog-cancel').click(); return; }
   if (!$('settings-modal').hidden) $('settings-modal').hidden = true;
 });
+// v0.22.1：清除历史入口迁入重复决策弹窗（设置页历史块已删）；挂起组与决策后端不变。
 $('set-dup-clear-history').addEventListener('click', async () => {
   const yes = await showDialog({
     title: '清除历史',
@@ -4435,29 +4436,8 @@ $('set-dup-clear-history').addEventListener('click', async () => {
   if (!yes) return;
   const { data } = await api('/api/duplicates/history/clear', { method: 'POST' });
   setHint(data && data.ok ? '同步/导入历史已清除' : ((data && data.error) || '清除历史失败'));
-  if (data && data.ok) {
-    state.dupHistoryCleared = true;
-    updateHistorySummary();
-  }
+  if (data && data.ok) state.dupHistoryCleared = true;
 });
-
-/** v0.14.11：同步/导入历史摘要（默认折叠）。无后端条数 API，按清除状态给出诚实文案。 */
-function updateHistorySummary() {
-  const el = $('src-history-summary-text');
-  if (!el) return;
-  el.textContent = state.dupHistoryCleared
-    ? '暂无历史记录（上次选择已清除）'
-    : '重复对比的上次选择记录（本地 .mt/sync-import.jsonl）';
-}
-$('src-history-toggle').addEventListener('click', () => {
-  const btn = $('src-history-toggle');
-  const body = $('src-history-body');
-  const open = btn.getAttribute('aria-expanded') !== 'true';
-  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  body.hidden = !open;
-  syncSrcBlockLayout();
-});
-updateHistorySummary();
 
 // ---------- 散落 .ncm 处理（扫描发现 → 询问 → 移入 download 按下载逻辑处理）----------
 function maybeShowNcmOrganize(paths, force) {
@@ -6518,6 +6498,9 @@ async function loadSourcesDuplicates() {
   state.duplicatesDir = data.pending_dir || state.duplicatesDir;
   state.duplicatesLogPath = data.log_path || '';
   updateDupBadge(data.count == null ? list.length : data.count);
+  // v0.22.1：块改名「待处理重复」且空态整块隐藏——有组才出现，不再常占一行高度。
+  const dupBlock = $('src-dup-section');
+  if (dupBlock) dupBlock.hidden = list.length === 0;
   $('src-dup-count').textContent = list.length
     ? `共 ${list.length} 组待处理（全部未决组一次展示）` : '暂无待处理的重复组';
   $('src-dup-path').textContent = state.duplicatesDir

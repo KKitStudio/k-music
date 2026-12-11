@@ -852,12 +852,11 @@
               <!-- v0.20.1：「应用」按钮移除，筛选数值改失焦即存（core.js 绑定，复用 clamp） -->
             </div>
 
-            <!-- 3. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
-            <div class="settings-section src-pane-block src-block" id="src-dup-section">
+            <!-- 3. 待处理重复（v0.22.1 由「导入状态」改名并正名；空态整块隐藏，有组才出现） -->
+            <div class="settings-section src-pane-block src-block" id="src-dup-section" hidden>
               <div class="src-block-main">
-                <h4><span>导入状态</span>
+                <h4><span>待处理重复</span>
                   <i id="sources-nav-badge" class="dup-badge" hidden>0</i></h4>
-                <h5 class="dup-sub-title" data-i18n="sources.duplicates">待处理重复</h5>
                 <p class="modal-hint" id="sources-dup-sub">逐组选择要保留的版本；「本次跳过」不改动任何文件。</p>
                 <div class="dup-count" id="src-dup-count"></div>
                 <div class="dup-path" id="src-dup-path"></div>
@@ -866,23 +865,6 @@
               <div class="src-block-actions">
                 <button id="src-dup-later" class="md-btn" type="button">本次跳过</button>
                 <button id="src-dup-apply" class="md-btn" type="button">应用所选</button>
-              </div>
-            </div>
-
-            <!-- 4. 同步 / 导入历史：v0.16.1 拆为独立块，清除按钮进右栏，与其余两块风格一致；折叠摘要与 id/事件不变 -->
-            <div class="settings-section src-pane-block src-block" id="src-history-section">
-              <div class="src-block-main">
-                <h4>同步 / 导入历史</h4>
-                <button id="src-history-toggle" class="src-history-summary" type="button" aria-expanded="false">
-                  <span id="src-history-summary-text">暂无历史记录</span>
-                  <span class="src-history-chevron" aria-hidden="true">▸</span>
-                </button>
-                <div id="src-history-body" class="src-history-body" hidden>
-                  <p class="modal-hint">记录在 .mt/sync-import.jsonl；清除后可重新对比同一首歌。</p>
-                </div>
-              </div>
-              <div class="src-block-actions">
-                <button id="set-dup-clear-history" class="md-btn danger" type="button" title="清除后可重新对比同一首歌">清除历史</button>
               </div>
             </div>
 
@@ -1055,6 +1037,7 @@
         <div id="dup-groups" class="dup-groups"></div>
       </div>
       <div class="modal-actions dup-actions">
+        <button id="set-dup-clear-history" class="md-btn danger" type="button" title="清除后可重新对比同一首歌">清除历史</button>
         <button id="dup-later" class="md-btn" type="button">稍后处理</button>
         <button id="dup-apply" class="md-btn primary" type="button">应用所选</button>
       </div>

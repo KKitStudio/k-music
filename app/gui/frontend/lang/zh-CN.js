@@ -18,7 +18,7 @@
     'sources.btn': '曲源',
     'sources.title': '曲源',
     'sources.add': '添加曲源',
-    'sources.duplicates': '待处理重复',
+    // v0.22.1：sources.duplicates（待处理重复 h5）随导入状态块改名正名删除，i18n 49→48。
     // v0.16.0：插件化后引导改为「安装插件」语义（原 sources.ncm / sources.ncm_not_ready 随曲源旧 NCM 块移除而删除）
     'sources.ncm_guide_title': '检测到网易云加密歌曲',
     'sources.ncm_guide_text': '该目录包含 .ncm 加密文件。未安装自定义插件时会跳过并留在源目录，只导入普通音频；安装插件后导入曲源即可处理。',

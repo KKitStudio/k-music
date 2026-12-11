@@ -1536,8 +1536,8 @@ html.has-accent {
 /* 控件统一：按钮成行、输入框高度/圆角一致、单选卡片化 */
 #settings-modal .settings-section > .md-btn { margin: 10px 8px 0 0; }
 /* v0.15.2：设置子界面「专属功能按钮」宽度统一 100px（v0.16.14 由 120px 缩档；v0.21.25 高度改标准档 38px）。
-   仅下列 ID 命中；关闭 / 确认 / 取消 / 稍后处理等全局通用按钮、.src-history-summary 专用折叠控件
-   不在此列，保持自适应；清除历史按钮 v0.16.1 起进右栏，由 .src-block-actions .md-btn 规则同口径统一。 */
+   仅下列 ID 命中；关闭 / 确认 / 取消 / 稍后处理等全局通用按钮不在此列，保持自适应；
+   清除历史按钮 v0.22.1 起在重复决策弹窗 dup-actions 行，自适应宽度。 */
 #settings-modal #set-change-library, #settings-modal #set-apply-scheme,
 #settings-modal #set-reset-widths,
 #settings-modal #eq-reset, #settings-modal #eq-reanalyze,
@@ -1991,6 +1991,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* v0.14.9：四块统一「左内容 / 右按钮列」——永远 grid 两栏（右栏固定 160px，四块左边界对齐）。
    按钮始终在右栏；右栏内默认横排（flex row wrap）；仅当左栏自然高 >= 按钮竖排高时加 .side-actions → 右栏内改竖排（column）。 */
 #settings-modal .src-pane .src-pane-block { margin-bottom: 12px; }
+/* v0.22.1：待处理重复块空态整块隐藏——.src-block 的 grid（base/modern 双皮肤）会压过 UA [hidden]，须显式声明。 */
+#settings-modal .src-pane .src-pane-block[hidden] { display: none !important; }
 #settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft); }
 #settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
 #settings-modal .src-pane .src-block {
@@ -2058,21 +2060,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   text-align: left; color: var(--text-muted); font-size: 12px; background: transparent;
 }
 #settings-modal .src-pane #src-dup-groups { max-height: 40vh; overflow-y: auto; }
-#settings-modal .src-pane .dup-sub-title { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-soft); }
-/* 历史清除按钮：v0.16.2 曾统一标准档 38px；v0.16.14 设置页整体缩档后随组改为 28px，
-   宽度由 .src-block-actions .md-btn 规则统一 100px，与同组按钮保持一致。 */
-#settings-modal .src-pane .src-history-summary {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
-  margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; background: var(--surface-2);
-  color: var(--text-soft); font-size: 12px; text-align: left; cursor: pointer;
-}
-#settings-modal .src-pane .src-history-summary:hover { background: color-mix(in srgb, var(--primary) 8%, var(--surface-2)); }
-#settings-modal .src-pane .src-history-summary .src-history-chevron {
-  flex: none; font-size: 10px; transition: transform .15s ease-out; color: var(--text-muted);
-}
-#settings-modal .src-pane .src-history-summary[aria-expanded="true"] .src-history-chevron { transform: rotate(90deg); color: var(--primary); }
-#settings-modal .src-pane .src-history-body { margin-top: 6px; }
-#settings-modal .src-pane .src-history-body[hidden] { display: none; }
+/* v0.22.1：dup-sub-title 与 src-history-*（折叠摘要/箭头/正文）随「导入状态」改名正名
+   与「同步/导入历史」块删除一并清理；清除历史按钮迁入重复决策弹窗（dup-actions 行）。 */
 #settings-modal .src-pane[hidden] { display: none; }
 /* NCM 路径输入框：未配置时 hidden（DOM 保留供 JS 取值）；选中工具后 JS 解除 hidden。 */
 /* v0.12.12：内置「本地曲库」只读态 —— 隐藏操作按钮、禁用字段。动作按钮已移到右栏，

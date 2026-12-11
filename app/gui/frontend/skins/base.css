@@ -555,6 +555,9 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 /* 曲名列：曲名文本负责省略号，前后两个标记在文本之外，长标题不裁掉标记。 */
 .name-cell { display: flex; align-items: center; min-width: 0; overflow: hidden; width: 100%; }
 .name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* v0.21.37：歌名悬停高亮（主色），提示该列文本可交互；行背景 hover（9% 主色）不变。 */
+.track-table tbody tr:hover .name-text { color: var(--primary); }
+.track-table tbody tr.selected:hover .name-text { color: var(--primary); }
 
 /* 正在播放：主题色实心音符（仅当前曲目，暂停时仍显示）。 */
 .play-mark {

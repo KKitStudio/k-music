@@ -1695,8 +1695,12 @@ function initDragScroll(container, opts) {
     drag = {
       y: e.clientY, x: e.clientX, top: container.scrollTop, moved: false,
       locked: false, id: e.pointerId, row: rowMode && !!t.closest('tr, td, th, li'),
+      captured: false,
     };
-    try { container.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件忽略 */ }
+    // v0.21.37：**不再在 pointerdown 即 setPointerCapture**——capture 会把 pointerup 的
+    // target 重定向到容器，浏览器合成的 click/dblclick 目标=down/up 共同祖先=容器，
+    // tbody 委托收不到行上的 click/dblclick，双击播放静默失效（v0.21.35/36 回归真因）。
+    // 改为方向锁定（确认接管滚动）时才 capture；轻点不 capture，合成事件目标保持行元素。
   });
   container.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -1710,6 +1714,10 @@ function initDragScroll(container, opts) {
       drag.locked = true;
       document.body.classList.add('drag-scrolling');
       container.classList.add('is-drag-scrolling');
+      // 锁定后才 capture：拖拽已确认接管，收尾合成 click 重定向到容器由 stopOnce 处理。
+      if (!drag.captured) {
+        try { container.setPointerCapture(drag.id); drag.captured = true; } catch (err) { /* 合成事件忽略 */ }
+      }
     }
     container.scrollTop = drag.top - dy;
     drag.lastDy = dy - (drag.prevDy || 0);

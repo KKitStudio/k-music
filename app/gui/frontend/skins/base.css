@@ -1278,13 +1278,8 @@ input[type="radio"], input[type="checkbox"] {
 
 /* 设置 → 播放：自动播放列表上限 n（v0.21.31 设置项已删除，样式留作历史注释可移除） */
 
-/* v0.18.0 b 级：设置 → 播放 → 均衡器（10 段图示 EQ，全部走现有 CSS 令牌） */
-/* v0.18.3：自动开关在左、预设/重置在右同排；自动开启时预设灰显禁用。 */
-.eq-switches { display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: space-between; align-items: center; }
-.eq-switches .copy-opt { margin: 0; }
-.eq-preset-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; font-size: 13px; }
-.eq-preset-row[hidden] { display: none; }
-.eq-preset-row label { color: var(--text-soft); }
+/* v0.18.0 b 级：设置 → 播放 → 均衡器（10 段图示 EQ，全部走现有 CSS 令牌）。
+   v0.21.33：设置页 EQ 改 appearance-block 两列行式，eq-switches/preset-row 仅浮窗（eq-quick）仍用。 */
 .eq-select {
   height: 30px; padding: 0 8px; font-size: 13px;
   border: 1px solid var(--divider); border-radius: 8px;
@@ -1298,7 +1293,6 @@ input[type="radio"], input[type="checkbox"] {
 .eq-quick-body .eq-current { margin: 8px 0 0; line-height: 1.4; }
 /* v0.19.0：浮窗回显与自动勾选框同排；窄窗省略号截断，绝不换行。 */
 .eq-quick-left .eq-current { margin: 0; min-width: 0; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
-.eq-analysis-status { margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--text-soft); }
 .eq-bands {
   display: grid; grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 6px; margin-top: 14px; padding: 10px 6px 6px;
@@ -1315,16 +1309,17 @@ input[type="radio"], input[type="checkbox"] {
 .eq-preamp-row label { color: var(--text-soft); }
 .eq-preamp-row input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--primary); }
 .eq-preamp-row span { min-width: 42px; text-align: right; color: var(--text-soft); font-size: 12px; }
-.eq-actions { display: flex; gap: 8px; margin-top: 12px; }
 /* v0.18.2：播放栏「EQ」快捷抽屉（精简版，前级增益只在设置页） */
 .eq-drawer { width: min(380px, calc(100vw - 36px)); max-height: min(300px, 60vh); }
 .eq-quick-body { padding: 10px 12px 12px; overflow-y: auto; min-height: 0; }
-.eq-quick-body .eq-switches { gap: 8px; }
+.eq-quick-body .eq-switches { gap: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.eq-quick-body .eq-switches .copy-opt { margin: 0; }
+.eq-quick-body .eq-preset-row { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
+.eq-quick-body .eq-preset-row label { color: var(--text-soft); }
 .eq-quick-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.eq-quick-body .eq-preset-row { margin: 0; }
 .eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; }
 .eq-quick-body .eq-band input[type="range"] { height: 80px; }
-.eq-quick-body .eq-actions { justify-content: flex-end; margin-top: 8px; }
+.eq-quick-body .eq-preset-row[hidden] { display: none; }
 /* v0.21.12：自动套用开启 = 功能态主色，优先级高于抽屉态弱字色（两者可并存）。 */
 #btn-eq.eq-auto-on, #btn-eq.eq-auto-on.is-active { color: var(--primary); }
 
@@ -1591,9 +1586,10 @@ html.has-accent {
   box-shadow: inset 0 0 0 1px var(--primary); color: var(--text);
 }
 #settings-modal .scheme-options input[type="radio"] { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--primary); }
+/* v0.21.33：dt 列宽统一 200px 标签列（原 132px），文字 13px/600/主文字色 */
 #settings-modal .about-row { border-bottom: 1px solid var(--divider); }
 #settings-modal .about-row:last-child { border-bottom: none; }
-#settings-modal .about-row dt { width: 132px; }
+#settings-modal .about-row dt { width: 200px; font-size: 13px; font-weight: 600; color: var(--text); }
 #settings-modal .config-conflict { margin-top: 12px; }
 
 /* ============================================================
@@ -1925,30 +1921,21 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-tab > .update-dot { top: 9px; right: 9px; }
 .update-dot[hidden] { display: none; }
 
-/* 联网页：开关行 / 下拉行 / 状态区 / TODO 灰显占位。 */
-.net-toggle-row {
-  display: flex; align-items: center; gap: 10px; padding: 8px 0;
-  font-size: 13px; color: var(--text); cursor: pointer;
-}
-.net-toggle-row input { cursor: pointer; }
-.net-toggle-row input:disabled { cursor: not-allowed; }
-.net-field-row { display: flex; align-items: center; gap: 12px; padding: 7px 0; font-size: 13px; }
-.net-field-row label { flex: none; width: 92px; color: var(--text-soft); }
-.net-field-row select {
-  flex: 0 1 260px; min-width: 0; height: 30px; padding: 0 8px;
-  border: 1px solid var(--divider-strong); border-radius: var(--radius-sm);
-  background: var(--surface); color: var(--text); font-size: 13px; cursor: pointer;
-}
-.net-field-row select:disabled { cursor: not-allowed; }
-#set-network-subitems.is-disabled { opacity: .5; }
-#set-network-subitems.is-disabled .net-toggle-row,
-#set-network-subitems.is-disabled .net-field-row { pointer-events: none; }
-.net-check-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
-.net-check-hint { font-size: 12px; color: var(--text-soft); line-height: 1.5; }
-/* 关于页「更新状态」区：红字提示 + 下载按钮（仅开启检测时可见）。 */
+/* v0.21.33：更新页并入关于——net-toggle/field/check 系列样式删除；
+   eq-switches/preset-row 旧布局类随 EQ 两列化删除（浮窗 eq-quick-left 行内保留 .eq-current 截断）。 */
+/* 关于页更新行：红字提示 + 下载按钮（有更新才可见）。 */
 .update-note { color: #ef4444; font-size: 12px; font-weight: 600; margin: 8px 0 0; }
 .about-update-download { display: inline-flex; align-items: center; justify-content: center; margin-top: 10px; text-decoration: none; }
 .settings-section[hidden], .update-note[hidden], .about-update-download[hidden] { display: none; }
+/* v0.21.33：版本号可点击=手动检查更新（悬浮提示走 title，主色高亮 hover/focus）。 */
+.about-version-btn {
+  border: none; background: transparent; padding: 0; margin: 0;
+  font: inherit; color: inherit; cursor: pointer; text-align: left;
+  border-radius: 4px;
+}
+.about-version-btn:hover { color: var(--primary); text-decoration: underline; }
+.about-version-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.about-version-btn.is-checking { color: var(--text-soft); cursor: progress; }
 
 /* ============================================================
    v0.12.0 曲库来源管理 —— 顶栏操作组 + 独立弹窗
@@ -2223,10 +2210,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row:last-child { margin-bottom: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main { min-width: 0; }
+/* v0.21.33：标签统一界面页 ap-label 同款 13px/600/主文字色（原 12px/400/soft） */
 #settings-modal .settings-pane[data-pane="library"] .lib-info-label {
-  display: block; margin: 0; font-size: 12px; color: var(--text-soft); line-height: 1.4;
+  display: block; margin: 0; font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.4;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-label { margin-left: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker { margin: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker input { flex: none; width: 200px; height: 30px; font-size: 12px; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .settings-value {

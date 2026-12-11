@@ -565,10 +565,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
             <span><strong>插件</strong></span>
           </button>
-          <button class="settings-tab has-dot" type="button" data-tab="network" title="更新">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z" /></svg>
-            <span><strong>更新</strong></span>
-          </button>
+          <!-- v0.21.33：独立「更新」页并入关于（唯一开关=关于页「每天检测更新」复选框）；左导航七项。 -->
           <button class="settings-tab has-dot" type="button" data-tab="about" title="关于">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
             <span><strong>关于</strong></span>
@@ -666,7 +663,8 @@
           <div class="settings-pane" data-pane="playback">
 
       <!-- v0.21.31：播放/更新/关于子页行式统一为界面页同款两列网格（标签列 200px 左、控件右）。 -->
-      <div class="settings-section" id="autoplay-on-start-section">
+      <!-- v0.21.33：块间距统一为 appearance-block 口径（细线 + 12px padding），删外层 section 叠加大间距。 -->
+      <div id="autoplay-on-start-section">
         <div class="appearance-block">
           <div class="ap-label"><label for="set-auto-play-on-start">启动后自动播放</label></div>
           <label class="copy-opt"><input id="set-auto-play-on-start" type="checkbox" /> 启动后自动播放上次歌曲</label>
@@ -675,17 +673,21 @@
 
       <!-- v0.21.31：「自动播放列表歌曲数上限」设置项已删除；配置文件 [ui].auto_playlist_count（1–999）是唯一入口，改后重启生效。 -->
 
+      <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）；
+           十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
+           预设选「平坦」即重置，单曲重建走右键「重建歌曲特征」。 -->
       <div class="settings-section" id="eq-section">
         <h4>均衡器</h4>
-        <!-- v0.21.32：分析开关/状态行/重置/重新分析按钮删除——
-             开启「按曲风自动套用」即自动后台补算缺特征（分析随套用），
-             单曲重建走歌曲右键「重建歌曲特征」，预设选「平坦」即重置。 -->
-        <div class="eq-switches">
-          <div class="eq-preset-row">
-            <label class="copy-opt" for="eq-auto"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
-            <label for="eq-preset">预设</label>
-            <select id="eq-preset" class="eq-select"></select>
-          </div>
+        <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）。
+             十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
+             预设选「平坦」即重置，单曲重建走右键「重建歌曲特征」。 -->
+        <div class="appearance-block">
+          <div class="ap-label">按曲风自动套用</div>
+          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 开启后按歌曲特征自动调整均衡器，缺特征时后台补算</label>
+        </div>
+        <div class="appearance-block">
+          <div class="ap-label"><label for="eq-preset">预设</label></div>
+          <select id="eq-preset" class="eq-select"></select>
         </div>
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
@@ -698,7 +700,7 @@
 
           <div class="settings-pane" data-pane="library">
 
-      <!-- v0.21.24：曲库信息改紧凑键值表（标签 76px / 内容 / 操作 100px），标题保留；id/data-* 与事件绑定不变。 -->
+      <!-- v0.21.33：删「曲库位置」行（当前库在最近曲库首条有体现）；「更改曲库」按钮并入名称行右栏。 -->
       <div class="settings-section lib-block lib-info-block">
         <h4>曲库信息</h4>
         <div class="lib-info-row">
@@ -709,19 +711,10 @@
             </div>
           </div>
           <div class="lib-info-actions">
-            <!-- v0.20.1：「保存名称」按钮移除，曲库名称改失焦 / 回车即存（core.js 绑定）；容器保留以维持 grid 三行对齐 -->
-          </div>
-        </div>
-        <div class="lib-info-row">
-          <div class="lib-info-main">
-            <span class="lib-info-label">曲库位置</span>
-            <div id="set-library-path" class="settings-value"></div>
-          </div>
-          <div class="lib-info-actions">
             <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
           </div>
         </div>
-        <!-- v0.19.7：最近曲库；移除只删本列表记录，不删除曲库文件夹 -->
+        <!-- v0.19.7：最近曲库（首条为当前库）；移除只删本列表记录，不删除曲库文件夹 -->
         <div class="lib-info-row lib-history-row">
           <div class="lib-info-main">
             <span class="lib-info-label">最近曲库</span>
@@ -909,71 +902,34 @@
             </div>
           </div><!-- /pane: plugins -->
 
-          <!-- FR-30：更新设置页。自动检查默认关闭；「立即检查」由用户主动触发。 -->
-          <div class="settings-pane" data-pane="network">
-
-            <div class="settings-section">
-              <div class="appearance-block">
-                <div class="ap-label">启动后自动检查</div>
-                <label class="net-toggle-row" for="set-update-check-enabled">
-                  <input id="set-update-check-enabled" type="checkbox" />
-                  <span>默认关闭；开启后启动时检查一次，按所选频率节流，不后台轮询</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="settings-section" id="set-network-subitems">
-              <div class="appearance-block">
-                <div class="ap-label">更新源</div>
-                <span class="settings-value">GitHub 正式 Release</span>
-                <select id="set-update-source" hidden><option value="github">GitHub</option></select>
-              </div>
-              <div class="appearance-block">
-                <div class="ap-label"><label for="set-update-interval">检查频率</label></div>
-                <select id="set-update-interval">
-                  <option value="daily">每天（默认）</option>
-                  <option value="weekly">每周</option>
-                  <option value="monthly">每月（30 天）</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="settings-section">
-              <div class="appearance-block">
-                <div class="ap-label">检查状态</div>
-                <div class="net-check-actions">
-                  <button id="set-update-check-now" class="md-btn" type="button">立即检查</button>
-                  <span class="net-check-hint" id="net-check-hint"></span>
-                </div>
-              </div>
-            </div>
-          </div><!-- /pane: network -->
-
           <div class="settings-pane" data-pane="about">
 
+      <!-- v0.21.33：更新功能并入关于——「更新」左导航与独立 pane 删除；
+           版本号可点击=手动检查更新（悬浮提示+主色高亮）；
+           「每天检测更新」为唯一开关（频率固定每天、更新源仅 GitHub，无 UI）；
+           检测结果（最新版本 / 上次检查时间 / 前往下载）并入键值行与红字提示。 -->
       <div class="settings-section" id="about-section">
         <h4>关于</h4>
         <dl class="about-list">
           <div class="about-row"><dt>应用名称</dt><dd id="about-name">—</dd></div>
-          <div class="about-row"><dt>版本号</dt><dd id="about-version">—</dd></div>
+          <div class="about-row"><dt>版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" title="点击检查更新（后台每天自动检测一次）">—</button></dd></div>
           <div class="about-row"><dt>作者</dt><dd id="about-author">—</dd></div>
           <div class="about-row"><dt>项目主页</dt><dd><a id="about-homepage" href="https://github.com/KKitStudio/k-music" target="_blank" rel="noopener">—</a></dd></div>
           <div class="about-row"><dt>开源许可证</dt><dd id="about-license">—</dd></div>
           <div class="about-row"><dt>技术栈</dt><dd id="about-tech">—</dd></div>
-        </dl>
-        <p class="modal-hint" id="about-desc">—</p>
-      </div>
-
-      <div class="settings-section" id="about-update-section" hidden>
-        <h4>更新状态</h4>
-        <dl class="about-list">
-          <div class="about-row"><dt>当前版本</dt><dd id="about-update-current">—</dd></div>
           <div class="about-row"><dt>检测到的最新版本</dt><dd id="about-update-latest">—</dd></div>
           <div class="about-row"><dt>上次检查时间</dt><dd id="about-update-checked-at">—</dd></div>
-          <div class="about-row"><dt>更新状态</dt><dd id="about-update-status">—</dd></div>
         </dl>
+        <p class="modal-hint" id="about-desc">—</p>
         <p class="update-note" id="about-update-note" hidden></p>
         <a class="md-btn about-update-download" id="about-update-download" href="#" target="_blank" rel="noopener" hidden>前往下载</a>
+      </div>
+
+      <div class="settings-section" id="about-update-section">
+        <div class="appearance-block">
+          <div class="ap-label"><label for="set-update-check-enabled">检查更新</label></div>
+          <label class="copy-opt"><input id="set-update-check-enabled" type="checkbox" /> 每天检测更新（后台启动时检查一次，手动点版本号可随时检查）</label>
+        </div>
       </div>
 
       <div class="settings-section">

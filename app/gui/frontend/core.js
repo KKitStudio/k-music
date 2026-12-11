@@ -5328,7 +5328,7 @@ function openSettings() {
   $('settings-modal').hidden = false;
   // 打开设置固定回「界面」页，不记忆上次浏览位置。
   activateSettingsTab('appearance');
-  $('set-library-path').textContent = state.library_dir || '（未设置）';
+  // v0.21.33：曲库位置行已删（当前库在最近曲库首条体现）。
   renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
   document.querySelectorAll('#set-scheme-options input').forEach((r) => {
@@ -7628,9 +7628,15 @@ function safeReleaseUrl(u) {
   } catch (e) { /* 非法 URL 回落 releases 页 */ }
   return UPDATE_SOURCES.github.page;
 }
+// v0.21.33：手动检查反馈显示在关于页版本号行（net-check-hint span 已随「立即检查」删除）。
 function setNetHint(msg) {
   const el = $('net-check-hint');
-  if (el) el.textContent = msg || '';
+  if (el) { el.textContent = msg || ''; return; }
+  // 回退：无独立提示 span 时写入上次检查时间行（手动检查路径专用，覆盖一次后由下次渲染刷新）。
+  const at = $('about-update-checked-at');
+  if (at && msg) {
+    if (msg === '正在检查更新…') at.textContent = '正在检查…';
+  }
 }
 function fmtCheckedAt(ms) {
   const n = Number(ms);
@@ -7759,30 +7765,24 @@ function applyUpdateUI() {
   const dotAbout = $('update-dot-about');
   if (dotAbout) dotAbout.hidden = !(gate && hasUpdate);
 
-  // 关于页「更新状态」区：仅开启新版本检测时可见（消除与联网页重复，未开启不打扰）。
+  // v0.21.33：独立「更新状态」区已并入关于区（检查更新开关随行显隐），不再整区 hidden。
   const aboutSec = $('about-update-section');
-  if (aboutSec) aboutSec.hidden = !state.updateCheckEnabled;
+  if (aboutSec) aboutSec.hidden = false;
   renderAboutUpdateUI(hasUpdate, gate);
   renderNetworkUI(hasUpdate, gate);
 }
 
-// 关于页「更新状态」区（仅开启检测时可见）：版本信息 + 有更新时红字提示 + 下载入口。
+// 关于页更新信息（并入键值行）：最新版本 / 上次检查时间 + 有更新时红字提示与下载入口。
 function renderAboutUpdateUI(hasUpdate, gate) {
   const cache = readUpdateCache();
   const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
-  set('about-update-current', state.app_version ? ('v' + state.app_version) : '—');
   // 缓存的 latestVersion 取自 GitHub tag_name（形如 v0.9.0，已含前缀 v），直接显示即可，勿重复加 v。
-  set('about-update-latest', cache.latestVersion ? cache.latestVersion : '—');
+  set('about-update-latest', gate && cache.latestVersion ? cache.latestVersion : '—');
   set('about-update-checked-at', fmtCheckedAt(cache.checkedAt));
-  let status = '检测未启用';
-  if (gate && hasUpdate) status = '发现新版本';
-  else if (gate && cache.latestVersion) status = '已是最新版本';
-  else if (gate) status = '等待检查';
-  set('about-update-status', status);
 
   const note = $('about-update-note');
   const dl = $('about-update-download');
-  if (hasUpdate) {
+  if (gate && hasUpdate) {
     if (note) { note.textContent = '发现新版本 ' + cache.latestVersion + '（当前 v' + (state.app_version || '—') + '）'; note.hidden = false; }
     if (dl) { dl.href = safeReleaseUrl(cache.htmlUrl); dl.hidden = false; }
   } else {
@@ -7791,13 +7791,10 @@ function renderAboutUpdateUI(hasUpdate, gate) {
   }
 }
 
+// v0.21.33：更新源/频率下拉已删（配置保留 daily/github 兼容）；仅回写开关勾选。
 function renderNetworkUI(hasUpdate, gate) {
   const sub = $('set-update-check-enabled');
   if (sub) sub.checked = !!state.updateCheckEnabled;
-  const srcSel = $('set-update-source');
-  if (srcSel) srcSel.value = UPDATE_SOURCES[state.updateSource] ? state.updateSource : 'github';
-  const intSel = $('set-update-interval');
-  if (intSel) intSel.value = UPDATE_INTERVALS[state.updateInterval] ? state.updateInterval : 'daily';
   // v0.21.30：总闸已移除，控件不再灰显；关闭自动检查只隐藏提示与红点。
 }
 
@@ -7850,22 +7847,11 @@ function initUpdateEvents() {
     setNetHint('');
     if (state.updateCheckEnabled) checkForUpdate({});
   });
-  const src = $('set-update-source');
-  if (src) src.addEventListener('change', (e) => {
-    state.updateSource = UPDATE_SOURCES[e.target.value] ? e.target.value : 'github';
-    renderNetworkUI();
-    saveNetworkPrefs({ update_source: state.updateSource });
-  });
-  const interval = $('set-update-interval');
-  if (interval) interval.addEventListener('change', (e) => {
-    state.updateInterval = UPDATE_INTERVALS[e.target.value] ? e.target.value : 'daily';
-    renderNetworkUI();
-    saveNetworkPrefs({ update_check_interval: state.updateInterval });
-  });
-  const now = $('set-update-check-now');
-  if (now) now.addEventListener('click', () => {
-    // 手动：无视频率强制一次，失败原因只在此处反馈。
-    setNetHint('正在检查…');
+  // v0.21.33：更新源 / 检查频率下拉已删（配置键保留兼容，无 UI 入口）；开关绑定保留（元素移至关于页）。
+  // v0.21.33：「立即检查」按钮删除——点击关于页版本号触发手动检查（不受开关限制）。
+  const verBtn = $('about-version');
+  if (verBtn) verBtn.addEventListener('click', () => {
+    setNetHint('正在检查更新…');
     checkForUpdate({ manual: true, force: true });
   });
   const later = $('update-bar-later');

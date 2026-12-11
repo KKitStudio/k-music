@@ -892,27 +892,22 @@ html.skin-modern #settings-modal .scheme-options,
 html.skin-modern #settings-modal .src-pane .sources-list{max-width:100%}
 
 /* v0.21.31：全子页排版统一——非界面页的行式块复用 appearance-block 两列网格（严格 200px 标签列）。
-   曲库键值表标签列 76px → 200px 同源；播放/更新/关于页新结构（.appearance-block）走既有规则。 */
+   v0.21.33：network pane 已并入 about；EQ 自动套用/预设走同一套两列规则。 */
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-template-columns:var(--label-col) minmax(0,1fr) var(--action-col);column-gap:14px}
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
-html.skin-modern #settings-modal .settings-pane[data-pane="network"] .appearance-block,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block{
   grid-template-columns:var(--label-col) minmax(0,1fr);grid-template-areas:"label ctrl";
   column-gap:14px;align-items:center;padding:10px 0;border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent)}
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block:first-of-type,
-html.skin-modern #settings-modal .settings-pane[data-pane="network"] .appearance-block:first-of-type,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block:first-of-type,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block:first-of-type{border-top:none;padding-top:0}
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block > .ap-label,
-html.skin-modern #settings-modal .settings-pane[data-pane="network"] .appearance-block > .ap-label,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block > .ap-label,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block > .ap-label{
   grid-area:label;margin:0;padding:0;font-size:13px;font-weight:600;color:var(--text)}
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block > .copy-opt,
-html.skin-modern #settings-modal .settings-pane[data-pane="network"] .appearance-block > .net-toggle-row,
-html.skin-modern #settings-modal .settings-pane[data-pane="network"] .appearance-block > .settings-value,
-html.skin-modern #settings-modal .settings-pane[data-pane="network"] .appearance-block > select,
+html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block > .eq-select,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block > .modal-hint,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block > .hint-detail,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block > .md-btn{

@@ -2515,10 +2515,10 @@ function renderEqValues() {
     const el = $(id);
     if (el) { el.value = state.eq.preset || 'flat'; el.disabled = autoOn; }
   });
-  ['eq-auto', 'eq-quick-auto'].forEach((id) => {
-    const el = $(id);
-    if (el) el.checked = autoOn;
-  });
+  // v0.21.39：checkbox 已删，自动开关回显直接投射到设置页 seg（浮窗 eq-quick-auto 仍是真实控件）。
+  syncSpinSeg('eq-auto-seg', autoOn);
+  const eqQuickAuto = $('eq-quick-auto');
+  if (eqQuickAuto) eqQuickAuto.checked = autoOn;
   // v0.21.32：auto-analyze 勾选框（设置页 + 向导）已删除；分析随「按曲风自动套用」派生。
   ['eq-section', 'eq-quick'].forEach((id) => {
     const box = $(id);
@@ -2550,8 +2550,9 @@ function eqBandHtml(prefix, i) {
 }
 function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
-  ['eq-auto', 'eq-quick-auto'].forEach((id) => { const el = $(id); if (el) el.checked = !!on; });
-  syncSpinSeg('eq-auto-seg', !!on);   // v0.21.35：设置页 seg 开/关回显
+  const eqQuickAuto = $('eq-quick-auto');
+  if (eqQuickAuto) eqQuickAuto.checked = !!on;
+  syncSpinSeg('eq-auto-seg', !!on);   // v0.21.39：seg 直持状态，state 即权威回显
   if (on) {
     applyEqForCurrentTrack();
     const pb = state.playback;
@@ -2630,10 +2631,10 @@ function setupEq() {
     if (el && !el.children.length) el.innerHTML = options;
   });
   renderEqUI();
-  ['eq-auto', 'eq-quick-auto'].forEach((id) => {
-    const el = $(id);
-    if (el) el.addEventListener('change', () => setEqAuto(el.checked));
-  });
+  // v0.21.39：设置页自动均衡器改 seg 直持状态（checkbox 已删）；浮窗 eq-quick-auto 仍是真实控件，保留 change 绑定。
+  bindSpinSeg('eq-auto-seg', (on) => setEqAuto(on));
+  const eqQuickAutoBox = $('eq-quick-auto');
+  if (eqQuickAutoBox) eqQuickAutoBox.addEventListener('change', () => setEqAuto(eqQuickAutoBox.checked));
   ['eq-preset', 'eq-quick-preset'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('change', () => setEqPreset(el.value));
@@ -5445,14 +5446,20 @@ document.addEventListener('keydown', (e) => {
     if (n) { n.focus(); activateSettingsTab(n.dataset.tab); e.preventDefault(); }
   }
 });
-// 托盘两组互斥选择：隐藏 checkbox 保留原 state / 持久化链路。
+// 托盘两组互斥选择：v0.21.39 seg 直持状态，回显补 aria-pressed 与指示块同步。
 function syncTraySegs() {
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
   const cSeg = $('ap-close-action-seg'), mSeg = $('ap-minimize-action-seg');
-  if (cSeg && ctt) cSeg.querySelectorAll('.seg-btn').forEach((b) =>
-    b.classList.toggle('active', b.dataset.closeAction === (ctt.checked ? 'tray' : 'exit')));
-  if (mSeg && mtt) mSeg.querySelectorAll('.seg-btn').forEach((b) =>
-    b.classList.toggle('active', b.dataset.minAction === (mtt.checked ? 'tray' : 'taskbar')));
+  if (cSeg && ctt) cSeg.querySelectorAll('.seg-btn').forEach((b) => {
+    const on = b.dataset.closeAction === (ctt.checked ? 'tray' : 'exit');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  if (mSeg && mtt) mSeg.querySelectorAll('.seg-btn').forEach((b) => {
+    const on = b.dataset.minAction === (mtt.checked ? 'tray' : 'taskbar');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
   syncAllSegIndicators();
 }
 
@@ -5473,9 +5480,8 @@ function openSettings() {
   renderAppearanceUI();
   renderAbout();
   renderConfigStatus();
-  const autoPlayBox = $('set-auto-play-on-start');
-  if (autoPlayBox) autoPlayBox.checked = !!state.autoPlayOnStart;
-  syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);   // v0.21.35 seg 回显
+  // v0.21.39：checkbox 已删，seg 回显直接以 state 为权威。
+  syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);
   // v0.21.36：打开设置统一重算全部 seg 指示块（spin-seg 首开时 offsetLeft 才有效，滑动高亮不错位）。
   syncAllSegIndicators();
   // v0.21.31：自动播放列表上限设置项已删除（配置文件唯一入口）；n 仍从 /api/status 读回供队列构造。
@@ -5681,22 +5687,23 @@ async function saveColumnVisibility() {
 // v0.21.31：设置 → 播放的「自动播放列表歌曲数上限」输入行与保存逻辑已删除；
 // 配置文件 [ui].auto_playlist_count 是唯一修改入口（钳制 [1,999]），前端只从 /api/status 读回。
 
-// v0.18.10：启动自动播放开关，change 即写 [playback]；失败回滚勾选。
+// v0.18.10：启动自动播放开关，切换即写 [playback]；失败回滚到 state 权威值。
+// v0.21.39：hidden checkbox 已删，seg 直持状态（bindSpinSeg 点击 → 保存 → 按 state 回显）。
 {
-  const box = $('set-auto-play-on-start');
-  if (box) box.addEventListener('change', async () => {
+  bindSpinSeg('set-auto-play-on-start-seg', async (on) => {
+    syncSpinSeg('set-auto-play-on-start-seg', on);   // 先落视觉，失败即被下方回滚覆盖
     const { data } = await api('/api/playback-prefs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ auto_play_on_start: box.checked }),
+      body: JSON.stringify({ auto_play_on_start: on }),
     });
     if (!data || !data.ok) {
       setHint((data && data.error) || '保存启动自动播放设置失败');
-      box.checked = !!state.autoPlayOnStart;
+      syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);
       return;
     }
     state.autoPlayOnStart = !!data.auto_play_on_start;
-    box.checked = state.autoPlayOnStart;
+    syncSpinSeg('set-auto-play-on-start-seg', state.autoPlayOnStart);
     setHintOk(state.autoPlayOnStart ? '已开启启动后自动播放' : '已关闭启动后自动播放');
   });
 }
@@ -5891,13 +5898,10 @@ function renderImportPrefs() {
     size.value = String(state.importPrefs.minSizeKb);
     dur.value = String(state.importPrefs.minDurationSec);
   }
-  const auto = $('ov-auto-update-on-start');
-  if (auto) auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
-  const fast = $('ov-fast-scan');
-  if (fast) fast.checked = !!state.importPrefs.fastScan;
-  // v0.21.35：seg 开/关回显
-  syncSpinSeg('ov-auto-update-seg', auto ? auto.checked : false);
-  syncSpinSeg('ov-fast-scan-seg', fast ? fast.checked : false);
+  const autoSeg = $('ov-auto-update-seg');
+  const fastSeg = $('ov-fast-scan-seg');
+  if (autoSeg) syncSpinSeg('ov-auto-update-seg', !!state.importPrefs.autoUpdateSourcesOnStart);
+  if (fastSeg) syncSpinSeg('ov-fast-scan-seg', !!state.importPrefs.fastScan);
 }
 
 function clampImportPref(raw, max, fallback) {
@@ -5944,40 +5948,38 @@ function clampImportPref(raw, max, fallback) {
   }
 }
 
+// v0.21.39：hidden checkbox 已删，两个开关由 seg 直持状态（bindSpinSeg → 保存 → 按 state 回显）。
 {
-  const auto = $('ov-auto-update-on-start');
-  if (auto) auto.addEventListener('change', async () => {
+  bindSpinSeg('ov-auto-update-seg', async (on) => {
+    syncSpinSeg('ov-auto-update-seg', on);
     const { data } = await api('/api/import-prefs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ auto_update_sources_on_start: auto.checked }),
+      body: JSON.stringify({ auto_update_sources_on_start: on }),
     });
     if (!data || !data.ok) {
       setHint((data && data.error) || '保存启动自动更新设置失败');
-      auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
+      syncSpinSeg('ov-auto-update-seg', !!state.importPrefs.autoUpdateSourcesOnStart);
       return;
     }
     state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
-    auto.checked = state.importPrefs.autoUpdateSourcesOnStart;
-    setHintOk(auto.checked ? '已开启启动后自动更新曲源' : '已关闭启动后自动更新曲源');
+    syncSpinSeg('ov-auto-update-seg', state.importPrefs.autoUpdateSourcesOnStart);
+    setHintOk(state.importPrefs.autoUpdateSourcesOnStart ? '已开启启动后自动更新曲源' : '已关闭启动后自动更新曲源');
   });
-}
-
-{
-  const fast = $('ov-fast-scan');
-  if (fast) fast.addEventListener('change', async () => {
+  bindSpinSeg('ov-fast-scan-seg', async (on) => {
+    syncSpinSeg('ov-fast-scan-seg', on);
     const { data } = await api('/api/import-prefs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fast_scan: fast.checked }),
+      body: JSON.stringify({ fast_scan: on }),
     });
     if (!data || !data.ok) {
       setHint((data && data.error) || '保存快速扫描设置失败');
-      fast.checked = !!state.importPrefs.fastScan;
+      syncSpinSeg('ov-fast-scan-seg', !!state.importPrefs.fastScan);
       return;
     }
     state.importPrefs.fastScan = !!data.fast_scan;
-    fast.checked = state.importPrefs.fastScan;
+    syncSpinSeg('ov-fast-scan-seg', state.importPrefs.fastScan);
     setHintOk(state.importPrefs.fastScan ? '已开启快速扫描（未变目录跳过检查）' : '已关闭快速扫描');
   });
   const full = $('ov-full-scan');
@@ -7944,11 +7946,9 @@ function renderAboutUpdateUI(hasUpdate, gate) {
   }
 }
 
-// v0.21.33：更新源/频率下拉已删（配置保留 daily/github 兼容）；仅回写开关勾选。
+// v0.21.33：更新源/频率下拉已删（配置保留 daily/github 兼容）；开关回显直接走 seg。
 function renderNetworkUI(hasUpdate, gate) {
-  const sub = $('set-update-check-enabled');
-  if (sub) sub.checked = !!state.updateCheckEnabled;
-  syncSpinSeg('set-update-check-seg', sub ? sub.checked : false);
+  syncSpinSeg('set-update-check-seg', !!state.updateCheckEnabled);
   // v0.21.30：总闸已移除，控件不再灰显；关闭自动检查只隐藏提示与红点。
 }
 
@@ -7967,21 +7967,17 @@ function syncSpinSeg(segId, on) {
   // 只更新 active 类，指示块几何留给 activateSettingsTab 在 pane 可见时统一重算。
   if (seg.offsetWidth > 0) syncSegIndicator(seg);
 }
-{
-  document.querySelectorAll('.spin-seg').forEach((seg) => {
-    const block = seg.closest('.appearance-block, .lib-info-row') || seg.parentElement;
-    const box = block ? block.querySelector('input[type="checkbox"]') : null;
-    if (!box) return;
-    seg.addEventListener('click', (e) => {
-      const b = e.target.closest('.seg-btn');
-      if (!b || !seg.contains(b)) return;
-      const next = b.dataset.spin === 'on';
-      if (box.checked === next) return;
-      box.checked = next;
-      box.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    // 初始回显（渲染函数早于本块的已在各自 syncSpinSeg 调用覆盖；这里兜一次首帧）。
-    syncSpinSeg(seg.id, box.checked);
+
+// v0.21.39：hidden checkbox 已删，seg 直接持状态——bindSpinSeg 统一绑定：
+// 点击 seg 按钮 → 回调 cb(on) 负责改 state + 保存；成功/失败后以 state 为权威回显，
+// 失败回滚天然正确（视觉永远跟着 state 走，不再存在 checkbox 与 seg 两份真相）。
+function bindSpinSeg(segId, cb) {
+  const seg = document.getElementById(segId);
+  if (!seg) return;
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn');
+    if (!b || !seg.contains(b)) return;
+    cb(b.dataset.spin === 'on');
   });
 }
 
@@ -8026,13 +8022,14 @@ function openExternal(url) {
 }
 
 function initUpdateEvents() {
-  const sub = $('set-update-check-enabled');
-  if (sub) sub.addEventListener('change', (e) => {
-    state.updateCheckEnabled = !!e.target.checked;
+  // v0.21.39：hidden checkbox 已删，「每天检测更新」由 seg 直持状态。
+  bindSpinSeg('set-update-check-seg', async (on) => {
+    syncSpinSeg('set-update-check-seg', on);
+    state.updateCheckEnabled = on;
     applyUpdateUI();
-    saveNetworkPrefs({ update_check_enabled: state.updateCheckEnabled });
+    saveNetworkPrefs({ update_check_enabled: on });
     setNetHint('');
-    if (state.updateCheckEnabled) checkForUpdate({});
+    if (on) checkForUpdate({});
   });
   // v0.21.33：更新源 / 检查频率下拉已删（配置键保留兼容，无 UI 入口）；开关绑定保留（元素移至关于页）。
   // v0.21.33：「立即检查」按钮删除——点击关于页版本号触发手动检查（不受开关限制）。

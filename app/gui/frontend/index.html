@@ -672,7 +672,6 @@
             <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
             <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
           </div>
-          <input type="checkbox" id="set-auto-play-on-start" hidden />
         </div>
       </div>
 
@@ -686,12 +685,11 @@
         <!-- v0.21.34：EQ 两列行式；自动开启时「预设」行整行灰显（标签+下拉）。 -->
         <div class="appearance-block">
           <div class="ap-label">自动均衡器</div>
-          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="自动均衡器">
+          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="自动均衡器" title="自动分析歌曲特征并适用">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
             <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
           </div>
-          <input id="eq-auto" type="checkbox" hidden title="自动分析歌曲特征并适用" />
         </div>
         <div class="appearance-block eq-preset-block">
           <div class="ap-label"><label for="eq-preset">预设</label></div>
@@ -777,16 +775,14 @@
                     <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
                     <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
                   </div>
-                  <input type="checkbox" id="ov-auto-update-on-start" hidden />
                 </div>
                 <div class="appearance-block">
                   <div class="ap-label">快速扫描</div>
-                  <div class="seg spin-seg" id="ov-fast-scan-seg" role="group" aria-label="快速扫描">
-                    <span class="seg-indicator" aria-hidden="true"></span>
-                    <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
-                    <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
-                  </div>
-                  <input type="checkbox" id="ov-fast-scan" hidden title="目录未变时跳过文件检查" />
+          <div class="seg spin-seg" id="ov-fast-scan-seg" role="group" aria-label="快速扫描" title="目录未变时跳过文件检查">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+          </div>
                 </div>
               </div>
               <div class="src-block-actions">
@@ -968,7 +964,6 @@
             <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
             <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
           </div>
-          <input id="set-update-check-enabled" type="checkbox" hidden />
         </div>
       </div>
 

@@ -5203,7 +5203,9 @@ $('settings-close').addEventListener('click', () => {
 function renderLibraryHistory(container, allowRemove) {
   if (!container) return;
   container.replaceChildren();
-  const list = Array.isArray(state.recent_libraries) ? state.recent_libraries : [];
+  // v0.22.5：最多展示 2 条（当前库 + 1 条历史）。后端写入侧已 truncate(2)；
+  // 这里对历史配置里残留的旧条目做展示层兜底，升级后无需切库即只显示最近 2 条。
+  const list = (Array.isArray(state.recent_libraries) ? state.recent_libraries : []).slice(0, 2);
   if (!list.length) {
     const empty = document.createElement('span');
     empty.className = 'library-history-empty';
@@ -5541,57 +5543,67 @@ function moveColumnAt(idx, dir) {
   scheduleColumnVisibilitySave();
   return true;
 }
-// 键盘可达：握把聚焦后 Alt+↑/↓ 移动（拖拽的无障碍等价通道）。
+// 键盘可达：握把聚焦后 Alt+↑/↓ 移动一行（两列网格 = DOM ±2）、Alt+←/→ 移动一列（±1）。
+// 拖拽的无障碍等价通道；v0.22.5 由单列线性 ±1 升级为二维网格语义。
 $('col-config-list').addEventListener('keydown', (e) => {
-  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  if (!e.altKey) return;
+  const dir = { ArrowUp: -2, ArrowDown: 2, ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (dir === undefined) return;
   const handle = e.target.closest('.col-drag');
   if (!handle) return;
   e.preventDefault();
   const li = handle.closest('li');
   const idx = state.columns.indexOf(li.dataset.key);
-  if (moveColumnAt(idx, e.key === 'ArrowUp' ? -1 : 1)) {
+  if (moveColumnAt(idx, dir)) {
     handle.focus();   // 重绘后焦点回归握把，连续操作不丢焦点
   }
 });
-// 六点握把 pointer 拖拽：按住握把 → 整行跟随 → 越过相邻行中线**实时换位**（insertBefore 移动
-// DOM 行，业内常见的不松手即换位），松手才提交 state.columns 走保存通道。
-// 实现口径：DOM 顺序为唯一真源——fromIdx 始终取「被拖行在 ul.children 里的当前位置」，
-// 换位后清除 transform（行已在新位置，无需继续偏移），目标位由相邻行中线重新判定。
+// 六点握把 pointer 拖拽：按住握把 → 整行跟随 → 越过相邻格中心**实时换位**，松手才提交 state.columns。
+// v0.22.5：显示项改两列网格（4×2），判定从单列「上下邻中线」升级为二维「最近格中心」——
+// 计算被拖行中心与其余 7 行中心的欧氏距离，最近者即为换位目标；DOM 顺序仍是唯一真源，
+// insertBefore 目标行后即完成换位，松手按最终 DOM 顺序提交（不依赖列数/行数假设）。
 {
   const ul = $('col-config-list');
+  const cellCenter = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
   let drag = null;
   ul.addEventListener('pointerdown', (e) => {
     const handle = e.target.closest('.col-drag');
     if (!handle || e.button !== 0) return;
     e.preventDefault();
     const li = handle.closest('li');
-    drag = { li, key: li.dataset.key, startY: e.clientY };
+    drag = { li, key: li.dataset.key, startX: e.clientX, startY: e.clientY };
     li.classList.add('is-dragging');
     try { ul.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无真实 pointer，忽略 */ }
   });
   ul.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    drag.li.style.transform = `translateY(${e.clientY - drag.startY}px)`;
-    const rows = Array.from(ul.children);
-    const fromIdx = rows.indexOf(drag.li);
-    const selfRect = drag.li.getBoundingClientRect();
-    const selfMid = selfRect.top + selfRect.height / 2;
-    // 上邻行：被拖行中线越过其上邻中线 → 与上邻换位；下邻同理。
-    const prev = rows[fromIdx - 1];
-    const next = rows[fromIdx + 1];
-    if (prev) {
-      const r = prev.getBoundingClientRect();
-      if (selfMid < r.top + r.height / 2) {
-        ul.insertBefore(drag.li, prev);
-        drag.startY = e.clientY;            // 基准随换位重置，行在新位置从零跟随
-        drag.li.style.transform = '';
-        return;
-      }
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    drag.li.style.transform = `translate(${dx}px, ${dy}px)`;
+    // self = 跟随指针后的视觉中心；rest = 该行在网格里的静止中心（减去位移）。
+    const self = cellCenter(drag.li);
+    const rest = { x: self.x - dx, y: self.y - dy };
+    const restDist = Math.hypot(self.x - rest.x, self.y - rest.y);
+    let target = null, best = Infinity;
+    for (const r of Array.from(ul.children)) {
+      if (r === drag.li) continue;
+      const c = cellCenter(r);
+      const d = Math.hypot(c.x - self.x, c.y - self.y);
+      if (d < best) { best = d; target = r; }
     }
-    if (next) {
-      const r = next.getBoundingClientRect();
-      if (selfMid > r.top + r.height / 2) {
-        ul.insertBefore(next, drag.li);
+    // 视觉中心越过 own 与目标的中线（更靠近目标格而非静止格）才换位，避免微小移动误触发。
+    if (target && best < restDist) {
+      const rowsNow = Array.from(ul.children);
+      const from = rowsNow.indexOf(drag.li);
+      const to = rowsNow.indexOf(target);
+      if (from !== to) {
+        // 目标在 DOM 之后 → 插到目标之后；之前 → 插到目标之前（含跨列/跨行，无需知道列数）。
+        if (to > from) ul.insertBefore(drag.li, target.nextSibling);
+        else ul.insertBefore(drag.li, target);
+        drag.startX = e.clientX;
         drag.startY = e.clientY;
         drag.li.style.transform = '';
       }
@@ -6246,7 +6258,7 @@ function renderSourceForm() {
   const s = builtin ? null : state.sources.find((x) => x.id === state.sourcesCurrentId);
   const L = sourceLabels();
   $('src-form').hidden = !s && !builtin;
-  $('src-empty').hidden = !!s || builtin;
+  // v0.22.5：#src-empty 空态提示整行已删（未选中时右栏留白，与 v0.22.1 空态整块隐藏同口径）；no-selection class 继续控制动作显隐。
   // v0.14.9：收起（未选中任何曲源）时右栏动作一并隐藏，避免留下无目标的按钮。
   const infoBlock = $('src-info-block');
   if (infoBlock) infoBlock.classList.toggle('no-selection', !s && !builtin);

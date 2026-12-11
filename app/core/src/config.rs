@@ -2225,7 +2225,8 @@ pub fn save_sources_in_place(path: &Path, sources: &[SourceEntry]) -> Result<()>
     Ok(())
 }
 
-/// v0.19.7：把一次切库涉及的**旧库 + 新库**记入最近曲库（去重、最新在前、上限 10）。
+/// v0.19.7：把一次切库涉及的**旧库 + 新库**记入最近曲库（去重、最新在前）。
+/// v0.22.5：上限 10→2——设置页只展示当前库 + 1 条历史，更久以前的自动移除。
 fn record_recent_library(
     mut list: Vec<LibraryHistoryEntry>,
     dir: &Path,
@@ -2248,7 +2249,7 @@ fn record_recent_library(
             last_used: now,
         },
     );
-    list.truncate(10);
+    list.truncate(2);
     list
 }
 
@@ -4188,19 +4189,21 @@ library_dir = "D:/CloudMusic"
     }
 
     #[test]
-    fn record_recent_library_dedups_moves_to_front_and_caps_at_ten() {
-        let mut list: Vec<LibraryHistoryEntry> = (0..10)
+    fn record_recent_library_dedups_moves_to_front_and_caps_at_two() {
+        let mut list: Vec<LibraryHistoryEntry> = (0..5)
             .map(|i| LibraryHistoryEntry {
                 path: PathBuf::from(format!("D:/lib{i}")),
                 name: format!("库{i}"),
                 last_used: i as u64,
             })
             .collect();
-        list = record_recent_library(list, Path::new("D:/lib9"), "库9-改");
-        assert_eq!(list.len(), 10, "去重后仍保持上限");
-        assert_eq!(list[0].path, PathBuf::from("D:/lib9"));
-        assert_eq!(list[0].name, "库9-改");
-        assert_eq!(list.iter().filter(|e| e.path == PathBuf::from("D:/lib9")).count(), 1);
+        // v0.22.5：上限 2 —— 命中已存在的 lib4 去重置顶后，lib0..lib3（更久以前）被移除。
+        list = record_recent_library(list, Path::new("D:/lib4"), "库4-改");
+        assert_eq!(list.len(), 2, "上限 2：更久以前的条目被移除");
+        assert_eq!(list[0].path, PathBuf::from("D:/lib4"));
+        assert_eq!(list[0].name, "库4-改");
+        assert_eq!(list[1].path, PathBuf::from("D:/lib0"));
+        assert_eq!(list.iter().filter(|e| e.path == PathBuf::from("D:/lib4")).count(), 1);
         let before = list.len();
         assert_eq!(record_recent_library(list, Path::new(""), "x").len(), before);
     }

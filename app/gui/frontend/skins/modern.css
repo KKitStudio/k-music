@@ -816,9 +816,13 @@ html.skin-modern #settings-modal .scheme-options,
 html.skin-modern #settings-modal .src-pane .sources-list{max-width:620px}
 html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list{border:none;border-radius:0;margin:0 0 14px}
+/* v0.22.5：歌曲列表显示项 8 条改两列网格铺满右栏（4 行 × 2 列），消除右侧大块留白；
+   DOM 顺序不变（行优先），拖拽/键盘均按二维位置判定（core.js）。 */
+html.skin-modern #settings-modal .col-config-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px;row-gap:0}
 html.skin-modern #settings-modal .col-config-list li,
 html.skin-modern #settings-modal .col-width-list li{padding:10px 0;gap:10px;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent)}
-html.skin-modern #settings-modal .col-config-list li:last-child,
+/* 两列网格末行两条同去下边框（DOM 最后两项），单行列表仍只去最后一条。 */
+html.skin-modern #settings-modal .col-config-list li:nth-last-child(-n+2),
 html.skin-modern #settings-modal .col-width-list li:last-child{border-bottom:none}
 html.skin-modern #settings-modal .col-config-list .col-label{flex:1;font-size:13px}
 html.skin-modern #settings-modal .col-config-list .col-drag{flex:none;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;
@@ -861,6 +865,8 @@ html.skin-modern #settings-modal .eq-bands{border:0;border-top:0.5px solid color
 html.skin-modern #settings-modal .hint-detail{border:0;border-left:2px solid color-mix(in srgb,var(--primary) 55%,transparent);
   border-radius:0;background:transparent;padding-left:12px}
 html.skin-modern #settings-modal .about-row{border-bottom:0.5px solid var(--divider)}
+/* v0.22.5：末行去线——「关于」列表最后一行下边框与 update section 的分隔线叠成双线，去掉多余的末行线。 */
+html.skin-modern #settings-modal .about-row:last-child{border-bottom:none}
 html.skin-modern #settings-modal .settings-section.focus-flash{animation:settings-focus-flash 1.8s ease-out}
 
 /* ============================================================

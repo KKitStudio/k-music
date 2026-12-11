@@ -1215,7 +1215,8 @@ function renderAbout() {
     const el = $(id);
     if (el) el.textContent = text;
   };
-  set('about-name', a.name || '—');
+  set('about-name', a.name ? (a.name + (a.description ? '（' + a.description + '）' : '')) : '—');
+  // v0.21.34：应用描述并入名称行括号，about-desc 独立行删除。
   // commit hash 与 exe 二进制绑定（build.rs 编译期注入 /api/about），便于辨认跑的是哪次构建。
   // unknown（构建环境无 git）时不显示括号；hash 仅展示，不参与版本比较 / 更新检测。
   const commit = a.commit && a.commit !== 'unknown' ? ' (' + a.commit + ')' : '';
@@ -1223,7 +1224,6 @@ function renderAbout() {
   set('about-author', a.author || '—');
   set('about-license', a.license || '—');
   set('about-tech', a.tech || '—');
-  set('about-desc', a.description || '—');
   const home = $('about-homepage');
   if (home) {
     if (a.homepage) {
@@ -1253,6 +1253,7 @@ function renderConfigStatus() {
   const appOk = !state.config_compat || state.config_compat === 'compatible';
   const libOk = !state.library_config_compat || state.library_config_compat === 'compatible';
   const normal = appOk && libOk;
+  // v0.21.34：「配置摘要」行删除——状态一句话并入 details 内首段（cfg-summary 元素保留在折叠内）。
   const summary = $('cfg-summary');
   if (summary) {
     summary.textContent = normal
@@ -1659,6 +1660,73 @@ window.addEventListener('resize', () => {
     windowControl('drag');
   });
 })();
+
+// v0.21.34：内容区空白处拖动滚动（手机式）——设置内容栏与四张歌曲表共用。
+// 判定：按下目标为交互控件（按钮/输入/链接/表格行等）完全放行；仅空白容器区接管。
+// 移动 <4px 视为点击不拦截；拖动期间禁选中文本；松手按末速指数衰减惯性（约 300ms）。
+// 滚动条区域由 dragOnScrollbar 在窗口拖动委托里先行排除，本函数不再处理。
+function initDragScroll(container) {
+  if (!container || container.__dragScroll) return;
+  container.__dragScroll = true;
+  let drag = null;
+  container.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    // 放行一切交互元素：控件、行/单元格、右键、文本选择。
+    if (t.closest('button, input, select, textarea, a, label, [contenteditable], tr, td, th, li, img, svg, .seg, .seg-btn, .col-drag, .col-vis, .md-btn, .ctx-menu, .eq-band, .swatch, details, summary, .src-item, .group-row, .plugin-item')) return;
+    // 放行主界面右键（列表行右键菜单在外层 contextmenu 委托处理，这里只管左键）。
+    const canScroll = container.scrollHeight > container.clientHeight + 1;
+    if (!canScroll) return;
+    drag = { y: e.clientY, top: container.scrollTop, moved: false, id: e.pointerId };
+    try { container.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件忽略 */ }
+  });
+  container.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dy = e.clientY - drag.y;
+    if (!drag.moved && Math.abs(dy) < 4) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      document.body.classList.add('drag-scrolling');
+      container.classList.add('is-drag-scrolling');
+    }
+    container.scrollTop = drag.top - dy;
+    drag.lastDy = dy - (drag.prevDy || 0);
+    drag.prevDy = dy;
+    drag.lastT = performance.now();
+  });
+  const finish = (e) => {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    const d = drag;
+    drag = null;
+    document.body.classList.remove('drag-scrolling');
+    container.classList.remove('is-drag-scrolling');
+    if (!d.moved) return;
+    // 惯性：按最后两帧速度指数衰减，约 300ms 收尾（rAF 仅在惯性期间存在）。
+    const now = performance.now();
+    const dt = Math.max(1, now - (d.lastT || now - 16));
+    let v = -(d.lastDy || 0) / dt;   // px/ms，方向与拖动相反（松手继续滑）
+    if (!isFinite(v) || Math.abs(v) < 0.05) return;
+    let last = now;
+    const decay = () => {
+      const t = performance.now();
+      const ms = Math.min(32, t - last);
+      last = t;
+      container.scrollTop += v * ms;
+      v *= Math.pow(0.92, ms);       // 每毫秒衰减到 92%
+      if (Math.abs(v) > 0.01) requestAnimationFrame(decay);
+    };
+    requestAnimationFrame(decay);
+  };
+  container.addEventListener('pointerup', finish);
+  container.addEventListener('pointercancel', finish);
+}
+{
+  const sc = document.querySelector('#settings-modal .settings-content');
+  if (sc) initDragScroll(sc);
+  // 四张歌曲表：曲库走 .list-scroll，播放列表/专辑/歌手走 .pl-content。
+  document.querySelectorAll('.list-scroll, .pl-content').forEach(initDragScroll);
+}
 
 // v0.20.3 C：歌曲行的 click / dblclick / contextmenu 改委托到 tbody（一次性绑定 3 个监听器，
 // 不再每行 3 个闭包）。DOM 结构完全不变（tr[data-id] / .fav-btn / 单元格文本照旧），
@@ -5217,7 +5285,11 @@ $('library-name').addEventListener('click', () => openChangeLibrary());
     });
   }
 }
-$('set-apply-scheme').addEventListener('click', applyScheme);
+// v0.21.34：方案下拉 change 触发确认（「应用并重排」按钮删除）。
+{
+  const schemeSel = $('set-scheme-select');
+  if (schemeSel) schemeSel.addEventListener('change', applyScheme);
+}
 
 // ---------- 设置面板：左侧导航 ↔ 右侧滚动内容（v0.20.0 scrollspy 锚点目录） ----------
 // 设置面板分页（v0.21.28）：8 个 pane 互斥显示；点击导航 / 触底续滚 / 键盘切页。
@@ -5312,16 +5384,7 @@ function syncTraySegs() {
   syncAllSegIndicators();
 }
 
-// 文件结构方案：卡片选中态（:has() 为主，.is-checked 兼容旧 WebView）
-function syncSchemeOptionState() {
-  document.querySelectorAll('#set-scheme-options label').forEach((label) => {
-    const input = label.querySelector('input[type="radio"]');
-    if (input) label.classList.toggle('is-checked', input.checked);
-  });
-}
-document.querySelectorAll('#set-scheme-options input').forEach((r) =>
-  r.addEventListener('change', syncSchemeOptionState)
-);
+// v0.21.34：方案改 select 下拉（卡片选中态 syncSchemeOptionState 与单选组删除）。
 
 // 设置里预选当前方案
 function openSettings() {
@@ -5331,10 +5394,8 @@ function openSettings() {
   // v0.21.33：曲库位置行已删（当前库在最近曲库首条体现）。
   renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
-  document.querySelectorAll('#set-scheme-options input').forEach((r) => {
-    r.checked = (r.value === state.file_scheme);
-  });
-  syncSchemeOptionState();
+  const schemeSel = $('set-scheme-select');
+  if (schemeSel) schemeSel.value = state.file_scheme;
   renderColConfig();
   renderColWidthUI();
   renderAppearanceUI();
@@ -6808,11 +6869,22 @@ $('plugin-toggle').addEventListener('click', togglePlugin);
 $('plugin-remove').addEventListener('click', removePlugin);
 
 // ---------- 文件结构方案切换（重排）----------
+// v0.21.34：方案改 select 下拉 + change 触发统一确认弹窗（「应用并重排」按钮删除）；
+// 用户取消则把下拉回滚到当前方案；重组中下拉禁用防重复触发。
 async function applyScheme() {
-  const sel = document.querySelector('input[name="set-scheme"]:checked');
+  const sel = $('set-scheme-select');
   if (!sel) return;
-  if (sel.value === state.file_scheme) { setHint('文件结构方案未变化'); return; }
-  if (!confirm('切换方案将按新结构整体移动 / 重命名曲库文件，目录结构将大幅变化。重组中可暂停或结束（结束会整体回滚）。确定继续？')) return;
+  const target = sel.value;
+  if (target === state.file_scheme) return;   // 未变化静默返回
+  if (sel.disabled) { sel.value = state.file_scheme; return; }
+  const okGo = await showDialog({
+    title: '应用并重排曲库',
+    text: '切换方案将按新结构整体移动 / 重命名曲库文件，目录结构将大幅变化。\n' +
+      '重组中可暂停或结束（结束会整体回滚）。确定切换到该方案？',
+    okText: '应用并重排',
+  });
+  if (!okGo) { sel.value = state.file_scheme; return; }
+  sel.disabled = true;
 
   // v0.15.1：先弹进度面板并开始轮询，再发阻塞式重组请求；共用导入进度面板与暂停/结束按钮。
   showProgressPanel('曲库重组', 'reorg');
@@ -6820,17 +6892,20 @@ async function applyScheme() {
   setHint('正在按新方案重组曲库…');
   const { ok, data } = await api('/api/reorganize', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scheme: sel.value }),
+    body: JSON.stringify({ scheme: target }),
   });
+  sel.disabled = false;
   if (!ok || !data || !data.ok) {
+    sel.value = state.file_scheme;
     finishProgressTask();
     setHint((data && data.error) || '重组失败');
     return;
   }
   if (data.cancelled) {
+    sel.value = state.file_scheme;
     setHint('重组已结束，曲库已回滚到原结构');
   } else {
-    state.file_scheme = sel.value;
+    state.file_scheme = target;
     setHintOk(`重组完成：已移动 ${data.moved} 个文件，清理 ${data.pruned || 0} 个空目录`);
     loadTracks($('search').value);
   }

@@ -916,6 +916,23 @@ html.skin-modern #settings-modal .settings-pane[data-pane="about"] .cfg-detail-b
 /* 曲库页文件结构方案块：标题与单选组也走两列 */
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-main > .scheme-options{max-width:100%}
 
+/* v0.21.34：曲源总览块两列化——appearance-block 行式（统计/启动时/扫描方式三行），
+   右栏按钮组贴底对齐末行；曲库页方案行复用 lib-info-row 两列。 */
+html.skin-modern #settings-modal #src-overview-block .appearance-block{
+  display:grid;grid-template-columns:var(--label-col) minmax(0,1fr);grid-template-areas:"label ctrl";
+  column-gap:14px;align-items:center;padding:10px 0;border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent)}
+html.skin-modern #settings-modal #src-overview-block .appearance-block:first-of-type{border-top:none;padding-top:0}
+html.skin-modern #settings-modal #src-overview-block .appearance-block > .ap-label{
+  grid-area:label;margin:0;padding:0;font-size:13px;font-weight:600;color:var(--text)}
+html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
+html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-opt{
+  grid-area:ctrl;justify-self:start}
+html.skin-modern #settings-modal #src-overview-block .src-block-actions{align-self:end}
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-scheme-row .directory-picker{display:none}
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-scheme-hint{margin:0;max-width:100%}
+/* 曲库页删名称标签后：名称行输入框在右栏（actions 列），main 列留空以维持两列骨架 */
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{justify-self:end;align-self:center}
+
 /* 宽屏：所有操作按钮共用一条右栏，消除“更改曲库 / 应用并重排”错位 */
 @media (min-width:1001px){
   html.skin-modern #settings-modal .src-block,
@@ -924,8 +941,10 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block 
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{display:grid;grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px;align-items:start}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-column:1/-1;grid-template-columns:var(--label-col) minmax(0,1fr) var(--action-col);column-gap:14px;align-items:center}
-  html.skin-modern #settings-modal .lib-info-row.lib-history-row .lib-info-main{grid-column:1/-1}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-actions{grid-column:3;justify-self:end}
+  /* v0.21.34：最近曲库条目与方案下拉占标签列右侧整段（不再塞进 100px 操作列） */
+  html.skin-modern #settings-modal .lib-history-actions,
+  html.skin-modern #settings-modal .lib-scheme-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
   html.skin-modern #settings-modal .lib-warn-hint{width:100%}
   html.skin-modern #settings-modal .lib-block-actions{align-self:start;margin-top:0}
 }

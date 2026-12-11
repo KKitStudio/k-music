@@ -671,6 +671,10 @@ body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 /* 拖拽中：全局禁用文本选中并固定光标 */
 body.col-resizing { user-select: none; cursor: col-resize !important; }
 body.col-resizing * { cursor: col-resize !important; }
+/* v0.21.34：内容区空白处拖动滚动（手机式）——拖动期间禁选中/手势光标 */
+body.drag-scrolling { user-select: none; }
+body.drag-scrolling * { cursor: grabbing !important; }
+.is-drag-scrolling { scroll-behavior: auto !important; }
 
 /* ---------- 通用封面容器（全屏正在播放 / 播放栏 / 曲源页）---------- */
 .cover {
@@ -1286,8 +1290,10 @@ input[type="radio"], input[type="checkbox"] {
   background: var(--surface); color: var(--text);
 }
 .eq-select:disabled { opacity: .45; cursor: not-allowed; }
-/* v0.18.4：自动态下标签 + 下拉整行灰显（设置页与浮窗容器都投射 eq-auto-on）。 */
+/* v0.18.4：自动态下标签 + 下拉整行灰显（设置页与浮窗容器都投射 eq-auto-on）。
+   v0.21.34：设置页预设行改 .eq-preset-block（appearance-block 两列），同口径灰显。 */
 .eq-auto-on .eq-preset-row { opacity: .45; }
+#settings-modal .eq-auto-on .eq-preset-block { opacity: .45; }
 .eq-current { display: block; margin-top: 6px; font-size: 12px; color: var(--text-soft); }
 .eq-current[hidden] { display: none; }
 .eq-quick-body .eq-current { margin: 8px 0 0; line-height: 1.4; }
@@ -1927,15 +1933,17 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .update-note { color: #ef4444; font-size: 12px; font-weight: 600; margin: 8px 0 0; }
 .about-update-download { display: inline-flex; align-items: center; justify-content: center; margin-top: 10px; text-decoration: none; }
 .settings-section[hidden], .update-note[hidden], .about-update-download[hidden] { display: none; }
-/* v0.21.33：版本号可点击=手动检查更新（悬浮提示走 title，主色高亮 hover/focus）。 */
+/* v0.21.33：版本号可点击=手动检查更新（悬浮提示走 title，主色高亮 hover/focus）。
+   v0.21.34：常态即显性主色 + 下划线，让「可点击」不言自明。 */
 .about-version-btn {
   border: none; background: transparent; padding: 0; margin: 0;
-  font: inherit; color: inherit; cursor: pointer; text-align: left;
+  font: inherit; color: var(--primary); cursor: pointer; text-align: left;
+  text-decoration: underline; text-underline-offset: 2px;
   border-radius: 4px;
 }
-.about-version-btn:hover { color: var(--primary); text-decoration: underline; }
+.about-version-btn:hover { color: var(--primary-dark); }
 .about-version-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-.about-version-btn.is-checking { color: var(--text-soft); cursor: progress; }
+.about-version-btn.is-checking { color: var(--text-soft); text-decoration: none; cursor: progress; }
 
 /* ============================================================
    v0.12.0 曲库来源管理 —— 顶栏操作组 + 独立弹窗
@@ -2219,12 +2227,19 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .settings-value {
   margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-history-row { grid-template-columns: minmax(0, 1fr); }
-#settings-modal .settings-pane[data-pane="library"] .lib-history-row .lib-info-main { grid-column: 1 / -1; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions {
-  display: flex; justify-content: flex-end;
+  display: flex; justify-content: flex-end; align-items: center; gap: 10px; min-width: 0;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; width: 100px; height: var(--btn-h-md); }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; width: 100px; height: var(--btn-h-md); flex: none; }
+/* v0.21.34：名称行无左标签——输入框 + 更改曲库同排右对齐；最近曲库条目移右栏（左栏仅标签）；方案下拉占右栏。 */
+#settings-modal .settings-pane[data-pane="library"] .lib-name-row { grid-template-columns: minmax(0, 1fr); }
+#settings-modal .settings-pane[data-pane="library"] .lib-name-row .lib-info-actions { grid-column: 1 / -1; }
+#settings-modal .settings-pane[data-pane="library"] .lib-name-row .directory-picker { margin: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-name-row .directory-picker input { flex: none; width: 200px; height: 30px; font-size: 12px; }
+#settings-modal .settings-pane[data-pane="library"] .lib-history-row .lib-info-main { min-width: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-history-actions,
+#settings-modal .settings-pane[data-pane="library"] .lib-scheme-row .lib-info-actions { grid-column: 2 / 4; justify-content: flex-start; }
+#settings-modal .settings-pane[data-pane="library"] .lib-history-actions .library-history-list { width: 100%; max-width: 100%; }
 /* v0.19.7：最近曲库列表（弹窗与设置页共用）。选中态沿用浅底描边，不用实心 primary。 */
 .library-history { margin: 0 0 12px; }
 .library-history-title { font-size: 12px; color: var(--text-soft); margin-bottom: 6px; }
@@ -2258,6 +2273,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   }
   #settings-modal .settings-pane[data-pane="library"] .lib-info-row { grid-template-columns: minmax(0, 1fr); }
   #settings-modal .settings-pane[data-pane="library"] .lib-info-actions { margin-top: 8px; }
+  #settings-modal .settings-pane[data-pane="library"] .lib-history-actions,
+  #settings-modal .settings-pane[data-pane="library"] .lib-scheme-row .lib-info-actions { grid-column: 1 / -1; }
 }
 
 /* ---------- v0.16.0 设置→插件子页：左栏插件列表 + 右栏竖排按钮(160px) ----------

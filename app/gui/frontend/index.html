@@ -678,14 +678,12 @@
            预设选「平坦」即重置，单曲重建走右键「重建歌曲特征」。 -->
       <div class="settings-section" id="eq-section">
         <h4>均衡器</h4>
-        <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）。
-             十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
-             预设选「平坦」即重置，单曲重建走右键「重建歌曲特征」。 -->
+        <!-- v0.21.34：EQ 两列行式；自动开启时「预设」行整行灰显（标签+下拉）。 -->
         <div class="appearance-block">
-          <div class="ap-label">按曲风自动套用</div>
-          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 开启后按歌曲特征自动调整均衡器，缺特征时后台补算</label>
+          <div class="ap-label">自动均衡器</div>
+          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 自动分析歌曲特征并适用</label>
         </div>
-        <div class="appearance-block">
+        <div class="appearance-block eq-preset-block">
           <div class="ap-label"><label for="eq-preset">预设</label></div>
           <select id="eq-preset" class="eq-select"></select>
         </div>
@@ -700,43 +698,43 @@
 
           <div class="settings-pane" data-pane="library">
 
-      <!-- v0.21.33：删「曲库位置」行（当前库在最近曲库首条有体现）；「更改曲库」按钮并入名称行右栏。 -->
+      <!-- v0.21.34：删「曲库名称」左标签（输入框保留）；名称输入 + 更改曲库右栏同排；
+           最近曲库列表移右栏（左栏仅标签）；文件结构方案改 select 下拉（右栏），
+           change 弹确认对话框——确认执行重组、取消回滚选中值；删「应用并重排」按钮与黄提示。 -->
       <div class="settings-section lib-block lib-info-block">
         <h4>曲库信息</h4>
-        <div class="lib-info-row">
-          <div class="lib-info-main">
-            <label class="lib-info-label" for="set-name-input">曲库名称</label>
-            <div class="directory-picker">
-              <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
-            </div>
-          </div>
+        <div class="lib-info-row lib-name-row">
           <div class="lib-info-actions">
+            <div class="directory-picker">
+              <input id="set-name-input" type="text" autocomplete="off" placeholder="曲库名称（失焦保存）" aria-label="曲库名称" />
+            </div>
             <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
           </div>
         </div>
         <!-- v0.19.7：最近曲库（首条为当前库）；移除只删本列表记录，不删除曲库文件夹 -->
         <div class="lib-info-row lib-history-row">
-          <div class="lib-info-main">
-            <span class="lib-info-label">最近曲库</span>
+          <div class="lib-info-main"><span class="lib-info-label">最近曲库</span></div>
+          <div class="lib-info-actions lib-history-actions">
             <div id="set-library-history" class="library-history-list"></div>
           </div>
-          <div class="lib-info-actions"></div>
         </div>
       </div>
 
-      <div class="settings-section lib-block">
-        <div class="lib-block-main">
-          <h4>曲库文件结构方案</h4>
-          <div class="scheme-options" id="set-scheme-options">
-            <label><input type="radio" name="set-scheme" value="artist_album" /> 艺人 / 专辑 / 曲目</label>
-            <label><input type="radio" name="set-scheme" value="album" /> 专辑 / 曲目</label>
-            <label><input type="radio" name="set-scheme" value="artist" /> 艺人 / 曲目</label>
-            <label><input type="radio" name="set-scheme" value="flat" /> 平铺（曲名 - 艺人）</label>
+      <div class="settings-section lib-block" id="set-scheme-section">
+        <h4>曲库文件结构方案</h4>
+        <div class="lib-info-row lib-scheme-row">
+          <div class="lib-info-main">
+            <label class="lib-info-label" for="set-scheme-select">文件存放结构</label>
+            <p class="modal-hint lib-scheme-hint">切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚</p>
           </div>
-        </div>
-        <div class="lib-block-actions">
-          <button id="set-apply-scheme" class="md-btn" type="button">应用并重排</button>
-          <p class="modal-hint warn lib-warn-hint">整体移动 / 重命名文件，重组可暂停或回滚</p>
+          <div class="lib-info-actions">
+            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案">
+              <option value="artist_album">艺人 / 专辑 / 曲目</option>
+              <option value="album">专辑 / 曲目</option>
+              <option value="artist">艺人 / 曲目</option>
+              <option value="flat">平铺（曲名 - 艺人）</option>
+            </select>
+          </div>
         </div>
       </div>
           </div><!-- /pane: library -->
@@ -746,18 +744,27 @@
 
             <!-- v0.21.24：曲源总览 + 曲源列表同框（共享一张卡片，中间分隔线），两 block id 与 .src-split 锚点保留。 -->
             <div class="src-workbench">
-            <!-- v0.16.11：曲源总览——三项统计横排（曲源 / 已启用 / 歌曲）+ 右栏「全部更新」组内唯一 primary -->
-            <!-- v0.20.0：原 pane-head 的「?」概念提示（曲库 vs 曲源）随 pane-head 精简迁移到「曲源总览」标题旁 -->
+            <!-- v0.21.34：曲源总览两列化——统计改竖排键值行、复选框各成行（标签列 200px 左、控件右），
+                 右栏按钮组与末行对齐（不再悬空）。 -->
             <div class="settings-section src-pane-block src-block" id="src-overview-block">
               <div class="src-block-main">
                 <h4>曲源总览 <span class="src-tip" id="ov-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" tabindex="0" aria-label="说明" aria-describedby="ov-tip-desc">?</span><span class="tip-sr" id="ov-tip-desc" role="tooltip">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span></h4>
-                <div class="src-overview-stats">
-                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
-                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
-                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
+                <div class="appearance-block">
+                  <div class="ap-label">曲源统计</div>
+                  <div class="src-overview-stats">
+                    <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
+                    <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
+                    <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
+                  </div>
                 </div>
-                <label class="copy-opt"><input type="checkbox" id="ov-auto-update-on-start" /> 启动时自动更新曲源</label>
-                <label class="copy-opt"><input type="checkbox" id="ov-fast-scan" /> 快速扫描曲库（目录未变时跳过文件检查）</label>
+                <div class="appearance-block">
+                  <div class="ap-label">启动时</div>
+                  <label class="copy-opt"><input type="checkbox" id="ov-auto-update-on-start" /> 自动更新启用的曲源</label>
+                </div>
+                <div class="appearance-block">
+                  <div class="ap-label">扫描方式</div>
+                  <label class="copy-opt"><input type="checkbox" id="ov-fast-scan" /> 快速扫描（目录未变时跳过文件检查）</label>
+                </div>
               </div>
               <div class="src-block-actions">
                 <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动） -->
@@ -872,12 +879,16 @@
 
           <div class="settings-pane" data-pane="columns">
 
-      <!-- v0.21.32：显示项单列表（勾选显示 + 六点握把拖拽调序）；列宽由表头拖拽调整，占比显示已删。 -->
+      <!-- v0.21.34：说明文字删除；「恢复默认列宽」进 h4 对应右栏（两列行式）。 -->
       <div class="settings-section" id="set-columns-section">
-        <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选显示列，按住行首 ⠿ 拖动调顺序（键盘 Alt+↑/↓ 亦可）；列宽在列表<b>表头</b>拖分隔线调整。默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在表头右键直达本页。</p>
-        <ul id="col-config-list" class="col-config-list"></ul>
-        <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
+        <div class="appearance-block">
+          <div class="ap-label">歌曲列表显示项</div>
+          <ul id="col-config-list" class="col-config-list"></ul>
+        </div>
+        <div class="appearance-block">
+          <div class="ap-label">默认列宽</div>
+          <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
+        </div>
       </div>
           </div><!-- /pane: columns -->
 
@@ -908,6 +919,8 @@
            版本号可点击=手动检查更新（悬浮提示+主色高亮）；
            「每天检测更新」为唯一开关（频率固定每天、更新源仅 GitHub，无 UI）；
            检测结果（最新版本 / 上次检查时间 / 前往下载）并入键值行与红字提示。 -->
+      <!-- v0.21.34：应用名称括描述（about-desc 独立行删除）；版本号常态显性主色（可点暗示）；
+           配置摘要行删除，状态文案并入「配置文件详情」折叠内。 -->
       <div class="settings-section" id="about-section">
         <h4>关于</h4>
         <dl class="about-list">
@@ -920,7 +933,6 @@
           <div class="about-row"><dt>检测到的最新版本</dt><dd id="about-update-latest">—</dd></div>
           <div class="about-row"><dt>上次检查时间</dt><dd id="about-update-checked-at">—</dd></div>
         </dl>
-        <p class="modal-hint" id="about-desc">—</p>
         <p class="update-note" id="about-update-note" hidden></p>
         <a class="md-btn about-update-download" id="about-update-download" href="#" target="_blank" rel="noopener" hidden>前往下载</a>
       </div>
@@ -928,19 +940,16 @@
       <div class="settings-section" id="about-update-section">
         <div class="appearance-block">
           <div class="ap-label"><label for="set-update-check-enabled">检查更新</label></div>
-          <label class="copy-opt"><input id="set-update-check-enabled" type="checkbox" /> 每天检测更新（后台启动时检查一次，手动点版本号可随时检查）</label>
+          <label class="copy-opt"><input id="set-update-check-enabled" type="checkbox" /> 每天检测更新</label>
         </div>
       </div>
 
       <div class="settings-section">
-        <div class="appearance-block">
-          <div class="ap-label">配置摘要</div>
-          <p id="cfg-summary" class="modal-hint cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
-        </div>
         <div class="appearance-block cfg-detail-block">
-          <div class="ap-label"><label for="cfg-detail-toggle">高级</label></div>
+          <div class="ap-label"><label for="cfg-detail-toggle">配置文件</label></div>
           <details class="hint-detail" id="cfg-detail-toggle"><summary>配置文件详情</summary>
         <div id="cfg-detail" hidden>
+          <p class="modal-hint" id="cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
           <p class="modal-hint">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
             仅按需更新版本信息；只有出现结构或字段不兼容时才会重建（原文件备份为 <code>*.conflict-<版本>.bak</code>）。</p>
           <dl class="about-list">

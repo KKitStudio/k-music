@@ -742,6 +742,13 @@
             </select>
           </div>
         </div>
+        <!-- v0.21.36：「全量扫描」从曲源总览移入曲库页（作用对象是本地曲库文件，语义归属曲库）；行式 = h4 左 / 按钮右。 -->
+        <div class="lib-info-row">
+          <div class="lib-info-main"><span class="lib-info-label">全量扫描</span></div>
+          <div class="lib-info-actions">
+            <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
+          </div>
+        </div>
       </div>
           </div><!-- /pane: library -->
 
@@ -783,9 +790,9 @@
                 </div>
               </div>
               <div class="src-block-actions">
-                <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动） -->
+                <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动）。
+                     v0.21.36：「全量扫描」移入设置→曲库（作用对象是本地曲库文件）。 -->
                 <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
-                <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
               </div>
             </div>
 

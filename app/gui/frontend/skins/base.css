@@ -671,6 +671,11 @@ body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 /* 拖拽中：全局禁用文本选中并固定光标 */
 body.col-resizing { user-select: none; cursor: col-resize !important; }
 body.col-resizing * { cursor: col-resize !important; }
+/* v0.21.35：seg 开/关切换 ↔ 既有 checkbox 的通用桥。
+   v0.21.36：spin-seg 样式与列表密度 seg 完全同源（实心滑动指示块 + 250ms 动画都是
+   .seg-indicator 全局规则，这里只补窄按钮内边距与最小宽度，使「开/关」两枚按钮不显局促）。 */
+.spin-seg .seg-btn { padding: 7px 16px; min-width: 56px; text-align: center; }
+#settings-modal .spin-seg .seg-btn { padding: 7px 15px; border-radius: 8px; }
 /* v0.21.34：内容区空白处拖动滚动（手机式）——拖动期间禁选中/手势光标 */
 body.drag-scrolling { user-select: none; }
 body.drag-scrolling * { cursor: grabbing !important; }
@@ -2235,22 +2240,19 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions {
-  display: flex; justify-content: flex-end; align-items: center; gap: 10px; min-width: 0;
+  display: flex; justify-content: flex-start; align-items: center; gap: 10px; min-width: 0;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; width: 100px; height: var(--btn-h-md); flex: none; }
-/* v0.21.34：名称行无左标签——输入框 + 更改曲库同排右对齐；最近曲库条目移右栏（左栏仅标签）；方案下拉占右栏。 */
-#settings-modal .settings-pane[data-pane="library"] .lib-name-row { grid-template-columns: minmax(0, 1fr); }
-#settings-modal .settings-pane[data-pane="library"] .lib-name-row .lib-info-actions { grid-column: 1 / -1; }
-#settings-modal .settings-pane[data-pane="library"] .lib-name-row .directory-picker { margin: 0; }
-#settings-modal .settings-pane[data-pane="library"] .lib-name-row .directory-picker input { flex: none; width: 200px; height: 30px; font-size: 12px; }
+/* v0.21.36：曲库子页右栏统一——所有行 actions 一律跨列2..4、内容起点对齐（标签列右端 + gap）；
+   名称/最近曲库/方案/全量扫描四行右栏控件左缘相同（用户第 2 点「与界面页右栏对齐」）。 */
+#settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions {
+  grid-column: 2 / 4; justify-content: flex-start;
+}
 #settings-modal .settings-pane[data-pane="library"] .lib-history-row .lib-info-main { min-width: 0; }
-#settings-modal .settings-pane[data-pane="library"] .lib-history-actions,
-#settings-modal .settings-pane[data-pane="library"] .lib-scheme-row .lib-info-actions { grid-column: 2 / 4; justify-content: flex-start; }
 #settings-modal .settings-pane[data-pane="library"] .lib-history-actions .library-history-list { width: 100%; max-width: 100%; }
 /* v0.21.35：h4 标题并入标签列的单行（曲库信息 / 曲库文件结构）——标题 14px/600 与其它子页 h4 同源。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-head-row { align-items: center; }
 #settings-modal .settings-pane[data-pane="library"] .lib-head-row h4 { margin: 0; font-size: 14px; font-weight: 600; }
-#settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions { grid-column: 2 / 4; }
 /* v0.19.7：最近曲库列表（弹窗与设置页共用）。选中态沿用浅底描边，不用实心 primary。 */
 .library-history { margin: 0 0 12px; }
 .library-history-title { font-size: 12px; color: var(--text-soft); margin-bottom: 6px; }

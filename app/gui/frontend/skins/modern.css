@@ -935,8 +935,9 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-o
   grid-area:ctrl;justify-self:start}
 html.skin-modern #settings-modal #src-overview-block .src-block-actions{align-self:end}
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
-/* 曲库页删名称标签后：名称行输入框在右栏（actions 列），main 列留空以维持两列骨架 */
-html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{justify-self:end;align-self:center}
+/* 曲库页删名称标签后：名称行输入框在右栏（actions 列），main 列留空以维持两列骨架；
+   v0.21.36：右栏控件起点对齐界面页 ctrl 列（gap 14px 同源，不再 justify-self:end 拉到行尾）。 */
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch;justify-content:flex-start;align-self:center}
 
 /* 宽屏：所有操作按钮共用一条右栏，消除“更改曲库 / 应用并重排”错位 */
 @media (min-width:1001px){
@@ -946,10 +947,7 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{display:grid;grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px;align-items:start}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-column:1/-1;grid-template-columns:var(--label-col) minmax(0,1fr) var(--action-col);column-gap:14px;align-items:center}
-  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-actions{grid-column:3;justify-self:end}
-  /* v0.21.34：最近曲库条目占标签列右侧整段；v0.21.35：标题行（曲库信息/文件结构）右栏同段。 */
-  html.skin-modern #settings-modal .lib-history-actions,
-  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
   html.skin-modern #settings-modal .lib-warn-hint{width:100%}
   html.skin-modern #settings-modal .lib-block-actions{align-self:start;margin-top:0}
 }

@@ -1674,10 +1674,9 @@ function initDragScroll(container, opts) {
   const PASS = 'button, input, select, textarea, a, label, [contenteditable], img, svg, .seg, .seg-btn, .col-drag, .col-vis, .md-btn, .ctx-menu, .eq-band, .swatch, details, summary, .src-item, .plugin-item, .fav-btn';
   const INTERCEPT = 'button, input, select, textarea, a, label, [contenteditable], .fav-btn';
   let drag = null;
-  let suppress = null;   // { x, y, until }：行拖拽后短暂拦截 click/dblclick（捕获阶段）
+  let suppress = null;   // { x, y, until, used }：行拖拽后只拦「拖完那一下的收尾 click」一次
   container.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || (suppress && performance.now() < suppress.until &&
-        Math.abs(e.clientX - suppress.x) < 6 && Math.abs(e.clientY - suppress.y) < 6)) return;
+    if (e.button !== 0) return;
     const t = e.target;
     if (!(t instanceof Element)) return;
     // 一切交互控件放行（两模式一致）。
@@ -1711,16 +1710,6 @@ function initDragScroll(container, opts) {
       drag.locked = true;
       document.body.classList.add('drag-scrolling');
       container.classList.add('is-drag-scrolling');
-      if (drag.row) {
-        // 行拖拽接管后抑制本位置紧随的 click / dblclick（捕获阶段一次性拦截）。
-        suppress = { x: e.clientX, y: e.clientY, until: performance.now() + 350 };
-        const stop = (ev) => {
-          if (suppress && performance.now() < suppress.until) { ev.stopPropagation(); }
-          else { container.removeEventListener('click', stop, true); container.removeEventListener('dblclick', stop, true); }
-        };
-        container.addEventListener('click', stop, true);
-        container.addEventListener('dblclick', stop, true);
-      }
     }
     container.scrollTop = drag.top - dy;
     drag.lastDy = dy - (drag.prevDy || 0);
@@ -1734,6 +1723,23 @@ function initDragScroll(container, opts) {
     document.body.classList.remove('drag-scrolling');
     container.classList.remove('is-drag-scrolling');
     if (!d.moved) return;
+    // v0.21.36：行拖拽收尾只拦「本次拖拽对应的收尾 click」一次（且不放行 dblclick）——
+    // 旧实现 350ms 捕获窗口会吞掉用户紧随的双击前置 click（手抖 4px+ 就建窗），双击播放因此失效。
+    if (d.row) {
+      suppress = { x: e.clientX, y: e.clientY, used: false };
+      const stopOnce = (ev) => {
+        container.removeEventListener('click', stopOnce, true);
+        container.removeEventListener('dblclick', stopOnce, true);
+        // 仅吞 click 一次；dblclick 到这里说明浏览器已合并双击，不拦（避免误吞真双击）。
+        if (ev.type === 'click' && !suppress.used &&
+            Math.abs(ev.clientX - suppress.x) < 12 && Math.abs(ev.clientY - suppress.y) < 12) {
+          suppress.used = true;
+          ev.stopPropagation();
+        }
+      };
+      container.addEventListener('click', stopOnce, true);
+      container.addEventListener('dblclick', stopOnce, true);
+    }
     // 惯性：按最后两帧速度指数衰减，约 300ms 收尾（rAF 仅在惯性期间存在）。
     const now = performance.now();
     const dt = Math.max(1, now - (d.lastT || now - 16));
@@ -5456,6 +5462,8 @@ function openSettings() {
   const autoPlayBox = $('set-auto-play-on-start');
   if (autoPlayBox) autoPlayBox.checked = !!state.autoPlayOnStart;
   syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);   // v0.21.35 seg 回显
+  // v0.21.36：打开设置统一重算全部 seg 指示块（spin-seg 首开时 offsetLeft 才有效，滑动高亮不错位）。
+  syncAllSegIndicators();
   // v0.21.31：自动播放列表上限设置项已删除（配置文件唯一入口）；n 仍从 /api/status 读回供队列构造。
 }
 

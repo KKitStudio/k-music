@@ -799,13 +799,15 @@ html.skin-modern #settings-modal #set-apply-scheme{height:var(--btn-h-md);paddin
 html.skin-modern #settings-modal .md-btn.danger{color:#c62828;border:0.5px solid color-mix(in srgb,#c62828 55%,var(--divider));background:transparent;box-shadow:none}
 html.skin-modern #settings-modal .md-btn.danger:hover{background:color-mix(in srgb,#c62828 10%,var(--surface));color:#a31515;filter:none}
 
-/* 筛选：200px 标签 + 180px 输入，两行两列 */
-html.skin-modern #settings-modal #src-filter-block .src-block-main{display:grid;grid-template-columns:200px 180px;
-  column-gap:20px;row-gap:10px;align-items:center}
+/* 筛选：v0.22.4 阈值改三态 seg（复用主题风格 .seg 几何），标签列沿用 200px、控件自适应。 */
+html.skin-modern #settings-modal #src-filter-block .src-block-main{display:grid;grid-template-columns:var(--label-col) minmax(0,1fr);
+  column-gap:14px;row-gap:10px;align-items:center}
 html.skin-modern #settings-modal #src-filter-block .src-block-main > h4{grid-column:1/-1}
 html.skin-modern #settings-modal #src-filter-block .filter-row{display:contents}
 html.skin-modern #settings-modal #src-filter-block .src-label{margin:0;font-size:13px;color:var(--text)}
-html.skin-modern #settings-modal #src-filter-block .filter-input{width:180px}
+html.skin-modern #settings-modal #src-filter-block .filter-ctrl{display:flex;justify-content:flex-start;min-width:0}
+html.skin-modern #settings-modal #src-filter-block .seg{flex-wrap:nowrap;white-space:nowrap}
+html.skin-modern #settings-modal #src-filter-block .seg-btn{min-width:58px;text-align:center}
 
 /* 列表与控件（v0.21.31：col-width-list 已融合进 col-config-list，仅保留选择器兼容） */
 html.skin-modern #settings-modal .col-config-list,
@@ -888,8 +890,8 @@ html.skin-modern #settings-modal .appearance-block > .ap-subhint{max-width:100%}
 html.skin-modern #settings-modal #ap-tray-section .switch-row{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
 html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{padding-left:calc(var(--label-col) + 14px);max-width:100%}
-html.skin-modern #settings-modal #src-filter-block .src-block-main{grid-template-columns:var(--label-col) 140px;column-gap:14px}
-html.skin-modern #settings-modal #src-filter-block .filter-input{width:140px}
+/* v0.22.4：筛选阈值三态 seg 占满标签右栏（原 140px 输入框规则已删）。 */
+html.skin-modern #settings-modal #src-filter-block .src-block-main{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
 html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list,
 html.skin-modern #settings-modal .scheme-options,

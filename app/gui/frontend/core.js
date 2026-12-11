@@ -5871,58 +5871,55 @@ async function renderSourceOverviewStats() {
  *  仅当左栏自然高 >= 按钮竖排高时加 .side-actions 改竖排。收起态（右栏隐藏）跳过。resize 防抖重测。 */
 let srcLayoutTimer = null;
 function renderImportPrefs() {
-  const size = $('set-min-size');
-  const dur = $('set-min-duration');
-  if (size && dur) {
-    size.value = String(state.importPrefs.minSizeKb);
-    dur.value = String(state.importPrefs.minDurationSec);
-  }
+  // v0.22.4：两组阈值改三态 seg——数据值直读 state，回显走 syncSegGroup（active + aria-pressed + 指示块）。
+  syncSegGroup('filter-size-seg', 'size', String(state.importPrefs.minSizeKb));
+  syncSegGroup('filter-duration-seg', 'duration', String(state.importPrefs.minDurationSec));
   const autoSeg = $('ov-auto-update-seg');
   if (autoSeg) syncSpinSeg('ov-auto-update-seg', !!state.importPrefs.autoUpdateSourcesOnStart);
 }
 
-function clampImportPref(raw, max, fallback) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0 || n > max) return fallback;
-  return Math.round(n);
-}
-
-// v0.20.1：原「应用」按钮移除，两个筛选数值输入失焦即存（复用 clamp，失败 renderImportPrefs 恢复）。
+// v0.22.4：点档即存（原数字输入 + clamp 已删）。档位即权威数值：大小 0/500/1024KB、时长 0/30/60 秒。
+// 后端仍接受任意 0..max 值（测试写 700 等），这里只提供三个常用档；点当前档幂等、失败 renderImportPrefs 回滚。
 {
-  const sizeInput = $('set-min-size');
-  const durInput = $('set-min-duration');
-  if (sizeInput && durInput) {
-    let filterSaving = false;
-    const saveFilterPrefs = async () => {
-      if (filterSaving) return;
-      const minSizeKb = clampImportPref(sizeInput.value, 102400, state.importPrefs.minSizeKb);
-      const minDurationSec = clampImportPref(durInput.value, 3600, state.importPrefs.minDurationSec);
-      sizeInput.value = String(minSizeKb);
-      durInput.value = String(minDurationSec);
-      if (minSizeKb === state.importPrefs.minSizeKb
-          && minDurationSec === state.importPrefs.minDurationSec) return;
-      filterSaving = true;
-      try {
-        const { data } = await api('/api/import-prefs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
-        });
-        if (!data || !data.ok) {
-          renderImportPrefs();
-          setHint((data && data.error) || '保存歌曲筛选设置失败');
-          return;
-        }
-        state.importPrefs.minSizeKb = Number(data.min_size_kb);
-        state.importPrefs.minDurationSec = Number(data.min_duration_sec);
+  let filterSaving = false;
+  const saveFilterPrefs = async () => {
+    if (filterSaving) return;
+    const minSizeKb = state.importPrefs.minSizeKb;
+    const minDurationSec = state.importPrefs.minDurationSec;
+    filterSaving = true;
+    try {
+      const { data } = await api('/api/import-prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
+      });
+      if (!data || !data.ok) {
         renderImportPrefs();
-        flashSaved($('set-min-size'));
-        setHintOk('歌曲筛选设置已保存');
-      } finally { filterSaving = false; }
-    };
-    sizeInput.addEventListener('change', saveFilterPrefs);
-    durInput.addEventListener('change', saveFilterPrefs);
-  }
+        setHint((data && data.error) || '保存歌曲筛选设置失败');
+        return;
+      }
+      state.importPrefs.minSizeKb = Number(data.min_size_kb);
+      state.importPrefs.minDurationSec = Number(data.min_duration_sec);
+      renderImportPrefs();
+      flashSaved($('filter-size-seg'));
+      setHintOk('歌曲筛选设置已保存');
+    } finally { filterSaving = false; }
+  };
+  const bindFilterSeg = (segId, dataKey, prop) => {
+    const seg = $(segId);
+    if (!seg) return;
+    seg.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('.seg-btn');
+      if (!btn || !seg.contains(btn)) return;
+      const want = Number(btn.dataset[dataKey]);
+      if (!Number.isFinite(want) || want === state.importPrefs[prop]) return;
+      state.importPrefs[prop] = want;
+      renderImportPrefs();
+      saveFilterPrefs();
+    });
+  };
+  bindFilterSeg('filter-size-seg', 'size', 'minSizeKb');
+  bindFilterSeg('filter-duration-seg', 'duration', 'minDurationSec');
 }
 
 // v0.21.39：hidden checkbox 已删，两个开关由 seg 直持状态（bindSpinSeg → 保存 → 按 state 回显）。

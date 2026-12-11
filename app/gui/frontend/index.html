@@ -839,20 +839,34 @@
             </div>
             </div><!-- /src-workbench -->
 
-            <!-- 2. 歌曲筛选设置：入库复制的大小 / 时长阈值（0 = 不启用） -->
+            <!-- 2. 歌曲筛选设置：v0.22.4 两档阈值改三态 seg（不限 / 500KB / 1MB、不限 / 30秒 / 1分钟）。 -->
             <div class="settings-section src-pane-block src-block" id="src-filter-block">
               <div class="src-block-main">
                 <h4>歌曲筛选设置</h4>
                 <div class="filter-row">
-                  <label class="src-label" for="set-min-size">最小文件大小（KB）<small>0 = 不启用</small></label>
-                  <input id="set-min-size" class="filter-input" type="number" min="0" max="102400" step="1" title="0 表示不启用" />
+                  <span class="src-label">歌曲大小下限</span>
+                  <div class="filter-ctrl">
+                    <div class="seg" id="filter-size-seg" role="group" aria-label="歌曲大小下限">
+                      <span class="seg-indicator" aria-hidden="true"></span>
+                      <button class="seg-btn" type="button" data-size="0" aria-pressed="false">不限</button>
+                      <button class="seg-btn" type="button" data-size="500" aria-pressed="true">500KB</button>
+                      <button class="seg-btn" type="button" data-size="1024" aria-pressed="false">1MB</button>
+                    </div>
+                  </div>
                 </div>
                 <div class="filter-row">
-                  <label class="src-label" for="set-min-duration">最短时长（秒）<small>0 = 不启用</small></label>
-                  <input id="set-min-duration" class="filter-input" type="number" min="0" max="3600" step="1" title="0 表示不启用" />
+                  <span class="src-label">时长下限</span>
+                  <div class="filter-ctrl">
+                    <div class="seg" id="filter-duration-seg" role="group" aria-label="时长下限">
+                      <span class="seg-indicator" aria-hidden="true"></span>
+                      <button class="seg-btn" type="button" data-duration="0" aria-pressed="false">不限</button>
+                      <button class="seg-btn" type="button" data-duration="30" aria-pressed="true">30秒</button>
+                      <button class="seg-btn" type="button" data-duration="60" aria-pressed="false">1分钟</button>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <!-- v0.20.1：「应用」按钮移除，筛选数值改失焦即存（core.js 绑定，复用 clamp） -->
+              <!-- v0.20.1：「应用」按钮移除；v0.22.4 改点档即存（core.js 绑定，复用 syncSegGroup）。 -->
             </div>
 
             <!-- 3. 待处理重复（v0.22.1 由「导入状态」改名并正名；空态整块隐藏，有组才出现） -->

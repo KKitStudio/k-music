@@ -6784,11 +6784,9 @@ function renderPluginsPage(opts) {
     if (emptyInstall) emptyInstall.addEventListener('click', () => {
       const inst = $('plugin-install'); if (inst) inst.click();
     });
-    // v0.17.0：插件信息缺失时同步隐藏右栏单项按钮，避免上一次渲染的显隐残留。
-    ['plugin-toggle', 'plugin-remove'].forEach((id) => {
-      const btn = $(id);
-      if (btn) btn.hidden = true;
-    });
+    // v0.22.3：插件信息缺失时同步隐藏右栏三态分段，避免上一次渲染的显隐残留。
+    const stateSeg = $('plugin-state-seg');
+    if (stateSeg) stateSeg.hidden = true;
     return;
   }
   list.classList.remove('plugin-empty');
@@ -6821,13 +6819,18 @@ function renderPluginsPage(opts) {
   meta.textContent = metaBits.join(' · ');
   item.append(head, desc, meta);
   list.replaceChildren(item);
-  const toggleBtn = $('plugin-toggle');
-  if (toggleBtn) {
-    toggleBtn.hidden = !p.installed;
-    toggleBtn.textContent = p.enabled ? '关闭插件' : '开启插件';
+  // v0.22.3：右栏三态分段——启用/停用映射 p.enabled（滑动指示块随之移动），删除不落选中态。
+  const stateSeg = $('plugin-state-seg');
+  if (stateSeg) {
+    stateSeg.hidden = !p.installed;
+    const wantAct = p.enabled ? 'enable' : 'disable';
+    stateSeg.querySelectorAll('.seg-btn').forEach((b) => {
+      const on = b.dataset.pluginAct === wantAct;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    syncSegIndicator(stateSeg);
   }
-  const removeBtn = $('plugin-remove');
-  if (removeBtn) removeBtn.hidden = !p.installed;
   // v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 积压链路取消）；
   // 原始 .ncm 留在源曲源，用户通过「更新曲源」/「处理散落 .ncm」显式转换。
 }
@@ -6857,12 +6860,14 @@ async function installPlugin() {
   await refreshPluginsPage();
 }
 
-async function togglePlugin() {
+/** v0.22.3：三态分段的状态段——显式传目标态，点当前态不重复请求（幂等）。 */
+async function setPluginEnabled(want) {
   const p = pluginNcm();
-  if (!p) return;
+  if (!p || !p.installed) return;
+  if (p.enabled === want) return;
   const { data } = await api('/api/plugins/toggle', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: 'ncm', enabled: !p.enabled }),
+    body: JSON.stringify({ id: 'ncm', enabled: want }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '操作失败'); return; }
   setHintOk(data.enabled ? 'NCM 插件已开启' : 'NCM 插件已关闭（工具文件保留）');
@@ -6909,8 +6914,16 @@ $('plugin-refresh').addEventListener('click', async () => {
   if (ok) setHintOk('插件列表已重新检测');
   else setHint('插件列表检测失败，请稍后重试');
 });
-$('plugin-toggle').addEventListener('click', togglePlugin);
-$('plugin-remove').addEventListener('click', removePlugin);
+// v0.22.3：三态分段统一委托——状态段（启用/停用）走 setPluginEnabled，删除段保留确认弹窗。
+// 删除是动作不是状态：即使视觉上被选中也不落 active，重绘后由 enabled 决定指示块位置。
+const pluginStateSeg = $('plugin-state-seg');
+if (pluginStateSeg) pluginStateSeg.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('.seg-btn');
+  if (!btn || !pluginStateSeg.contains(btn)) return;
+  const act = btn.dataset.pluginAct;
+  if (act === 'enable' || act === 'disable') setPluginEnabled(act === 'enable');
+  else if (act === 'remove') removePlugin();
+});
 
 // ---------- 文件结构方案切换（重排）----------
 // v0.21.34：方案改 select 下拉 + change 触发统一确认弹窗（「应用并重排」按钮删除）；

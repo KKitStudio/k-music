@@ -785,8 +785,10 @@ html.skin-modern #settings-modal .src-block-main > h4{grid-column:1;grid-row:1;a
 html.skin-modern #settings-modal .src-block-main > *:not(h4){grid-column:1/-1}
 html.skin-modern #settings-modal .src-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;margin:0}
 html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:1/-1;grid-row:auto;justify-self:end;margin-top:4px}
-html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn,
-html.skin-modern #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
+html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
+/* v0.22.3：插件右栏三态分段沿用 #settings-modal .seg 同款几何（padding 5 / gap 4 / 13px），不套 100px 按钮宽。 */
+html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap}
+html.skin-modern #settings-modal .plugin-block-actions .seg-btn{min-width:52px;text-align:center}
 html.skin-modern #settings-modal .plugin-block{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:8px;align-items:start}
 html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;
   margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}

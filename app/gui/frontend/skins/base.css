@@ -1355,6 +1355,8 @@ input[type="radio"], input[type="checkbox"] {
 
 /* 分段控件：主题模式 */
 .seg { position: relative; display: inline-flex; background: var(--chip-bg); border-radius: 10px; padding: 4px; gap: 4px; }
+/* v0.22.3：插件三态分段按安装态整块隐藏（.seg 自带 display:inline-flex 会盖过 UA 的 [hidden]）。 */
+.seg[hidden] { display: none !important; }
 /* v0.21.17 / v0.21.18：分段选中态改为实心滑动块 pill（感知强方案）。
    v0.21.18 bug 修复：原实现用淡底 + 0.5px 描边的「空心框」，而更高特异性的
    #settings-modal .seg-btn.active / html.skin-modern .seg-btn.active 仍是静态实心底，
@@ -1546,8 +1548,7 @@ html.has-accent {
 #settings-modal #src-save, #settings-modal #src-import,
 #settings-modal #src-delete, #settings-modal #src-dup-apply,
 #settings-modal #set-apply-filter,
-#settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh,
-#settings-modal #plugin-toggle, #settings-modal #plugin-remove {
+#settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh {
   width: 100px; height: var(--btn-h-md); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }

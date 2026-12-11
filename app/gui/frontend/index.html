@@ -902,9 +902,14 @@
               <div class="plugin-block-main">
                 <div id="plugin-list" class="plugin-list"></div>
               </div>
+              <!-- v0.22.3：单项操作改三态分段（与主题风格同款 .seg）；启用/停用为持久态，删除为动作段。 -->
               <div class="plugin-block-actions">
-                <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
-                <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>
+                <div class="seg" id="plugin-state-seg" role="group" aria-label="插件状态与操作" hidden>
+                  <span class="seg-indicator" aria-hidden="true"></span>
+                  <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false">启用</button>
+                  <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false">停用</button>
+                  <button class="seg-btn" type="button" data-plugin-act="remove" aria-pressed="false">删除</button>
+                </div>
               </div>
             </div>
           </div><!-- /pane: plugins -->

@@ -125,7 +125,10 @@
     <div class="actions">
       <button id="btn-theme" class="md-btn icon-btn" type="button" title="切换明暗主题" aria-label="切换主题"></button>
       <!-- FR-30：设置按钮红点为「持久已读」未读标记，点一次消失，仅检测到更高版本才重新亮。 -->
-      <button id="btn-settings" class="md-btn has-dot">设置<i id="update-dot-settings" class="update-dot" hidden></i></button>
+      <button id="btn-settings" class="md-btn icon-btn has-dot" type="button" title="设置" aria-label="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        <i id="update-dot-settings" class="update-dot" hidden></i>
+      </button>
     </div>
   </header>
 
@@ -742,7 +745,7 @@
         </div>
         <!-- v0.21.36：「全量扫描」从曲源总览移入曲库页（作用对象是本地曲库文件，语义归属曲库）；行式 = h4 左 / 按钮右。 -->
         <div class="lib-info-row">
-          <div class="lib-info-main"><span class="lib-info-label">全量扫描</span></div>
+          <div class="lib-info-main"><span class="lib-info-label">同步曲库文件改动</span></div>
           <div class="lib-info-actions">
             <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
           </div>

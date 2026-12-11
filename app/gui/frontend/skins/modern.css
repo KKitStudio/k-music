@@ -910,6 +910,9 @@ html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block:first-of-type,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block:first-of-type,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block:first-of-type{border-top:none;padding-top:0}
+/* v0.22.2：「歌曲列表显示项」标签顶对齐——共享规则的 align-items:center 把标签钉在右侧 8 行列表中央、上下空档过大；只覆盖列表页首块，播放/关于页居中不变。标签补 10px 上内边距，与右侧首行内容齐平。 */
+html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block:first-of-type{align-items:start}
+html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block:first-of-type > .ap-label{padding-top:10px}
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block > .ap-label,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block > .ap-label,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block > .ap-label{

@@ -5377,6 +5377,12 @@ function activateSettingsTab(key, opts) {
   const target = valid ? key : 'appearance';
   setSettingsActive(target);
   syncSettingsNavIndicator();
+  // v0.21.37：pane 变为可见后重算其内 seg 指示块——spin-seg 的回显多发生在 boot（面板尚 hidden），
+  // offsetLeft/offsetWidth 测得 0，--seg-w=0 导致高亮块不可见；切换到该 pane 时此刻才可测。
+  // 同步执行：offsetWidth 读取自带强制布局，rAF 在部分无头时序下不跑导致高亮缺失。
+  if (settingsContentEl) {
+    settingsContentEl.querySelectorAll('.settings-pane.active .seg').forEach(syncSegIndicator);
+  }
   if (settingsContentEl) settingsContentEl.scrollTop = 0;
   // v0.21.30：所有入口（点击 / 滚轮 / PageUp / Ctrl+Tab / 方向键）统一在这里取数，
   // 避免首次非点击进入插件页时 state.plugins 仍为空、误显示「未发现插件」。
@@ -7957,7 +7963,9 @@ function syncSpinSeg(segId, on) {
     b.classList.toggle('active', active);
     b.setAttribute('aria-pressed', String(active));
   });
-  syncSegIndicator(seg);
+  // v0.21.37：seg 所在 pane 隐藏时 offsetWidth=0，此时重算会把 --seg-w 写成 0（高亮消失）；
+  // 只更新 active 类，指示块几何留给 activateSettingsTab 在 pane 可见时统一重算。
+  if (seg.offsetWidth > 0) syncSegIndicator(seg);
 }
 {
   document.querySelectorAll('.spin-seg').forEach((seg) => {

@@ -420,20 +420,19 @@
 
   <!-- v0.18.2：均衡器快捷面板；与歌词抽屉互斥，共用 --lyrics-alpha 半透明规则 -->
   <div class="eq-drawer" id="eq-quick" hidden>
-    <div class="eq-quick-body">
-      <div class="eq-switches">
-        <div class="eq-quick-left">
-          <label class="copy-opt"><input id="eq-quick-auto" type="checkbox" /> 按曲风自动套用</label>
-          <div class="eq-preset-row" id="eq-quick-preset-row">
-            <label for="eq-quick-preset">预设</label>
-            <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
+      <div class="eq-quick-body">
+        <div class="eq-switches">
+          <div class="eq-quick-left">
+            <label class="copy-opt"><input id="eq-quick-auto" type="checkbox" /> 按曲风自动套用</label>
+            <div class="eq-preset-row" id="eq-quick-preset-row">
+              <label for="eq-quick-preset">预设</label>
+              <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
+            </div>
+            <div id="eq-quick-current-genre" class="eq-current" hidden></div>
           </div>
-          <div id="eq-quick-current-genre" class="eq-current" hidden></div>
         </div>
-        <button id="eq-quick-reset" class="md-btn sm" type="button">重置</button>
+        <div class="eq-bands" id="eq-quick-bands"></div>
       </div>
-      <div class="eq-bands" id="eq-quick-bands"></div>
-    </div>
   </div>
 
   <div class="modal-mask" id="library-dir-modal" hidden>
@@ -477,7 +476,6 @@
         <div class="directory-picker">
           <input id="wiz-name-input" type="text" autocomplete="off" placeholder="给本曲库起个名字（便于区分多个曲库）" />
         </div>
-        <label class="copy-opt"><input id="wiz-eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征</label>
       </div>
 
       <div class="wizard-step" data-step="2" hidden>
@@ -537,10 +535,6 @@
       <div class="settings-head">
         <div class="settings-head-text">
           <h3>设置</h3>
-        </div>
-        <div class="settings-head-pager" aria-hidden="true">
-          <span id="settings-pager-page">1 / 8</span>
-          <span class="pager-next" id="settings-pager-next">继续向下 · 播放</span>
         </div>
         <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" title="关闭">关闭</button>
       </div>
@@ -683,25 +677,21 @@
 
       <div class="settings-section" id="eq-section">
         <h4>均衡器</h4>
+        <!-- v0.21.32：分析开关/状态行/重置/重新分析按钮删除——
+             开启「按曲风自动套用」即自动后台补算缺特征（分析随套用），
+             单曲重建走歌曲右键「重建歌曲特征」，预设选「平坦」即重置。 -->
         <div class="eq-switches">
-          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
           <div class="eq-preset-row">
+            <label class="copy-opt" for="eq-auto"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
             <label for="eq-preset">预设</label>
             <select id="eq-preset" class="eq-select"></select>
           </div>
         </div>
-        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征</label>
-        <div id="eq-analysis-status" class="eq-analysis-status"></div>
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
           <label for="eq-preamp">前级</label>
           <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" title="前级增益" />
           <span id="eq-preamp-value">0 dB</span>
-        </div>
-        <div class="eq-actions">
-          <!-- v0.20.1：「应用」删除——滑块拖动本就实时 applyEqGains + saveEqPrefs，按钮为纯冗余 -->
-          <button id="eq-reset" class="md-btn" type="button">重置</button>
-          <button id="eq-reanalyze" class="md-btn" type="button">重新分析</button>
         </div>
       </div>
           </div><!-- /pane: playback -->
@@ -734,7 +724,7 @@
         <!-- v0.19.7：最近曲库；移除只删本列表记录，不删除曲库文件夹 -->
         <div class="lib-info-row lib-history-row">
           <div class="lib-info-main">
-            <span class="lib-info-label">最近曲库 <small class="lib-block-hint">移除仅删记录</small></span>
+            <span class="lib-info-label">最近曲库</span>
             <div id="set-library-history" class="library-history-list"></div>
           </div>
           <div class="lib-info-actions"></div>
@@ -889,10 +879,10 @@
 
           <div class="settings-pane" data-pane="columns">
 
-      <!-- v0.21.31：显示项与列宽比例融合为一张列表（勾选显示 + 六点握把拖拽调序 + 宽度条），id 保留作断言锚点。 -->
+      <!-- v0.21.32：显示项单列表（勾选显示 + 六点握把拖拽调序）；列宽由表头拖拽调整，占比显示已删。 -->
       <div class="settings-section" id="set-columns-section">
         <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选显示列，按住行首 ⠿ 拖动调顺序（键盘 Alt+↑/↓ 亦可）；列宽拖表头分隔线调整，右侧为当前占比。默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
+        <p class="modal-hint">勾选显示列，按住行首 ⠿ 拖动调顺序（键盘 Alt+↑/↓ 亦可）；列宽在列表<b>表头</b>拖分隔线调整。默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在表头右键直达本页。</p>
         <ul id="col-config-list" class="col-config-list"></ul>
         <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
       </div>

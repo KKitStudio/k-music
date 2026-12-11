@@ -2336,27 +2336,16 @@ function applyEqForCurrentTrack() {
 }
 
 let eqSaveTimer = null;
-let eqStatusTimer = null;
-async function refreshEqAnalysisStatus() {
-  const el = $('eq-analysis-status');
-  if (!el) return;
-  if (!state.eq || !state.eq.auto_analyze_features) {
-    el.textContent = '后台特征分析已关闭';
-    return;
-  }
-  const { data } = await api('/api/eq-analysis/status').catch(() => ({ data: null }));
-  if (!data || typeof data.done !== 'number') {
-    el.textContent = '特征分析：状态不可用';
-    return;
-  }
-  el.textContent = '特征分析：已完成 ' + data.done + ' / 待分析 ' + data.pending +
-    ' / 失败 ' + data.failed + (data.running ? '（分析中）' : '');
-}
+// v0.21.32：eq-analysis-status 行与其 5s 轮询已删（UI 无处显示）；refreshEqAnalysisStatus
+// 保留为空操作兼容旧调用点，后续可清。
+async function refreshEqAnalysisStatus() { /* v0.21.32 已无状态行 */ }
 function saveEqPrefs(immediate) {
   const eq = state.eq || eqDefaultState();
   const payload = {
     auto_by_genre: !!eq.auto_by_genre,
-    auto_analyze_features: eq.auto_analyze_features !== false,
+    // v0.21.32：auto_analyze_features 随「按曲风自动套用」派生（分析随套用）；
+    // 配置键保留写入以兼容旧版本读回，UI 不再有独立开关。
+    auto_analyze_features: eq.auto_by_genre ? (eq.auto_analyze_features !== false) : false,
     preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
     preamp: quantizePreamp(eq.preamp),
     gains: (eq.gains || []).slice(0, EQ_BANDS.length).map((g) => quantizeEqGain(g)),
@@ -2397,11 +2386,7 @@ function renderEqValues() {
     const el = $(id);
     if (el) el.checked = autoOn;
   });
-  const autoAnalyze = state.eq.auto_analyze_features !== false;
-  ['eq-auto-analyze', 'wiz-eq-auto-analyze'].forEach((id) => {
-    const el = $(id);
-    if (el) el.checked = autoAnalyze;
-  });
+  // v0.21.32：auto-analyze 勾选框（设置页 + 向导）已删除；分析随「按曲风自动套用」派生。
   ['eq-section', 'eq-quick'].forEach((id) => {
     const box = $(id);
     if (box) box.classList.toggle('eq-auto-on', autoOn);
@@ -2530,29 +2515,8 @@ function setupEq() {
     });
   }
   // v0.20.1：「应用」按钮删除——滑块 input 已实时 applyEqGains + saveEqPrefs，无冗余请求。
-  ['eq-reset', 'eq-quick-reset'].forEach((id) => {
-    const el = $(id);
-    if (el) el.addEventListener('click', resetEqFlat);
-  });
-  const autoAnalyze = $('eq-auto-analyze');
-  if (autoAnalyze) {
-    autoAnalyze.addEventListener('change', () => {
-      state.eq.auto_analyze_features = !!autoAnalyze.checked;
-      saveEqPrefs(true);
-      refreshEqAnalysisStatus();
-    });
-  }
-  const reanalyze = $('eq-reanalyze');
-  if (reanalyze) {
-    reanalyze.addEventListener('click', async () => {
-      setHint('正在重建全部音频特征…');
-      await api('/api/eq-analysis/reanalyze', { method: 'POST' }).catch(() => {});
-      await refreshEqAnalysisStatus();
-      setHintOk('已重新排队全部音频特征分析');
-    });
-  }
-  if (!eqStatusTimer) eqStatusTimer = setInterval(refreshEqAnalysisStatus, 5000);
-  refreshEqAnalysisStatus();
+  // v0.21.32：「重置」按钮删除（预设选平坦即重置）、「重新分析」按钮删除（改歌曲右键
+  // 「重建歌曲特征」单曲入口）、「允许后台自动分析」开关删除（分析随「按曲风自动套用」）。
   const btnEq = $('btn-eq'), box = $('eq-quick');
   if (btnEq && box) {
     btnEq.addEventListener('click', () => {
@@ -3272,6 +3236,8 @@ function renderTrackContextMenu(lists, view) {
   }
   html += '<div class="ctx-sep"></div>';
   html += ctxItem('📂', '打开文件所在位置', 'reveal') + ctxItem('⧉', '复制歌曲信息', 'copy');
+  // v0.21.32：单曲重建特征（分析/套用解耦——套用开关关着也可重建，特征落盘备用）。
+  html += ctxItem('⟳', '重建歌曲特征', 'reanalyze-feature');
   html += '<div class="ctx-sep"></div>' + ctxItem('🗑', '删除歌曲', 'delete', '', true);
   $('ctx-menu-items').innerHTML = html;
 }
@@ -3384,6 +3350,21 @@ async function runTrackContextAction(act, btn) {
       setHintOk('已复制歌曲信息');
     } catch (err) {
       setHint('复制失败：' + (err && err.message ? err.message : err));
+    }
+    return;
+  }
+
+  // v0.21.32：单曲重建特征——分析/套用解耦，无论「按曲风自动套用」开关如何都照常重建。
+  if (act === 'reanalyze-feature') {
+    setHint('正在重建「' + (t.name || '未命名') + '」的特征…');
+    const r = await ctxPost('/api/eq-analysis/reanalyze-track', { local_id: id });
+    if (r.data && r.data.ok) {
+      setHintOk('已重新排队「' + (t.name || '未命名') + '」的特征分析，完成后自动生效');
+    } else {
+      const reason = r.data && r.data.reason;
+      setHint(reason === 'no_library' ? '请先配置曲库'
+        : reason === 'not_found' ? '歌曲不在曲库中'
+        : (r.data && r.data.error) || '重建特征失败');
     }
     return;
   }
@@ -5170,15 +5151,28 @@ async function removeLibraryHistory(path) {
 }
 
 // 打开「更改 / 切换曲库」对话框（设置内按钮与顶栏 ✎ 共用同一流程）。
-function openChangeLibrary(prefill) {
+// v0.21.32：记录来源——从设置页进入时，取消/关闭弹窗恢复设置面板并停在「曲库」页，
+// 不再回落主界面（顶栏 ✎ / 曲库名进入仍回主界面）。
+let libraryDirFromSettings = false;
+function openChangeLibrary(prefill, fromSettings) {
+  libraryDirFromSettings = !!fromSettings;
   $('settings-modal').hidden = true;
   $('library-dir-modal').hidden = false;
   $('library-dir-input').value = prefill || state.library_dir;
   renderLibraryHistory($('library-dir-history-list'), false);
+  $('library-history').hidden = !(Array.isArray(state.recent_libraries) && state.recent_libraries.length);
   $('library-dir-history').hidden = !(Array.isArray(state.recent_libraries) && state.recent_libraries.length);
   $('library-dir-input').focus();
 }
-$('set-change-library').addEventListener('click', () => openChangeLibrary());
+function closeChangeLibrary() {
+  $('library-dir-modal').hidden = true;
+  if (libraryDirFromSettings) {
+    libraryDirFromSettings = false;
+    $('settings-modal').hidden = false;
+    activateSettingsTab('library');
+  }
+}
+$('set-change-library').addEventListener('click', () => openChangeLibrary(undefined, true));
 // 顶栏 ✎：直接切换曲库（点击即可选择其它曲库目录）。
 $('btn-switch-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏曲库名称也可点击触发切换。
@@ -5245,7 +5239,6 @@ function activateSettingsTab(key, opts) {
   const target = valid ? key : 'appearance';
   setSettingsActive(target);
   syncSettingsNavIndicator();
-  syncSettingsPagerFoot();
   if (settingsContentEl) settingsContentEl.scrollTop = 0;
   // v0.21.30：所有入口（点击 / 滚轮 / PageUp / Ctrl+Tab / 方向键）统一在这里取数，
   // 避免首次非点击进入插件页时 state.plugins 仍为空、误显示「未发现插件」。
@@ -5259,18 +5252,7 @@ settingsTabsEl.forEach((tab) => {
   tab.addEventListener('click', () => activateSettingsTab(tab.dataset.tab));
 });
 settingsPanesEl.forEach((pane) => pane.setAttribute('role', 'tabpanel'));
-// 固定高度下底部常驻页码与下一页名，短页不会出现「空白像没加载完」。
-function syncSettingsPagerFoot() {
-  const page = $('settings-pager-page'), next = $('settings-pager-next');
-  const tabs = Array.from(settingsTabsEl);
-  const idx = Math.max(0, tabs.findIndex((t) => t.classList.contains('active')));
-  if (page) page.textContent = (idx + 1) + ' / ' + tabs.length;
-  if (next) {
-    const n = tabs[idx + 1];
-    const label = n ? (n.querySelector('strong') ? n.querySelector('strong').textContent : n.dataset.tab) : '';
-    next.textContent = n ? ('继续向下 · ' + label) : '已到最后一页';
-  }
-}
+// v0.21.32：右上角页码栏（「N / 8 继续向下 · 下一页」）已删除；滚轮触底翻页保留。
 // 触底续滚：48px 累积 + 450ms 冷却 + 300ms 静默（触控板惯性不连翻两页）。
 let settingsPagerCoolUntil = 0, settingsPagerAcc = 0, settingsPagerQuietUntil = 0;
 function settingsPagerStep(dir) {
@@ -5387,23 +5369,20 @@ document.addEventListener('contextmenu', (e) => {
   openSettingsColumns();
 });
 
-// 渲染「歌曲列表显示项」配置（v0.21.31：与列宽比例融合为一张列表——
-// 行 = 显示勾选 + 列名 + 六点握把拖拽调序 + 宽度占比条；隐藏列整行灰显、宽度保留）。
+// 渲染「歌曲列表显示项」配置（v0.21.32：删占比显示——列宽由表头拖拽调整，
+// 此处只读条无交互价值；行 = 显示勾选 + 列名 + 六点握把拖拽调序；隐藏列整行灰显）。
 function renderColConfig() {
   const ul = $('col-config-list');
   ul.innerHTML = '';
   state.columns.forEach((key) => {
     const def = COLUMN_DEFS[key];
-    const pct = Number(state.columnWidths[key]) || 0;
     const li = document.createElement('li');
     li.dataset.key = key;
     li.classList.toggle('is-hidden-col', !state.visible.has(key));
     li.innerHTML =
       `<span class="col-drag" data-act="drag" title="拖动调整列顺序（键盘 Alt+↑/↓）" tabindex="0" role="button" aria-label="拖动调整「${esc(def.label)}」列顺序">⠿</span>` +
       `<input class="col-vis" type="checkbox" ${state.visible.has(key) ? 'checked' : ''} data-act="vis" aria-label="显示「${esc(def.label)}」列" />` +
-      `<span class="col-label">${esc(def.label)}</span>` +
-      `<span class="col-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>` +
-      `<span class="col-pct">${pct.toFixed(1)}%</span>`;
+      `<span class="col-label">${esc(def.label)}</span>`;
     ul.appendChild(li);
   });
 }
@@ -5453,7 +5432,10 @@ $('col-config-list').addEventListener('keydown', (e) => {
     handle.focus();   // 重绘后焦点回归握把，连续操作不丢焦点
   }
 });
-// 六点握把 pointer 拖拽：按住握把 → 整行跟随 → 按行高中线计算目标插入位 → 松手落位重排。
+// 六点握把 pointer 拖拽：按住握把 → 整行跟随 → 越过相邻行中线**实时换位**（insertBefore 移动
+// DOM 行，业内常见的不松手即换位），松手才提交 state.columns 走保存通道。
+// 实现口径：DOM 顺序为唯一真源——fromIdx 始终取「被拖行在 ul.children 里的当前位置」，
+// 换位后清除 transform（行已在新位置，无需继续偏移），目标位由相邻行中线重新判定。
 {
   const ul = $('col-config-list');
   let drag = null;
@@ -5462,48 +5444,60 @@ $('col-config-list').addEventListener('keydown', (e) => {
     if (!handle || e.button !== 0) return;
     e.preventDefault();
     const li = handle.closest('li');
-    drag = {
-      li, key: li.dataset.key,
-      startY: e.clientY,
-      fromIdx: state.columns.indexOf(li.dataset.key),
-      targetIdx: state.columns.indexOf(li.dataset.key),
-    };
+    drag = { li, key: li.dataset.key, startY: e.clientY };
     li.classList.add('is-dragging');
     try { ul.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无真实 pointer，忽略 */ }
   });
   ul.addEventListener('pointermove', (e) => {
     if (!drag) return;
     drag.li.style.transform = `translateY(${e.clientY - drag.startY}px)`;
-    // 目标位：被拖行中心越过相邻行中线即落位到该侧（与 DOM 视觉一致）。
+    const rows = Array.from(ul.children);
+    const fromIdx = rows.indexOf(drag.li);
     const selfRect = drag.li.getBoundingClientRect();
     const selfMid = selfRect.top + selfRect.height / 2;
-    let target = drag.fromIdx;
-    const rows = Array.from(ul.children);
-    rows.forEach((row, i) => {
-      if (row === drag.li) return;
-      const r = row.getBoundingClientRect();
-      const mid = r.top + r.height / 2;
-      if (i < drag.fromIdx && selfMid < mid) target = Math.min(target, i);
-      if (i > drag.fromIdx && selfMid > mid) target = Math.max(target, i);
-    });
-    drag.targetIdx = target;
+    // 上邻行：被拖行中线越过其上邻中线 → 与上邻换位；下邻同理。
+    const prev = rows[fromIdx - 1];
+    const next = rows[fromIdx + 1];
+    if (prev) {
+      const r = prev.getBoundingClientRect();
+      if (selfMid < r.top + r.height / 2) {
+        ul.insertBefore(drag.li, prev);
+        drag.startY = e.clientY;            // 基准随换位重置，行在新位置从零跟随
+        drag.li.style.transform = '';
+        return;
+      }
+    }
+    if (next) {
+      const r = next.getBoundingClientRect();
+      if (selfMid > r.top + r.height / 2) {
+        ul.insertBefore(next, drag.li);
+        drag.startY = e.clientY;
+        drag.li.style.transform = '';
+      }
+    }
   });
   const finishDrag = (e) => {
     if (!drag) return;
-    const { li, key, fromIdx, targetIdx } = drag;
+    const { li, key } = drag;
     li.classList.remove('is-dragging');
     li.style.transform = '';
     try { ul.releasePointerCapture(e.pointerId); } catch (err) { /* 同上 */ }
     drag = null;
-    if (targetIdx === fromIdx) return;
-    // 统一落位：从 state.columns 移除后插入目标位（复用既有保存通道）。
-    state.columns.splice(fromIdx, 1);
-    state.columns.splice(targetIdx, 0, key);
+    // 松手才提交：按最终 DOM 顺序同步 state.columns（顺序有变才走保存）。
+    const finalKeys = Array.from(ul.children).map((row) => row.dataset.key);
+    if (finalKeys.join() === state.columns.join()) return;
+    state.columns = finalKeys;
     renderColLocal();
     scheduleColumnVisibilitySave();
   };
   ul.addEventListener('pointerup', finishDrag);
-  ul.addEventListener('pointercancel', finishDrag);
+  ul.addEventListener('pointercancel', (e) => {
+    if (!drag) return;
+    drag.li.classList.remove('is-dragging');
+    drag.li.style.transform = '';
+    drag = null;
+    renderColLocal();   // 取消：按 state 顺序重绘回滚 DOM
+  });
 }
 $('col-config-list').addEventListener('change', (e) => {
   const cb = e.target.closest('input[data-act="vis"]');
@@ -5571,9 +5565,7 @@ async function saveColumnVisibility() {
   });
 }
 
-$('library-dir-cancel').addEventListener('click', () => {
-  $('library-dir-modal').hidden = true;
-});
+$('library-dir-cancel').addEventListener('click', () => closeChangeLibrary());
 $('library-dir-browse').addEventListener('click', browseLibraryDirectory);
 $('library-dir-save').addEventListener('click', saveLibraryDirectory);
 
@@ -5646,6 +5638,7 @@ async function saveLibraryDirectory() {
   }
 
   state.library_dir = data.library_dir;
+  libraryDirFromSettings = false;   // 换库成功走主界面扫描流程，不回设置
   $('library-dir-modal').hidden = true;
   // v0.19.6：后端已换库，先清旧库快照并拉新库曲源/队列，再扫描新库。
   await resetLibraryScopedState();
@@ -6606,7 +6599,6 @@ async function finishInit(requestedMode = 'copy') {
   const is_netease = !!$('wiz-netease').checked;
   const mode = is_netease ? 'copy' : requestedMode;
   const library_name = $('wiz-name-input').value.trim();
-  const eqAutoAnalyze = $('wiz-eq-auto-analyze') ? $('wiz-eq-auto-analyze').checked : true;
   setHint('初始化曲库中…');
   const r = await api('/api/library-directory', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6615,11 +6607,7 @@ async function finishInit(requestedMode = 'copy') {
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '初始化失败'); return; }
   state.library_dir = r.data.library_dir;
   state.library_name = r.data.library_name || library_name;
-  // v0.19.0：向导的后台分析开关与设置页共用 [playback].eq.auto_analyze_features。
-  await api('/api/playback-prefs', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ eq: { auto_analyze_features: eqAutoAnalyze } }),
-  }).catch(() => {});
+  // v0.21.32：向导的 auto_analyze 勾选框已删除——分析随「按曲风自动套用」派生，无需单独写偏好。
   // 插件化后向导不再指定 NCM 工具路径；如需转换请到「设置 → 插件」安装。
   // 来源目录：统一走 /api/sources（后端自动检测网易云 + 强制复制），不再有独立的网易云导入界面。
   const sourcePath = $('wiz-netease-input').value.trim();

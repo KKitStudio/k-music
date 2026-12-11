@@ -1274,13 +1274,7 @@ input[type="radio"], input[type="checkbox"] {
 .col-config-list .col-drag:hover { color: var(--text); background: var(--chip-bg); }
 .col-config-list .col-drag:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .col-config-list li.is-dragging { opacity: .6; z-index: 1; position: relative; }
-.col-config-list li.is-hidden-col .col-label,
-.col-config-list li.is-hidden-col .col-bar,
-.col-config-list li.is-hidden-col .col-pct { opacity: .45; }
-/* 融合自旧「列宽比例」列表的占比条与百分比 */
-.col-config-list .col-bar { flex: 1; max-width: 220px; height: 6px; border-radius: 999px; background: var(--chip-bg); overflow: hidden; }
-.col-config-list .col-bar i { display: block; height: 100%; background: var(--primary); border-radius: 999px; }
-.col-config-list .col-pct { flex: none; width: 52px; text-align: right; font-size: 13px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.col-config-list li.is-hidden-col .col-label { opacity: .45; }
 
 /* 设置 → 播放：自动播放列表上限 n（v0.21.31 设置项已删除，样式留作历史注释可移除） */
 
@@ -1493,7 +1487,8 @@ html.has-accent {
 #settings-modal .settings-section:last-child { margin-bottom: 0; }
 #settings-modal .settings-section h4 {
   margin: 0 0 8px; padding-left: 10px; position: relative;
-  font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .2px;
+  /* v0.21.32：与界面页 .ap-label 同款 13px；modern 皮肤覆写同口径 */
+  font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: .2px;
 }
 #settings-modal .settings-section h4::before {
   content: ""; position: absolute; left: 0; top: 2px; bottom: 2px;
@@ -2206,16 +2201,13 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
   display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start;
   gap: 8px;
-  /* v0.16.1：与标题下首个内容控件顶部对齐（h4 行高 20 + margin-bottom 12） */
-  margin-top: 32px;
+  /* v0.21.32：「应用并重排」上提一行——顶对齐 h4（去 v0.16.1 的 32px 下移） */
+  margin-top: 0;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
   width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
-/* v0.16.12：标题旁小字说明（与曲源总览 src-block-hint 同款，正文栈 12px 下限） */
-#settings-modal .settings-pane[data-pane="library"] .lib-block-hint {
-  margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft);
-}
+/* v0.21.32：lib-block-hint 小字随「移除仅删记录」删除，样式一并移除 */
 /* v0.16.12：黄提示缩短后移入右栏，保留轻量警告卡片外观（缩小 padding） */
 #settings-modal .settings-pane[data-pane="library"] .lib-warn-hint {
   width: 100px; box-sizing: border-box; margin: 0; padding: 7px 8px;
@@ -2234,7 +2226,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-label {
   display: block; margin: 0; font-size: 12px; color: var(--text-soft); line-height: 1.4;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-label .lib-block-hint { margin-left: 5px; cursor: help; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-label { margin-left: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker { margin: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker input { flex: none; width: 200px; height: 30px; font-size: 12px; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .settings-value {

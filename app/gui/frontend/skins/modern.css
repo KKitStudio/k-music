@@ -741,16 +741,14 @@ html.skin-modern #settings-modal .settings-content{padding:14px 20px 20px;backgr
 html.skin-modern #settings-modal .settings-pane{display:none}
 html.skin-modern #settings-modal .settings-pane.active{display:block}
 html.skin-modern #settings-modal .settings-pane + .settings-pane{margin-top:0;padding-top:0;border-top:none}
-html.skin-modern #settings-modal .settings-head-pager{margin-left:auto;margin-right:10px;display:flex;align-items:center;gap:10px;
-  font-size:12px;color:var(--text-soft)}
-html.skin-modern #settings-modal .settings-head-pager .pager-next{color:var(--primary)}
 
 /* 无卡分区：细线分隔。v0.21.31：section 间距收紧（22/20→16/14），删小字后不再叠出大空白。 */
 html.skin-modern #settings-modal .settings-section,
 html.skin-modern #settings-modal .settings-section:first-of-type{background:transparent;border:none;border-radius:0;padding:0;margin:0 0 16px}
 html.skin-modern #settings-modal .settings-section + .settings-section{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:14px}
 html.skin-modern #settings-modal .settings-section:last-child{margin-bottom:0}
-html.skin-modern #settings-modal .settings-section h4{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.8px;color:var(--text-soft)}
+/* v0.21.32：子页 h4 与界面页 .ap-label 同款——13px / 600 / 主文字色 / 无字距（原 12px 灰字 0.8px 字距）。 */
+html.skin-modern #settings-modal .settings-section h4{margin:0 0 10px;font-size:13px;font-weight:600;letter-spacing:0;color:var(--text)}
 html.skin-modern #settings-modal .modal-hint{margin:0 0 12px;max-width:72ch;font-size:12px;line-height:1.72;color:var(--text-soft)}
 html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block,
 html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block:last-child{padding:0;margin:0 0 20px;background:transparent;border:none}
@@ -821,7 +819,6 @@ html.skin-modern #settings-modal .col-config-list .col-drag{flex:none;width:22px
   font-size:13px;border-radius:6px;background:transparent;color:var(--text-soft);cursor:grab}
 html.skin-modern #settings-modal .col-config-list .col-drag:hover{background:var(--surface-2);color:var(--text)}
 html.skin-modern #settings-modal .col-config-list li.is-dragging{opacity:.55}
-html.skin-modern #settings-modal .col-config-list .col-bar{max-width:200px}
 html.skin-modern #settings-modal .seg{padding:5px;gap:4px;border-radius:12px;border:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
   background:color-mix(in srgb,var(--chip-bg) var(--bg-alpha,100%),transparent)}
 html.skin-modern #settings-modal .seg-btn{padding:7px 15px;font-size:13px;border-radius:8px}
@@ -935,7 +932,7 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block 
   html.skin-modern #settings-modal .lib-info-row.lib-history-row .lib-info-main{grid-column:1/-1}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-actions{grid-column:3;justify-self:end}
   html.skin-modern #settings-modal .lib-warn-hint{width:100%}
-  html.skin-modern #settings-modal .lib-block-actions{align-self:center;margin-top:0}
+  html.skin-modern #settings-modal .lib-block-actions{align-self:start;margin-top:0}
 }
 
 /* 单选选中态：浅底 + 0.5px 主色描边，去掉贴着圆点的竖线 */

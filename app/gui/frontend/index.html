@@ -666,8 +666,13 @@
       <!-- v0.21.33：块间距统一为 appearance-block 口径（细线 + 12px padding），删外层 section 叠加大间距。 -->
       <div id="autoplay-on-start-section">
         <div class="appearance-block">
-          <div class="ap-label"><label for="set-auto-play-on-start">启动后自动播放</label></div>
-          <label class="copy-opt"><input id="set-auto-play-on-start" type="checkbox" /> 启动后自动播放上次歌曲</label>
+          <div class="ap-label"><span id="set-auto-play-on-start-label">启动后自动播放</span></div>
+          <div class="seg spin-seg" id="set-auto-play-on-start-seg" role="group" aria-labelledby="set-auto-play-on-start-label">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+          </div>
+          <input type="checkbox" id="set-auto-play-on-start" hidden />
         </div>
       </div>
 
@@ -676,12 +681,17 @@
       <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）；
            十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
            预设选「平坦」即重置，单曲重建走右键「重建歌曲特征」。 -->
+      <!-- v0.21.35：h4「均衡器」删除（「自动均衡器」行标签已表意）；自动开关改 seg 开/关切换。 -->
       <div class="settings-section" id="eq-section">
-        <h4>均衡器</h4>
         <!-- v0.21.34：EQ 两列行式；自动开启时「预设」行整行灰显（标签+下拉）。 -->
         <div class="appearance-block">
           <div class="ap-label">自动均衡器</div>
-          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 自动分析歌曲特征并适用</label>
+          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="自动均衡器">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+          </div>
+          <input id="eq-auto" type="checkbox" hidden title="自动分析歌曲特征并适用" />
         </div>
         <div class="appearance-block eq-preset-block">
           <div class="ap-label"><label for="eq-preset">预设</label></div>
@@ -698,12 +708,12 @@
 
           <div class="settings-pane" data-pane="library">
 
-      <!-- v0.21.34：删「曲库名称」左标签（输入框保留）；名称输入 + 更改曲库右栏同排；
-           最近曲库列表移右栏（左栏仅标签）；文件结构方案改 select 下拉（右栏），
-           change 弹确认对话框——确认执行重组、取消回滚选中值；删「应用并重排」按钮与黄提示。 -->
+      <!-- v0.21.35：曲库信息单行——h4 占标签列、输入+按钮右栏同行；最近曲库行不变。
+           文件结构方案删「文件存放结构」左标签（label for 点击会触发下拉误聚焦，删除根治），
+           提示句移入下拉 title；行式 = h4 左 / 下拉右。 -->
       <div class="settings-section lib-block lib-info-block">
-        <h4>曲库信息</h4>
-        <div class="lib-info-row lib-name-row">
+        <div class="lib-info-row lib-head-row">
+          <div class="lib-info-main"><h4>曲库信息</h4></div>
           <div class="lib-info-actions">
             <div class="directory-picker">
               <input id="set-name-input" type="text" autocomplete="off" placeholder="曲库名称（失焦保存）" aria-label="曲库名称" />
@@ -721,14 +731,10 @@
       </div>
 
       <div class="settings-section lib-block" id="set-scheme-section">
-        <h4>曲库文件结构方案</h4>
-        <div class="lib-info-row lib-scheme-row">
-          <div class="lib-info-main">
-            <label class="lib-info-label" for="set-scheme-select">文件存放结构</label>
-            <p class="modal-hint lib-scheme-hint">切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚</p>
-          </div>
+        <div class="lib-info-row lib-head-row">
+          <div class="lib-info-main"><h4>曲库文件结构</h4></div>
           <div class="lib-info-actions">
-            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案">
+            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案" title="切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚">
               <option value="artist_album">艺人 / 专辑 / 曲目</option>
               <option value="album">专辑 / 曲目</option>
               <option value="artist">艺人 / 曲目</option>
@@ -758,12 +764,22 @@
                   </div>
                 </div>
                 <div class="appearance-block">
-                  <div class="ap-label">启动时</div>
-                  <label class="copy-opt"><input type="checkbox" id="ov-auto-update-on-start" /> 自动更新启用的曲源</label>
+                  <div class="ap-label">自动更新启用的曲源</div>
+                  <div class="seg spin-seg" id="ov-auto-update-seg" role="group" aria-label="自动更新启用的曲源">
+                    <span class="seg-indicator" aria-hidden="true"></span>
+                    <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+                    <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+                  </div>
+                  <input type="checkbox" id="ov-auto-update-on-start" hidden />
                 </div>
                 <div class="appearance-block">
-                  <div class="ap-label">扫描方式</div>
-                  <label class="copy-opt"><input type="checkbox" id="ov-fast-scan" /> 快速扫描（目录未变时跳过文件检查）</label>
+                  <div class="ap-label">快速扫描</div>
+                  <div class="seg spin-seg" id="ov-fast-scan-seg" role="group" aria-label="快速扫描">
+                    <span class="seg-indicator" aria-hidden="true"></span>
+                    <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+                    <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+                  </div>
+                  <input type="checkbox" id="ov-fast-scan" hidden title="目录未变时跳过文件检查" />
                 </div>
               </div>
               <div class="src-block-actions">
@@ -939,8 +955,13 @@
 
       <div class="settings-section" id="about-update-section">
         <div class="appearance-block">
-          <div class="ap-label"><label for="set-update-check-enabled">检查更新</label></div>
-          <label class="copy-opt"><input id="set-update-check-enabled" type="checkbox" /> 每天检测更新</label>
+          <div class="ap-label"><span id="set-update-check-label">每天检测更新</span></div>
+          <div class="seg spin-seg" id="set-update-check-seg" role="group" aria-labelledby="set-update-check-label">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+          </div>
+          <input id="set-update-check-enabled" type="checkbox" hidden />
         </div>
       </div>
 

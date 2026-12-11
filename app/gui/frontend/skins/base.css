@@ -675,6 +675,10 @@ body.col-resizing * { cursor: col-resize !important; }
 body.drag-scrolling { user-select: none; }
 body.drag-scrolling * { cursor: grabbing !important; }
 .is-drag-scrolling { scroll-behavior: auto !important; }
+/* v0.21.35：设置遮罩空白区悬停 = 窗口拖动把手，给 move 光标提示（面板内不挂） */
+body.mask-drag-hover { cursor: move; }
+body.mask-drag-hover #settings-modal .settings-modal,
+body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
 
 /* ---------- 通用封面容器（全屏正在播放 / 播放栏 / 曲源页）---------- */
 .cover {
@@ -1933,17 +1937,20 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .update-note { color: #ef4444; font-size: 12px; font-weight: 600; margin: 8px 0 0; }
 .about-update-download { display: inline-flex; align-items: center; justify-content: center; margin-top: 10px; text-decoration: none; }
 .settings-section[hidden], .update-note[hidden], .about-update-download[hidden] { display: none; }
-/* v0.21.33：版本号可点击=手动检查更新（悬浮提示走 title，主色高亮 hover/focus）。
-   v0.21.34：常态即显性主色 + 下划线，让「可点击」不言自明。 */
+/* v0.21.33：版本号可点击=手动检查更新（悬浮提示走 title）。
+   v0.21.35：常态主色无下划线（颜色已足够暗示可点），hover 才加下划线。 */
 .about-version-btn {
   border: none; background: transparent; padding: 0; margin: 0;
   font: inherit; color: var(--primary); cursor: pointer; text-align: left;
-  text-decoration: underline; text-underline-offset: 2px;
+  text-decoration: none;
   border-radius: 4px;
 }
-.about-version-btn:hover { color: var(--primary-dark); }
+.about-version-btn:hover { color: var(--primary-dark); text-decoration: underline; text-underline-offset: 2px; }
 .about-version-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .about-version-btn.is-checking { color: var(--text-soft); text-decoration: none; cursor: progress; }
+/* v0.21.35：项目主页外链同口径——默认主色无下划线，hover 加下划线 */
+#about-homepage { color: var(--primary); text-decoration: none; }
+#about-homepage:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 /* ============================================================
    v0.12.0 曲库来源管理 —— 顶栏操作组 + 独立弹窗
@@ -2240,6 +2247,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-history-actions,
 #settings-modal .settings-pane[data-pane="library"] .lib-scheme-row .lib-info-actions { grid-column: 2 / 4; justify-content: flex-start; }
 #settings-modal .settings-pane[data-pane="library"] .lib-history-actions .library-history-list { width: 100%; max-width: 100%; }
+/* v0.21.35：h4 标题并入标签列的单行（曲库信息 / 曲库文件结构）——标题 14px/600 与其它子页 h4 同源。 */
+#settings-modal .settings-pane[data-pane="library"] .lib-head-row { align-items: center; }
+#settings-modal .settings-pane[data-pane="library"] .lib-head-row h4 { margin: 0; font-size: 14px; font-weight: 600; }
+#settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions { grid-column: 2 / 4; }
 /* v0.19.7：最近曲库列表（弹窗与设置页共用）。选中态沿用浅底描边，不用实心 primary。 */
 .library-history { margin: 0 0 12px; }
 .library-history-title { font-size: 12px; color: var(--text-soft); margin-bottom: 6px; }

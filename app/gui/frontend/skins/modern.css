@@ -892,7 +892,13 @@ html.skin-modern #settings-modal .scheme-options,
 html.skin-modern #settings-modal .src-pane .sources-list{max-width:100%}
 
 /* v0.21.31：全子页排版统一——非界面页的行式块复用 appearance-block 两列网格（严格 200px 标签列）。
-   v0.21.33：network pane 已并入 about；EQ 自动套用/预设走同一套两列规则。 */
+   v0.21.33：network pane 已并入 about；EQ 自动套用/预设走同一套两列规则。
+   v0.21.35：行内已带 padding:10px 0，块的 18px 外边距叠加出大空行——行式块归零外距、
+   曲源总览块同口径。 */
+html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
+html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block,
+html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block,
+html.skin-modern #settings-modal #src-overview-block .appearance-block{margin-bottom:0}
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-template-columns:var(--label-col) minmax(0,1fr) var(--action-col);column-gap:14px}
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block,
@@ -928,8 +934,7 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-ov
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-opt{
   grid-area:ctrl;justify-self:start}
 html.skin-modern #settings-modal #src-overview-block .src-block-actions{align-self:end}
-html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-scheme-row .directory-picker{display:none}
-html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-scheme-hint{margin:0;max-width:100%}
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
 /* 曲库页删名称标签后：名称行输入框在右栏（actions 列），main 列留空以维持两列骨架 */
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{justify-self:end;align-self:center}
 
@@ -942,9 +947,9 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-column:1/-1;grid-template-columns:var(--label-col) minmax(0,1fr) var(--action-col);column-gap:14px;align-items:center}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-actions{grid-column:3;justify-self:end}
-  /* v0.21.34：最近曲库条目与方案下拉占标签列右侧整段（不再塞进 100px 操作列） */
+  /* v0.21.34：最近曲库条目占标签列右侧整段；v0.21.35：标题行（曲库信息/文件结构）右栏同段。 */
   html.skin-modern #settings-modal .lib-history-actions,
-  html.skin-modern #settings-modal .lib-scheme-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
   html.skin-modern #settings-modal .lib-warn-hint{width:100%}
   html.skin-modern #settings-modal .lib-block-actions{align-self:start;margin-top:0}
 }

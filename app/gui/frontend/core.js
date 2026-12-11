@@ -1662,33 +1662,65 @@ window.addEventListener('resize', () => {
 })();
 
 // v0.21.34：内容区空白处拖动滚动（手机式）——设置内容栏与四张歌曲表共用。
-// 判定：按下目标为交互控件（按钮/输入/链接/表格行等）完全放行；仅空白容器区接管。
 // 移动 <4px 视为点击不拦截；拖动期间禁选中文本；松手按末速指数衰减惯性（约 300ms）。
 // 滚动条区域由 dragOnScrollbar 在窗口拖动委托里先行排除，本函数不再处理。
-function initDragScroll(container) {
+// v0.21.35 行模式（四张歌曲表容器）：行/单元格占满整行宽，按下必然落在行上——
+// 竖向位移主导时接管滚动、横向位移主导时放行给原生文字选择；已选文字不接管；
+// 接管后在捕获阶段拦下紧随的 click / dblclick（防误选中 / 误双击播放）。
+function initDragScroll(container, opts) {
+  const rowMode = !!(opts && opts.rowMode);
   if (!container || container.__dragScroll) return;
   container.__dragScroll = true;
+  const PASS = 'button, input, select, textarea, a, label, [contenteditable], img, svg, .seg, .seg-btn, .col-drag, .col-vis, .md-btn, .ctx-menu, .eq-band, .swatch, details, summary, .src-item, .plugin-item, .fav-btn';
+  const INTERCEPT = 'button, input, select, textarea, a, label, [contenteditable], .fav-btn';
   let drag = null;
+  let suppress = null;   // { x, y, until }：行拖拽后短暂拦截 click/dblclick（捕获阶段）
   container.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (suppress && performance.now() < suppress.until &&
+        Math.abs(e.clientX - suppress.x) < 6 && Math.abs(e.clientY - suppress.y) < 6)) return;
     const t = e.target;
     if (!(t instanceof Element)) return;
-    // 放行一切交互元素：控件、行/单元格、右键、文本选择。
-    if (t.closest('button, input, select, textarea, a, label, [contenteditable], tr, td, th, li, img, svg, .seg, .seg-btn, .col-drag, .col-vis, .md-btn, .ctx-menu, .eq-band, .swatch, details, summary, .src-item, .group-row, .plugin-item')) return;
-    // 放行主界面右键（列表行右键菜单在外层 contextmenu 委托处理，这里只管左键）。
+    // 一切交互控件放行（两模式一致）。
+    if (t.closest(PASS)) return;
+    if (!rowMode) {
+      // 空白模式：行/单元格/列表项等结构性元素也放行（点选、右键、拖拽条目不动）。
+      if (t.closest('tr, td, th, li, .group-row')) return;
+      // 空白模式仅在已有选区时不接管（文字选择让位）。
+      if (String(getSelection())) return;
+    } else {
+      // 行模式：结构元素（tr/td/th/li）参与拖动；已有选区时放行给原生操作。
+      if (String(getSelection())) return;
+    }
     const canScroll = container.scrollHeight > container.clientHeight + 1;
     if (!canScroll) return;
-    drag = { y: e.clientY, top: container.scrollTop, moved: false, id: e.pointerId };
+    drag = {
+      y: e.clientY, x: e.clientX, top: container.scrollTop, moved: false,
+      locked: false, id: e.pointerId, row: rowMode && !!t.closest('tr, td, th, li'),
+    };
     try { container.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件忽略 */ }
   });
   container.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const dy = e.clientY - drag.y;
-    if (!drag.moved && Math.abs(dy) < 4) return;
+    const dx = e.clientX - drag.x;
     if (!drag.moved) {
+      if (Math.abs(dy) < 4 && Math.abs(dx) < 4) return;
+      // 方向仲裁：横向位移主导 → 放弃接管（原生拖动选择文字）；竖向主导 → 锁定滚动。
+      if (Math.abs(dx) > Math.abs(dy)) { drag = null; return; }
       drag.moved = true;
+      drag.locked = true;
       document.body.classList.add('drag-scrolling');
       container.classList.add('is-drag-scrolling');
+      if (drag.row) {
+        // 行拖拽接管后抑制本位置紧随的 click / dblclick（捕获阶段一次性拦截）。
+        suppress = { x: e.clientX, y: e.clientY, until: performance.now() + 350 };
+        const stop = (ev) => {
+          if (suppress && performance.now() < suppress.until) { ev.stopPropagation(); }
+          else { container.removeEventListener('click', stop, true); container.removeEventListener('dblclick', stop, true); }
+        };
+        container.addEventListener('click', stop, true);
+        container.addEventListener('dblclick', stop, true);
+      }
     }
     container.scrollTop = drag.top - dy;
     drag.lastDy = dy - (drag.prevDy || 0);
@@ -1721,11 +1753,30 @@ function initDragScroll(container) {
   container.addEventListener('pointerup', finish);
   container.addEventListener('pointercancel', finish);
 }
+
+// v0.21.35：设置遮罩空白区 = 窗口拖动把手（v0.21.30 语义），悬停时给 move 光标提示。
+// 只在指针直接命中 #settings-modal 本体（面板外空白）时挂 body.mask-drag-hover；
+// 移入面板或关闭弹窗即清理（ MutationObserver 兜底防关闭时残留）。
+{
+  const mask = $('settings-modal');
+  if (mask) {
+    mask.addEventListener('pointerover', (e) => {
+      document.body.classList.toggle('mask-drag-hover', e.target === mask);
+    });
+    mask.addEventListener('pointerleave', () => {
+      document.body.classList.remove('mask-drag-hover');
+    });
+    new MutationObserver(() => {
+      if (mask.hidden) document.body.classList.remove('mask-drag-hover');
+    }).observe(mask, { attributes: true, attributeFilter: ['hidden'] });
+  }
+}
 {
   const sc = document.querySelector('#settings-modal .settings-content');
   if (sc) initDragScroll(sc);
-  // 四张歌曲表：曲库走 .list-scroll，播放列表/专辑/歌手走 .pl-content。
-  document.querySelectorAll('.list-scroll, .pl-content').forEach(initDragScroll);
+  // 四张歌曲表：曲库走 .list-scroll，播放列表/专辑/歌手走 .pl-content（行模式）。
+  document.querySelectorAll('.list-scroll, .pl-content')
+    .forEach((c) => initDragScroll(c, { rowMode: true }));
 }
 
 // v0.20.3 C：歌曲行的 click / dblclick / contextmenu 改委托到 tbody（一次性绑定 3 个监听器，
@@ -2486,6 +2537,7 @@ function eqBandHtml(prefix, i) {
 function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
   ['eq-auto', 'eq-quick-auto'].forEach((id) => { const el = $(id); if (el) el.checked = !!on; });
+  syncSpinSeg('eq-auto-seg', !!on);   // v0.21.35：设置页 seg 开/关回显
   if (on) {
     applyEqForCurrentTrack();
     const pb = state.playback;
@@ -5403,6 +5455,7 @@ function openSettings() {
   renderConfigStatus();
   const autoPlayBox = $('set-auto-play-on-start');
   if (autoPlayBox) autoPlayBox.checked = !!state.autoPlayOnStart;
+  syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);   // v0.21.35 seg 回显
   // v0.21.31：自动播放列表上限设置项已删除（配置文件唯一入口）；n 仍从 /api/status 读回供队列构造。
 }
 
@@ -5820,6 +5873,9 @@ function renderImportPrefs() {
   if (auto) auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
   const fast = $('ov-fast-scan');
   if (fast) fast.checked = !!state.importPrefs.fastScan;
+  // v0.21.35：seg 开/关回显
+  syncSpinSeg('ov-auto-update-seg', auto ? auto.checked : false);
+  syncSpinSeg('ov-fast-scan-seg', fast ? fast.checked : false);
 }
 
 function clampImportPref(raw, max, fallback) {
@@ -7870,7 +7926,39 @@ function renderAboutUpdateUI(hasUpdate, gate) {
 function renderNetworkUI(hasUpdate, gate) {
   const sub = $('set-update-check-enabled');
   if (sub) sub.checked = !!state.updateCheckEnabled;
+  syncSpinSeg('set-update-check-seg', sub ? sub.checked : false);
   // v0.21.30：总闸已移除，控件不再灰显；关闭自动检查只隐藏提示与红点。
+}
+
+// v0.21.35：seg 开/关切换 ↔ 既有 checkbox 的通用桥。
+// 每个 .spin-seg 与同 block 里的 hidden checkbox 一一对应：seg 点击 → 改 checked + 派发 change
+// （既有保存/回滚链路原样工作）；syncSpinSeg 由渲染方调用回显指示块。
+function syncSpinSeg(segId, on) {
+  const seg = document.getElementById(segId);
+  if (!seg) return;
+  seg.querySelectorAll('.seg-btn').forEach((b) => {
+    const active = (b.dataset.spin === 'on') === !!on;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  syncSegIndicator(seg);
+}
+{
+  document.querySelectorAll('.spin-seg').forEach((seg) => {
+    const block = seg.closest('.appearance-block, .lib-info-row') || seg.parentElement;
+    const box = block ? block.querySelector('input[type="checkbox"]') : null;
+    if (!box) return;
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('.seg-btn');
+      if (!b || !seg.contains(b)) return;
+      const next = b.dataset.spin === 'on';
+      if (box.checked === next) return;
+      box.checked = next;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    // 初始回显（渲染函数早于本块的已在各自 syncSpinSeg 调用覆盖；这里兜一次首帧）。
+    syncSpinSeg(seg.id, box.checked);
+  });
 }
 
 function saveNetworkPrefs(patch) {

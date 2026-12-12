@@ -6183,6 +6183,16 @@ async function loadSources() {
   renderSourceForm();
 }
 
+/** v0.22.12：列表小点 / 右侧标题小字只显示需要用户关注的状态。
+ *  运行中 > 已停用 > 导入失败；idle / done 不提示，避免暗示「还没导入过歌曲」。 */
+function sourceStatusInfo(s) {
+  const st = state.sourceStatus[s.id] || 'idle';
+  if (st === 'running') return { key: 'running', text: t('sources.status_running', { _fallback: '导入中' }) + '…' };
+  if (!s.enabled) return { key: 'disabled', text: t('sources.status_disabled', { _fallback: '已停用' }) };
+  if (st === 'error') return { key: 'error', text: t('sources.status_error', { _fallback: '导入失败' }) };
+  return null;
+}
+
 /** 曲源信息列表（v0.12.14 A1）：与歌曲表同口径的简约紧凑单行 —— 名称 + 状态圆点。
  *  路径 / 类型 / 导入方式 / 启用 / 状态文案不再常显，统一放进 title 悬停提示；
  *  右侧详情表单仍是完整信息源。class / data-source-id / .src-state / .is-off / .is-builtin 保持不变。 */
@@ -6205,12 +6215,12 @@ function renderSourcesList() {
     btn.dataset.sourceId = s.id;
     const name = s.name || s.path || '未命名曲源';
     const path = s.path || '未设置目录';
-    const st = state.sourceStatus[s.id] || 'idle';
-    const stLabel = { idle: L.stIdle, running: L.stRunning, done: L.stDone, error: L.stError }[st] || L.stIdle;
+    const info = sourceStatusInfo(s);
     btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal}，`
-      + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}，${stLabel}`;
-    btn.innerHTML = `<span class="src-row"><strong>${esc(name)}</strong>` +
-      `<span class="src-state st-${esc(st)}" title="${esc(stLabel)}"></span></span>`;
+      + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}`;
+    btn.innerHTML = `<span class="src-row"><strong>${esc(name)}</strong>`
+      + (info ? `<span class="src-state st-${esc(info.key)}" title="${esc(info.text)}"></span>` : '')
+      + '</span>';
     btn.addEventListener('click', () => {
       // v0.14.9：点已展开的曲源再点一次 = 收起（chevron ▾→▸）；点别的 = 展开该项。
       state.sourcesCurrentId = state.sourcesCurrentId === s.id ? '' : s.id;
@@ -6229,8 +6239,7 @@ function renderSourcesList() {
   builtin.dataset.builtin = '1';
   builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
     + `${L.typeLibrary}，${L.builtinMeta}`;
-  builtin.innerHTML = `<span class="src-row"><strong>${esc(L.localLibrary)}</strong>` +
-    `<span class="src-state st-builtin" title="${esc(L.typeLibrary)}，${esc(L.builtinMeta)}"></span></span>`;
+  builtin.innerHTML = `<span class="src-row"><strong>${esc(L.localLibrary)}</strong></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = state.sourcesCurrentId === LOCAL_LIBRARY_ID ? '' : LOCAL_LIBRARY_ID;
     renderSourcesList();
@@ -6408,6 +6417,15 @@ function renderSourceForm() {
   setSourceFormReadonly(false);
   if (!s && !builtin) { syncSrcBlockLayout(); return; }
   $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
+  const detailStatus = $('src-detail-status');
+  if (detailStatus) {
+    const info = builtin || !s ? null : sourceStatusInfo(s);
+    detailStatus.hidden = !info;
+    detailStatus.className = 'src-detail-status' + (info ? ' st-' + info.key : '');
+    detailStatus.textContent = info ? info.text : '';
+    if (info && info.key === 'error') detailStatus.title = '可点击「更新曲源」重试';
+    else detailStatus.removeAttribute('title');
+  }
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
   $('src-netease').checked = builtin ? false : !!s.is_netease;
@@ -6637,13 +6655,13 @@ async function importSource(id, opts) {
     return { ok: false };
   }
   state.sourceStatus[s.id] = 'running';
-  renderSourcesList();
+  renderSourcesList(); renderSourceForm();
   showProgressPanel(`曲源：${s.name || s.path}`);
   startProgressPolling();
   const { data } = await api(`/api/sources/${encodeURIComponent(s.id)}/import`, { method: 'POST' });
   finishProgressTask();
   state.sourceStatus[s.id] = (data && data.ok) ? 'done' : 'error';
-  renderSourcesList();
+  renderSourcesList(); renderSourceForm();
   if (!data || !data.ok) {
     if (!opts || !opts.silent) setHint((data && data.error) || '曲源导入失败');
     return { ok: false };

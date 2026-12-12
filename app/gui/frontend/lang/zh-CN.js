@@ -54,6 +54,7 @@
     'sources.status_running': '导入中',
     'sources.status_done': '已完成',
     'sources.status_error': '导入失败',
+    'sources.status_disabled': '已停用',
     'sources.mode_copy': '复制',
     'sources.mode_move': '移动',
     'sources.type_netease': '网易云曲源',

@@ -835,7 +835,11 @@
                   <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新曲源</button>
                 </div>
                 <div id="src-form" hidden>
-                  <h5 id="src-detail-title">曲源详情</h5>
+                  <!-- v0.22.12：状态文案随列表小点同步到标题旁；仅运行 / 失败 / 停用显示。 -->
+                  <div class="src-title-row">
+                    <h5 id="src-detail-title">曲源详情</h5>
+                    <span id="src-detail-status" class="src-detail-status" hidden></span>
+                  </div>
                   <label class="src-label" for="src-name">名称
                     <span class="src-tip" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-label="说明" aria-describedby="src-name-tip-desc">?</span><span class="tip-sr" id="src-name-tip-desc" role="tooltip">仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属</span>
                   </label>

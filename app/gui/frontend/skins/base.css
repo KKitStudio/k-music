@@ -2067,7 +2067,32 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane #src-enabled-seg .seg-btn:disabled {
   opacity: .45; cursor: not-allowed;
 }
+/* v0.22.12：删除档统一 danger 红字 / 淡红 hover（不做实心红主按钮）；禁用档选中走中性灰 */
+#settings-modal .src-pane #src-enabled-seg .seg-btn[data-enabled="delete"],
+#settings-modal .plugin-block-actions .seg-btn[data-plugin-act="remove"] { color: var(--danger, #d33a3a); }
+#settings-modal .src-pane #src-enabled-seg .seg-btn[data-enabled="delete"]:hover,
+#settings-modal .plugin-block-actions .seg-btn[data-plugin-act="remove"]:hover {
+  background: color-mix(in srgb, var(--danger, #d33a3a) 10%, transparent);
+  color: var(--danger, #d33a3a);
+}
+#settings-modal .src-pane #src-enabled-seg:has(.seg-btn[data-enabled="off"].active) .seg-indicator {
+  background: var(--text-soft);
+}
+/* v0.22.12：标题与状态小字同一行；状态只跟随需要用户关注的三态。 */
+#settings-modal .src-pane .src-title-row { display: flex; align-items: baseline; gap: 8px; }
 #settings-modal .src-pane #src-detail-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
+#settings-modal .src-pane .src-detail-status {
+  display: inline-flex; align-items: center; gap: 5px; margin-bottom: 6px;
+  font-size: 12px; color: var(--text-soft); white-space: nowrap;
+}
+#settings-modal .src-pane .src-detail-status[hidden] { display: none; }
+#settings-modal .src-pane .src-detail-status::before {
+  content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--text-soft); flex: none;
+}
+#settings-modal .src-pane .src-detail-status.st-running::before { background: var(--primary); }
+#settings-modal .src-pane .src-detail-status.st-error,
+#settings-modal .src-pane .src-detail-status.st-error::before { color: var(--danger, #DC2626); background: var(--danger, #DC2626); }
+#settings-modal .src-pane .src-detail-status.st-error { background: transparent; }
 #settings-modal .src-pane .sources-list { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
 #settings-modal .src-pane .settings-tab.src-item { padding: 9px 11px; }
 #settings-modal .src-pane .settings-tab.src-item small {
@@ -2075,11 +2100,14 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   -webkit-line-clamp: 1; -webkit-box-orient: vertical; word-break: break-all;
 }
 #settings-modal .src-pane .src-item-meta { margin-top: 2px; font-size: 10.5px; opacity: .8; }
+/* v0.22.12：仅 running / error / disabled 有圆点；idle / done / 内置项不再显示 */
 #settings-modal .src-pane .src-state { display: inline-flex; align-items: center; gap: 4px; }
-#settings-modal .src-pane .src-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #64748B; flex: none; }
+#settings-modal .src-pane .src-state::before {
+  content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--text-soft); flex: none;
+}
 #settings-modal .src-pane .src-state.st-running::before { background: var(--primary); }
-#settings-modal .src-pane .src-state.st-done::before { background: #16A34A; }
-#settings-modal .src-pane .src-state.st-error::before { background: #DC2626; }
+#settings-modal .src-pane .src-state.st-error::before { background: var(--danger, #DC2626); }
+#settings-modal .src-pane .src-state.st-disabled::before { background: #64748B; }
 #settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .src-pane #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 #settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
@@ -2151,14 +2179,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: inherit;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-#settings-modal .src-pane .sources-list .settings-tab.src-item .src-state {
-  flex: none; margin: 0; font-size: 0;
-}
-#settings-modal .src-pane .sources-list .settings-tab.src-item .src-state::before { font-size: 0; }
+#settings-modal .src-pane .sources-list .settings-tab.src-item .src-state { flex: none; margin: 0; }
 #settings-modal .src-pane .sources-list .settings-tab.src-item.is-off { opacity: .55; }
 /* 内置项不再常驻竖条，只在选中时显示，避免与 active 竖条叠加成两条 */
 #settings-modal .src-pane .sources-list .settings-tab.src-item.is-builtin { box-shadow: none; }
-#settings-modal .src-pane .sources-list .src-state.st-builtin::before { background: var(--primary); }
 #settings-modal .src-pane .sources-list .settings-tab.src-item:hover {
   background: color-mix(in srgb, var(--primary) 6%, transparent); color: var(--text);
 }

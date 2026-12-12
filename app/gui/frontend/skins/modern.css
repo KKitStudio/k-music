@@ -799,7 +799,6 @@ html.skin-modern #settings-modal .plugin-block{display:grid;grid-template-column
 html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;
   margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
 html.skin-modern #settings-modal .plugin-block-main{grid-column:1/-1;grid-row:2}
-html.skin-modern #settings-modal #src-delete,
 html.skin-modern #settings-modal #set-dup-clear-history,
 html.skin-modern #settings-modal #set-apply-scheme{height:var(--btn-h-md);padding:0 16px}
 html.skin-modern #settings-modal .md-btn.danger{color:#c62828;border:0.5px solid color-mix(in srgb,#c62828 55%,var(--divider));background:transparent;box-shadow:none}

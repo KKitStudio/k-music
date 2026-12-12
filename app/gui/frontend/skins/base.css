@@ -1567,7 +1567,7 @@ html.has-accent {
 #settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
 #settings-modal #src-save, #settings-modal #src-import,
-#settings-modal #src-delete, #settings-modal #src-dup-apply,
+#settings-modal #src-dup-apply,
 #settings-modal #set-apply-filter,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh {
   width: 100px; height: var(--btn-h-md); text-align: center; padding: 0 10px;
@@ -2060,18 +2060,11 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane #src-form {
   margin: 10px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent;
 }
-/* v0.22.10：复制 / 移动两态分段——复用 .seg / .seg-indicator（实心块滑动），
-   两按钮等宽铺满；外层 id 保留作断言锚点，不再复用 .scheme-options 卡片样式。 */
-#settings-modal .src-pane #src-mode-options,
-.source-add-modal #add-src-mode-options {
-  display: flex; width: 100%; margin: 4px 0 0; gap: 4px;
-}
-#settings-modal .src-pane #src-mode-options .seg-btn,
-.source-add-modal #add-src-mode-options .seg-btn {
-  flex: 1 1 0; min-width: 0; padding: 7px 8px; text-align: center; white-space: nowrap;
-}
+/* v0.22.11：导入方式 / 曲源状态分段一律回到基础 .seg 尺寸（不拉伸、不特化 padding），
+   只补禁用态透明度；外层 id 保留作断言锚点。 */
 #settings-modal .src-pane #src-mode-options .seg-btn:disabled,
-.source-add-modal #add-src-mode-options .seg-btn:disabled {
+.source-add-modal #add-src-mode-options .seg-btn:disabled,
+#settings-modal .src-pane #src-enabled-seg .seg-btn:disabled {
   opacity: .45; cursor: not-allowed;
 }
 #settings-modal .src-pane #src-detail-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
@@ -2090,8 +2083,13 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .src-pane #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 #settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
-/* v0.22.10：曲源列表右栏三个动作按钮（删除 / 保存 / 更新）始终横排一行，各 100×38px */
+/* v0.22.11：删除并入状态 seg，右栏动作按钮只留保存 / 更新，横排右对齐、各 100×38px */
 #settings-modal .src-pane #src-info-block .src-actions { flex-direction: row; flex-wrap: nowrap; justify-content: flex-end; gap: 8px; }
+/* v0.22.11：左栏列表与标题留空间，首行与右栏选中后的「曲源详情」标题齐平。
+   左：h4 行高 20 + margin-bottom 8 = 28；右：按钮 38 + 表单上间距 10 = 48，故补 20px。 */
+#settings-modal .src-pane #src-info-block .src-block-main #sources-list {
+  margin-top: 20px;
+}
 /* v0.14.6：空态提示紧凑纯文字（无背景、无边框、左对齐）；v0.14.8 起也用于块②未选中时的占位。 */
 #settings-modal .src-pane .sources-empty {
   padding: 0; border: 0; border-radius: 0;
@@ -2107,6 +2105,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane #src-info-block.is-builtin .src-actions,
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
 #settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
+#settings-modal .src-pane #src-info-block.is-builtin .src-state-wrap,
 #settings-modal .src-pane #src-form.is-builtin #src-netease-row { display: none; }
 /* v0.14.11（v0.16.11 文案更新）：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（添加曲源）始终可见；
    曲源总览块的「全部更新」独立在总览块右栏，不受这两态影响 */

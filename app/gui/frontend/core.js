@@ -6152,14 +6152,14 @@ function enterSourceCreate() {
   form.classList.remove('is-builtin');
   setSourceFormReadonly(false);
   $('src-detail-title').textContent = '新增曲源';
-  $('src-detail-sub').textContent = '填写目录后自动检测类型，保存即添加到曲库来源。';
   $('src-name').value = '';
   $('src-path').value = '';
   $('src-netease').checked = false;
-  $('src-enabled').checked = true;
+  setSourceEnabled('on');
   $('src-probe').textContent = '';
   setSourceMode('src', 'copy');
   syncSourceModeUI('src');
+  syncSourceEnabledUI();
   syncSrcBlockLayout();
   $('src-name').focus();
 }
@@ -6381,14 +6381,16 @@ function setSourceFormReadonly(ro) {
   $('src-form').classList.toggle('is-builtin', ro);
   const block = $('src-info-block');
   if (block) block.classList.toggle('is-builtin', ro);
-  ['src-name', 'src-path', 'src-netease', 'src-enabled', 'src-browse',
-    'src-save', 'src-import', 'src-delete'].forEach((id) => {
+  ['src-name', 'src-path', 'src-netease', 'src-browse',
+    'src-save', 'src-import'].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = ro;
   });
-  // v0.22.10：导入方式为两态 .seg，禁用整组按钮；网易云强制复制由 syncSourceModeUI 单独处理。
+  // v0.22.11：导入方式与曲源状态均为 .seg，禁用整组按钮；各档可用态由各自 sync*UI 细调。
   const modeSeg = sourceModeSeg('src');
   if (modeSeg) modeSeg.querySelectorAll('.seg-btn').forEach((b) => { b.disabled = ro; });
+  const stateSeg = sourceEnabledSeg();
+  if (stateSeg) stateSeg.querySelectorAll('.seg-btn').forEach((b) => { b.disabled = ro; });
 }
 
 /** 右侧详情：真实曲源可编辑；内置「本地曲库」只展示只读信息，不提供任何写操作。 */
@@ -6406,16 +6408,15 @@ function renderSourceForm() {
   setSourceFormReadonly(false);
   if (!s && !builtin) { syncSrcBlockLayout(); return; }
   $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
-  $('src-detail-sub').textContent = builtin ? L.builtinTip
-    : '可修改名称、目录、导入方式，或立即按此曲源导入曲库。';
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
   $('src-netease').checked = builtin ? false : !!s.is_netease;
-  $('src-enabled').checked = builtin ? true : !!s.enabled;
+  setSourceEnabled(builtin ? 'on' : (s.enabled === false ? 'off' : 'on'));
   setSourceMode('src', builtin ? 'copy' : (s.mode || 'copy'));
   $('src-probe').textContent = '';
   if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); return; }
   syncSourceModeUI('src');
+  syncSourceEnabledUI();
   syncSrcBlockLayout();
 }
 
@@ -6453,6 +6454,32 @@ function syncSourceModeUI(p) {
   if (move) move.disabled = forced;
   if (forced) setSourceMode(prefix, 'copy');
   else syncSourceOptionState(prefix);
+}
+
+/** v0.22.11：曲源状态三态 seg（启用 / 禁用 / 删除）。删除是动作，永不作为持久选中态。 */
+function sourceEnabledSeg() { return $('src-enabled-seg'); }
+function sourceEnabledValue() {
+  const seg = sourceEnabledSeg();
+  const active = seg && seg.querySelector('.seg-btn.active[data-enabled]');
+  return active ? active.dataset.enabled : 'on';
+}
+function setSourceEnabled(value) {
+  const seg = sourceEnabledSeg();
+  if (!seg) return;
+  seg.querySelectorAll('.seg-btn[data-enabled]').forEach((b) => {
+    const on = b.dataset.enabled === value;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  if (seg.offsetWidth > 0) syncSegIndicator(seg);
+}
+/** 内置「本地曲库」与新增态没有可删除对象：删除档禁用；其它档沿用只读态总开关。 */
+function syncSourceEnabledUI() {
+  const seg = sourceEnabledSeg();
+  if (!seg) return;
+  const del = seg.querySelector('.seg-btn[data-enabled="delete"]');
+  if (del) del.disabled = $('src-form').classList.contains('is-builtin') || !!state.srcCreating;
+  if (seg.offsetWidth > 0) syncSegIndicator(seg);
 }
 
 /** 只读探测：选目录 / 手填路径后自动得出「是否网易云曲库 / 是否有 .ncm」。
@@ -6536,7 +6563,8 @@ async function sourcePayload(prefix) {
     path,
     is_netease: netease,
     mode: netease ? 'copy' : mode,
-    enabled: $(prefix + '-enabled').checked,
+    // v0.22.11：详情表单状态由三态 seg 直持；添加窗口仍是 checkbox（尚无曲源可删）。
+    enabled: prefix === 'add-src' ? $(prefix + '-enabled').checked : sourceEnabledValue() !== 'off',
   };
 }
 
@@ -6571,9 +6599,9 @@ async function saveSource() {
 
 async function deleteSource() {
   // 内置「本地曲库」不可删除：按 id 先拦一道，find 不到真实记录再兜底。
-  if (state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
+  if (state.sourcesCurrentId === LOCAL_LIBRARY_ID) return false;
   const s = state.sources.find((x) => x.id === state.sourcesCurrentId);
-  if (!s) return;
+  if (!s) return false;
   const L = sourceLabels();
   const yes = await showDialog({
     title: L.del,
@@ -6583,15 +6611,16 @@ async function deleteSource() {
     }),
     okText: L.del,
   });
-  if (!yes) return;
+  if (!yes) return false;
   const { data } = await api(`/api/sources/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
-  if (!data || !data.ok) { setHint((data && data.error) || '删除来源失败'); return; }
+  if (!data || !data.ok) { setHint((data && data.error) || '删除来源失败'); return false; }
   state.sources = data.sources || [];
   state.sourcesCurrentId = '';
   setHintOk('来源已删除');
   renderSourcesList();
   renderSourceForm();
   if (state.activeTab === 'sources') loadSourceGroups();
+  return true;
 }
 
 /** 按来源导入：网易云来源在后端强制复制（只加不删），普通来源按所选方式。
@@ -6706,7 +6735,18 @@ $('src-path').addEventListener('blur', async () => {
   await probeSourceDir(p, true, 'src');
 });
 $('src-save').addEventListener('click', saveSource);
-$('src-delete').addEventListener('click', deleteSource);
+// v0.22.11：状态 seg 直持启用 / 禁用；「删除」是动作，取消或失败时回弹到原档。
+$('src-enabled-seg').addEventListener('click', async (e) => {
+  const b = e.target.closest('.seg-btn[data-enabled]');
+  if (!b || b.disabled) return;
+  const prev = sourceEnabledValue();
+  if (b.dataset.enabled === 'delete') {
+    const done = await deleteSource();
+    if (!done) setSourceEnabled(prev);
+    return;
+  }
+  setSourceEnabled(b.dataset.enabled);
+});
 $('src-import').addEventListener('click', () => importSource());
 $('ov-update-all').addEventListener('click', updateAllEnabledSources);
 $('sv-refresh').addEventListener('click', loadSourceGroups);

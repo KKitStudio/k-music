@@ -6116,7 +6116,6 @@ function flashSaved(el, msg) {
 function openSourceAddModal() {
   $('add-src-name').value = '';
   $('add-src-path').value = '';
-  $('add-src-netease').checked = false;
   $('add-src-enabled').checked = true;
   $('add-src-probe').textContent = '';
   $('sources-modal').hidden = false;
@@ -6154,7 +6153,6 @@ function enterSourceCreate() {
   $('src-detail-title').textContent = '新增曲源';
   $('src-name').value = '';
   $('src-path').value = '';
-  $('src-netease').checked = false;
   setSourceEnabled('on');
   $('src-probe').textContent = '';
   setSourceMode('src', 'copy');
@@ -6390,7 +6388,7 @@ function setSourceFormReadonly(ro) {
   $('src-form').classList.toggle('is-builtin', ro);
   const block = $('src-info-block');
   if (block) block.classList.toggle('is-builtin', ro);
-  ['src-name', 'src-path', 'src-netease', 'src-browse',
+  ['src-name', 'src-path', 'src-browse',
     'src-save', 'src-import'].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = ro;
@@ -6428,9 +6426,8 @@ function renderSourceForm() {
   }
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
-  $('src-netease').checked = builtin ? false : !!s.is_netease;
   setSourceEnabled(builtin ? 'on' : (s.enabled === false ? 'off' : 'on'));
-  setSourceMode('src', builtin ? 'copy' : (s.mode || 'copy'));
+  setSourceMode('src', builtin ? 'copy' : (s.is_netease ? 'netease' : (s.mode || 'copy')));
   $('src-probe').textContent = '';
   if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); return; }
   syncSourceModeUI('src');
@@ -6438,8 +6435,8 @@ function renderSourceForm() {
   syncSrcBlockLayout();
 }
 
-/** v0.22.10：复制 / 移动改为两态 .seg 直持状态（data-mode），不再有 hidden radio。
- *  网易云来源强制复制并禁用「移动」；p = 'src'（详情）/ 'add-src'（添加窗口）。 */
+/** v0.22.13：曲源设置三态 .seg 直持状态（data-mode）：网易云 / 复制 / 移动，不再有 hidden radio / checkbox。
+ *  p = 'src'（详情）/ 'add-src'（添加窗口）。 */
 function sourceModeSeg(prefix) { return $(prefix + '-mode-options'); }
 function sourceModeValue(prefix) {
   const seg = sourceModeSeg(prefix);
@@ -6464,14 +6461,14 @@ function syncSourceOptionState(prefix) {
   syncSegIndicator(seg);
 }
 function syncSourceModeUI(p) {
-  const prefix = p || 'src';
-  const forced = !!$(prefix + '-netease').checked;
-  const seg = sourceModeSeg(prefix);
-  if (!seg) return;
-  const move = seg.querySelector('.seg-btn[data-mode="move"]');
-  if (move) move.disabled = forced;
-  if (forced) setSourceMode(prefix, 'copy');
-  else syncSourceOptionState(prefix);
+  syncSourceOptionState(p || 'src');
+}
+/** v0.22.13：只读探测命中网易云时自动落到「网易云」档，否则从该档退回「复制」。 */
+function syncProbedSourceMode(prefix, probe) {
+  if (!probe) return;
+  if (probe.is_netease) setSourceMode(prefix, 'netease');
+  else if (sourceModeValue(prefix) === 'netease') setSourceMode(prefix, 'copy');
+  syncSourceOptionState(prefix);
 }
 
 /** v0.22.11：曲源状态三态 seg（启用 / 禁用 / 删除）。删除是动作，永不作为持久选中态。 */
@@ -6555,7 +6552,7 @@ async function pickSourceDir(p) {
     const probe = await probeSourceDir(data.path, false, prefix, true);
     if (probe) {
       if (!$((prefix + '-name')).value.trim()) $(prefix + '-name').value = probe.suggested_name || '';
-      if (prefix === 'add-src') $(prefix + '-netease').checked = !!probe.is_netease;
+      syncProbedSourceMode(prefix, probe);
     }
     syncSourceModeUI(prefix);
   } else if (!data || !data.ok) {
@@ -6570,12 +6567,10 @@ async function sourcePayload(prefix) {
   const probe = await probeSourceDir(path, false, prefix);
   if (!probe || !probe.exists) { setHint('来源目录不存在或不可访问'); return null; }
   // v0.21.24：新增态以只读探测结果为准（编辑态保留用户手动更正的类型）。
-  if (state.srcCreating) {
-    $('src-netease').checked = !!probe.is_netease;
-    syncSourceModeUI('src');
-  }
-  const netease = $(prefix + '-netease').checked;
-  const mode = sourceModeValue(prefix);
+  if (state.srcCreating && prefix === 'src') syncProbedSourceMode('src', probe);
+  const selectedMode = sourceModeValue(prefix);
+  const netease = selectedMode === 'netease';
+  const mode = netease ? 'copy' : selectedMode;
   return {
     name: $(prefix + '-name').value.trim() || probe.suggested_name || '新来源',
     path,
@@ -6721,7 +6716,6 @@ $('sources-add').addEventListener('click', openSourceAddModal);
 $('sources-close') && $('sources-close').addEventListener('click', closeSourceAddModal);
 $('add-src-cancel').addEventListener('click', closeSourceAddModal);
 $('add-src-browse').addEventListener('click', () => pickSourceDir('add-src'));
-$('add-src-netease').addEventListener('change', () => syncSourceModeUI('add-src'));
 // v0.22.10：seg 点击即改自身状态（按钮 text 为标签、data-mode 为值，无隐藏输入框）。
 $('add-src-mode-options').addEventListener('click', (e) => {
   const b = e.target.closest('.seg-btn[data-mode]');
@@ -6733,15 +6727,13 @@ $('add-src-path').addEventListener('blur', async () => {
   if (!p) return;
   const probe = await probeSourceDir(p, true, 'add-src');
   if (probe) {
-    $('add-src-netease').checked = !!probe.is_netease;
+    syncProbedSourceMode('add-src', probe);
     if (!$('add-src-name').value.trim()) $('add-src-name').value = probe.suggested_name || '';
-    syncSourceModeUI('add-src');
   }
 });
 $('add-src-save').addEventListener('click', saveAddSource);
 
 $('src-browse').addEventListener('click', () => pickSourceDir('src'));
-$('src-netease').addEventListener('change', () => syncSourceModeUI('src'));
 $('src-mode-options').addEventListener('click', (e) => {
   const b = e.target.closest('.seg-btn[data-mode]');
   if (!b || b.disabled) return;

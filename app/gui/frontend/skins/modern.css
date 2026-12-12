@@ -790,7 +790,7 @@ html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,
 html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
 html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:stretch;align-self:start;margin-top:0;
   display:flex;flex-direction:column;align-items:stretch;gap:0}
-html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-end;gap:8px;flex-direction:row;flex-wrap:nowrap}
+html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start;gap:8px;flex-direction:row;flex-wrap:nowrap}
 html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
 /* v0.22.3：插件右栏三态分段沿用 #settings-modal .seg 同款几何（padding 5 / gap 4 / 13px），不套 100px 按钮宽。 */
 html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap}
@@ -953,8 +953,11 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block > .ap-lab
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-opt{
   grid-area:ctrl;justify-self:start}
-/* v0.22.6：统计数字移入标题行右栏，与「全部更新」同一行；「曲源操作」行的添加按钮随 ap-label 落 ctrl 列。 */
-html.skin-modern #settings-modal #src-overview-block .src-block-actions{grid-column:2;grid-row:1;align-self:center;justify-self:end;display:flex;align-items:center;gap:16px;margin:0}
+/* v0.22.13：统计数字与「全部更新」同置标题行右栏；「曲源操作」行已删，添加按钮移入列表块右栏。 */
+html.skin-modern #settings-modal #src-overview-block .src-block-actions{grid-column:2;grid-row:1;align-self:center;justify-self:start;display:flex;align-items:center;gap:16px;margin:0}
+/* v0.22.13：总览与列表右栏同宽 340px，「全部更新」按钮左缘与下方三按钮严格对齐；统计不换行。 */
+html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) 340px;column-gap:16px}
+html.skin-modern #settings-modal #src-overview-block .src-overview-stats{gap:14px;flex-wrap:nowrap}
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .md-btn{grid-area:ctrl;justify-self:start}
 html.skin-modern #settings-modal #src-info-block .src-block-main > h4{grid-column:1;grid-row:1;align-self:start;margin:0}
@@ -968,7 +971,7 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
   html.skin-modern #settings-modal .src-block,
   html.skin-modern #settings-modal .plugin-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   /* v0.22.6：总览块右栏统计+按钮需宽于通用 116px，改按内容宽度自适应 */
-  html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) auto}
+  html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) 340px}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{display:grid;grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px;align-items:start}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}
@@ -999,6 +1002,7 @@ html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{grid-template-columns:minmax(0,1fr)}
   /* v0.22.7：窄屏曲源列表回退单栏——列表在上、右栏按钮+表单在下 */
+  html.skin-modern #settings-modal #src-overview-block,
   html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr)}
   html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1}
   html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:1;grid-row:auto;margin-top:8px}

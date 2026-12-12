@@ -789,12 +789,13 @@
 
             <!-- v0.21.24：曲源总览 + 曲源列表同框（共享一张卡片，中间分隔线），两 block id 与 .src-split 锚点保留。 -->
             <div class="src-workbench">
-            <!-- v0.22.6：曲源总览改为行式——统计数字移入标题行右栏（与「全部更新」同一行），
-                 两行设置项：自动更新启用的曲源 / 曲源操作（添加曲源按钮，弹独立窗口）。
+            <!-- v0.22.13：曲源总览行式——统计数字与「全部更新」同置标题行右栏（按钮在前、左缘对齐），
+                 下方仅留「自动更新启用的曲源」一行；添加曲源已移入列表块右栏常显。
                  曲源列表见下方独立块；src-* / ov-* id 全部保留作断言锚点。 -->
             <div class="settings-section src-pane-block src-block" id="src-overview-block">
               <div class="src-block-main">
-                <h4>曲源总览 <span class="src-tip" id="ov-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" tabindex="0" aria-label="说明" aria-describedby="ov-tip-desc">?</span><span class="tip-sr" id="ov-tip-desc" role="tooltip">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span></h4>
+                <h4 id="ov-tip" class="src-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" tabindex="0" aria-describedby="ov-tip-desc">曲源总览</h4>
+                <span class="tip-sr" id="ov-tip-desc" role="tooltip">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span>
                 <div class="appearance-block">
                   <div class="ap-label" data-i18n="sources.auto_update">自动更新启用的曲源</div>
                   <div class="seg spin-seg" id="ov-auto-update-seg" role="group" aria-label="自动更新启用的曲源">
@@ -803,19 +804,15 @@
                     <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
                   </div>
                 </div>
-                <div class="appearance-block">
-                  <div class="ap-label" data-i18n="sources.operations">曲源操作</div>
-                  <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
-                </div>
               </div>
               <div class="src-block-actions">
-                <!-- v0.22.6：统计数字与「全部更新」同置标题行右栏；「添加曲源」已移至「曲源操作」行并弹独立窗口。 -->
+                <!-- v0.22.13：按钮在统计数字前，右栏与列表块同宽 340px 保证按钮左缘对齐。 -->
+                <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
                 <div class="src-overview-stats">
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
                 </div>
-                <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
               </div>
             </div>
 
@@ -829,8 +826,9 @@
                 <div id="sources-list" class="sources-list"></div>
               </div>
               <div class="src-block-actions">
-                <!-- v0.22.11：删除并入下方「曲源状态」三态 seg，动作按钮只留保存 / 更新（横排、100×38px）。 -->
+                <!-- v0.22.13：添加曲源常显（未选中/内置项只隐藏保存/更新）；三按钮横排、100×38px。 -->
                 <div class="modal-actions src-actions">
+                  <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
                   <button id="src-save" class="md-btn" type="button">保存设置</button>
                   <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新曲源</button>
                 </div>
@@ -840,17 +838,19 @@
                     <h5 id="src-detail-title">曲源详情</h5>
                     <span id="src-detail-status" class="src-detail-status" hidden></span>
                   </div>
-                  <label class="src-label" for="src-name">名称
-                    <span class="src-tip" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-label="说明" aria-describedby="src-name-tip-desc">?</span><span class="tip-sr" id="src-name-tip-desc" role="tooltip">仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属</span>
-                  </label>
-                  <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" aria-describedby="src-name-tip-desc" /></div>
-                  <label class="src-label" for="src-path">曲源目录</label>
-                  <div class="directory-picker">
-                    <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
-                    <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
+                  <div class="src-field-row">
+                    <label class="src-label src-tip" for="src-name" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-describedby="src-name-tip-desc">名称</label>
+                    <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" aria-describedby="src-name-tip-desc" /></div>
+                  </div>
+                  <span class="tip-sr" id="src-name-tip-desc" role="tooltip">仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属</span>
+                  <div class="src-field-row">
+                    <label class="src-label" for="src-path">曲源目录</label>
+                    <div class="directory-picker">
+                      <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
+                      <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
+                    </div>
                   </div>
                   <div id="src-probe" class="ncm-status"></div>
-                  <label class="copy-opt" id="src-netease-row"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
                   <!-- v0.22.11：启用 / 禁用 / 删除三态 seg；删除是动作（二次确认），确认后不留选中态。 -->
                   <div class="src-state-wrap">
                     <span class="src-label">曲源状态</span>
@@ -862,11 +862,11 @@
                     </div>
                   </div>
                   <div class="src-mode-wrap">
-                    <span class="src-label">导入方式</span>
-                    <!-- v0.22.10：复制 / 移动改两态分段（.seg 自身持状态，无 hidden radio、无「推荐」）。
-                         id 保留作断言锚点；说明文字只进 title / aria-label，不再常驻。 -->
-                    <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="导入方式">
+                    <span class="src-label">曲源设置</span>
+                    <!-- v0.22.13：网易云 / 复制 / 移动三态分段（.seg 自身持状态）；网易云档强制复制、只加不删，说明只进 title / aria-label。 -->
+                    <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="曲源设置">
                       <span class="seg-indicator" aria-hidden="true"></span>
+                      <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
                       <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
                       <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
                     </div>
@@ -995,7 +995,7 @@
       </div><!-- /settings-layout -->    </div>
   </div>
 
-  <!-- v0.22.7：添加曲源独立窗口（由设置→曲源总览「曲源操作」行的「添加曲源」按钮打开）。
+  <!-- v0.22.13：添加曲源独立窗口（由设置→曲源列表右栏的「添加曲源」按钮打开）。
        DOM 必须放在 #settings-modal 之后——同为 .modal-mask z-index:50，后者盖前者，
        这样添加窗口才能盖住设置窗口；又放在 #pl-dialog-modal 之前，通用对话框仍盖在最上。
        与设置页曲源列表详情表单用两套 id（add-src-* / src-*），互不干扰；风格沿用现有 modal。 -->
@@ -1003,18 +1003,22 @@
     <div class="modal source-add-modal">
       <h3 data-i18n="sources.add_title">添加曲源</h3>
       <p class="modal-hint">选择一个本地歌曲目录，系统会自动检测它是否是网易云曲库。</p>
-      <label for="add-src-name">名称</label>
-      <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
-      <label for="add-src-path">曲源目录</label>
-      <div class="directory-picker">
-        <input id="add-src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
-        <button id="add-src-browse" class="md-btn" type="button">浏览…</button>
+      <div class="src-field-row">
+        <label class="src-label" for="add-src-name">名称</label>
+        <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
+      </div>
+      <div class="src-field-row">
+        <label class="src-label" for="add-src-path">曲源目录</label>
+        <div class="directory-picker">
+          <input id="add-src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
+          <button id="add-src-browse" class="md-btn" type="button">浏览…</button>
+        </div>
       </div>
       <div id="add-src-probe" class="ncm-status"></div>
-      <label class="copy-opt"><input type="checkbox" id="add-src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
-      <!-- v0.22.10：与详情表单同款两态分段；说明只作悬浮提示，无「推荐」/常驻说明。 -->
-      <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="导入方式">
+      <!-- v0.22.13：与详情表单同款三态分段（网易云 / 复制 / 移动）；说明只作悬浮提示。 -->
+      <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="曲源设置">
         <span class="seg-indicator" aria-hidden="true"></span>
+        <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
         <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
         <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
       </div>

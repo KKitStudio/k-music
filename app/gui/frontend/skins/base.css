@@ -2109,10 +2109,17 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-state.st-error::before { background: var(--danger, #DC2626); }
 #settings-modal .src-pane .src-state.st-disabled::before { background: #64748B; }
 #settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
+/* v0.22.13：名称 / 曲源目录标签与输入框同行（详情表单 + 添加弹窗同款）。 */
+#settings-modal .src-pane .src-field-row,
+.source-add-modal .src-field-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: 8px; align-items: center; margin: 8px 0; }
+#settings-modal .src-pane .src-field-row > .src-label,
+.source-add-modal .src-field-row > label { margin: 0; white-space: nowrap; }
+#settings-modal .src-pane .src-field-row .directory-picker,
+.source-add-modal .src-field-row .directory-picker { margin-bottom: 0; min-width: 0; }
 #settings-modal .src-pane #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 #settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
 /* v0.22.11：删除并入状态 seg，右栏动作按钮只留保存 / 更新，横排右对齐、各 100×38px */
-#settings-modal .src-pane #src-info-block .src-actions { flex-direction: row; flex-wrap: nowrap; justify-content: flex-end; gap: 8px; }
+#settings-modal .src-pane #src-info-block .src-actions { flex-direction: row; flex-wrap: nowrap; justify-content: flex-start; gap: 8px; }
 /* v0.22.11：左栏列表与标题留空间，首行与右栏选中后的「曲源详情」标题齐平。
    左：h4 行高 20 + margin-bottom 8 = 28；右：按钮 38 + 表单上间距 10 = 48，故补 20px。 */
 #settings-modal .src-pane #src-info-block .src-block-main #sources-list {
@@ -2130,16 +2137,17 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* NCM 路径输入框：未配置时 hidden（DOM 保留供 JS 取值）；选中工具后 JS 解除 hidden。 */
 /* v0.12.12：内置「本地曲库」只读态 —— 隐藏操作按钮、禁用字段。动作按钮已移到右栏，
    故隐藏作用域从 #src-form 改为块② .is-builtin；左栏字段仍按 #src-form.is-builtin。 */
-#settings-modal .src-pane #src-info-block.is-builtin .src-actions,
+#settings-modal .src-pane #src-info-block.is-builtin #src-save,
+#settings-modal .src-pane #src-info-block.is-builtin #src-import,
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
 #settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
-#settings-modal .src-pane #src-info-block.is-builtin .src-state-wrap,
-#settings-modal .src-pane #src-form.is-builtin #src-netease-row { display: none; }
+#settings-modal .src-pane #src-info-block.is-builtin .src-state-wrap { display: none; }
 /* v0.14.11（v0.16.11 文案更新）：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（添加曲源）始终可见；
    曲源总览块的「全部更新」独立在总览块右栏，不受这两态影响 */
 #settings-modal .src-pane #src-info-block.no-selection #src-mode-options,
 #settings-modal .src-pane #src-info-block.no-selection #src-browse,
-#settings-modal .src-pane #src-info-block.no-selection .src-actions { display: none; }
+#settings-modal .src-pane #src-info-block.no-selection #src-save,
+#settings-modal .src-pane #src-info-block.no-selection #src-import { display: none; }
 #settings-modal .src-pane .settings-tab.src-item.is-builtin {
   box-shadow: inset 3px 0 0 var(--primary);
 }
@@ -2473,33 +2481,27 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* v0.16.2：汇总行仅作为操作反馈显示，空闲态隐藏不占位 */
 .ov-summary[hidden] { display: none; }
 
-/* 纯 tooltip：仅两处「?」，不加任何常驻说明文字。
-   v0.21.23：data-tip 只驱动视觉气泡，另置视觉隐藏的 role=tooltip 文本供 aria-describedby 读取。 */
+/* v0.22.13：去掉「?」图标，提示直接挂在对应标题/标签上（hover 或键盘聚焦出气泡）。
+   data-tip 只驱动视觉气泡，视觉隐藏的 role=tooltip 文本供 aria-describedby 读取。 */
 .tip-sr {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
 .src-tip {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 15px; height: 15px; margin-left: 5px; border-radius: 50%;
-  border: 1px solid var(--divider); color: var(--text-soft);
-  font-size: 12px; font-weight: 600; cursor: help; position: relative; vertical-align: middle;
+  position: relative; cursor: help;
 }
-.src-tip:hover, .src-tip:focus { color: var(--primary); border-color: var(--primary); outline: none; }
+.src-tip:hover, .src-tip:focus-visible { color: var(--primary); }
 .src-tip::after {
-  content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px);
-  transform: translateX(-50%); width: max-content; max-width: 260px;
+  content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 8px);
+  width: max-content; max-width: 260px;
   padding: 8px 10px; border-radius: 8px; background: var(--text); color: var(--surface);
   font-size: 12px; font-weight: 400; line-height: 1.5; white-space: normal; text-align: left;
   box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 90;
 }
 .src-tip:hover::after, .src-tip:focus::after { opacity: 1; }
-/* v0.16.4 / v0.20.0：? 位于内容区上部（曲源总览标题旁，随 pane-head 精简迁移），
-   向上居中弹出会被 .settings-content 的 overflow-y:auto 几何裁剪（z-index 无效）；
-   此处改向下、左对齐弹出，浮在卡片内容上方且 pointer-events:none 不拦交互。
-   曲源名称旁的 ? 位于表单中部，保持原样。 */
+/* 曲源总览标题靠近内容区上部：气泡改向下、左对齐弹出，避免被 overflow-y:auto 裁剪。 */
 #settings-modal #ov-tip::after {
-  top: calc(100% + 8px); bottom: auto; left: 0; transform: none;
+  top: calc(100% + 8px); bottom: auto; left: 0;
 }
 @media (prefers-reduced-motion: reduce) { .src-tip::after { transition: none; } }
 

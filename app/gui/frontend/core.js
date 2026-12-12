@@ -6470,6 +6470,22 @@ function syncProbedSourceMode(prefix, probe) {
   else if (sourceModeValue(prefix) === 'netease') setSourceMode(prefix, 'copy');
   syncSourceOptionState(prefix);
 }
+/** v0.22.14：从「网易云」档切到复制/移动必须二次确认——该档承载「只加不删、强制复制」保护。
+ *  仅用户主动点档时调用；回显与探测自动切档不走这里。返回 true 才允许切换。 */
+async function confirmSourceModeSwitch(prefix, target) {
+  if (sourceModeValue(prefix) !== 'netease' || target === 'netease') return true;
+  const modeLabel = target === 'move'
+    ? t('sources.mode_move', { _fallback: '移动' })
+    : t('sources.mode_copy', { _fallback: '复制' });
+  return !!await showDialog({
+    title: t('sources.mode_confirm_title', { _fallback: '确认更改曲源设置' }),
+    text: t('sources.mode_confirm_text', {
+      mode: modeLabel,
+      _fallback: `该曲源已识别为网易云曲库，强制复制、只加不删。改为「${modeLabel}」会失去这层保护，确定继续吗？`,
+    }),
+    okText: t('sources.mode_confirm_ok', { _fallback: '确认更改' }),
+  });
+}
 
 /** v0.22.11：曲源状态三态 seg（启用 / 禁用 / 删除）。删除是动作，永不作为持久选中态。 */
 function sourceEnabledSeg() { return $('src-enabled-seg'); }
@@ -6716,10 +6732,11 @@ $('sources-add').addEventListener('click', openSourceAddModal);
 $('sources-close') && $('sources-close').addEventListener('click', closeSourceAddModal);
 $('add-src-cancel').addEventListener('click', closeSourceAddModal);
 $('add-src-browse').addEventListener('click', () => pickSourceDir('add-src'));
-// v0.22.10：seg 点击即改自身状态（按钮 text 为标签、data-mode 为值，无隐藏输入框）。
-$('add-src-mode-options').addEventListener('click', (e) => {
+// v0.22.14：网易云档切出需二次确认，确认通过后才改自身状态。
+$('add-src-mode-options').addEventListener('click', async (e) => {
   const b = e.target.closest('.seg-btn[data-mode]');
   if (!b || b.disabled) return;
+  if (!(await confirmSourceModeSwitch('add-src', b.dataset.mode))) return;
   setSourceMode('add-src', b.dataset.mode);
 });
 $('add-src-path').addEventListener('blur', async () => {
@@ -6734,9 +6751,10 @@ $('add-src-path').addEventListener('blur', async () => {
 $('add-src-save').addEventListener('click', saveAddSource);
 
 $('src-browse').addEventListener('click', () => pickSourceDir('src'));
-$('src-mode-options').addEventListener('click', (e) => {
+$('src-mode-options').addEventListener('click', async (e) => {
   const b = e.target.closest('.seg-btn[data-mode]');
   if (!b || b.disabled) return;
+  if (!(await confirmSourceModeSwitch('src', b.dataset.mode))) return;
   setSourceMode('src', b.dataset.mode);
 });
 $('src-path').addEventListener('blur', async () => {

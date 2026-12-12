@@ -2140,11 +2140,11 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane #src-info-block.is-builtin #src-save,
 #settings-modal .src-pane #src-info-block.is-builtin #src-import,
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
-#settings-modal .src-pane #src-info-block.is-builtin #src-mode-options,
+#settings-modal .src-pane #src-info-block.is-builtin .src-mode-wrap,
 #settings-modal .src-pane #src-info-block.is-builtin .src-state-wrap { display: none; }
 /* v0.14.11（v0.16.11 文案更新）：曲源树收起（未选中）时只隐藏曲源相关动作，全局按钮（添加曲源）始终可见；
    曲源总览块的「全部更新」独立在总览块右栏，不受这两态影响 */
-#settings-modal .src-pane #src-info-block.no-selection #src-mode-options,
+#settings-modal .src-pane #src-info-block.no-selection .src-mode-wrap,
 #settings-modal .src-pane #src-info-block.no-selection #src-browse,
 #settings-modal .src-pane #src-info-block.no-selection #src-save,
 #settings-modal .src-pane #src-info-block.no-selection #src-import { display: none; }

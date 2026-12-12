@@ -2041,9 +2041,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-block.src-split.side-actions {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
-/* 块②左栏：曲源列表 + 点选后向下树形展开的详情（左侧竖线 + 缩进） */
+/* v0.22.7：块②右栏修改表单——按钮下方的一张浅底卡片（无旧树形竖线 / 缩进 / chevron） */
 #settings-modal .src-pane #src-form {
-  margin: 8px 0 0 10px; padding: 0 0 0 12px; border-left: 2px solid var(--divider);
+  margin: 10px 0 0; padding: 12px; border: 0.5px solid var(--divider); border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
 }
 #settings-modal .src-pane #src-detail-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
 #settings-modal .src-pane .sources-list { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
@@ -2124,16 +2125,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row {
   display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; width: 100%;
 }
-/* v0.14.9：树形展开/收缩 chevron —— 纯 ::before（不增 DOM、不动 .src-row > strong + .src-state 结构）。
-   未展开 ▸、展开（.active）旋转 90° 成 ▾ 并染主色，150ms ease-out。 */
-#settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row::before {
-  content: '▸'; flex: none; width: 14px; text-align: center; font-size: 14px; line-height: 1;
-  color: var(--text-muted); transform: rotate(0deg);
-  transition: transform .15s ease-out, color .15s ease-out;
-}
-#settings-modal .src-pane .sources-list .settings-tab.src-item.active > .src-row::before {
-  transform: rotate(90deg); color: var(--primary);
-}
+/* v0.22.7：去树形展开——曲源列表项不再显示 chevron ▸/▾，选中态仅靠底色 + 左侧主色竖条表达 */
 #settings-modal .src-pane .sources-list .settings-tab.src-item strong {
   flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: inherit;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

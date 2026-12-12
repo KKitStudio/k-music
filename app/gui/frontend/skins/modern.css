@@ -784,7 +784,13 @@ html.skin-modern #settings-modal .src-block > .src-block-main{display:contents}
 html.skin-modern #settings-modal .src-block-main > h4{grid-column:1;grid-row:1;align-self:center;margin:0}
 html.skin-modern #settings-modal .src-block-main > *:not(h4){grid-column:1/-1}
 html.skin-modern #settings-modal .src-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;margin:0}
-html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:1/-1;grid-row:auto;justify-self:end;margin-top:4px}
+/* v0.22.7：曲源列表块——左栏列表、右栏「按钮 + 修改表单」；右栏加宽到 340px 容纳完整表单。
+   src-block-main 的 h4/汇总/列表强制落左栏第 1 列；右栏跨行铺满、顶部对齐。 */
+html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto 1fr;column-gap:16px}
+html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
+html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:stretch;align-self:start;margin-top:0;
+  display:flex;flex-direction:column;align-items:stretch;gap:0}
+html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start;gap:8px}
 html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
 /* v0.22.3：插件右栏三态分段沿用 #settings-modal .seg 同款几何（padding 5 / gap 4 / 13px），不套 100px 按钮宽。 */
 html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap}
@@ -952,7 +958,7 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-o
 html.skin-modern #settings-modal #src-overview-block .src-block-actions{grid-column:2;grid-row:1;align-self:center;justify-self:end;display:flex;align-items:center;gap:16px;margin:0}
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .md-btn{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #src-info-block .src-block-main > h4{grid-column:1;grid-row:1;align-self:center;margin:0}
+html.skin-modern #settings-modal #src-info-block .src-block-main > h4{grid-column:1;grid-row:1;align-self:start;margin:0}
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
 /* 曲库页删名称标签后：名称行输入框在右栏（actions 列），main 列留空以维持两列骨架；
    v0.21.36：右栏控件起点对齐界面页 ctrl 列（gap 14px 同源，不再 justify-self:end 拉到行尾）。 */
@@ -993,6 +999,10 @@ html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content
   html.skin-modern #settings-modal .plugin-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{grid-template-columns:minmax(0,1fr)}
+  /* v0.22.7：窄屏曲源列表回退单栏——列表在上、右栏按钮+表单在下 */
+  html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr)}
+  html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1}
+  html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:1;grid-row:auto;margin-top:8px}
   html.skin-modern #settings-modal .plugin-block-head,
   html.skin-modern #settings-modal .plugin-block-main,
   html.skin-modern #settings-modal .plugin-block-actions{grid-column:1;grid-row:auto}

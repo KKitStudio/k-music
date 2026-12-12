@@ -459,6 +459,39 @@
     </div>
   </div>
 
+  <!-- v0.22.6：添加曲源独立窗口（由设置→曲源总览「曲源操作」行的「添加曲源」按钮打开）。
+       与设置页曲源列表详情表单用两套 id（add-src-* / src-*），互不干扰；风格沿用现有 modal。 -->
+  <div class="modal-mask" id="sources-modal" hidden>
+    <div class="modal source-add-modal">
+      <h3 data-i18n="sources.add_title">添加曲源</h3>
+      <p class="modal-hint">选择一个本地歌曲目录，系统会自动检测它是否是网易云曲库。</p>
+      <label for="add-src-name">名称</label>
+      <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
+      <label for="add-src-path">曲源目录</label>
+      <div class="directory-picker">
+        <input id="add-src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
+        <button id="add-src-browse" class="md-btn" type="button">浏览…</button>
+      </div>
+      <div id="add-src-probe" class="ncm-status"></div>
+      <label class="copy-opt"><input type="checkbox" id="add-src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
+      <div id="add-src-mode-options" class="scheme-options imp-options">
+        <label class="imp-option">
+          <input type="radio" name="add-src-mode" value="copy" checked />
+          <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span><span class="imp-option-desc">保留源文件，把副本加入曲库</span></span>
+        </label>
+        <label class="imp-option">
+          <input type="radio" name="add-src-mode" value="move" />
+          <span class="imp-option-body"><span class="imp-option-title">移动</span><span class="imp-option-desc">源文件移入曲库，原位置不再保留</span></span>
+        </label>
+      </div>
+      <label class="copy-opt"><input type="checkbox" id="add-src-enabled" checked /> 启用此曲源</label>
+      <div class="modal-actions">
+        <button id="add-src-cancel" class="md-btn" type="button">取消</button>
+        <button id="add-src-save" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 初始化向导（首次启动 / 曲库被移除时）
        NCM 工具是条件步骤：仅当所选来源/曲库被判为网易云曲库、或探测到 .ncm 文件时才进入
        （由 renderWizStep 动态编排步骤，故步骤标题不再写死编号）。 -->
@@ -751,6 +784,37 @@
           </div>
         </div>
       </div>
+
+      <!-- v0.22.6：歌曲筛选设置从曲源页迁入曲库页（阈值作用于导入/复制入库，语义归属曲库）。
+           v0.22.4 两档阈值改三态 seg（不限 / 500KB / 1MB、不限 / 30秒 / 1分钟）。 -->
+      <div class="settings-section src-pane-block src-block" id="src-filter-block">
+        <div class="src-block-main">
+          <h4>歌曲筛选设置</h4>
+          <div class="filter-row">
+            <span class="src-label">歌曲大小下限</span>
+            <div class="filter-ctrl">
+              <div class="seg" id="filter-size-seg" role="group" aria-label="歌曲大小下限">
+                <span class="seg-indicator" aria-hidden="true"></span>
+                <button class="seg-btn" type="button" data-size="0" aria-pressed="false">不限</button>
+                <button class="seg-btn" type="button" data-size="500" aria-pressed="true">500KB</button>
+                <button class="seg-btn" type="button" data-size="1024" aria-pressed="false">1MB</button>
+              </div>
+            </div>
+          </div>
+          <div class="filter-row">
+            <span class="src-label">时长下限</span>
+            <div class="filter-ctrl">
+              <div class="seg" id="filter-duration-seg" role="group" aria-label="时长下限">
+                <span class="seg-indicator" aria-hidden="true"></span>
+                <button class="seg-btn" type="button" data-duration="0" aria-pressed="false">不限</button>
+                <button class="seg-btn" type="button" data-duration="30" aria-pressed="true">30秒</button>
+                <button class="seg-btn" type="button" data-duration="60" aria-pressed="false">1分钟</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- v0.20.1：「应用」按钮移除；v0.22.4 改点档即存（core.js 绑定，复用 syncSegGroup）。 -->
+      </div>
           </div><!-- /pane: library -->
 
           <!-- v0.12.11：设置 → 曲源总览，不再弹独立窗口。B2 四块单栏纵向堆叠；C2 右侧详情直接可编辑 -->
@@ -758,39 +822,42 @@
 
             <!-- v0.21.24：曲源总览 + 曲源列表同框（共享一张卡片，中间分隔线），两 block id 与 .src-split 锚点保留。 -->
             <div class="src-workbench">
-            <!-- v0.21.34：曲源总览两列化——统计改竖排键值行、复选框各成行（标签列 200px 左、控件右），
-                 右栏按钮组与末行对齐（不再悬空）。 -->
+            <!-- v0.22.6：曲源总览改为行式——统计数字移入标题行右栏（与「全部更新」同一行），
+                 两行设置项：自动更新启用的曲源 / 曲源操作（添加曲源按钮，弹独立窗口）。
+                 曲源列表见下方独立块；src-* / ov-* id 全部保留作断言锚点。 -->
             <div class="settings-section src-pane-block src-block" id="src-overview-block">
               <div class="src-block-main">
                 <h4>曲源总览 <span class="src-tip" id="ov-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" tabindex="0" aria-label="说明" aria-describedby="ov-tip-desc">?</span><span class="tip-sr" id="ov-tip-desc" role="tooltip">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span></h4>
                 <div class="appearance-block">
-                  <div class="ap-label">曲源统计</div>
-                  <div class="src-overview-stats">
-                    <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
-                    <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
-                    <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
-                  </div>
-                </div>
-                <div class="appearance-block">
-                  <div class="ap-label">自动更新启用的曲源</div>
+                  <div class="ap-label" data-i18n="sources.auto_update">自动更新启用的曲源</div>
                   <div class="seg spin-seg" id="ov-auto-update-seg" role="group" aria-label="自动更新启用的曲源">
                     <span class="seg-indicator" aria-hidden="true"></span>
                     <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
                     <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
                   </div>
                 </div>
+                <div class="appearance-block">
+                  <div class="ap-label" data-i18n="sources.operations">曲源操作</div>
+                  <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
+                </div>
               </div>
               <div class="src-block-actions">
-                <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动）。
-                     v0.21.36：「全量扫描」移入设置→曲库（作用对象是本地曲库文件）。 -->
+                <!-- v0.22.6：统计数字与「全部更新」同置标题行右栏；「添加曲源」已移至「曲源操作」行并弹独立窗口。 -->
+                <div class="src-overview-stats">
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
+                </div>
                 <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
               </div>
             </div>
 
-            <!-- v0.16.11：曲源信息——左栏 summary + 列表 + 点选树形展开详情（含导入方式）；
-                 右栏：添加曲源 + 保存/更新/删除。.src-split 保留作断言锚点；src-*/ov-* id 一律不变。 -->
+            <!-- v0.22.6：曲源列表——「曲源操作」行之后的独立项，标题正名「曲源列表」，
+                 左栏 summary + 列表 + 点选树形展开详情（含导入方式）；右栏保存/更新/删除。
+                 .src-split 保留作断言锚点；src-*/ov-* id 一律不变。 -->
             <div class="settings-section src-pane-block src-block src-split" id="src-info-block">
               <div class="src-block-main">
+                <h4 data-i18n="sources.list_title">曲源列表</h4>
                 <!-- v0.16.2：汇总行仅作操作反馈，空闲态隐藏；由 renderSourceSummary() 控制显隐与 2.5s 自动收起 -->
                 <span id="ov-summary" class="ov-summary" hidden>已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
@@ -825,10 +892,7 @@
                 </div>
               </div>
               <div class="src-block-actions">
-                <!-- 全局按钮：始终可见，不受 no-selection / is-builtin 隐藏（那两态只隐藏下面的曲源相关动作） -->
-                <div class="ov-toolbar src-global-actions">
-                  <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
-                </div>
+                <!-- v0.22.6：「添加曲源」已移至总览块「曲源操作」行（弹独立窗口），此处只留选中曲源的动作 -->
                 <div class="modal-actions src-actions">
                   <button id="src-save" class="md-btn" type="button">保存设置</button>
                   <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新曲源</button>
@@ -837,36 +901,6 @@
               </div>
             </div>
             </div><!-- /src-workbench -->
-
-            <!-- 2. 歌曲筛选设置：v0.22.4 两档阈值改三态 seg（不限 / 500KB / 1MB、不限 / 30秒 / 1分钟）。 -->
-            <div class="settings-section src-pane-block src-block" id="src-filter-block">
-              <div class="src-block-main">
-                <h4>歌曲筛选设置</h4>
-                <div class="filter-row">
-                  <span class="src-label">歌曲大小下限</span>
-                  <div class="filter-ctrl">
-                    <div class="seg" id="filter-size-seg" role="group" aria-label="歌曲大小下限">
-                      <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn" type="button" data-size="0" aria-pressed="false">不限</button>
-                      <button class="seg-btn" type="button" data-size="500" aria-pressed="true">500KB</button>
-                      <button class="seg-btn" type="button" data-size="1024" aria-pressed="false">1MB</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="filter-row">
-                  <span class="src-label">时长下限</span>
-                  <div class="filter-ctrl">
-                    <div class="seg" id="filter-duration-seg" role="group" aria-label="时长下限">
-                      <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn" type="button" data-duration="0" aria-pressed="false">不限</button>
-                      <button class="seg-btn" type="button" data-duration="30" aria-pressed="true">30秒</button>
-                      <button class="seg-btn" type="button" data-duration="60" aria-pressed="false">1分钟</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <!-- v0.20.1：「应用」按钮移除；v0.22.4 改点档即存（core.js 绑定，复用 syncSegGroup）。 -->
-            </div>
 
             <!-- 3. 待处理重复（v0.22.1 由「导入状态」改名并正名；空态整块隐藏，有组才出现） -->
             <div class="settings-section src-pane-block src-block" id="src-dup-section" hidden>

@@ -948,7 +948,11 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block > .ap-lab
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-opt{
   grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #src-overview-block .src-block-actions{align-self:end}
+/* v0.22.6：统计数字移入标题行右栏，与「全部更新」同一行；「曲源操作」行的添加按钮随 ap-label 落 ctrl 列。 */
+html.skin-modern #settings-modal #src-overview-block .src-block-actions{grid-column:2;grid-row:1;align-self:center;justify-self:end;display:flex;align-items:center;gap:16px;margin:0}
+html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
+html.skin-modern #settings-modal #src-overview-block .appearance-block > .md-btn{grid-area:ctrl;justify-self:start}
+html.skin-modern #settings-modal #src-info-block .src-block-main > h4{grid-column:1;grid-row:1;align-self:center;margin:0}
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
 /* 曲库页删名称标签后：名称行输入框在右栏（actions 列），main 列留空以维持两列骨架；
    v0.21.36：右栏控件起点对齐界面页 ctrl 列（gap 14px 同源，不再 justify-self:end 拉到行尾）。 */
@@ -958,6 +962,8 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
 @media (min-width:1001px){
   html.skin-modern #settings-modal .src-block,
   html.skin-modern #settings-modal .plugin-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
+  /* v0.22.6：总览块右栏统计+按钮需宽于通用 116px，改按内容宽度自适应 */
+  html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) auto}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{display:grid;grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px;align-items:start}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}

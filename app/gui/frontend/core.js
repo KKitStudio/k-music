@@ -1661,7 +1661,7 @@ window.addEventListener('resize', () => {
 })();
 
 // v0.21.34：内容区空白处拖动滚动（手机式）——设置内容栏与四张歌曲表共用。
-// 移动 <4px 视为点击不拦截；拖动期间禁选中文本；松手按末速指数衰减惯性（约 300ms）。
+// 移动 <4px 视为点击不拦截；拖动期间禁选中文本；v0.22.6 起松手即停（无惯性续滚）。
 // 滚动条区域由 dragOnScrollbar 在窗口拖动委托里先行排除，本函数不再处理。
 // v0.21.35 行模式（四张歌曲表容器）：行/单元格占满整行宽，按下必然落在行上——
 // 竖向位移主导时接管滚动、横向位移主导时放行给原生文字选择；已选文字不接管；
@@ -1719,9 +1719,6 @@ function initDragScroll(container, opts) {
       }
     }
     container.scrollTop = drag.top - dy;
-    drag.lastDy = dy - (drag.prevDy || 0);
-    drag.prevDy = dy;
-    drag.lastT = performance.now();
   });
   const finish = (e) => {
     if (!drag || (e && e.pointerId !== drag.id)) return;
@@ -1747,21 +1744,7 @@ function initDragScroll(container, opts) {
       container.addEventListener('click', stopOnce, true);
       container.addEventListener('dblclick', stopOnce, true);
     }
-    // 惯性：按最后两帧速度指数衰减，约 300ms 收尾（rAF 仅在惯性期间存在）。
-    const now = performance.now();
-    const dt = Math.max(1, now - (d.lastT || now - 16));
-    let v = -(d.lastDy || 0) / dt;   // px/ms，方向与拖动相反（松手继续滑）
-    if (!isFinite(v) || Math.abs(v) < 0.05) return;
-    let last = now;
-    const decay = () => {
-      const t = performance.now();
-      const ms = Math.min(32, t - last);
-      last = t;
-      container.scrollTop += v * ms;
-      v *= Math.pow(0.92, ms);       // 每毫秒衰减到 92%
-      if (Math.abs(v) > 0.01) requestAnimationFrame(decay);
-    };
-    requestAnimationFrame(decay);
+    // v0.22.6：关闭手机式惯性——离手即停，不做末速指数衰减续滚（拖动期滚动照常生效）。
   };
   container.addEventListener('pointerup', finish);
   container.addEventListener('pointercancel', finish);
@@ -5913,7 +5896,7 @@ function renderImportPrefs() {
       state.importPrefs.minSizeKb = Number(data.min_size_kb);
       state.importPrefs.minDurationSec = Number(data.min_duration_sec);
       renderImportPrefs();
-      flashSaved($('filter-size-seg'));
+      // v0.22.6：删行内 flashSaved（挂 .filter-ctrl 会撑高 seg 且只提示大小档）；统一用全局 toast。
       setHintOk('歌曲筛选设置已保存');
     } finally { filterSaving = false; }
   };
@@ -6005,7 +5988,38 @@ function flashSaved(el, msg) {
   tag._timer = setTimeout(() => tag.classList.remove('is-on'), 800);
 }
 
-/** v0.21.24：进入设置页内嵌「新增曲源」态（原独立弹窗已收敛）。 */
+/** v0.22.6：恢复「添加曲源」独立窗口——重置 add-src-* 表单后显示，焦点落名称输入。
+ *  与设置页详情表单 src-* 用两套 id，互不干扰；历史 v0.12.11 实现，风格沿用现有 modal。 */
+function openSourceAddModal() {
+  $('add-src-name').value = '';
+  $('add-src-path').value = '';
+  $('add-src-netease').checked = false;
+  $('add-src-enabled').checked = true;
+  $('add-src-probe').textContent = '';
+  document.querySelectorAll('input[name="add-src-mode"]').forEach((r) => { r.checked = r.value === 'copy'; });
+  syncSourceModeUI('add-src');
+  $('sources-modal').hidden = false;
+  $('add-src-name').focus();
+}
+function closeSourceAddModal() { $('sources-modal').hidden = true; }
+
+/** 独立窗口「添加曲源」：POST /api/sources，成功后关闭窗口、选中新曲源并刷新列表。 */
+async function saveAddSource() {
+  const payload = await sourcePayload('add-src');
+  if (!payload) return;
+  const { data } = await api('/api/sources', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
+  state.sources = data.sources || state.sources;
+  state.sourcesCurrentId = (data.source && data.source.id) || '';
+  closeSourceAddModal();
+  setHintOk(data.duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
+  renderSourcesList(); renderSourceForm();
+  if (state.activeTab === 'sources') loadSourceGroups();
+}
+
+/** 保留：设置页内嵌「新增曲源」态（v0.22.6 起新增改由独立窗口，此函数仅兼容既有断言）。 */
 function enterSourceCreate() {
   state.srcCreating = true;
   state.sourcesCurrentId = '';
@@ -6517,8 +6531,25 @@ async function loadSourcesDuplicates() {
   renderDuplicateGroups(list, $('src-dup-groups'));
 }
 
-// ---------- v0.21.24：添加曲源已收敛为设置页内嵌表单，独立弹窗绑定全部移除 ----------
-$('sources-add').addEventListener('click', enterSourceCreate);
+// ---------- v0.22.6：添加曲源恢复独立窗口（与详情表单 src-* 两套 id）----------
+$('sources-add').addEventListener('click', openSourceAddModal);
+$('sources-close') && $('sources-close').addEventListener('click', closeSourceAddModal);
+$('add-src-cancel').addEventListener('click', closeSourceAddModal);
+$('add-src-browse').addEventListener('click', () => pickSourceDir('add-src'));
+$('add-src-netease').addEventListener('change', () => syncSourceModeUI('add-src'));
+document.querySelectorAll('input[name="add-src-mode"]').forEach((r) =>
+  r.addEventListener('change', () => syncSourceOptionState('add-src')));
+$('add-src-path').addEventListener('blur', async () => {
+  const p = $('add-src-path').value.trim();
+  if (!p) return;
+  const probe = await probeSourceDir(p, true, 'add-src');
+  if (probe) {
+    $('add-src-netease').checked = !!probe.is_netease;
+    if (!$('add-src-name').value.trim()) $('add-src-name').value = probe.suggested_name || '';
+    syncSourceModeUI('add-src');
+  }
+});
+$('add-src-save').addEventListener('click', saveAddSource);
 
 $('src-browse').addEventListener('click', () => pickSourceDir('src'));
 $('src-netease').addEventListener('change', () => syncSourceModeUI('src'));

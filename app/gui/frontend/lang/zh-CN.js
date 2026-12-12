@@ -18,6 +18,12 @@
     'sources.btn': '曲源',
     'sources.title': '曲源',
     'sources.add': '添加曲源',
+    // v0.22.6：曲源总览行式重排——「曲源操作」「曲源列表」「自动更新启用的曲源」与独立添加窗口标题补 key；
+    //           独立窗口 title 复用历史 sources.add_title（v0.21.24 删除、本轮恢复）。
+    'sources.add_title': '添加曲源',
+    'sources.auto_update': '自动更新启用的曲源',
+    'sources.operations': '曲源操作',
+    'sources.list_title': '曲源列表',
     // v0.22.1：sources.duplicates（待处理重复 h5）随导入状态块改名正名删除，i18n 49→48。
     // v0.16.0：插件化后引导改为「安装插件」语义（原 sources.ncm / sources.ncm_not_ready 随曲源旧 NCM 块移除而删除）
     'sources.ncm_guide_title': '检测到网易云加密歌曲',

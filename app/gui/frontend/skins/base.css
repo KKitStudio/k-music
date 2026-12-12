@@ -1092,6 +1092,12 @@ body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
 .modal-hint { font-size: 12px; color: var(--text-soft); margin: 0 0 12px; line-height: 1.55; }
 .library-dir-modal { width: min(480px, calc(100vw - 32px)); }
 .library-dir-modal label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
+/* v0.22.6：添加曲源独立窗口（沿用 library-dir-modal 的简洁风格，宽版容纳导入方式卡片） */
+.source-add-modal { width: min(500px, calc(100vw - 32px)); }
+.source-add-modal label:not(.copy-opt):not(.imp-option) { display: block; margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
+.source-add-modal label.copy-opt { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--text); }
+.source-add-modal .scheme-options { margin-top: 12px; }
+.source-add-modal .ncm-status:empty { display: none; }
 /* 目录输入框：提升为全局统一（原先只覆盖 library-dir / settings，初始化向导 4 个输入框漏样式）。
    更具体的 #settings-modal / .import-modal 规则在后面，优先级更高，仍各自生效。 */
 .directory-picker { display: flex; align-items: center; gap: 8px; }

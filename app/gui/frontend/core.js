@@ -6119,9 +6119,10 @@ function openSourceAddModal() {
   $('add-src-netease').checked = false;
   $('add-src-enabled').checked = true;
   $('add-src-probe').textContent = '';
-  document.querySelectorAll('input[name="add-src-mode"]').forEach((r) => { r.checked = r.value === 'copy'; });
-  syncSourceModeUI('add-src');
   $('sources-modal').hidden = false;
+  // v0.22.10：seg 自身持状态；先显示窗口再回显，指示块才可量到有效宽度。
+  setSourceMode('add-src', 'copy');
+  syncSourceModeUI('add-src');
   $('add-src-name').focus();
 }
 function closeSourceAddModal() { $('sources-modal').hidden = true; }
@@ -6157,7 +6158,7 @@ function enterSourceCreate() {
   $('src-netease').checked = false;
   $('src-enabled').checked = true;
   $('src-probe').textContent = '';
-  document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.checked = r.value === 'copy'; });
+  setSourceMode('src', 'copy');
   syncSourceModeUI('src');
   syncSrcBlockLayout();
   $('src-name').focus();
@@ -6385,7 +6386,9 @@ function setSourceFormReadonly(ro) {
     const el = $(id);
     if (el) el.disabled = ro;
   });
-  document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.disabled = ro; });
+  // v0.22.10：导入方式为两态 .seg，禁用整组按钮；网易云强制复制由 syncSourceModeUI 单独处理。
+  const modeSeg = sourceModeSeg('src');
+  if (modeSeg) modeSeg.querySelectorAll('.seg-btn').forEach((b) => { b.disabled = ro; });
 }
 
 /** 右侧详情：真实曲源可编辑；内置「本地曲库」只展示只读信息，不提供任何写操作。 */
@@ -6409,35 +6412,47 @@ function renderSourceForm() {
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
   $('src-netease').checked = builtin ? false : !!s.is_netease;
   $('src-enabled').checked = builtin ? true : !!s.enabled;
-  document.querySelectorAll('input[name="src-mode"]').forEach((r) => {
-    r.checked = builtin ? r.value === 'copy' : r.value === (s.mode || 'copy');
-  });
+  setSourceMode('src', builtin ? 'copy' : (s.mode || 'copy'));
   $('src-probe').textContent = '';
   if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); return; }
   syncSourceModeUI('src');
   syncSrcBlockLayout();
 }
 
-/** 复制 / 移动卡片状态：网易云来源强制复制并禁用「移动」。p = 'src'（详情）/ 'add-src'（添加窗口）。 */
-function syncSourceModeUI(p) {
-  const prefix = p || 'src';
-  const forced = $(prefix + '-netease').checked;
-  document.querySelectorAll(`input[name="${prefix}-mode"]`).forEach((r) => {
-    r.disabled = forced && r.value === 'move';
-    if (r.disabled) r.checked = false;
+/** v0.22.10：复制 / 移动改为两态 .seg 直持状态（data-mode），不再有 hidden radio。
+ *  网易云来源强制复制并禁用「移动」；p = 'src'（详情）/ 'add-src'（添加窗口）。 */
+function sourceModeSeg(prefix) { return $(prefix + '-mode-options'); }
+function sourceModeValue(prefix) {
+  const seg = sourceModeSeg(prefix);
+  const active = seg && seg.querySelector('.seg-btn.active[data-mode]');
+  return active ? active.dataset.mode : 'copy';
+}
+/** 回显 seg 状态：active / aria-pressed 为唯一真相，后端 payload 从此处取 mode。 */
+function setSourceMode(prefix, mode) {
+  const seg = sourceModeSeg(prefix);
+  if (!seg) return;
+  seg.querySelectorAll('.seg-btn[data-mode]').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
   });
-  if (forced) {
-    const copy = document.querySelector(`input[name="${prefix}-mode"][value="copy"]`);
-    if (copy) copy.checked = true;
-  }
   syncSourceOptionState(prefix);
 }
-function syncSourceOptionState(p) {
+/** 指示块几何：面板隐藏时 offsetWidth=0，交给 activateSettingsTab 在可见时统一重算。 */
+function syncSourceOptionState(prefix) {
+  const seg = sourceModeSeg(prefix);
+  if (!seg || seg.offsetWidth <= 0) return;
+  syncSegIndicator(seg);
+}
+function syncSourceModeUI(p) {
   const prefix = p || 'src';
-  document.querySelectorAll(`#${prefix}-mode-options .imp-option`).forEach((label) => {
-    const input = label.querySelector('input[type="radio"]');
-    if (input) label.classList.toggle('is-checked', input.checked);
-  });
+  const forced = !!$(prefix + '-netease').checked;
+  const seg = sourceModeSeg(prefix);
+  if (!seg) return;
+  const move = seg.querySelector('.seg-btn[data-mode="move"]');
+  if (move) move.disabled = forced;
+  if (forced) setSourceMode(prefix, 'copy');
+  else syncSourceOptionState(prefix);
 }
 
 /** 只读探测：选目录 / 手填路径后自动得出「是否网易云曲库 / 是否有 .ncm」。
@@ -6515,12 +6530,12 @@ async function sourcePayload(prefix) {
     syncSourceModeUI('src');
   }
   const netease = $(prefix + '-netease').checked;
-  const modeInput = document.querySelector(`input[name="${prefix}-mode"]:checked`);
+  const mode = sourceModeValue(prefix);
   return {
     name: $(prefix + '-name').value.trim() || probe.suggested_name || '新来源',
     path,
     is_netease: netease,
-    mode: netease ? 'copy' : (modeInput ? modeInput.value : 'copy'),
+    mode: netease ? 'copy' : mode,
     enabled: $(prefix + '-enabled').checked,
   };
 }
@@ -6660,8 +6675,12 @@ $('sources-close') && $('sources-close').addEventListener('click', closeSourceAd
 $('add-src-cancel').addEventListener('click', closeSourceAddModal);
 $('add-src-browse').addEventListener('click', () => pickSourceDir('add-src'));
 $('add-src-netease').addEventListener('change', () => syncSourceModeUI('add-src'));
-document.querySelectorAll('input[name="add-src-mode"]').forEach((r) =>
-  r.addEventListener('change', () => syncSourceOptionState('add-src')));
+// v0.22.10：seg 点击即改自身状态（按钮 text 为标签、data-mode 为值，无隐藏输入框）。
+$('add-src-mode-options').addEventListener('click', (e) => {
+  const b = e.target.closest('.seg-btn[data-mode]');
+  if (!b || b.disabled) return;
+  setSourceMode('add-src', b.dataset.mode);
+});
 $('add-src-path').addEventListener('blur', async () => {
   const p = $('add-src-path').value.trim();
   if (!p) return;
@@ -6676,8 +6695,11 @@ $('add-src-save').addEventListener('click', saveAddSource);
 
 $('src-browse').addEventListener('click', () => pickSourceDir('src'));
 $('src-netease').addEventListener('change', () => syncSourceModeUI('src'));
-document.querySelectorAll('input[name="src-mode"]').forEach((r) =>
-  r.addEventListener('change', () => syncSourceOptionState('src')));
+$('src-mode-options').addEventListener('click', (e) => {
+  const b = e.target.closest('.seg-btn[data-mode]');
+  if (!b || b.disabled) return;
+  setSourceMode('src', b.dataset.mode);
+});
 $('src-path').addEventListener('blur', async () => {
   const p = $('src-path').value.trim();
   if (!p) return;

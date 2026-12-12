@@ -790,7 +790,7 @@ html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,
 html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
 html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:stretch;align-self:start;margin-top:0;
   display:flex;flex-direction:column;align-items:stretch;gap:0}
-html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start;gap:8px}
+html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-end;gap:8px;flex-direction:row;flex-wrap:nowrap}
 html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
 /* v0.22.3：插件右栏三态分段沿用 #settings-modal .seg 同款几何（padding 5 / gap 4 / 13px），不套 100px 按钮宽。 */
 html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap}

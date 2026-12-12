@@ -2056,10 +2056,23 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-block.src-split.side-actions {
   display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
 }
-/* v0.22.7：块②右栏修改表单——按钮下方的一张浅底卡片（无旧树形竖线 / 缩进 / chevron） */
+/* v0.22.10：块②右栏修改表单去卡片框——与页面同底色、无边框/无圆角/无内边距 */
 #settings-modal .src-pane #src-form {
-  margin: 10px 0 0; padding: 12px; border: 0.5px solid var(--divider); border-radius: 10px;
-  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  margin: 10px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+}
+/* v0.22.10：复制 / 移动两态分段——复用 .seg / .seg-indicator（实心块滑动），
+   两按钮等宽铺满；外层 id 保留作断言锚点，不再复用 .scheme-options 卡片样式。 */
+#settings-modal .src-pane #src-mode-options,
+.source-add-modal #add-src-mode-options {
+  display: flex; width: 100%; margin: 4px 0 0; gap: 4px;
+}
+#settings-modal .src-pane #src-mode-options .seg-btn,
+.source-add-modal #add-src-mode-options .seg-btn {
+  flex: 1 1 0; min-width: 0; padding: 7px 8px; text-align: center; white-space: nowrap;
+}
+#settings-modal .src-pane #src-mode-options .seg-btn:disabled,
+.source-add-modal #add-src-mode-options .seg-btn:disabled {
+  opacity: .45; cursor: not-allowed;
 }
 #settings-modal .src-pane #src-detail-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--text); }
 #settings-modal .src-pane .sources-list { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
@@ -2077,6 +2090,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .src-pane #src-probe { margin-top: 10px; font-size: 12px; line-height: 1.5; }
 #settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
+/* v0.22.10：曲源列表右栏三个动作按钮（删除 / 保存 / 更新）始终横排一行，各 100×38px */
+#settings-modal .src-pane #src-info-block .src-actions { flex-direction: row; flex-wrap: nowrap; justify-content: flex-end; gap: 8px; }
 /* v0.14.6：空态提示紧凑纯文字（无背景、无边框、左对齐）；v0.14.8 起也用于块②未选中时的占位。 */
 #settings-modal .src-pane .sources-empty {
   padding: 0; border: 0; border-radius: 0;
@@ -2114,25 +2129,17 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   #settings-modal .src-pane .sources-list { max-height: 24vh; }
 }
 
-/* ---------- v0.12.14：曲源信息列表 A1 简约紧凑行（与 .track-table 同口径，只追加覆盖） ----------
-   原先复用设置左侧导航的 .settings-tab 卡片（10px 圆角 / 11px 图标留白 / 三行文字块 / 实心高亮 / gap 4px），
-   视觉过重。这里用更高优先级把列表项压成连续单行：无圆角无间隙、1px 半透明下分隔线、
-   名称单行 ellipsis、右端状态圆点、hover 9% / 选中 18% 主色透明叠加 + 3px 竖条。
-   modern.css 经 @import 继承本段；选择器限定在 #settings-modal .src-pane .sources-list 内，
-   不影响设置左侧分类导航，也不改任何既有规则。 */
+/* ---------- v0.22.10：曲源列表去方块——连续信息行（与 .track-table 同口径） ----------
+   列表容器不再套一圈边框；每行仅保留 0.5px 分隔线（末行无），无圆角/无卡片底/
+   无整行描边；选中态改为轻量淡底 + 左侧 2px 主色竖条，不再有「方框套方框」。
+   modern.css 经 @import 继承本段，作用域仍限 #settings-modal .src-pane .sources-list。 */
 #settings-modal .src-pane .sources-list {
-  gap: 0;
-  border: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
-  border-radius: 0;
+  gap: 0; border: 0; border-radius: 0;
 }
-/* v0.14.4：空态时列表内只有 .sources-empty 圆角虚线框，去掉外层容器的直角边框，
-   避免「圆角外面还有个直角」双层边框；非空（含内置项）时保留直角边框包裹连续行。
-   modern.css 经 @import 继承；只针对直接子元素是空态提示的情况，不误伤右侧详情 #src-empty。 */
-#settings-modal .src-pane .sources-list:has(> .sources-empty) { border: 0; }
 #settings-modal .src-pane .sources-list .settings-tab.src-item {
   gap: 8px; padding: 7px 10px; min-height: 30px;
   border: 0; border-radius: 0; background: transparent; color: var(--text);
-  border-bottom: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
+  border-bottom: 0.5px solid color-mix(in srgb, var(--divider) 60%, transparent);
   box-shadow: none; text-align: left; line-height: 1.35;
   transition: background .12s, color .12s;
 }
@@ -2154,11 +2161,11 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .sources-list .settings-tab.src-item.is-builtin { box-shadow: none; }
 #settings-modal .src-pane .sources-list .src-state.st-builtin::before { background: var(--primary); }
 #settings-modal .src-pane .sources-list .settings-tab.src-item:hover {
-  background: color-mix(in srgb, var(--primary) 9%, transparent); color: var(--text);
+  background: color-mix(in srgb, var(--primary) 6%, transparent); color: var(--text);
 }
 #settings-modal .src-pane .sources-list .settings-tab.src-item.active {
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
-  color: var(--primary); box-shadow: inset 0 0 0 0.5px var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  color: var(--primary); box-shadow: inset 2px 0 0 var(--primary);
 }
 /* 窄屏下设置导航会隐藏 small，此处列表已无 small，仅需保证单行仍撑满 */
 @media (max-width: 780px) {

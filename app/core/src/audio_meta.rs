@@ -95,21 +95,60 @@ pub fn extract_cover(path: &Path) -> Option<Vec<u8>> {
     None
 }
 
-/// 质量层级启发式（用于升级判定 / 展示）：优先按位深，其次码率，最后格式。
+/// 质量层级启发式（用于升级判定 / 展示）：无损容器优先，高解析需 24bit 且 ≥96kHz；
+/// 有损格式只按码率分档，封顶 exhigh，不再冒充无损。
 pub fn quality_tier_of(meta: &AudioMeta) -> String {
-    if let Some(bd) = meta.bit_depth {
-        if bd >= 24 {
+    quality_tier_from_parts(&meta.format, meta.sample_rate, meta.bit_depth, meta.bitrate)
+}
+
+/// 纯函数版：供存量回填（只有 DB 列、无 AudioMeta 对象）复用，口径与 quality_tier_of 完全一致。
+/// 码率单位是 kbps（lofty audio_bitrate 的口径），采样率 Hz，位深 bit。
+pub fn quality_tier_from_parts(
+    format: &str,
+    sample_rate: Option<u32>,
+    bit_depth: Option<u8>,
+    bitrate: Option<u32>,
+) -> String {
+    let fmt = format.trim().to_ascii_lowercase();
+    let lossless_container = matches!(
+        fmt.as_str(),
+        "flac" | "alac" | "ape" | "wav" | "wave" | "aiff" | "aif" | "wv" | "wavpack"
+    );
+    // MP3/AAC/OGG 等 lofty 不给位深；有位深即视为无损（含 MP4 容器里的 ALAC）。
+    if lossless_container || bit_depth.is_some() {
+        // JAS Hi-Res Audio（PCM）口径：≥96kHz/24bit；24bit/44.1kHz 仍只算无损。
+        if bit_depth.unwrap_or(0) >= 24 && sample_rate.unwrap_or(0) >= 96_000 {
             return "hires".to_string();
         }
         return "lossless".to_string();
     }
-    if let Some(br) = meta.bitrate {
-        return match br {
-            0..=127 => "standard".to_string(),
-            128..=191 => "higher".to_string(),
-            192..=319 => "exhigh".to_string(),
-            _ => "lossless".to_string(),
-        };
+    match bitrate {
+        Some(br) if br < 128 => "standard".to_string(),
+        Some(br) if br < 192 => "higher".to_string(),
+        Some(_) => "exhigh".to_string(),
+        None => "standard".to_string(),
     }
-    meta.format.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quality_tier_from_parts as tier;
+
+    #[test]
+    fn quality_tier_uses_strict_hires_and_lossless_containers() {
+        assert_eq!(tier("flac", Some(96000), Some(24), Some(1411)), "hires");
+        assert_eq!(tier("flac", Some(192000), Some(24), None), "hires");
+        assert_eq!(tier("flac", Some(44100), Some(24), Some(1411)), "lossless");
+        assert_eq!(tier("flac", Some(44100), Some(16), None), "lossless");
+        assert_eq!(tier("m4a", Some(44100), Some(16), None), "lossless");
+    }
+
+    #[test]
+    fn quality_tier_never_labels_lossy_as_lossless() {
+        assert_eq!(tier("mp3", Some(44100), None, Some(320)), "exhigh");
+        assert_eq!(tier("mp3", Some(44100), None, Some(192)), "exhigh");
+        assert_eq!(tier("mp3", Some(44100), None, Some(128)), "higher");
+        assert_eq!(tier("mp3", Some(44100), None, Some(96)), "standard");
+        assert_eq!(tier("ogg", Some(44100), None, None), "standard");
+    }
 }

@@ -121,6 +121,7 @@ const state = {
   // v0.12.7：第 6 个视图「曲源」加入分视图选中态，避免跨页串详情。
   viewSelection: { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null },
   activeTab: 'library',
+  groupLoads: { albums: null, artists: null },
   // 播放列表（本地曲库内用户自建，local_id 体系）。
   playlists: [],
   currentPlaylist: null,
@@ -213,6 +214,24 @@ function syncTrackMarks() {
 // 兼容旧调用名（切歌等处沿用 syncPlayingMark）。
 function syncPlayingMark() { syncTrackMarks(); }
 
+// v0.22.8：tier 是后端内部 id（筛选 / 重复判定继续用 id），这里只做展示映射。
+const QUALITY_LABELS = {
+  hires: 'Hi-Res',
+  lossless: 'Lossless',
+  exhigh: 'HQ',
+  higher: '较高',
+  standard: '标准',
+};
+function qualityLabel(tier) {
+  const key = String(tier || '').trim();
+  return QUALITY_LABELS[key] || key;
+}
+// 后端 bitrate 已是 kbps（lofty audio_bitrate 口径），不要再除 1000。
+function fmtBitrate(kbps) {
+  const n = Number(kbps);
+  return n > 0 ? Math.round(n) + ' kbps' : '';
+}
+
 // 歌曲列表列定义（key → 表头文案 + 单元格渲染）。顺序即默认显示顺序。
 const COLUMN_DEFS = {
   name: {
@@ -224,9 +243,27 @@ const COLUMN_DEFS = {
       (t.has_lyrics ? '<span class="lyric-mark" title="有歌词">词</span>' : '') +
       `</div>`,
   },
-  artist: { label: '艺人', render: (t) => esc(t.artist) },
-  album: { label: '专辑', render: (t) => esc(t.album) },
-  quality_tier: { label: '音质', render: (t) => esc(t.quality_tier) },
+  artist: {
+    label: '艺人',
+    render: (t) => t.artist
+      ? `<span class="jump-text artist-text" data-jump="artist" data-value="${esc(t.artist)}" role="link" tabindex="0" title="双击查看这位歌手">${esc(t.artist)}</span>`
+      : '',
+  },
+  album: {
+    label: '专辑',
+    render: (t) => t.album
+      ? `<span class="jump-text album-text" data-jump="album" data-value="${esc(t.album)}" role="link" tabindex="0" title="双击查看这张专辑">${esc(t.album)}</span>`
+      : '',
+  },
+  quality_tier: {
+    label: '音质',
+    render: (t) => {
+      const label = qualityLabel(t.quality_tier);
+      return label
+        ? `<span class="quality-badge" title="${esc(label)}">${esc(label)}</span>`
+        : '';
+    },
+  },
   duration_ms: { label: '时长', render: (t) => fmtTime(t.duration_ms) },
   file_size: { label: '文件大小', render: (t) => fmtSize(t.file_size) },
   imported_at: { label: '导入时间', render: (t) => fmtDateTimeCell(t.imported_at) },
@@ -1791,6 +1828,7 @@ function initDragScroll(container, opts) {
     const t = findTrack(tr);
     if (t) selectTrack(t, tr);
   });
+  body.addEventListener('dblclick', handleJumpDblClick, true);
   body.addEventListener('dblclick', (e) => {
     const tr = findRow(e.target);
     if (!tr) return;
@@ -1804,6 +1842,58 @@ function initDragScroll(container, opts) {
     if (t) openTrackContextMenu(e, t, 'library', tr);
   });
 })();
+
+// v0.22.8：艺人 / 专辑文字双击跳到对应分组页；捕获阶段拦下，避免同时触发整行播放。
+function handleJumpDblClick(e) {
+  const el = e.target && e.target.closest ? e.target.closest('.jump-text[data-jump]') : null;
+  if (!el) return;
+  e.stopPropagation();
+  e.preventDefault();
+  openGroupFromTrack(el.dataset.jump === 'album' ? 'albums' : 'artists', el.dataset.value || '');
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target && e.target.closest ? e.target.closest('.jump-text[data-jump]') : null;
+  if (!el) return;
+  e.preventDefault();
+  openGroupFromTrack(el.dataset.jump === 'album' ? 'albums' : 'artists', el.dataset.value || '');
+});
+async function openGroupFromTrack(tab, name) {
+  if (!name || !String(name).trim()) return;
+  if (state.activeTab !== tab) switchTab(tab);
+  const pending = state.groupLoads[tab];
+  if (pending) await pending;
+  const list = tab === 'albums' ? state.albums : state.artists;
+  // 后端按整字段精确分组；多人合辑 / 空值匹配不到时静默 no-op。
+  if (!list || !list.some((x) => x.name === name)) return;
+  if (tab === 'albums') await selectAlbum(name);
+  else await selectArtist(name);
+}
+
+// v0.22.8：双击播放栏曲名 / 封面，在当前显示的列表里定位并高亮正在播放的歌曲；找不到则静默。
+function locateCurrentTrack() {
+  const pb = state.playback || {};
+  const id = Number((pb.queue || [])[pb.index]) || Number(state.current && state.current.local_id);
+  if (!id) return;
+  const box = $(VIEW_BOX[state.activeTab]);
+  if (!box) return;
+  const tr = box.querySelector('tr[data-id="' + id + '"]');
+  if (!tr) return;
+  const t = sourceTracks(state.activeTab).find((x) => Number(x.local_id) === id);
+  if (t) selectTrack(t, tr);
+  let sc = tr.parentElement;
+  while (sc && sc !== document.body && sc !== document.documentElement) {
+    const ov = window.getComputedStyle(sc).overflowY;
+    if (ov === 'auto' || ov === 'scroll') break;
+    sc = sc.parentElement;
+  }
+  if (sc && sc.clientHeight > 0) {
+    const delta = tr.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+    sc.scrollTop = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
+  } else if (tr.scrollIntoView) {
+    tr.scrollIntoView({ block: 'center' });
+  }
+}
 
 // ---------- v0.21.1 歌曲信息浮窗（鼠标悬停 / 键盘焦点共用同一张卡） ----------
 // 数据直接取内存中的 TrackView（local_id → 行对象 O(1) 命中），零新增 /api/track/:id 请求。
@@ -1868,13 +1958,14 @@ function initDragScroll(container, opts) {
     const cover = Number(t.local_id) > 0
       ? '<div class="thc-cover"><img src="/api/cover/' + Number(t.local_id) + '" alt="" /></div>'
       : '';
-    const quality = t.quality_tier && String(t.quality_tier).trim()
-      ? '<span class="thc-quality">' + esc(String(t.quality_tier)) + '</span>' : '';
+    const qLabel = qualityLabel(t.quality_tier);
+    const quality = qLabel
+      ? '<span class="thc-quality">' + esc(qLabel) + '</span>' : '';
     const specs = [
       specHtml('格式', t.format),
       specHtml('采样率', t.sample_rate ? t.sample_rate + ' Hz' : null),
       specHtml('位深', t.bit_depth ? t.bit_depth + ' bit' : null),
-      specHtml('码率', t.bitrate ? Math.round(t.bitrate / 1000) + ' kbps' : null),
+      specHtml('码率', fmtBitrate(t.bitrate)),
       specHtml('声道', t.channels),
       specHtml('时长', t.duration_ms ? fmtTime(t.duration_ms) : null),
       specHtml('流派', t.genre),
@@ -1882,7 +1973,7 @@ function initDragScroll(container, opts) {
     ].filter(Boolean).join('');
     const imported = fmtDateTimeFull(t.imported_at);
     const foot = imported
-      ? '<div class="thc-foot">导入 ' + esc(imported) + '</div>' : '';
+      ? '<div class="thc-foot">导入时间 ' + esc(imported) + '</div>' : '';
     return cover +
       '<div class="thc-main">' +
         '<div class="thc-title">' + name + quality + '</div>' +
@@ -3018,6 +3109,25 @@ function setNowPlayingTitle(text, id) {
   setupNowPlayingMarquee();
   setupNpLyricMarquee();
 }
+
+// v0.22.8：播放栏曲名 / 封面双击（或 Enter）定位当前列表；节点每次切曲重建，故委托在 .player-info。
+(function initPlayerLocate() {
+  const info = document.querySelector('.player-info');
+  if (!info) return;
+  info.addEventListener('dblclick', (e) => {
+    const el = e.target && e.target.closest ? e.target.closest('#now-playing, #np-cover') : null;
+    if (!el) return;
+    e.preventDefault();
+    locateCurrentTrack();
+  });
+  info.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target && e.target.closest ? e.target.closest('#now-playing, #np-cover') : null;
+    if (!el) return;
+    e.preventDefault();
+    locateCurrentTrack();
+  });
+})();
 
 function playCurrent() {
   const pb = state.playback;
@@ -4201,7 +4311,7 @@ function dupAttrsHtml(m) {
     ['格式', m.format ? String(m.format).toUpperCase() : ''],
     ['采样率', m.sample_rate ? (Number(m.sample_rate) / 1000).toFixed(1) + ' kHz' : ''],
     ['位深', m.bit_depth ? m.bit_depth + ' bit' : ''],
-    ['码率', m.bitrate ? Math.round(Number(m.bitrate) / 1000) + ' kbps' : ''],
+    ['码率', fmtBitrate(m.bitrate)],
     ['大小', (m.file_size || m.size) ? fmtSize(m.file_size || m.size) : ''],
     // v0.14.0：不同质量版本需展示「位置 + 名称 + 大小」供用户选留哪个。
     ['位置', m.file_path || m.source || ''],
@@ -4535,8 +4645,8 @@ function switchTab(tab) {
     loadPlaylists();
     if (state.currentPlaylist) loadPlaylistTracks(state.currentPlaylist.id);
   }
-  if (tab === 'albums') loadAlbums();
-  if (tab === 'artists') loadArtists();
+  if (tab === 'albums') state.groupLoads.albums = loadAlbums();
+  if (tab === 'artists') state.groupLoads.artists = loadArtists();
   // v0.12.7：曲源页复用「二级分组 + 三级曲目」骨架，进入时按归属重新分组。
   if (tab === 'sources') loadSourceGroups();
   // #33：进入收藏视图先同步按当前缓存重绘，再异步取权威集合。不能只等 loadFavorites()，
@@ -4999,6 +5109,10 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
   });
   html += '</tbody></table>';
   box.innerHTML = html;
+  if (!box.dataset.jumpBound) {
+    box.addEventListener('dblclick', handleJumpDblClick, true);
+    box.dataset.jumpBound = '1';
+  }
   syncHoverRows();
   setupColumnResize(box.querySelector('.track-table'));
   box.querySelectorAll('tr[data-id]').forEach((tr) => {

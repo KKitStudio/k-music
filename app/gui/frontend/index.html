@@ -360,9 +360,9 @@
   <footer class="player">
     <div class="player-info">
       <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
-      <div class="cover np-cover" id="np-cover"><span class="np-fallback" aria-hidden="true">♫</span></div>
+      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true">♫</span></div>
       <!-- v0.19.8：首行独立 .np-title 供超宽跑马灯测量；两行 .np-lyric 各含内层 .np-lyric-scroll/.np-lyric-text，供当前句跑马灯（内层滚动、外层淡入）。 -->
-      <div class="now-playing" id="now-playing"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span><span class="np-lyric np-lyric-next"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span></div>
+      <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span><span class="np-lyric np-lyric-next"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">

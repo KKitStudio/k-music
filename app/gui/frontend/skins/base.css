@@ -558,6 +558,18 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 /* v0.21.37：歌名悬停高亮（主色），提示该列文本可交互；行背景 hover（9% 主色）不变。 */
 .track-table tbody tr:hover .name-text { color: var(--primary); }
 .track-table tbody tr.selected:hover .name-text { color: var(--primary); }
+/* v0.22.8：艺人 / 专辑文字与歌名同款主色 hover，提示可双击跳转（空白区仍只播放）。 */
+.jump-text { cursor: pointer; }
+.track-table tbody tr:hover .jump-text { color: var(--primary); }
+.track-table tbody tr.selected:hover .jump-text { color: var(--primary); }
+/* v0.22.8：音质短徽章，全称放 title；沿用悬浮卡令牌语言。 */
+.quality-badge {
+  display: inline-block; max-width: 100%; padding: 0 5px;
+  border-radius: 999px; background: var(--primary-soft);
+  color: color-mix(in srgb, var(--primary-dark) 82%, #000);
+  font-size: 11px; font-weight: 600; line-height: 1.6;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* 正在播放：主题色实心音符（仅当前曲目，暂停时仍显示）。 */
 .play-mark {
@@ -753,6 +765,9 @@ body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
    v0.21.9：第三行显示下一句；两行共用 .np-lyric 与 150ms 淡入。
    v0.21.24：当前句超宽跑马灯（内层 scroll 平移，外层淡入不冲突）；两行视觉分层——当前句正常、下一句更淡更小 + › 前缀。 */
 .now-playing .np-title { justify-self: start; }
+/* v0.22.8：播放栏曲名 / 封面可双击定位，键盘同效；焦点环供 Tab 用户识别。 */
+.now-playing, #np-cover { cursor: pointer; }
+.now-playing:focus-visible, #np-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .now-playing .np-lyric {
   display: block; font-size: 11px; opacity: var(--np-lyric-alpha, .72);
   overflow: hidden; text-overflow: ellipsis;

@@ -1,4 +1,5 @@
 //! SQLite 存储（rusqlite，bundled）。对应 docs/03 §2 的表结构草案。
+use crate::audio_meta::quality_tier_from_parts;
 use crate::config::Config;
 use crate::Result;
 use anyhow::bail;
@@ -376,7 +377,64 @@ fn init_schema(conn: &Connection) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_dr_unavailable
              ON download_records(unavailable, status);",
     )?;
+    backfill_quality_tiers(conn)?;
     Ok(())
+}
+
+/// v0.22.8：一次性回填质量层级。旧启发式把 ≥320kbps 的有损文件标成 lossless、
+/// 把 24bit/44.1kHz 标成 hires；这里按当前口径用已存元数据重算，不读音频文件。
+/// 标记写在 library_meta('tier_v2')，每库只跑一次；触发的 lib_rev 自增是预期的一次性写。
+pub fn backfill_quality_tiers(conn: &Connection) -> Result<usize> {
+    let done: Option<i64> = conn
+        .query_row(
+            "SELECT value FROM library_meta WHERE key='tier_v2'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if done.is_some() {
+        return Ok(0);
+    }
+    let rows: Vec<(i64, String, Option<i64>, Option<i64>, Option<i64>, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT local_id, COALESCE(format,''), sample_rate, bit_depth, bitrate,
+                    COALESCE(quality_tier,'')
+             FROM download_records
+             WHERE status='downloaded' AND file_path IS NOT NULL
+               AND (format IS NOT NULL OR sample_rate IS NOT NULL
+                    OR bit_depth IS NOT NULL OR bitrate IS NOT NULL)",
+        )?;
+        let collected = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        collected
+    };
+    let tx = conn.unchecked_transaction()?;
+    let mut update = tx.prepare(
+        "UPDATE download_records SET quality_tier=?1 WHERE local_id=?2",
+    )?;
+    let mut changed = 0usize;
+    for (id, format, sr, bd, br, old) in rows {
+        let tier = quality_tier_from_parts(
+            &format,
+            sr.map(|v| v as u32),
+            bd.map(|v| v as u8),
+            br.map(|v| v as u32),
+        );
+        if tier == old {
+            continue;
+        }
+        update.execute(params![tier, id])?;
+        changed += 1;
+    }
+    drop(update);
+    tx.execute(
+        "INSERT OR REPLACE INTO library_meta(key, value) VALUES('tier_v2', 1)",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(changed)
 }
 
 /// 写入一条本地扫描/导入记录，幂等：同一 file_path 已存在则仅更新音质元数据。
@@ -2203,6 +2261,39 @@ mod ncm_tests {
             [], |r| r.get(0),
         ).unwrap();
         assert_eq!(cnt, 2, "两个 size 各一条，重复写不新增");
+    }
+}
+
+#[cfg(test)]
+mod tier_backfill_tests {
+    use super::backfill_quality_tiers;
+    use rusqlite::Connection;
+
+    #[test]
+    fn quality_tier_backfill_recomputes_once() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE library_meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+             CREATE TABLE download_records(
+                 local_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 status TEXT, file_path TEXT, format TEXT,
+                 sample_rate INTEGER, bit_depth INTEGER, bitrate INTEGER,
+                 quality_tier TEXT);
+             INSERT INTO download_records(status,file_path,format,sample_rate,bit_depth,bitrate,quality_tier)
+                 VALUES('downloaded','a.mp3','mp3',44100,NULL,320,'lossless'),
+                       ('downloaded','b.flac','flac',44100,24,1411,'hires'),
+                       ('downloaded','c.flac','flac',96000,24,1411,'hires');",
+        ).unwrap();
+        assert_eq!(backfill_quality_tiers(&c).unwrap(), 2);
+        let got: Vec<String> = c
+            .prepare("SELECT quality_tier FROM download_records ORDER BY local_id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(got, vec!["exhigh", "lossless", "hires"]);
+        assert_eq!(backfill_quality_tiers(&c).unwrap(), 0, "标记后不再重复回填");
     }
 }
 

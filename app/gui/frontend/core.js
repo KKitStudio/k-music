@@ -231,6 +231,12 @@ function fmtBitrate(kbps) {
   const n = Number(kbps);
   return n > 0 ? Math.round(n) + ' kbps' : '';
 }
+// v0.22.9：采样率统一 kHz 无空格，整数不补 .0（44100 → 44.1kHz，48000 → 48kHz）。
+function fmtSampleRate(hz) {
+  const n = Number(hz);
+  if (!(n > 0)) return '';
+  return Number((n / 1000).toFixed(1)) + 'kHz';
+}
 
 // 歌曲列表列定义（key → 表头文案 + 单元格渲染）。顺序即默认显示顺序。
 const COLUMN_DEFS = {
@@ -1887,11 +1893,14 @@ function locateCurrentTrack() {
     if (ov === 'auto' || ov === 'scroll') break;
     sc = sc.parentElement;
   }
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   if (sc && sc.clientHeight > 0) {
     const delta = tr.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-    sc.scrollTop = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
+    const top = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
+    if (sc.scrollTo) sc.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+    else sc.scrollTop = top;
   } else if (tr.scrollIntoView) {
-    tr.scrollIntoView({ block: 'center' });
+    tr.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
   }
 }
 
@@ -1963,7 +1972,7 @@ function locateCurrentTrack() {
       ? '<span class="thc-quality">' + esc(qLabel) + '</span>' : '';
     const specs = [
       specHtml('格式', t.format),
-      specHtml('采样率', t.sample_rate ? t.sample_rate + ' Hz' : null),
+      specHtml('采样率', fmtSampleRate(t.sample_rate)),
       specHtml('位深', t.bit_depth ? t.bit_depth + ' bit' : null),
       specHtml('码率', fmtBitrate(t.bitrate)),
       specHtml('声道', t.channels),
@@ -4309,7 +4318,7 @@ async function refreshDuplicateBadge() {
 function dupAttrsHtml(m) {
   const rows = [
     ['格式', m.format ? String(m.format).toUpperCase() : ''],
-    ['采样率', m.sample_rate ? (Number(m.sample_rate) / 1000).toFixed(1) + ' kHz' : ''],
+    ['采样率', fmtSampleRate(m.sample_rate)],
     ['位深', m.bit_depth ? m.bit_depth + ' bit' : ''],
     ['码率', fmtBitrate(m.bitrate)],
     ['大小', (m.file_size || m.size) ? fmtSize(m.file_size || m.size) : ''],

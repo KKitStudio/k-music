@@ -72,7 +72,7 @@ html.skin-modern {
   --radius: 12px;
   --radius-lg: 16px;
   --rail-w: 236px;
-  --rail-head-h: 80px;
+  --rail-head-h: 72px;
   /* v0.12.2：曲库卡片右侧三枚维护图标的尺寸 / 间距 / 定位基准。
      无头 Edge 实测 brand 高 59px + padding-top 16 + gap 6 => 卡片 top=81px、高 46px。
      窄屏 @media 在文件后半段覆盖尺寸值，故基础值必须定义在 media 之前。 */
@@ -123,16 +123,16 @@ html.skin-modern .topbar {
   position: fixed; left: 0; top: 0; z-index: 32;
   width: var(--rail-w); height: var(--rail-head-h);
   display: flex; flex-direction: column; align-items: stretch;
-  justify-content: flex-start; gap: 6px; padding: 16px 12px 10px;
+  justify-content: flex-start; gap: 6px; padding: 12px 12px 8px;
   color: var(--rail-text); background: var(--rail);
   border-right: 0.5px solid var(--rail-line); box-shadow: none;
 }
 html.skin-modern .brand {
-  display: grid; grid-template-columns: 60px minmax(0, 1fr); grid-template-rows: 22px 20px 14px;
-  column-gap: 10px; align-items: center; flex: none;
+  display: grid; grid-template-columns: 50px minmax(0, 1fr); grid-template-rows: 22px 18px 12px;
+  column-gap: 10px; row-gap: 0; align-items: center; flex: none;
   font-family: var(--font-brand);
   font-size: 14px; font-weight: 650; letter-spacing: .02em;
-  white-space: nowrap; padding: 2px 0 7px;
+  white-space: nowrap; padding: 1px 0 5px;
 }
 /* v0.13.3：K 方块放大为 50×50 圆角 8px 正方形，上沿对齐「空谷 · K music」文字顶；
    内嵌 K 随方块放大为 40px 装饰字（不纳入文本四档字号），保留品牌手写体。
@@ -140,10 +140,10 @@ html.skin-modern .brand {
    height 需显式覆盖 classic.css 的 .brand::before{height:22px}。 */
 html.skin-modern .brand::before {
   content: "K"; grid-column: 1; grid-row: 1 / 4;
-  align-self: start; width: 60px; height: 60px; border-radius: 8px;
+  align-self: start; width: 50px; height: 50px; border-radius: 8px;
   background: var(--primary); color: var(--on-primary, #fcfcfc);
   -webkit-mask: none; mask: none;
-  display: grid; place-items: center; font: 700 46px/1 var(--font-brand);
+  display: grid; place-items: center; font: 700 40px/1 var(--font-brand);
 }
 html.skin-modern .brand-name {
   grid-column: 2; grid-row: 2; align-self: center;
@@ -169,17 +169,11 @@ html.skin-modern .status {
   position: fixed; left: 12px; bottom: calc(var(--player-h) - 16px);
   width: calc(var(--rail-w) - 24px); z-index: 31;
   font-size: 10px; line-height: 1.6; white-space: normal; opacity: 1;
-  padding: 10px; border-radius: var(--radius);
-  background: var(--rail-hover); border: 0.5px solid var(--rail-line);
   color: var(--rail-muted);
 }
-html.skin-modern .status::before {
-  content: "当前曲库"; display: block; margin-bottom: 4px;
-  font-size: 10px; font-weight: 650; letter-spacing: .16em; text-transform: uppercase;
-  color: var(--rail-text); opacity: .5;
-}
+html.skin-modern .status::before { content: none; }
 html.skin-modern .status-lib-row {
-  display: flex; align-items: center; gap: 6px; margin-bottom: 4px;
+  display: flex; align-items: center; gap: 6px; margin-bottom: 2px;
 }
 html.skin-modern .status-lib-row .lib-btn {
   width: 24px; height: 24px; flex: none; padding: 0; position: relative;
@@ -211,7 +205,7 @@ html.skin-modern .sidebar {
   width: var(--rail-w); height: auto; z-index: 30;
   /* 顶部 50px 让位给 fixed 的 .topbar-search（v0.12.3）；
      底部留给曲库状态块 + 版本/设置块，避免 Tab 与它们重叠。 */
-  padding: 50px 12px 136px; gap: 2px;
+  padding: 50px 12px 108px; gap: 2px;
   background: var(--rail); color: var(--rail-text);
   border: none; border-right: 0.5px solid var(--rail-line);
   border-radius: 0; box-shadow: none;
@@ -264,7 +258,7 @@ html.skin-modern .nav-history-btn {
 }
 html.skin-modern .nav-history-btn svg { width: 16px; height: 16px; display: block; }
 html.skin-modern .nav-history-btn:disabled {
-  color: var(--rail-muted); opacity: .35; cursor: default;
+  color: var(--rail-text); opacity: .6; cursor: default;
 }
 html.skin-modern .nav-history-btn:not(:disabled):hover {
   background: var(--rail-hover); color: var(--primary);
@@ -380,7 +374,7 @@ html.skin-modern #al-back { margin-right: 10px; }
 }
 @media (max-width: 860px) {
   html.skin-modern {
-    --rail-w: 168px; --rail-head-h: 72px;
+    --rail-w: 168px; --rail-head-h: 64px;
   }
   html.skin-modern .layout { padding: 0; gap: 0; }
 }

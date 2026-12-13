@@ -2896,7 +2896,7 @@ function queueTitle(view, named) {
     return '曲源：' + (state.currentSource ? state.currentSource.name
       : t('sources.local_library', { _fallback: '本地曲库' }));
   }
-  return named ? '播放列表' : '全部曲库';
+  return named ? '播放列表' : '全部';
 }
 
 // 洗牌一次并固定顺序（S2）：整个队列 Fisher-Yates，随后把当前曲重新定位。
@@ -4621,7 +4621,7 @@ document.addEventListener('click', (e) => {
 // 历史栈只记录「用户主动导航」产生的落点，回放时不写栈（navReplaying 守卫）。
 const NAV_SCROLL_IDS = ['library-scroll', 'pl-content', 'al-content', 'ar-content', 'sv-content'];
 const NAV_TAB_LABEL = {
-  library: '全部曲库', playlists: '播放列表', albums: '专辑',
+  library: '全部', playlists: '播放列表', albums: '专辑',
   artists: '歌手', favorites: '喜爱', sources: '曲源'
 };
 function navKey() {
@@ -4760,9 +4760,9 @@ function switchTab(tab) {
   const toolbar = document.querySelector('.toolbar');
   if (toolbar) {
     toolbar.dataset.title = ({
-      library: '全部曲库', playlists: '播放列表', albums: '专辑', artists: '歌手',
+      library: '全部', playlists: '播放列表', albums: '专辑', artists: '歌手',
       favorites: '喜爱', sources: '曲源'
-    })[tab] || '全部曲库';
+    })[tab] || '全部';
   }
   ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources'].forEach((v) => {
     const btn = $(v === 'favorites' ? 'btn-favorites' : 'tab-' + v);
@@ -4877,7 +4877,7 @@ $('tab-sources').addEventListener('click', () => navigateTab('sources'));
 (function initStageTitle() {
   document.body.dataset.tab = state.activeTab || 'library';
   const tb = document.querySelector('.toolbar');
-  if (tb) tb.dataset.title = '全部曲库';
+  if (tb) tb.dataset.title = '全部';
 })();
 
 // ---------- 播放列表（逻辑层已落地：本地曲库内用户自建，local_id 体系）----------
@@ -5088,7 +5088,7 @@ function renderPlaylistTracks() {
   }
   if (!state.playlistTracks.length) {
     box.innerHTML =
-      '<div class="placeholder">该播放列表暂无歌曲。在「全部曲库」选中歌曲后点上方「＋ 加入选中歌曲」，或右键歌曲直接加入。</div>';
+      '<div class="placeholder">该播放列表暂无歌曲。在「全部」选中歌曲后点上方「＋ 加入选中歌曲」，或右键歌曲直接加入。</div>';
     return;
   }
   const cols = visibleTrackCols();
@@ -5232,7 +5232,7 @@ $('pl-add-current').addEventListener('click', async () => {
   if (!state.currentPlaylist) { setHint('请先选择一个播放列表'); return; }
   // 明确取「全部曲库」页的选中曲（与提示语一致，不受其它页面选中态残留影响）。
   const libSel = state.viewSelection.library;
-  if (!libSel || !libSel.track) { setHint('请先在「全部曲库」中选一首歌'); return; }
+  if (!libSel || !libSel.track) { setHint('请先在「全部」中选一首歌'); return; }
   const libTrack = libSel.track;
   setHint('加入播放列表中…');
   const { data } = await api('/api/playlists/' + state.currentPlaylist.id + '/add', {

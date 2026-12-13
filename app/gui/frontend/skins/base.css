@@ -964,7 +964,7 @@ body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
   border-radius: 8px; cursor: pointer;
 }
 .nav-history-btn svg { width: 16px; height: 16px; display: block; }
-.nav-history-btn:disabled { opacity: .35; cursor: default; }
+.nav-history-btn:disabled { opacity: .6; cursor: default; }
 .nav-history-btn:not(:disabled):hover { background: rgba(255,255,255,.26); }
 .nav-history-menu[hidden] { display: none; }
 .nav-history-menu .ctx-item-current { font-weight: 600; color: var(--primary); }

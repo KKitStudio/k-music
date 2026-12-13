@@ -361,7 +361,7 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 .tab-indicator {
   position: absolute; left: 2px; top: 0; width: 3px; height: var(--tab-h, 42px);
   background: var(--primary); border-radius: 2px; pointer-events: none; z-index: 1;
-  transform: translateY(var(--tab-y, 12px));
+  transform: translateY(var(--tab-y, 50px));
   transition: transform 250ms ease-out;
 }
 

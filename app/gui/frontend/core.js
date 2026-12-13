@@ -1242,9 +1242,12 @@ function syncSelectionHighlight(view) {
 function updateLibraryName() {
   const el = $('library-name');
   if (!el) return;
-  if (state.library_name) {
-    el.textContent = state.library_name;
-    el.title = '曲库名称：' + state.library_name + '（点击 ✎ 切换曲库）';
+  // v0.23.2：无自定义名时用库目录末段兜底，不再动不动就写「未命名曲库」。
+  const dirName = (state.library_dir || '').split(/[\\/]/).filter(Boolean).pop() || '';
+  const name = state.library_name || dirName;
+  if (name) {
+    el.textContent = name;
+    el.title = (state.library_name ? '曲库名称：' : '曲库目录：') + name + '（点击 ✎ 切换曲库）';
   } else if (state.library_configured) {
     el.textContent = '未命名曲库';
     el.title = '未命名曲库（点击 ✎ 切换曲库）';
@@ -4878,6 +4881,9 @@ $('tab-sources').addEventListener('click', () => navigateTab('sources'));
   document.body.dataset.tab = state.activeTab || 'library';
   const tb = document.querySelector('.toolbar');
   if (tb) tb.dataset.title = '全部';
+  // v0.23.2：boot 不调用 switchTab，须主动同步一次主导航竖条，
+  // 否则首屏 --tab-y 用 CSS 兜底值，蓝竖条会落在搜索框旁。
+  if (typeof syncMainNavIndicator === 'function') syncMainNavIndicator();
 })();
 
 // ---------- 播放列表（逻辑层已落地：本地曲库内用户自建，local_id 体系）----------

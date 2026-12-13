@@ -147,8 +147,12 @@ html.skin-modern .brand::before {
 }
 html.skin-modern .brand-name {
   grid-column: 2; grid-row: 2; align-self: end;
+  display: flex; align-items: baseline; gap: 5px;
   font-family: var(--font-brand); font-size: 14px; font-weight: 650; letter-spacing: .02em;
 }
+/* v0.23.5：「空谷」放大为主视觉，英文标识降为弱化副标；仍同行且底沿与蓝方块对齐。 */
+html.skin-modern .brand-cn { font-size: 18px; font-weight: 650; line-height: 1; }
+html.skin-modern .brand-en { font-size: 12px; font-weight: 400; line-height: 1; color: var(--rail-muted); }
 /* #34：品牌区第二行改为编译期版本号（core.js 由 /api/status 的 app_version 写入），
    删除原来的英文副标题；经典皮肤下 .brand-version 隐藏。 */
 html.skin-modern .brand-version {
@@ -244,19 +248,22 @@ html.skin-modern #hint.hint-bar:empty { display: none; }
    所以 --rail-head-h 与 v0.12.2 校准的三枚维护图标定位完全不受影响。 */
 html.skin-modern .topbar-search {
   position: fixed; left: 12px; top: calc(var(--rail-head-h) + 8px);
-  width: calc(var(--rail-w) - 24px - 68px); min-width: 0; height: 34px; z-index: 31; flex: none;
+  width: calc(var(--rail-w) - 24px - 60px); min-width: 0; height: 34px; z-index: 31; flex: none;
 }
 html.skin-modern .topbar-search::before { background: var(--rail-muted); }
-/* v0.23.0：搜索框右侧前进后退双按钮（28px，始终显示、无历史灰显） */
+/* v0.23.5：前进后退与搜索框拼成同一枚胶囊（共享淡底 / 0.5px 边框 / 右侧 12px 外圆角），
+   按钮自身不再有独立圆形底，只在 hover 时给轻淡底。 */
 html.skin-modern .nav-history {
   position: fixed; left: calc(var(--rail-w) - 72px); top: calc(var(--rail-head-h) + 8px);
   height: 34px; z-index: 32; display: flex; align-items: center; gap: 4px;
+  background: var(--surface-2); border: 0.5px solid var(--rail-line); border-left: 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
 }
 html.skin-modern .nav-history-btn {
   width: 28px; height: 28px; padding: 0; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; color: var(--rail-text); border: 0.5px solid var(--rail-line);
-  border-radius: 50%; cursor: pointer;
+  background: transparent; color: var(--rail-text); border: 0;
+  border-radius: var(--radius-sm); cursor: pointer;
 }
 html.skin-modern .nav-history-btn svg { width: 17px; height: 17px; stroke-width: 1.8; display: block; }
 html.skin-modern .nav-history-btn:disabled {
@@ -270,7 +277,7 @@ html.skin-modern .nav-history-menu {
 }
 html.skin-modern .actions .brand-version { align-self: center; }
 html.skin-modern .topbar-search #search {
-  height: 34px; border-radius: var(--radius); font-size: 12px;
+  height: 34px; border-radius: var(--radius) 0 0 var(--radius); font-size: 12px;
   background: var(--surface-2); color: var(--text);
   border: 0.5px solid var(--rail-line);
 }

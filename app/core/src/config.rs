@@ -537,14 +537,16 @@ where
 
 // ---- 自动播放列表（无名播放列表）生成上限 n（FR-17，属应用设置，不随曲库切换）----
 pub const AUTO_PLAYLIST_COUNT_MIN: u32 = 1;
-pub const AUTO_PLAYLIST_COUNT_MAX: u32 = 200;
+// v0.21.31：上限 200→999（设置页入口已删除，配置文件 [ui].auto_playlist_count 是唯一修改入口；
+// 999 实际等价「不限制」，队列构造只做 id 快照切片，无内存/性能风险）。
+pub const AUTO_PLAYLIST_COUNT_MAX: u32 = 999;
 pub const AUTO_PLAYLIST_COUNT_DEFAULT: u32 = 20;
 
 fn default_auto_playlist_count() -> u32 {
     AUTO_PLAYLIST_COUNT_DEFAULT
 }
 
-/// n 的宽容归一化：坏值（非数字 / ≤0 / NaN / 无穷）回退默认，其余四舍五入并钳制到 [1, 200]。
+/// n 的宽容归一化：坏值（非数字 / ≤0 / NaN / 无穷）回退默认，其余四舍五入并钳制到 [1, 999]。
 pub fn clamp_auto_playlist_count(n: f64) -> u32 {
     if !n.is_finite() || n < AUTO_PLAYLIST_COUNT_MIN as f64 {
         AUTO_PLAYLIST_COUNT_DEFAULT
@@ -675,7 +677,7 @@ pub struct UiConfig {
     /// 首跑须走 `if (cfg.saved)` 分支保留该默认，而非被 `!saved` 迁移分支清空皮肤。
     #[serde(default = "default_appearance_saved")]
     pub appearance_saved: bool,
-    /// 自动（无名）播放列表最多列入的歌曲数 n（默认 20 / 上限 200 / 下限 1）。
+    /// 自动（无名）播放列表最多列入的歌曲数 n（默认 20 / 上限 999 / 下限 1；v0.21.31 起设置页无入口，改配置文件后重启生效）。
     /// **只约束队列生成器**：不读不改任何列表的 DB 内容、UI 行数、导出内容；
     /// 有名播放列表的队列恒为列表全量，不受 n 影响（FR-17 已拍板）。
     /// 属应用设置，落在 app 级 `kqk-app.toml`，切换曲库不随之变化。
@@ -2223,7 +2225,8 @@ pub fn save_sources_in_place(path: &Path, sources: &[SourceEntry]) -> Result<()>
     Ok(())
 }
 
-/// v0.19.7：把一次切库涉及的**旧库 + 新库**记入最近曲库（去重、最新在前、上限 10）。
+/// v0.19.7：把一次切库涉及的**旧库 + 新库**记入最近曲库（去重、最新在前）。
+/// v0.22.5：上限 10→2——设置页只展示当前库 + 1 条历史，更久以前的自动移除。
 fn record_recent_library(
     mut list: Vec<LibraryHistoryEntry>,
     dir: &Path,
@@ -2246,7 +2249,7 @@ fn record_recent_library(
             last_used: now,
         },
     );
-    list.truncate(10);
+    list.truncate(2);
     list
 }
 
@@ -3040,10 +3043,10 @@ fn set_hidden(path: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn set_hidden(_path: &Path) {}
 
-const README_TEXT: &str = r#"K music 曲库数据目录
+const README_TEXT: &str = r#"空谷 · K music 曲库数据目录
 =======================
 
-本目录（.mt）由 K music 自动创建并维护，是该曲库的隐藏数据目录。
+本目录（.mt）由 空谷 · K music 自动创建并维护，是该曲库的隐藏数据目录。
 
 存放内容：
 - config.toml   本曲库的配置文件（曲库名称、文件结构方案、目录布局）
@@ -3459,12 +3462,12 @@ track_columns = ["name", "artist"]
     #[test]
     fn auto_playlist_count_defaults_and_clamps() {
         assert_eq!(AUTO_PLAYLIST_COUNT_DEFAULT, 20);
-        assert_eq!(AUTO_PLAYLIST_COUNT_MAX, 200);
+        assert_eq!(AUTO_PLAYLIST_COUNT_MAX, 999);
         assert_eq!(AUTO_PLAYLIST_COUNT_MIN, 1);
         assert_eq!(UiConfig::default().auto_playlist_count, 20);
         assert_eq!(clamp_auto_playlist_count(20.4), 20);
         assert_eq!(clamp_auto_playlist_count(20.6), 21);
-        assert_eq!(clamp_auto_playlist_count(9999.0), 200);
+        assert_eq!(clamp_auto_playlist_count(9999.0), 999);
         assert_eq!(clamp_auto_playlist_count(-5.0), 20);
         assert_eq!(clamp_auto_playlist_count(0.0), 20);
         assert_eq!(clamp_auto_playlist_count(f64::NAN), 20);
@@ -3475,7 +3478,7 @@ track_columns = ["name", "artist"]
         assert_eq!(ui.auto_playlist_count, 1, "sanitize 把越界值钳到下限");
         ui.auto_playlist_count = 9999;
         ui.sanitize();
-        assert_eq!(ui.auto_playlist_count, 200, "sanitize 把越界值钳到上限");
+        assert_eq!(ui.auto_playlist_count, 999, "sanitize 把越界值钳到上限");
     }
 
     #[test]
@@ -3490,7 +3493,7 @@ track_columns = ["name", "artist"]
         let ui: UiConfig = toml::from_str("auto_playlist_count = \"abc\"").unwrap();
         assert_eq!(ui.auto_playlist_count, 20);
         let ui: UiConfig = toml::from_str("auto_playlist_count = 999999").unwrap();
-        assert_eq!(ui.auto_playlist_count, 200);
+        assert_eq!(ui.auto_playlist_count, 999);
         let ui: UiConfig = toml::from_str("auto_playlist_count = 0").unwrap();
         assert_eq!(ui.auto_playlist_count, 20);
         let ui: UiConfig = toml::from_str("auto_playlist_count = true").unwrap();
@@ -4186,19 +4189,21 @@ library_dir = "D:/CloudMusic"
     }
 
     #[test]
-    fn record_recent_library_dedups_moves_to_front_and_caps_at_ten() {
-        let mut list: Vec<LibraryHistoryEntry> = (0..10)
+    fn record_recent_library_dedups_moves_to_front_and_caps_at_two() {
+        let mut list: Vec<LibraryHistoryEntry> = (0..5)
             .map(|i| LibraryHistoryEntry {
                 path: PathBuf::from(format!("D:/lib{i}")),
                 name: format!("库{i}"),
                 last_used: i as u64,
             })
             .collect();
-        list = record_recent_library(list, Path::new("D:/lib9"), "库9-改");
-        assert_eq!(list.len(), 10, "去重后仍保持上限");
-        assert_eq!(list[0].path, PathBuf::from("D:/lib9"));
-        assert_eq!(list[0].name, "库9-改");
-        assert_eq!(list.iter().filter(|e| e.path == PathBuf::from("D:/lib9")).count(), 1);
+        // v0.22.5：上限 2 —— 命中已存在的 lib4 去重置顶后，lib0..lib3（更久以前）被移除。
+        list = record_recent_library(list, Path::new("D:/lib4"), "库4-改");
+        assert_eq!(list.len(), 2, "上限 2：更久以前的条目被移除");
+        assert_eq!(list[0].path, PathBuf::from("D:/lib4"));
+        assert_eq!(list[0].name, "库4-改");
+        assert_eq!(list[1].path, PathBuf::from("D:/lib0"));
+        assert_eq!(list.iter().filter(|e| e.path == PathBuf::from("D:/lib4")).count(), 1);
         let before = list.len();
         assert_eq!(record_recent_library(list, Path::new(""), "x").len(), before);
     }

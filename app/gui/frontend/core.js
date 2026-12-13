@@ -1,4 +1,4 @@
-// K music 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
+// 空谷 · K music 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
 // 设计要点：网易云服务端登录/下载已移除（2026-10-29）；本地导入源仅「从本地网易云曲库更新」按钮。
 
 const $ = (id) => document.getElementById(id);
@@ -49,11 +49,12 @@ const DEFAULT_VISIBLE_COLUMN_KEYS = ALL_COLUMN_KEYS.filter(
   (k) => k !== 'created_at' && k !== 'imported_at' && k !== 'file_size'
 );
 
-// 自动（无名）播放列表上限 n：app 级设置，默认 20 / 下限 1 / 上限 200。
+// 自动（无名）播放列表上限 n：app 级设置，默认 20 / 下限 1 / 上限 999（v0.21.31 起设置页无入口，
+// 配置文件 [ui].auto_playlist_count 是唯一修改入口，改后重启生效）。
 // 只允许 autoPlaylistLimit() 这个唯一入口读取，且只用于「生成队列」，绝不用于表格 / 导出。
 const AUTO_COUNT_DEFAULT = 20;
 const AUTO_COUNT_MIN = 1;
-const AUTO_COUNT_MAX = 200;
+const AUTO_COUNT_MAX = 999;
 function clampAutoCount(v) {
   const n = Number(v);
   if (!isFinite(n) || n < AUTO_COUNT_MIN) return AUTO_COUNT_DEFAULT;
@@ -79,7 +80,7 @@ const state = {
   library_config_compat: '',
   library_config_conflict: '',
   app_version: '',
-  // FR-30：联网四键（权威源 = /api/status 下发的 app 级 [ui]，默认全部关闭）。
+  // FR-30：更新检查三键 + 旧版总闸兼容位（权威源 = /api/status 下发的 app 级 [ui]）。
   networkEnabled: false,
   updateCheckEnabled: false,
   updateSource: 'github',
@@ -120,6 +121,11 @@ const state = {
   // v0.12.7：第 6 个视图「曲源」加入分视图选中态，避免跨页串详情。
   viewSelection: { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null },
   activeTab: 'library',
+  // v0.23.0：视图切换历史栈（前进/后退）。每条 = {tab, key, scroll}；key 为二级选中标识。
+  navHistory: [],
+  navIndex: -1,
+  navReplaying: false,
+  groupLoads: { albums: null, artists: null },
   // 播放列表（本地曲库内用户自建，local_id 体系）。
   playlists: [],
   currentPlaylist: null,
@@ -156,7 +162,7 @@ const state = {
   // v0.18.10：启动后自动播放上次歌曲（app 级 [playback]，默认关，由 /api/status 读回）。
   autoPlayOnStart: false,
   // 歌曲筛选设置（app 级 [import]；0 = 不启用）。
-  importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false, fastScan: false },
+  importPrefs: { minSizeKb: 500, minDurationSec: 30, autoUpdateSourcesOnStart: false },
   // FR-24：侧栏宽度（px）/ 收缩态 / 播放器音量，均为 app 级 [ui] 偏好（换曲库不变）。
   sidebarWidth: 144,
   groupWidth: 230,
@@ -212,6 +218,30 @@ function syncTrackMarks() {
 // 兼容旧调用名（切歌等处沿用 syncPlayingMark）。
 function syncPlayingMark() { syncTrackMarks(); }
 
+// v0.22.8：tier 是后端内部 id（筛选 / 重复判定继续用 id），这里只做展示映射。
+const QUALITY_LABELS = {
+  hires: 'Hi-Res',
+  lossless: 'Lossless',
+  exhigh: 'HQ',
+  higher: '较高',
+  standard: '标准',
+};
+function qualityLabel(tier) {
+  const key = String(tier || '').trim();
+  return QUALITY_LABELS[key] || key;
+}
+// 后端 bitrate 已是 kbps（lofty audio_bitrate 口径），不要再除 1000。
+function fmtBitrate(kbps) {
+  const n = Number(kbps);
+  return n > 0 ? Math.round(n) + ' kbps' : '';
+}
+// v0.22.9：采样率统一 kHz 无空格，整数不补 .0（44100 → 44.1kHz，48000 → 48kHz）。
+function fmtSampleRate(hz) {
+  const n = Number(hz);
+  if (!(n > 0)) return '';
+  return Number((n / 1000).toFixed(1)) + 'kHz';
+}
+
 // 歌曲列表列定义（key → 表头文案 + 单元格渲染）。顺序即默认显示顺序。
 const COLUMN_DEFS = {
   name: {
@@ -223,9 +253,27 @@ const COLUMN_DEFS = {
       (t.has_lyrics ? '<span class="lyric-mark" title="有歌词">词</span>' : '') +
       `</div>`,
   },
-  artist: { label: '艺人', render: (t) => esc(t.artist) },
-  album: { label: '专辑', render: (t) => esc(t.album) },
-  quality_tier: { label: '音质', render: (t) => esc(t.quality_tier) },
+  artist: {
+    label: '艺人',
+    render: (t) => t.artist
+      ? `<span class="jump-text artist-text" data-jump="artist" data-value="${esc(t.artist)}" role="link" tabindex="0" title="双击查看这位歌手">${esc(t.artist)}</span>`
+      : '',
+  },
+  album: {
+    label: '专辑',
+    render: (t) => t.album
+      ? `<span class="jump-text album-text" data-jump="album" data-value="${esc(t.album)}" role="link" tabindex="0" title="双击查看这张专辑">${esc(t.album)}</span>`
+      : '',
+  },
+  quality_tier: {
+    label: '音质',
+    render: (t) => {
+      const label = qualityLabel(t.quality_tier);
+      return label
+        ? `<span class="quality-badge" title="${esc(label)}">${esc(label)}</span>`
+        : '';
+    },
+  },
   duration_ms: { label: '时长', render: (t) => fmtTime(t.duration_ms) },
   file_size: { label: '文件大小', render: (t) => fmtSize(t.file_size) },
   imported_at: { label: '导入时间', render: (t) => fmtDateTimeCell(t.imported_at) },
@@ -1045,10 +1093,14 @@ async function refreshStatus(prefetchedTracks) {
     // #34：左侧品牌区第二行显示编译期版本号，与窗口标题 / 设置·关于同源，升级版本自动跟随。
     const brandVer = $('brand-version');
     if (brandVer) brandVer.textContent = state.app_version ? 'v' + state.app_version : '';
-    // FR-30：联网四键。后端 sanitize() 已把枚举钳到已登记值，这里再兜一层：
-    // 未下发（老版本服务）一律保持「全部关闭」，绝不因字段缺失而隐式联网。
+    // v0.21.30：总闸 UI 已移除，network_enabled 仅作旧配置兼容：
+    // 旧配置「总闸关 + 子项开」不再隐式联网，改为落盘关闭自动检查。
     state.networkEnabled = data.network_enabled === true;
     state.updateCheckEnabled = data.update_check_enabled === true;
+    if (!state.networkEnabled && state.updateCheckEnabled) {
+      state.updateCheckEnabled = false;
+      saveNetworkPrefs({ update_check_enabled: false });
+    }
     // 当前仅登记 GitHub 一个更新源；未登记值一律回落 github。
     state.updateSource = data.update_source === 'github' ? 'github' : 'github';
     state.updateInterval = ['daily', 'weekly', 'monthly'].includes(data.update_check_interval)
@@ -1075,7 +1127,6 @@ async function refreshStatus(prefetchedTracks) {
     if (data.auto_update_sources_on_start !== undefined) {
       state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
     }
-    if (data.fast_scan !== undefined) state.importPrefs.fastScan = !!data.fast_scan;
     renderImportPrefs();
     // 解析歌曲列表显示列配置（持久化的是可见列有序列表；补齐缺失列并保留顺序）。
     // 后端 UiConfig::sanitize() 已做过旧配置迁移，这里再兜一层：
@@ -1146,9 +1197,23 @@ async function refreshStatus(prefetchedTracks) {
 }
 
 function updateChrome() {
-  const st = $('status');
-  // 只显示曲库状态；NCM 工具状态由设置页曲源分区承载，左下角不再重复提示。
-  st.textContent = state.library_configured ? '曲库就绪' : '未指定曲库';
+  const box = $('status');
+  const st = $('status-text');
+  if (!st || !box) return;
+  // v0.23.0：状态栏文字提示待处理重复（替代原曲源图标红点）；点击直达设置→曲源。
+  const dup = Number(state.pendingDuplicates) || 0;
+  st.textContent = dup > 0
+    ? (state.library_configured ? dup + ' 组待处理重复' : '未指定曲库 · ' + dup + ' 组待处理重复')
+    : (state.library_configured ? '曲库就绪' : '未指定曲库');
+  const clickable = dup > 0;
+  st.classList.toggle('has-dups', clickable);
+  if (clickable) {
+    st.setAttribute('role', 'button');
+    st.setAttribute('tabindex', '0');
+    st.setAttribute('aria-label', dup + ' 组待处理重复，点击前往曲源处理');
+  } else {
+    st.removeAttribute('role'); st.removeAttribute('tabindex'); st.removeAttribute('aria-label');
+  }
 }
 
 // ---------- 分组列表字段格式化 ----------
@@ -1177,9 +1242,12 @@ function syncSelectionHighlight(view) {
 function updateLibraryName() {
   const el = $('library-name');
   if (!el) return;
-  if (state.library_name) {
-    el.textContent = state.library_name;
-    el.title = '曲库名称：' + state.library_name + '（点击 ✎ 切换曲库）';
+  // v0.23.2：无自定义名时用库目录末段兜底，不再动不动就写「未命名曲库」。
+  const dirName = (state.library_dir || '').split(/[\\/]/).filter(Boolean).pop() || '';
+  const name = state.library_name || dirName;
+  if (name) {
+    el.textContent = name;
+    el.title = (state.library_name ? '曲库名称：' : '曲库目录：') + name + '（点击 ✎ 切换曲库）';
   } else if (state.library_configured) {
     el.textContent = '未命名曲库';
     el.title = '未命名曲库（点击 ✎ 切换曲库）';
@@ -1190,7 +1258,7 @@ function updateLibraryName() {
 }
 
 // ---------- 关于（应用元信息） ----------
-// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「K music vX.Y.Z」同源。
+// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「空谷 · K music vX.Y.Z」同源。
 async function loadAbout() {
   const { data } = await api('/api/about');
   if (data) state.about = data;
@@ -1203,14 +1271,15 @@ function renderAbout() {
   // 版本号：文档标题（窗口标题栏已显示版本号，顶栏不再重复徽标）。
   const ver = a && a.version ? a.version : '';
   if (ver) {
-    document.title = (a.name || 'K music') + ' v' + ver;
+    document.title = (a.name || '空谷 · K music') + ' v' + ver;
   }
   if (!a) return;
   const set = (id, text) => {
     const el = $(id);
     if (el) el.textContent = text;
   };
-  set('about-name', a.name || '—');
+  set('about-name', a.name ? (a.name + (a.description ? '（' + a.description + '）' : '')) : '—');
+  // v0.21.34：应用描述并入名称行括号，about-desc 独立行删除。
   // commit hash 与 exe 二进制绑定（build.rs 编译期注入 /api/about），便于辨认跑的是哪次构建。
   // unknown（构建环境无 git）时不显示括号；hash 仅展示，不参与版本比较 / 更新检测。
   const commit = a.commit && a.commit !== 'unknown' ? ' (' + a.commit + ')' : '';
@@ -1218,7 +1287,6 @@ function renderAbout() {
   set('about-author', a.author || '—');
   set('about-license', a.license || '—');
   set('about-tech', a.tech || '—');
-  set('about-desc', a.description || '—');
   const home = $('about-homepage');
   if (home) {
     if (a.homepage) {
@@ -1248,6 +1316,7 @@ function renderConfigStatus() {
   const appOk = !state.config_compat || state.config_compat === 'compatible';
   const libOk = !state.library_config_compat || state.library_config_compat === 'compatible';
   const normal = appOk && libOk;
+  // v0.21.34：「配置摘要」行删除——状态一句话并入 details 内首段（cfg-summary 元素保留在折叠内）。
   const summary = $('cfg-summary');
   if (summary) {
     summary.textContent = normal
@@ -1255,15 +1324,27 @@ function renderConfigStatus() {
       : '配置文件状态：存在兼容性提示，详见下方版本信息';
   }
   const detail = $('cfg-detail');
-  if (detail) detail.hidden = normal;
-  if (!normal) {
-    set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
-    set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
-    set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
-    set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
-    const label = COMPAT_LABELS[state.config_compat] || state.config_compat || '—';
-    const libLabel = COMPAT_LABELS[state.library_config_compat];
-    set('cfg-compat', libLabel ? label + ' / 曲库：' + libLabel : label);
+  // v0.21.31 修复：正常态不再强制 hidden——details 默认收起，用户展开后字段必须有值；
+  // 此前 `detail.hidden = normal` 导致「高级：配置文件详情」展开后内容为空。
+  if (detail) {
+    if (normal) {
+      set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
+      set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
+      set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
+      const labelN = COMPAT_LABELS[state.config_compat] || '兼容（已保留既有配置）';
+      const libLabelN = COMPAT_LABELS[state.library_config_compat] || '兼容（已保留既有配置）';
+      set('cfg-compat', labelN + ' / 曲库：' + libLabelN);
+      set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
+    } else {
+      set('cfg-version', state.config_version ? 'v' + state.config_version : '—');
+      set('cfg-min-version', state.config_min_version ? 'v' + state.config_min_version : '—');
+      set('cfg-app-version', state.app_version ? 'v' + state.app_version : '—');
+      set('cfg-library-version', state.library_config_version ? 'v' + state.library_config_version : '—');
+      const label = COMPAT_LABELS[state.config_compat] || state.config_compat || '—';
+      const libLabel = COMPAT_LABELS[state.library_config_compat];
+      set('cfg-compat', libLabel ? label + ' / 曲库：' + libLabel : label);
+    }
+    detail.hidden = false;
   }
   // 冲突原因：明确展示（app 级与曲库级都列出）。
   const reasons = [];
@@ -1621,6 +1702,11 @@ window.addEventListener('resize', () => {
   // v0.16.14：设置弹窗打开时遮罩盖住整窗，标题栏空白区作为等价拖动把手（关闭按钮除外）。
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.detail > 1) return;
+    // v0.21.30：设置弹窗遮罩空白区也是拖动把手（BG_BLOCK 后面会排除 .modal-mask，需先放行）。
+    if (e.target instanceof Element && e.target.id === 'settings-modal') {
+      windowControl('drag');
+      return;
+    }
     if (e.target.closest('#settings-modal .settings-head')) {
       if (e.target.closest('button, input, select, textarea, a, label, [contenteditable]')) return;
       windowControl('drag');
@@ -1638,6 +1724,121 @@ window.addEventListener('resize', () => {
   });
 })();
 
+// v0.21.34：内容区空白处拖动滚动（手机式）——设置内容栏与四张歌曲表共用。
+// 移动 <4px 视为点击不拦截；拖动期间禁选中文本；v0.22.6 起松手即停（无惯性续滚）。
+// 滚动条区域由 dragOnScrollbar 在窗口拖动委托里先行排除，本函数不再处理。
+// v0.21.35 行模式（四张歌曲表容器）：行/单元格占满整行宽，按下必然落在行上——
+// 竖向位移主导时接管滚动、横向位移主导时放行给原生文字选择；已选文字不接管；
+// 接管后在捕获阶段拦下紧随的 click / dblclick（防误选中 / 误双击播放）。
+function initDragScroll(container, opts) {
+  const rowMode = !!(opts && opts.rowMode);
+  if (!container || container.__dragScroll) return;
+  container.__dragScroll = true;
+  const PASS = 'button, input, select, textarea, a, label, [contenteditable], img, svg, .seg, .seg-btn, .col-drag, .col-vis, .md-btn, .ctx-menu, .eq-band, .swatch, details, summary, .src-item, .plugin-item, .fav-btn';
+  const INTERCEPT = 'button, input, select, textarea, a, label, [contenteditable], .fav-btn';
+  let drag = null;
+  let suppress = null;   // { x, y, until, used }：行拖拽后只拦「拖完那一下的收尾 click」一次
+  container.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    // 一切交互控件放行（两模式一致）。
+    if (t.closest(PASS)) return;
+    if (!rowMode) {
+      // 空白模式：行/单元格/列表项等结构性元素也放行（点选、右键、拖拽条目不动）。
+      if (t.closest('tr, td, th, li, .group-row')) return;
+      // 空白模式仅在已有选区时不接管（文字选择让位）。
+      if (String(getSelection())) return;
+    } else {
+      // 行模式：结构元素（tr/td/th/li）参与拖动；已有选区时放行给原生操作。
+      if (String(getSelection())) return;
+    }
+    const canScroll = container.scrollHeight > container.clientHeight + 1;
+    if (!canScroll) return;
+    drag = {
+      y: e.clientY, x: e.clientX, top: container.scrollTop, moved: false,
+      locked: false, id: e.pointerId, row: rowMode && !!t.closest('tr, td, th, li'),
+      captured: false,
+    };
+    // v0.21.37：**不再在 pointerdown 即 setPointerCapture**——capture 会把 pointerup 的
+    // target 重定向到容器，浏览器合成的 click/dblclick 目标=down/up 共同祖先=容器，
+    // tbody 委托收不到行上的 click/dblclick，双击播放静默失效（v0.21.35/36 回归真因）。
+    // 改为方向锁定（确认接管滚动）时才 capture；轻点不 capture，合成事件目标保持行元素。
+  });
+  container.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dy = e.clientY - drag.y;
+    const dx = e.clientX - drag.x;
+    if (!drag.moved) {
+      if (Math.abs(dy) < 4 && Math.abs(dx) < 4) return;
+      // 方向仲裁：横向位移主导 → 放弃接管（原生拖动选择文字）；竖向主导 → 锁定滚动。
+      if (Math.abs(dx) > Math.abs(dy)) { drag = null; return; }
+      drag.moved = true;
+      drag.locked = true;
+      document.body.classList.add('drag-scrolling');
+      container.classList.add('is-drag-scrolling');
+      // 锁定后才 capture：拖拽已确认接管，收尾合成 click 重定向到容器由 stopOnce 处理。
+      if (!drag.captured) {
+        try { container.setPointerCapture(drag.id); drag.captured = true; } catch (err) { /* 合成事件忽略 */ }
+      }
+    }
+    container.scrollTop = drag.top - dy;
+  });
+  const finish = (e) => {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    const d = drag;
+    drag = null;
+    document.body.classList.remove('drag-scrolling');
+    container.classList.remove('is-drag-scrolling');
+    if (!d.moved) return;
+    // v0.21.36：行拖拽收尾只拦「本次拖拽对应的收尾 click」一次（且不放行 dblclick）——
+    // 旧实现 350ms 捕获窗口会吞掉用户紧随的双击前置 click（手抖 4px+ 就建窗），双击播放因此失效。
+    if (d.row) {
+      suppress = { x: e.clientX, y: e.clientY, used: false };
+      const stopOnce = (ev) => {
+        container.removeEventListener('click', stopOnce, true);
+        container.removeEventListener('dblclick', stopOnce, true);
+        // 仅吞 click 一次；dblclick 到这里说明浏览器已合并双击，不拦（避免误吞真双击）。
+        if (ev.type === 'click' && !suppress.used &&
+            Math.abs(ev.clientX - suppress.x) < 12 && Math.abs(ev.clientY - suppress.y) < 12) {
+          suppress.used = true;
+          ev.stopPropagation();
+        }
+      };
+      container.addEventListener('click', stopOnce, true);
+      container.addEventListener('dblclick', stopOnce, true);
+    }
+    // v0.22.6：关闭手机式惯性——离手即停，不做末速指数衰减续滚（拖动期滚动照常生效）。
+  };
+  container.addEventListener('pointerup', finish);
+  container.addEventListener('pointercancel', finish);
+}
+
+// v0.21.35：设置遮罩空白区 = 窗口拖动把手（v0.21.30 语义），悬停时给 move 光标提示。
+// 只在指针直接命中 #settings-modal 本体（面板外空白）时挂 body.mask-drag-hover；
+// 移入面板或关闭弹窗即清理（ MutationObserver 兜底防关闭时残留）。
+{
+  const mask = $('settings-modal');
+  if (mask) {
+    mask.addEventListener('pointerover', (e) => {
+      document.body.classList.toggle('mask-drag-hover', e.target === mask);
+    });
+    mask.addEventListener('pointerleave', () => {
+      document.body.classList.remove('mask-drag-hover');
+    });
+    new MutationObserver(() => {
+      if (mask.hidden) document.body.classList.remove('mask-drag-hover');
+    }).observe(mask, { attributes: true, attributeFilter: ['hidden'] });
+  }
+}
+{
+  const sc = document.querySelector('#settings-modal .settings-content');
+  if (sc) initDragScroll(sc);
+  // 四张歌曲表：曲库走 .list-scroll，播放列表/专辑/歌手走 .pl-content（行模式）。
+  document.querySelectorAll('.list-scroll, .pl-content')
+    .forEach((c) => initDragScroll(c, { rowMode: true }));
+}
+
 // v0.20.3 C：歌曲行的 click / dblclick / contextmenu 改委托到 tbody（一次性绑定 3 个监听器，
 // 不再每行 3 个闭包）。DOM 结构完全不变（tr[data-id] / .fav-btn / 单元格文本照旧），
 // 断言通过 bubbles:true 事件触发，语义等价。行数据按 data-id 从当前 libraryTracks() 反查，
@@ -1654,6 +1855,7 @@ window.addEventListener('resize', () => {
     const t = findTrack(tr);
     if (t) selectTrack(t, tr);
   });
+  body.addEventListener('dblclick', handleJumpDblClick, true);
   body.addEventListener('dblclick', (e) => {
     const tr = findRow(e.target);
     if (!tr) return;
@@ -1667,6 +1869,61 @@ window.addEventListener('resize', () => {
     if (t) openTrackContextMenu(e, t, 'library', tr);
   });
 })();
+
+// v0.22.8：艺人 / 专辑文字双击跳到对应分组页；捕获阶段拦下，避免同时触发整行播放。
+function handleJumpDblClick(e) {
+  const el = e.target && e.target.closest ? e.target.closest('.jump-text[data-jump]') : null;
+  if (!el) return;
+  e.stopPropagation();
+  e.preventDefault();
+  openGroupFromTrack(el.dataset.jump === 'album' ? 'albums' : 'artists', el.dataset.value || '');
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target && e.target.closest ? e.target.closest('.jump-text[data-jump]') : null;
+  if (!el) return;
+  e.preventDefault();
+  openGroupFromTrack(el.dataset.jump === 'album' ? 'albums' : 'artists', el.dataset.value || '');
+});
+async function openGroupFromTrack(tab, name) {
+  if (!name || !String(name).trim()) return;
+  if (state.activeTab !== tab) switchTab(tab);
+  const pending = state.groupLoads[tab];
+  if (pending) await pending;
+  const list = tab === 'albums' ? state.albums : state.artists;
+  // 后端按整字段精确分组；多人合辑 / 空值匹配不到时静默 no-op。
+  if (!list || !list.some((x) => x.name === name)) return;
+  if (tab === 'albums') await selectAlbum(name);
+  else await selectArtist(name);
+}
+
+// v0.22.8：双击播放栏曲名 / 封面，在当前显示的列表里定位并高亮正在播放的歌曲；找不到则静默。
+function locateCurrentTrack() {
+  const pb = state.playback || {};
+  const id = Number((pb.queue || [])[pb.index]) || Number(state.current && state.current.local_id);
+  if (!id) return;
+  const box = $(VIEW_BOX[state.activeTab]);
+  if (!box) return;
+  const tr = box.querySelector('tr[data-id="' + id + '"]');
+  if (!tr) return;
+  const t = sourceTracks(state.activeTab).find((x) => Number(x.local_id) === id);
+  if (t) selectTrack(t, tr);
+  let sc = tr.parentElement;
+  while (sc && sc !== document.body && sc !== document.documentElement) {
+    const ov = window.getComputedStyle(sc).overflowY;
+    if (ov === 'auto' || ov === 'scroll') break;
+    sc = sc.parentElement;
+  }
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (sc && sc.clientHeight > 0) {
+    const delta = tr.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+    const top = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
+    if (sc.scrollTo) sc.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+    else sc.scrollTop = top;
+  } else if (tr.scrollIntoView) {
+    tr.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  }
+}
 
 // ---------- v0.21.1 歌曲信息浮窗（鼠标悬停 / 键盘焦点共用同一张卡） ----------
 // 数据直接取内存中的 TrackView（local_id → 行对象 O(1) 命中），零新增 /api/track/:id 请求。
@@ -1731,13 +1988,14 @@ window.addEventListener('resize', () => {
     const cover = Number(t.local_id) > 0
       ? '<div class="thc-cover"><img src="/api/cover/' + Number(t.local_id) + '" alt="" /></div>'
       : '';
-    const quality = t.quality_tier && String(t.quality_tier).trim()
-      ? '<span class="thc-quality">' + esc(String(t.quality_tier)) + '</span>' : '';
+    const qLabel = qualityLabel(t.quality_tier);
+    const quality = qLabel
+      ? '<span class="thc-quality">' + esc(qLabel) + '</span>' : '';
     const specs = [
       specHtml('格式', t.format),
-      specHtml('采样率', t.sample_rate ? t.sample_rate + ' Hz' : null),
+      specHtml('采样率', fmtSampleRate(t.sample_rate)),
       specHtml('位深', t.bit_depth ? t.bit_depth + ' bit' : null),
-      specHtml('码率', t.bitrate ? Math.round(t.bitrate / 1000) + ' kbps' : null),
+      specHtml('码率', fmtBitrate(t.bitrate)),
       specHtml('声道', t.channels),
       specHtml('时长', t.duration_ms ? fmtTime(t.duration_ms) : null),
       specHtml('流派', t.genre),
@@ -1745,7 +2003,7 @@ window.addEventListener('resize', () => {
     ].filter(Boolean).join('');
     const imported = fmtDateTimeFull(t.imported_at);
     const foot = imported
-      ? '<div class="thc-foot">导入 ' + esc(imported) + '</div>' : '';
+      ? '<div class="thc-foot">导入时间 ' + esc(imported) + '</div>' : '';
     return cover +
       '<div class="thc-main">' +
         '<div class="thc-title">' + name + quality + '</div>' +
@@ -2314,27 +2572,16 @@ function applyEqForCurrentTrack() {
 }
 
 let eqSaveTimer = null;
-let eqStatusTimer = null;
-async function refreshEqAnalysisStatus() {
-  const el = $('eq-analysis-status');
-  if (!el) return;
-  if (!state.eq || !state.eq.auto_analyze_features) {
-    el.textContent = '后台特征分析已关闭';
-    return;
-  }
-  const { data } = await api('/api/eq-analysis/status').catch(() => ({ data: null }));
-  if (!data || typeof data.done !== 'number') {
-    el.textContent = '特征分析：状态不可用';
-    return;
-  }
-  el.textContent = '特征分析：已完成 ' + data.done + ' / 待分析 ' + data.pending +
-    ' / 失败 ' + data.failed + (data.running ? '（分析中）' : '');
-}
+// v0.21.32：eq-analysis-status 行与其 5s 轮询已删（UI 无处显示）；refreshEqAnalysisStatus
+// 保留为空操作兼容旧调用点，后续可清。
+async function refreshEqAnalysisStatus() { /* v0.21.32 已无状态行 */ }
 function saveEqPrefs(immediate) {
   const eq = state.eq || eqDefaultState();
   const payload = {
     auto_by_genre: !!eq.auto_by_genre,
-    auto_analyze_features: eq.auto_analyze_features !== false,
+    // v0.21.32：auto_analyze_features 随「按曲风自动套用」派生（分析随套用）；
+    // 配置键保留写入以兼容旧版本读回，UI 不再有独立开关。
+    auto_analyze_features: eq.auto_by_genre ? (eq.auto_analyze_features !== false) : false,
     preset: EQ_PRESETS[eq.preset] ? eq.preset : 'flat',
     preamp: quantizePreamp(eq.preamp),
     gains: (eq.gains || []).slice(0, EQ_BANDS.length).map((g) => quantizeEqGain(g)),
@@ -2371,15 +2618,10 @@ function renderEqValues() {
     const el = $(id);
     if (el) { el.value = state.eq.preset || 'flat'; el.disabled = autoOn; }
   });
-  ['eq-auto', 'eq-quick-auto'].forEach((id) => {
-    const el = $(id);
-    if (el) el.checked = autoOn;
-  });
-  const autoAnalyze = state.eq.auto_analyze_features !== false;
-  ['eq-auto-analyze', 'wiz-eq-auto-analyze'].forEach((id) => {
-    const el = $(id);
-    if (el) el.checked = autoAnalyze;
-  });
+  // v0.22.15：自动开关回显投射到设置页 seg 与浮窗胶囊开关（同一 state，无 checkbox）。
+  syncSpinSeg('eq-auto-seg', autoOn);
+  syncEqQuickChip(autoOn);
+  // v0.21.32：auto-analyze 勾选框（设置页 + 向导）已删除；分析随「按曲风自动套用」派生。
   ['eq-section', 'eq-quick'].forEach((id) => {
     const box = $(id);
     if (box) box.classList.toggle('eq-auto-on', autoOn);
@@ -2408,9 +2650,18 @@ function eqBandHtml(prefix, i) {
     '" type="range" min="-12" max="12" step="0.5" value="0" aria-label="' + EQ_BAND_LABELS[i] + ' Hz" />' +
     '<span class="eq-freq">' + EQ_BAND_LABELS[i] + '</span></div>';
 }
+/** v0.22.15：EQ 浮窗「自动套用」改小胶囊开关，与音质筛选同款选中态。 */
+function syncEqQuickChip(on) {
+  const b = $('eq-quick-auto');
+  if (!b) return;
+  b.classList.toggle('active', !!on);
+  b.setAttribute('aria-pressed', String(!!on));
+}
+
 function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
-  ['eq-auto', 'eq-quick-auto'].forEach((id) => { const el = $(id); if (el) el.checked = !!on; });
+  syncEqQuickChip(!!on);
+  syncSpinSeg('eq-auto-seg', !!on);   // v0.21.39：seg 直持状态，state 即权威回显
   if (on) {
     applyEqForCurrentTrack();
     const pb = state.playback;
@@ -2489,10 +2740,10 @@ function setupEq() {
     if (el && !el.children.length) el.innerHTML = options;
   });
   renderEqUI();
-  ['eq-auto', 'eq-quick-auto'].forEach((id) => {
-    const el = $(id);
-    if (el) el.addEventListener('change', () => setEqAuto(el.checked));
-  });
+  // v0.22.15：设置页 seg 与浮窗胶囊共用 setEqAuto（state 为唯一真相）。
+  bindSpinSeg('eq-auto-seg', (on) => setEqAuto(on));
+  const eqQuickAutoBox = $('eq-quick-auto');
+  if (eqQuickAutoBox) eqQuickAutoBox.addEventListener('click', () => setEqAuto(!state.eq.auto_by_genre));
   ['eq-preset', 'eq-quick-preset'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('change', () => setEqPreset(el.value));
@@ -2508,29 +2759,8 @@ function setupEq() {
     });
   }
   // v0.20.1：「应用」按钮删除——滑块 input 已实时 applyEqGains + saveEqPrefs，无冗余请求。
-  ['eq-reset', 'eq-quick-reset'].forEach((id) => {
-    const el = $(id);
-    if (el) el.addEventListener('click', resetEqFlat);
-  });
-  const autoAnalyze = $('eq-auto-analyze');
-  if (autoAnalyze) {
-    autoAnalyze.addEventListener('change', () => {
-      state.eq.auto_analyze_features = !!autoAnalyze.checked;
-      saveEqPrefs(true);
-      refreshEqAnalysisStatus();
-    });
-  }
-  const reanalyze = $('eq-reanalyze');
-  if (reanalyze) {
-    reanalyze.addEventListener('click', async () => {
-      setHint('正在重建全部音频特征…');
-      await api('/api/eq-analysis/reanalyze', { method: 'POST' }).catch(() => {});
-      await refreshEqAnalysisStatus();
-      setHintOk('已重新排队全部音频特征分析');
-    });
-  }
-  if (!eqStatusTimer) eqStatusTimer = setInterval(refreshEqAnalysisStatus, 5000);
-  refreshEqAnalysisStatus();
+  // v0.21.32：「重置」按钮删除（预设选平坦即重置）、「重新分析」按钮删除（改歌曲右键
+  // 「重建歌曲特征」单曲入口）、「允许后台自动分析」开关删除（分析随「按曲风自动套用」）。
   const btnEq = $('btn-eq'), box = $('eq-quick');
   if (btnEq && box) {
     btnEq.addEventListener('click', () => {
@@ -2669,7 +2899,7 @@ function queueTitle(view, named) {
     return '曲源：' + (state.currentSource ? state.currentSource.name
       : t('sources.local_library', { _fallback: '本地曲库' }));
   }
-  return named ? '播放列表' : '全部曲库';
+  return named ? '播放列表' : '全部';
 }
 
 // 洗牌一次并固定顺序（S2）：整个队列 Fisher-Yates，随后把当前曲重新定位。
@@ -2915,6 +3145,25 @@ function setNowPlayingTitle(text, id) {
   setupNowPlayingMarquee();
   setupNpLyricMarquee();
 }
+
+// v0.22.8：播放栏曲名 / 封面双击（或 Enter）定位当前列表；节点每次切曲重建，故委托在 .player-info。
+(function initPlayerLocate() {
+  const info = document.querySelector('.player-info');
+  if (!info) return;
+  info.addEventListener('dblclick', (e) => {
+    const el = e.target && e.target.closest ? e.target.closest('#now-playing, #np-cover') : null;
+    if (!el) return;
+    e.preventDefault();
+    locateCurrentTrack();
+  });
+  info.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target && e.target.closest ? e.target.closest('#now-playing, #np-cover') : null;
+    if (!el) return;
+    e.preventDefault();
+    locateCurrentTrack();
+  });
+})();
 
 function playCurrent() {
   const pb = state.playback;
@@ -3250,6 +3499,8 @@ function renderTrackContextMenu(lists, view) {
   }
   html += '<div class="ctx-sep"></div>';
   html += ctxItem('📂', '打开文件所在位置', 'reveal') + ctxItem('⧉', '复制歌曲信息', 'copy');
+  // v0.21.32：单曲重建特征（分析/套用解耦——套用开关关着也可重建，特征落盘备用）。
+  html += ctxItem('⟳', '重建歌曲特征', 'reanalyze-feature');
   html += '<div class="ctx-sep"></div>' + ctxItem('🗑', '删除歌曲', 'delete', '', true);
   $('ctx-menu-items').innerHTML = html;
 }
@@ -3366,6 +3617,21 @@ async function runTrackContextAction(act, btn) {
     return;
   }
 
+  // v0.21.32：单曲重建特征——分析/套用解耦，无论「按曲风自动套用」开关如何都照常重建。
+  if (act === 'reanalyze-feature') {
+    setHint('正在重建「' + (t.name || '未命名') + '」的特征…');
+    const r = await ctxPost('/api/eq-analysis/reanalyze-track', { local_id: id });
+    if (r.data && r.data.ok) {
+      setHintOk('已重新排队「' + (t.name || '未命名') + '」的特征分析，完成后自动生效');
+    } else {
+      const reason = r.data && r.data.reason;
+      setHint(reason === 'no_library' ? '请先配置曲库'
+        : reason === 'not_found' ? '歌曲不在曲库中'
+        : (r.data && r.data.error) || '重建特征失败');
+    }
+    return;
+  }
+
   if (act === 'delete') { await confirmDeleteTrack(id, t, view); }
 }
 
@@ -3460,15 +3726,8 @@ document.addEventListener('scroll', (e) => {
   // 菜单自身滚动（播放列表很多时）不能误关菜单。
   if (e.target === $('track-context-menu') ||
       (e.target.closest && e.target.closest('#track-context-menu'))) return;
-  // v0.20.4：忽略「隐藏的设置面板」派发的程序性 scroll。
-  // 根因：activateSettingsTab 的 behavior:smooth 滚动在 settings-modal 隐藏后动画挂起，
-  // 随后苏醒派发残留 scroll（target=#settings-modal .settings-content），被本捕获监听
-  // 当成用户滚动误关刚打开的右键菜单（F2 间歇 FAIL，诊断 menuHidden=true）。
-  // 真正的用户滚轮发生在可见元素上，不受影响；菜单打开期间设置面板应不可见。
-  // v0.20.4b：防御纵深——右键菜单打开期间，设置面板派生的任何 scroll 一律忽略。
-  // 实测 v0.20.4 的 hidden 检查仍有缝隙（E10→F 组间 cancelSettingsProgrammaticScroll
-  // 的 instant scrollTo 自身派发、挂起动画苏醒等时序路径），间歇误关菜单；真机语义
-  // 上菜单开着时设置面板必隐藏、其 scroll 必为程序残留，忽略 100% 安全。
+  // 右键菜单打开期间，设置面板派生的任何 scroll 一律忽略：真机语义上菜单开着时
+  // 设置面板必隐藏，其 scroll 必为程序残留（v0.21.28 起面板分页，无程序性滚动）。
   const t = e.target;
   if (t && t.closest && t.closest('#settings-modal')) {
     const menu = $('track-context-menu');
@@ -4050,27 +4309,15 @@ const DUP_ORIGIN_LABELS = {
 function updateDupBadge(n) {
   const count = Number(n) || 0;
   state.pendingDuplicates = count;
-  // v0.12.2：顶栏入口改纯图标，未决状态只显示无数字小圆点；组数仍写在悬浮提示里，
-  // 来源管理弹窗左侧沿用数字胶囊，数量信息不丢失。
-  const dot = $('sources-badge');
-  if (dot) dot.hidden = count === 0;
+  // v0.23.0：顶栏曲源图标删除，未决状态改由左下状态栏文字承担（点击直达曲源）。
   const nav = $('sources-nav-badge');
   if (nav) {
     nav.textContent = String(count);
     nav.hidden = count === 0;
   }
-  const btn = $('btn-sources');
-  if (btn) {
-    const label = (window.KQK && typeof window.KQK.t === 'function')
-      ? window.KQK.t('sources.btn', { _fallback: '曲源' })
-      : '曲源';
-    btn.setAttribute('aria-label', label);
-    btn.title = count
-      ? `${count} 组待处理重复文件，点开「${label}」处理`
-      : `${label}（暂无待处理重复文件）`;
-  }
   const sub = $('sources-dup-sub');
   if (sub) sub.textContent = count ? `${count} 组未决` : '逐组对比与决策';
+  updateChrome();
 }
 
 /** 轻量刷新：只读 /api/status 的角标字段，不重置外观 / 列表 / 选中态。
@@ -4086,9 +4333,9 @@ async function refreshDuplicateBadge() {
 function dupAttrsHtml(m) {
   const rows = [
     ['格式', m.format ? String(m.format).toUpperCase() : ''],
-    ['采样率', m.sample_rate ? (Number(m.sample_rate) / 1000).toFixed(1) + ' kHz' : ''],
+    ['采样率', fmtSampleRate(m.sample_rate)],
     ['位深', m.bit_depth ? m.bit_depth + ' bit' : ''],
-    ['码率', m.bitrate ? Math.round(Number(m.bitrate) / 1000) + ' kbps' : ''],
+    ['码率', fmtBitrate(m.bitrate)],
     ['大小', (m.file_size || m.size) ? fmtSize(m.file_size || m.size) : ''],
     // v0.14.0：不同质量版本需展示「位置 + 名称 + 大小」供用户选留哪个。
     ['位置', m.file_path || m.source || ''],
@@ -4248,8 +4495,6 @@ async function submitDuplicateDecisions(prefix = 'dup') {
   loadTracks($('search').value);
 }
 
-// v0.12.11：顶栏「曲源总览」入口改为打开设置并落到「曲源总览」子页（不弹独立窗口）。
-$('btn-sources').addEventListener('click', openSourcesPage);
 $('dup-later').addEventListener('click', () => {
   // W4：稍后处理不提交决策，挂起文件保持留在 .mt/pending-duplicates/。
   closeDuplicatesDialog();
@@ -4296,6 +4541,7 @@ document.addEventListener('keydown', (e) => {
   if (!$('pl-dialog-modal').hidden && !$('pl-dialog-input').hidden) { $('pl-dialog-cancel').click(); return; }
   if (!$('settings-modal').hidden) $('settings-modal').hidden = true;
 });
+// v0.22.1：清除历史入口迁入重复决策弹窗（设置页历史块已删）；挂起组与决策后端不变。
 $('set-dup-clear-history').addEventListener('click', async () => {
   const yes = await showDialog({
     title: '清除历史',
@@ -4305,29 +4551,8 @@ $('set-dup-clear-history').addEventListener('click', async () => {
   if (!yes) return;
   const { data } = await api('/api/duplicates/history/clear', { method: 'POST' });
   setHint(data && data.ok ? '同步/导入历史已清除' : ((data && data.error) || '清除历史失败'));
-  if (data && data.ok) {
-    state.dupHistoryCleared = true;
-    updateHistorySummary();
-  }
+  if (data && data.ok) state.dupHistoryCleared = true;
 });
-
-/** v0.14.11：同步/导入历史摘要（默认折叠）。无后端条数 API，按清除状态给出诚实文案。 */
-function updateHistorySummary() {
-  const el = $('src-history-summary-text');
-  if (!el) return;
-  el.textContent = state.dupHistoryCleared
-    ? '暂无历史记录（上次选择已清除）'
-    : '重复对比的上次选择记录（本地 .mt/sync-import.jsonl）';
-}
-$('src-history-toggle').addEventListener('click', () => {
-  const btn = $('src-history-toggle');
-  const body = $('src-history-body');
-  const open = btn.getAttribute('aria-expanded') !== 'true';
-  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  body.hidden = !open;
-  syncSrcBlockLayout();
-});
-updateHistorySummary();
 
 // ---------- 散落 .ncm 处理（扫描发现 → 询问 → 移入 download 按下载逻辑处理）----------
 function maybeShowNcmOrganize(paths, force) {
@@ -4395,6 +4620,146 @@ document.addEventListener('click', (e) => {
   loadTracks(state.tracksQuery);
 });
 
+// ============ v0.23.0：视图切换历史（前进 / 后退） ============
+// 历史栈只记录「用户主动导航」产生的落点，回放时不写栈（navReplaying 守卫）。
+const NAV_SCROLL_IDS = ['library-scroll', 'pl-content', 'al-content', 'ar-content', 'sv-content'];
+const NAV_TAB_LABEL = {
+  library: '全部', playlists: '列表', albums: '专辑',
+  artists: '歌手', favorites: '喜爱', sources: '曲源'
+};
+function navKey() {
+  switch (state.activeTab) {
+    case 'albums': return state.currentAlbum ? state.currentAlbum.name : '';
+    case 'artists': return state.currentArtist ? state.currentArtist.name : '';
+    case 'playlists': return state.currentPlaylist ? String(state.currentPlaylist.id) : '';
+    case 'sources': return state.currentSource ? String(state.currentSource.id) : '';
+    default: return '';
+  }
+}
+// v0.23.4：专辑墙「墙 ↔ 详情」二级态也纳入历史，供全局前进后退回放。
+function navPicked() {
+  const pane = $('albums-pane');
+  return !!(pane && state.activeTab === 'albums' && pane.classList.contains('album-picked'));
+}
+function navScroll() {
+  const map = {};
+  NAV_SCROLL_IDS.forEach((id) => { const el = $(id); if (el) map[id] = el.scrollTop; });
+  return map;
+}
+function navRestoreScroll(map) {
+  if (!map) return;
+  NAV_SCROLL_IDS.forEach((id) => {
+    const el = $(id);
+    if (el && typeof map[id] === 'number') el.scrollTop = map[id];
+  });
+}
+function navLabel(entry) {
+  if (!entry) return '';
+  const base = NAV_TAB_LABEL[entry.tab] || '视图';
+  if (!entry.key) return base;
+  if (entry.tab === 'playlists') {
+    const pl = state.playlists.find((p) => String(p.id) === entry.key);
+    return base + ' · ' + (pl ? pl.name : entry.key);
+  }
+  if (entry.tab === 'sources') {
+    return base + ' · ' + entry.key;
+  }
+  return base + ' · ' + entry.key;
+}
+function navSyncButtons() {
+  const back = $('nav-back'), fwd = $('nav-forward');
+  if (back) back.disabled = state.navIndex <= 0;
+  if (fwd) fwd.disabled = state.navIndex < 0 || state.navIndex >= state.navHistory.length - 1;
+}
+// 提交一次导航落点：去重 / 截断前进分支 / 上限 50。
+function commitNav() {
+  if (state.navReplaying) return;
+  const snap = { tab: state.activeTab, key: navKey(), scroll: navScroll(), picked: navPicked() };
+  const cur = state.navHistory[state.navIndex];
+  if (cur && cur.tab === snap.tab && cur.key === snap.key && cur.picked === snap.picked) {
+    cur.scroll = snap.scroll;
+    navSyncButtons();
+    return;
+  }
+  if (state.navIndex < state.navHistory.length - 1) {
+    state.navHistory.length = state.navIndex + 1;
+  }
+  state.navHistory.push(snap);
+  if (state.navHistory.length > 50) state.navHistory.shift();
+  state.navIndex = state.navHistory.length - 1;
+  navSyncButtons();
+}
+// Tab 点击入口：切换后提交历史。
+function navigateTab(tab) {
+  switchTab(tab);
+  commitNav();
+}
+// 回放历史条目：不写栈，恢复 tab + 二级选中 + 滚动。
+async function goNavTo(idx) {
+  if (idx < 0 || idx >= state.navHistory.length || idx === state.navIndex) return;
+  const target = state.navHistory[idx];
+  state.navIndex = idx;
+  state.navReplaying = true;
+  try {
+    if (state.activeTab !== target.tab) switchTab(target.tab);
+    const pending = state.groupLoads[target.tab];
+    if (pending) await pending;
+    if (target.key) {
+      if (target.tab === 'albums') await selectAlbum(target.key);
+      else if (target.tab === 'artists') await selectArtist(target.key);
+      else if (target.tab === 'playlists' && /^\d+$/.test(target.key)) await selectPlaylist(Number(target.key));
+      else if (target.tab === 'sources') await loadSourceTracks(target.key);
+    }
+    // v0.23.4：selectAlbum 回放会强制进入详情，须按快照纠正墙/详情态；
+    // 离开专辑 Tab 时一并清掉，避免下次切回仍停在详情。
+    const albPane = $('albums-pane');
+    if (albPane) albPane.classList.toggle('album-picked', target.tab === 'albums' && !!target.picked);
+    navRestoreScroll(target.scroll);
+  } finally {
+    state.navReplaying = false;
+    navSyncButtons();
+    closeNavMenu();
+  }
+}
+function goNav(delta) { goNavTo(state.navIndex + delta); }
+// 长按 / 右键弹出历史下拉：列出该方向可达的条目，点选直达。
+function openNavMenu(dir) {
+  const menu = $('nav-history-menu');
+  if (!menu) return;
+  const anchor = dir === 'back' ? $('nav-back') : $('nav-forward');
+  menu.innerHTML = '';
+  const indices = [];
+  if (dir === 'back') {
+    for (let i = state.navIndex - 1; i >= 0; i--) indices.push(i);
+  } else {
+    for (let i = state.navIndex + 1; i < state.navHistory.length; i++) indices.push(i);
+  }
+  if (!indices.length) return;
+  const head = document.createElement('div');
+  head.className = 'ctx-menu-head';
+  head.textContent = dir === 'back' ? '之前访问' : '之后访问';
+  menu.appendChild(head);
+  const items = document.createElement('div');
+  items.className = 'ctx-menu-items';
+  indices.forEach((i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ctx-item';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = navLabel(state.navHistory[i]);
+    b.addEventListener('click', (e) => { e.stopPropagation(); goNavTo(i); });
+    items.appendChild(b);
+  });
+  menu.appendChild(items);
+  menu.hidden = false;
+  if (anchor) {
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = (r.bottom + 6) + 'px';
+    menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
+  }
+}
+function closeNavMenu() { const m = $('nav-history-menu'); if (m) m.hidden = true; }
+
 // ---------- 左侧 tab 选择栏（全部曲库 / 播放列表 / 专辑 / 歌手 / 喜爱）----------
 // #32：收藏与专辑/歌手同级，只是没有二级栏：直接复用 #library-pane 的单张歌曲表格。
 function switchTab(tab) {
@@ -4407,9 +4772,9 @@ function switchTab(tab) {
   const toolbar = document.querySelector('.toolbar');
   if (toolbar) {
     toolbar.dataset.title = ({
-      library: '全部曲库', playlists: '播放列表', albums: '专辑', artists: '歌手',
+      library: '全部', playlists: '列表', albums: '专辑', artists: '歌手',
       favorites: '喜爱', sources: '曲源'
-    })[tab] || '全部曲库';
+    })[tab] || '全部';
   }
   ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources'].forEach((v) => {
     const btn = $(v === 'favorites' ? 'btn-favorites' : 'tab-' + v);
@@ -4442,8 +4807,8 @@ function switchTab(tab) {
     loadPlaylists();
     if (state.currentPlaylist) loadPlaylistTracks(state.currentPlaylist.id);
   }
-  if (tab === 'albums') loadAlbums();
-  if (tab === 'artists') loadArtists();
+  if (tab === 'albums') state.groupLoads.albums = loadAlbums();
+  if (tab === 'artists') state.groupLoads.artists = loadArtists();
   // v0.12.7：曲源页复用「二级分组 + 三级曲目」骨架，进入时按归属重新分组。
   if (tab === 'sources') loadSourceGroups();
   // #33：进入收藏视图先同步按当前缓存重绘，再异步取权威集合。不能只等 loadFavorites()，
@@ -4458,21 +4823,76 @@ function switchTab(tab) {
   // 保证列表数据始终为权威；先 renderTracks 防空表闪烁，再 loadTracks 拉取最新。
   if (tab === 'library') loadTracks($('search').value);
 }
-$('tab-library').addEventListener('click', () => switchTab('library'));
-$('tab-playlists').addEventListener('click', () => switchTab('playlists'));
-$('tab-albums').addEventListener('click', () => switchTab('albums'));
-$('tab-artists').addEventListener('click', () => switchTab('artists'));
-$('btn-favorites').addEventListener('click', () => switchTab('favorites'));
+$('tab-library').addEventListener('click', () => navigateTab('library'));
+$('tab-playlists').addEventListener('click', () => navigateTab('playlists'));
+$('tab-albums').addEventListener('click', () => navigateTab('albums'));
+$('tab-artists').addEventListener('click', () => navigateTab('artists'));
+$('btn-favorites').addEventListener('click', () => navigateTab('favorites'));
 $('btn-favorites').addEventListener('dblclick', () => { playAllFavorites(); });
 // v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
 // switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
-$('tab-sources').addEventListener('click', () => switchTab('sources'));
+$('tab-sources').addEventListener('click', () => navigateTab('sources'));
+
+// v0.23.0：前进后退按钮交互（单击导航 / 长按 450ms 或右键出历史下拉）。
+(function initNavHistoryButtons() {
+  const back = $('nav-back'), fwd = $('nav-forward');
+  const bindOne = (btn, dir, delta) => {
+    if (!btn) return;
+    let timer = null, longFired = false;
+    btn.addEventListener('pointerdown', (e) => {
+      if (btn.disabled || e.button !== 0) return;
+      longFired = false;
+      timer = setTimeout(() => { longFired = true; openNavMenu(dir); }, 450);
+    });
+    const clear = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    btn.addEventListener('pointerup', () => { clear(); });
+    btn.addEventListener('pointerleave', () => { clear(); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (longFired) { longFired = false; return; } goNav(delta); });
+    btn.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openNavMenu(dir); });
+  };
+  bindOne(back, 'back', -1);
+  bindOne(fwd, 'forward', 1);
+  // Alt+← / Alt+→ 全局前进后退；输入框聚焦时跳过。
+  document.addEventListener('keydown', (e) => {
+    if (!e.altKey) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault();
+    goNav(e.key === 'ArrowLeft' ? -1 : 1);
+  });
+  // 点击空白处关闭历史下拉。
+  document.addEventListener('click', (e) => {
+    const m = $('nav-history-menu');
+    if (!m || m.hidden) return;
+    if (!e.target.closest || !e.target.closest('#nav-history-menu, #nav-back, #nav-forward')) closeNavMenu();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNavMenu(); });
+  // 首条落点 = 启动视图，保证第一次跳页后即可后退。
+  if (!state.navHistory.length) {
+    state.navHistory.push({ tab: state.activeTab, key: navKey(), scroll: navScroll() });
+    state.navIndex = 0;
+  }
+  navSyncButtons();
+})();
+
+// v0.23.0：状态栏待处理重复文字点击 → 打开设置→曲源处理。
+(function initStatusDupClick() {
+  const st = $('status-text');
+  if (!st) return;
+  const go = () => { if (state.pendingDuplicates > 0 && typeof openSourcesPage === 'function') openSourcesPage(); };
+  st.addEventListener('click', go);
+  st.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+})();
 
 // #30：boot 不调用 switchTab，首屏若已是 modern 皮肤也要有 stage 标题。
 (function initStageTitle() {
   document.body.dataset.tab = state.activeTab || 'library';
   const tb = document.querySelector('.toolbar');
-  if (tb) tb.dataset.title = '全部曲库';
+  if (tb) tb.dataset.title = '全部';
+  // v0.23.2：boot 不调用 switchTab，须主动同步一次主导航竖条，
+  // 否则首屏 --tab-y 用 CSS 兜底值，蓝竖条会落在搜索框旁。
+  if (typeof syncMainNavIndicator === 'function') syncMainNavIndicator();
 })();
 
 // ---------- 播放列表（逻辑层已落地：本地曲库内用户自建，local_id 体系）----------
@@ -4661,6 +5081,7 @@ async function selectPlaylist(id) {
   // 切换播放列表 → 旧列表内的曲级选中不再适用。
   state.viewSelection.playlists = null;
   await loadPlaylistTracks(id);
+  commitNav();
 }
 
 // 载入播放列表曲目并渲染。并发守卫：只认最后一次请求，避免快速切换时旧响应覆盖新列表。
@@ -4682,7 +5103,7 @@ function renderPlaylistTracks() {
   }
   if (!state.playlistTracks.length) {
     box.innerHTML =
-      '<div class="placeholder">该播放列表暂无歌曲。在「全部曲库」选中歌曲后点上方「＋ 加入选中歌曲」，或右键歌曲直接加入。</div>';
+      '<div class="placeholder">该播放列表暂无歌曲。在「全部」选中歌曲后点上方「＋ 加入选中歌曲」，或右键歌曲直接加入。</div>';
     return;
   }
   const cols = visibleTrackCols();
@@ -4826,7 +5247,7 @@ $('pl-add-current').addEventListener('click', async () => {
   if (!state.currentPlaylist) { setHint('请先选择一个播放列表'); return; }
   // 明确取「全部曲库」页的选中曲（与提示语一致，不受其它页面选中态残留影响）。
   const libSel = state.viewSelection.library;
-  if (!libSel || !libSel.track) { setHint('请先在「全部曲库」中选一首歌'); return; }
+  if (!libSel || !libSel.track) { setHint('请先在「全部」中选一首歌'); return; }
   const libTrack = libSel.track;
   setHint('加入播放列表中…');
   const { data } = await api('/api/playlists/' + state.currentPlaylist.id + '/add', {
@@ -4906,6 +5327,10 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
   });
   html += '</tbody></table>';
   box.innerHTML = html;
+  if (!box.dataset.jumpBound) {
+    box.addEventListener('dblclick', handleJumpDblClick, true);
+    box.dataset.jumpBound = '1';
+  }
   syncHoverRows();
   setupColumnResize(box.querySelector('.track-table'));
   box.querySelectorAll('tr[data-id]').forEach((tr) => {
@@ -4957,17 +5382,15 @@ function setAlbumView(mode) {
 }
 
 // #30：仅 modern + 专辑 grid 生效的封面墙状态。classic 下 album-wall / album-picked
-// 全部清除、返回按钮恒隐藏，保证 classic 1:1 不受影响。
+// 全部清除，保证 classic 1:1 不受影响。
 function syncAlbumWall() {
   const pane = $('albums-pane');
-  const back = $('al-back');
   // 用 <html> 的皮肤类判断，避免 boot 顺序上的变量初始化依赖（TDZ）。
   const wall = document.documentElement.classList.contains('skin-modern') && state.albumView === 'grid';
   if (pane) {
     pane.classList.toggle('album-wall', wall);
     if (!wall) pane.classList.remove('album-picked');
   }
-  if (back) back.hidden = !wall;
 }
 
 // 视图切换按钮 + 封面兜底（error 不冒泡，须用捕获阶段委托）。
@@ -4987,14 +5410,7 @@ function syncAlbumWall() {
     // 只隐藏 img，露出常驻 fallback；不删节点，避免破图与 DOM 结构抖动。
     img.style.display = 'none';
   }, true);
-  // #30：整页封面墙的「← 返回」/ ESC。仅当 album-picked 存在时才动作，classic 恒无副作用。
-  const back = $('al-back');
-  if (back) {
-    back.addEventListener('click', () => {
-      const pane = $('albums-pane');
-      if (pane) pane.classList.remove('album-picked');
-    });
-  }
+  // #30：整页封面墙的 ESC 返回（v0.23.4 局部按钮已删）。仅当 album-picked 存在时才动作，classic 恒无副作用。
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const pane = $('albums-pane');
@@ -5020,7 +5436,7 @@ async function selectAlbum(name) {
     if (x.dataset.name === name) { x.classList.add('selected'); break; }
   }
   $('al-title').textContent = a ? a.name : '专辑内容';
-  // #30：modern 封面墙下点卡片 → 浮起专辑曲目表格（← 返回 可回到墙）。
+  // #30：modern 封面墙下点卡片 → 浮起专辑曲目表格（ESC / 全局后退可回到墙）。
   if (document.documentElement.classList.contains('skin-modern') && state.albumView === 'grid') {
     const pane = $('albums-pane');
     if (pane) pane.classList.add('album-picked');
@@ -5028,6 +5444,7 @@ async function selectAlbum(name) {
   // 切换专辑 → 清空该页曲级选中（旧的曲目选中属于上一个专辑）。
   state.viewSelection.albums = null;
   await loadAlbumTracks(name);
+  commitNav();
 }
 
 // 并发守卫：只认最后一次请求，避免快速切换专辑时旧响应覆盖新列表。
@@ -5070,6 +5487,7 @@ async function selectArtist(name) {
   // 切换歌手 → 清空该页曲级选中（旧的曲目选中属于上一个歌手）。
   state.viewSelection.artists = null;
   await loadArtistTracks(name);
+  commitNav();
 }
 
 // 并发守卫：只认最后一次请求，避免快速切换歌手时旧响应覆盖新列表。
@@ -5084,9 +5502,6 @@ async function loadArtistTracks(name) {
 
 $('btn-settings').addEventListener('click', openSettings);
 $('settings-close').addEventListener('click', () => {
-  // v0.20.0：先在面板仍可见时终结未完成的定位平滑滚动（display:none 只会挂起动画、
-  // 不会中止——残留 scroll 事件可能在后续交互如右键菜单刚打开时误关菜单），再隐藏。
-  cancelSettingsProgrammaticScroll();
   $('settings-modal').hidden = true;
 });
 /**
@@ -5096,7 +5511,9 @@ $('settings-close').addEventListener('click', () => {
 function renderLibraryHistory(container, allowRemove) {
   if (!container) return;
   container.replaceChildren();
-  const list = Array.isArray(state.recent_libraries) ? state.recent_libraries : [];
+  // v0.22.5：最多展示 2 条（当前库 + 1 条历史）。后端写入侧已 truncate(2)；
+  // 这里对历史配置里残留的旧条目做展示层兜底，升级后无需切库即只显示最近 2 条。
+  const list = (Array.isArray(state.recent_libraries) ? state.recent_libraries : []).slice(0, 2);
   if (!list.length) {
     const empty = document.createElement('span');
     empty.className = 'library-history-empty';
@@ -5158,18 +5575,28 @@ async function removeLibraryHistory(path) {
 }
 
 // 打开「更改 / 切换曲库」对话框（设置内按钮与顶栏 ✎ 共用同一流程）。
-function openChangeLibrary(prefill) {
-  cancelSettingsProgrammaticScroll();   // v0.20.0：同 settings-close，须在面板可见时终结平滑滚动
+// v0.21.32：记录来源——从设置页进入时，取消/关闭弹窗恢复设置面板并停在「曲库」页，
+// 不再回落主界面（顶栏 ✎ / 曲库名进入仍回主界面）。
+let libraryDirFromSettings = false;
+function openChangeLibrary(prefill, fromSettings) {
+  libraryDirFromSettings = !!fromSettings;
   $('settings-modal').hidden = true;
   $('library-dir-modal').hidden = false;
   $('library-dir-input').value = prefill || state.library_dir;
   renderLibraryHistory($('library-dir-history-list'), false);
+  $('library-history').hidden = !(Array.isArray(state.recent_libraries) && state.recent_libraries.length);
   $('library-dir-history').hidden = !(Array.isArray(state.recent_libraries) && state.recent_libraries.length);
   $('library-dir-input').focus();
 }
-$('set-change-library').addEventListener('click', () => openChangeLibrary());
-// 顶栏 ✎：直接切换曲库（点击即可选择其它曲库目录）。
-$('btn-switch-library').addEventListener('click', () => openChangeLibrary());
+function closeChangeLibrary() {
+  $('library-dir-modal').hidden = true;
+  if (libraryDirFromSettings) {
+    libraryDirFromSettings = false;
+    $('settings-modal').hidden = false;
+    activateSettingsTab('library');
+  }
+}
+$('set-change-library').addEventListener('click', () => openChangeLibrary(undefined, true));
 // 顶栏曲库名称也可点击触发切换。
 $('library-name').addEventListener('click', () => openChangeLibrary());
 // 修改曲库名称：写回本曲库 .mt/config.toml（多曲库 / 多用户区分）。
@@ -5212,29 +5639,19 @@ $('library-name').addEventListener('click', () => openChangeLibrary());
     });
   }
 }
-$('set-apply-scheme').addEventListener('click', applyScheme);
+// v0.21.34：方案下拉 change 触发确认（「应用并重排」按钮删除）。
+{
+  const schemeSel = $('set-scheme-select');
+  if (schemeSel) schemeSel.addEventListener('change', applyScheme);
+}
 
 // ---------- 设置面板：左侧导航 ↔ 右侧滚动内容（v0.20.0 scrollspy 锚点目录） ----------
-// Win11 设置式交互：8 个 pane 不再互斥，纵向堆叠进同一滚动流（CSS 全部 display:block）；
-// 点击导航平滑滚动定位，滚动时左侧高亮自动跟随当前视口所在分区（rAF 节流）。
-// 兼容约束：高亮仍同步投到 tab 与 pane 的 .active（demo H2/J2/X3/AA1 断言依赖）；
-// activateSettingsTab(key, opts?) 签名向后兼容，外部入口（托盘定位 / 表头右键 / 曲源页 / 插件引导）语义不变。
+// 设置面板分页（v0.21.28）：8 个 pane 互斥显示；点击导航 / 触底续滚 / 键盘切页。
+// 兼容约束：高亮同步投到 tab 与 pane 的 .active（demo H2/J2/X3/AA1 断言依赖）；
+// activateSettingsTab(key, opts?) 签名向后兼容，外部入口语义不变。
 const settingsContentEl = document.querySelector('#settings-modal .settings-content');
 const settingsTabsEl = document.querySelectorAll('#settings-modal .settings-nav > .settings-tab');
 const settingsPanesEl = document.querySelectorAll('#settings-modal .settings-content > .settings-pane');
-// 程序滚动窗口：点击导航触发的平滑滚动期间抑制 scrollspy 回写，防止途经分区来回闪跳。
-let settingsProgScrollUntil = 0;
-// 打开设置后每轮首次滚入曲源 / 插件区时刷新一次数据（原「点 tab 才刷新」的滚动跟随等价物）。
-let settingsSpyRefreshed = null;
-
-// pane 顶部对应的目标 scrollTop（视口内留 8px 呼吸，与既有 section 定位口径一致）。
-function settingsPaneTop(pane) {
-  if (!settingsContentEl || !pane) return 0;
-  const delta = pane.getBoundingClientRect().top - settingsContentEl.getBoundingClientRect().top;
-  return Math.max(0, settingsContentEl.scrollTop + delta - 8);
-}
-
-// 高亮同步：tab 与 pane 同投 .active（语义 = 当前视口所在分区）。
 function setSettingsActive(key) {
   settingsTabsEl.forEach((t) => {
     const on = t.dataset.tab === key;
@@ -5243,125 +5660,118 @@ function setSettingsActive(key) {
   });
   settingsPanesEl.forEach((p) => p.classList.toggle('active', p.dataset.pane === key));
 }
-
-// 滚动跟随时的懒刷新：每轮打开设置，曲源 / 插件区首次滚入才刷新一次（点击导航总是刷新）。
-function settingsSpyMaybeRefresh(key) {
-  if (key !== 'import' && key !== 'plugins') return;
-  if (!settingsSpyRefreshed) settingsSpyRefreshed = {};
-  if (settingsSpyRefreshed[key]) return;
-  settingsSpyRefreshed[key] = true;
-  if (key === 'import') refreshSourcesPage(); else refreshPluginsPage();
-}
-
-// scrollspy：取视口顶 48px 基准线（越过 padding 与卡片顶部才算进入），命中最后一个已越线分区。
-let settingsSpyRaf = 0;
-function settingsSpyUpdate() {
-  if (!settingsContentEl) return;
-  const base = settingsContentEl.getBoundingClientRect().top;
-  let current = settingsPanesEl[0];
-  settingsPanesEl.forEach((p) => {
-    if (p.getBoundingClientRect().top - base <= 48) current = p;
-  });
-  if (current) {
-    setSettingsActive(current.dataset.pane);
-    settingsSpyMaybeRefresh(current.dataset.pane);
-  }
-}
-function onSettingsScroll() {
-  if (Date.now() < settingsProgScrollUntil) return;   // 平滑滚动窗口内不回写高亮
-  if (settingsSpyRaf) return;
-  settingsSpyRaf = requestAnimationFrame(() => { settingsSpyRaf = 0; settingsSpyUpdate(); });
-}
-if (settingsContentEl) settingsContentEl.addEventListener('scroll', onSettingsScroll, { passive: true });
-
-// 关闭面板 / 隐藏内容前终结未完成的定位平滑滚动：display:none 不会中止 smooth 动画，
-// 挂起的动画可能在随后任意时刻「苏醒」完成并派发残留 scroll 事件
-// （document 捕获监听会据此关闭右键菜单，造成间歇性抖动）。
-// 关键：instant 赋值会 abort 进行中的 smooth 滚动（即使目标值相同），必须在面板仍可见时调用。
-function cancelSettingsProgrammaticScroll() {
-  settingsProgScrollUntil = 0;
-  if (settingsContentEl) {
-    try {
-      settingsContentEl.scrollTo({ top: settingsContentEl.scrollTop, left: 0, behavior: 'instant' });
-    } catch (e) {
-      try { settingsContentEl.scrollTop = settingsContentEl.scrollTop; } catch (e2) { /* 忽略 */ }
-    }
-  }
-}
-
-// v0.21.22：设置分区入场动画整体下线（用户两轮反馈切 tab「抖一下」）。
-// 切标签只做滚动定位与高亮，不再投淡入 / 位移动画，也不再注册额外监听或定时器。
-// settingsProgScrollUntil 的滚动窗口保留：抑制 scrollspy 回写，避免途经分区来回闪跳（F2 防御不变）。
-// 点击 / 外部入口定位。opts.scrollTo=false 时只切高亮不滚动（供随后手动精确定位，如托盘 / 列设置）。
 function activateSettingsTab(key, opts) {
   const valid = Array.from(settingsTabsEl).some((t) => t.dataset.tab === key);
   const target = valid ? key : 'appearance';
-  const pane = settingsContentEl
-    ? settingsContentEl.querySelector('.settings-pane[data-pane="' + target + '"]')
-    : null;
   setSettingsActive(target);
-  // v0.21.17：设置左导航指示竖条跟随 active tab 滑动。
   syncSettingsNavIndicator();
-  const willScroll = !!(pane && settingsContentEl && (!opts || opts.scrollTo !== false));
-  if (willScroll) {
-    settingsProgScrollUntil = Date.now() + 800;
-    settingsContentEl.scrollTo({ top: settingsPaneTop(pane), behavior: 'smooth' });
+  // v0.21.37：pane 变为可见后重算其内 seg 指示块——spin-seg 的回显多发生在 boot（面板尚 hidden），
+  // offsetLeft/offsetWidth 测得 0，--seg-w=0 导致高亮块不可见；切换到该 pane 时此刻才可测。
+  // 同步执行：offsetWidth 读取自带强制布局，rAF 在部分无头时序下不跑导致高亮缺失。
+  if (settingsContentEl) {
+    settingsContentEl.querySelectorAll('.settings-pane.active .seg').forEach(syncSegIndicator);
   }
+  if (settingsContentEl) settingsContentEl.scrollTop = 0;
+  // v0.21.30：所有入口（点击 / 滚轮 / PageUp / Ctrl+Tab / 方向键）统一在这里取数，
+  // 避免首次非点击进入插件页时 state.plugins 仍为空、误显示「未发现插件」。
+  if (target === 'import') refreshSourcesPage();
+  if (target === 'plugins') refreshPluginsPage();
 }
 const settingsNav = document.querySelector('#settings-modal .settings-nav');
 if (settingsNav) settingsNav.setAttribute('role', 'tablist');
 settingsTabsEl.forEach((tab) => {
   tab.setAttribute('role', 'tab');
-  tab.addEventListener('click', () => {
-    // v0.12.11：曲源 / 插件子页数据常显，点击进入时刷新；滚动跟随的首次滚入由 settingsSpyMaybeRefresh 负责。
-    if (tab.dataset.tab === 'import') refreshSourcesPage();
-    if (tab.dataset.tab === 'plugins') refreshPluginsPage();
-    activateSettingsTab(tab.dataset.tab);
-  });
+  tab.addEventListener('click', () => activateSettingsTab(tab.dataset.tab));
 });
-settingsPanesEl.forEach((pane) => {
-  pane.setAttribute('role', 'tabpanel');
-});
-
-// 文件结构方案：卡片选中态（:has() 为主，.is-checked 兼容旧 WebView）
-function syncSchemeOptionState() {
-  document.querySelectorAll('#set-scheme-options label').forEach((label) => {
-    const input = label.querySelector('input[type="radio"]');
-    if (input) label.classList.toggle('is-checked', input.checked);
-  });
+settingsPanesEl.forEach((pane) => pane.setAttribute('role', 'tabpanel'));
+// v0.21.32：右上角页码栏（「N / 8 继续向下 · 下一页」）已删除；滚轮触底翻页保留。
+// 触底续滚：48px 累积 + 450ms 冷却 + 300ms 静默（触控板惯性不连翻两页）。
+let settingsPagerCoolUntil = 0, settingsPagerAcc = 0, settingsPagerQuietUntil = 0;
+function settingsPagerStep(dir) {
+  const tabs = Array.from(settingsTabsEl);
+  const idx = tabs.findIndex((t) => t.classList.contains('active'));
+  const next = tabs[idx + dir];
+  if (!next) return false;
+  activateSettingsTab(next.dataset.tab, { scrollTo: false });
+  return true;
 }
-document.querySelectorAll('#set-scheme-options input').forEach((r) =>
-  r.addEventListener('change', syncSchemeOptionState)
-);
+if (settingsContentEl) {
+  settingsContentEl.addEventListener('wheel', (e) => {
+    if (!e.deltaY) return;
+    const now = Date.now();
+    if (now < settingsPagerCoolUntil || now < settingsPagerQuietUntil) { settingsPagerAcc = 0; return; }
+    const el = settingsContentEl;
+    const down = e.deltaY > 0;
+    const atBottom = el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+    const atTop = el.scrollTop <= 2;
+    if (!((down && atBottom) || (!down && atTop))) { settingsPagerAcc = 0; return; }
+    settingsPagerAcc += Math.abs(e.deltaY);
+    if (settingsPagerAcc < 48) return;
+    settingsPagerAcc = 0;
+    if (settingsPagerStep(down ? 1 : -1)) {
+      settingsPagerCoolUntil = now + 450;
+      settingsPagerQuietUntil = now + 300;
+      e.preventDefault();
+    }
+  }, { passive: false });
+}
+// 键盘：PageDown / Ctrl+Tab 下一页，PageUp / Ctrl+Shift+Tab 上一页；导航内 ↑/↓ 移动 tab。
+document.addEventListener('keydown', (e) => {
+  const modal = $('settings-modal');
+  if (!modal || modal.hidden) return;
+  const t = e.target;
+  if (t && (t.matches && (t.matches('input,textarea,select') || t.isContentEditable))) return;
+  if (e.key === 'PageDown' || (e.ctrlKey && !e.shiftKey && e.key === 'Tab')) {
+    if (settingsPagerStep(1)) e.preventDefault();
+  } else if (e.key === 'PageUp' || (e.ctrlKey && e.shiftKey && e.key === 'Tab')) {
+    if (settingsPagerStep(-1)) e.preventDefault();
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && settingsNav && settingsNav.contains(t)) {
+    const dir = e.key === 'ArrowDown' ? 1 : -1;
+    const tabs = Array.from(settingsTabsEl);
+    const i = tabs.findIndex((x) => x === t);
+    const n = tabs[i + dir];
+    if (n) { n.focus(); activateSettingsTab(n.dataset.tab); e.preventDefault(); }
+  }
+});
+// 托盘两组互斥选择：v0.21.39 seg 直持状态，回显补 aria-pressed 与指示块同步。
+function syncTraySegs() {
+  const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
+  const cSeg = $('ap-close-action-seg'), mSeg = $('ap-minimize-action-seg');
+  if (cSeg && ctt) cSeg.querySelectorAll('.seg-btn').forEach((b) => {
+    const on = b.dataset.closeAction === (ctt.checked ? 'tray' : 'exit');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  if (mSeg && mtt) mSeg.querySelectorAll('.seg-btn').forEach((b) => {
+    const on = b.dataset.minAction === (mtt.checked ? 'tray' : 'taskbar');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  syncAllSegIndicators();
+}
+
+// v0.21.34：方案改 select 下拉（卡片选中态 syncSchemeOptionState 与单选组删除）。
 
 // 设置里预选当前方案
 function openSettings() {
   $('settings-modal').hidden = false;
-  // v0.20.0 scrollspy：打开设置回到顶部并高亮「界面」，不记忆上次浏览位置（用户拍板口径）。
-  settingsSpyRefreshed = null;
-  if (settingsContentEl) settingsContentEl.scrollTop = 0;
-  setSettingsActive('appearance');
-  $('set-library-path').textContent = state.library_dir || '（未设置）';
+  // 打开设置固定回「界面」页，不记忆上次浏览位置。
+  activateSettingsTab('appearance');
+  // v0.21.33：曲库位置行已删（当前库在最近曲库首条体现）。
   renderLibraryHistory($('set-library-history'), true);
   $('set-name-input').value = state.library_name || '';
-  document.querySelectorAll('#set-scheme-options input').forEach((r) => {
-    r.checked = (r.value === state.file_scheme);
-  });
-  syncSchemeOptionState();
+  const schemeSel = $('set-scheme-select');
+  if (schemeSel) schemeSel.value = state.file_scheme;
   renderColConfig();
   renderColWidthUI();
   renderAppearanceUI();
   renderAbout();
   renderConfigStatus();
-  const autoPlayBox = $('set-auto-play-on-start');
-  if (autoPlayBox) autoPlayBox.checked = !!state.autoPlayOnStart;
-  $('set-auto-count').value = String(state.autoPlaylistCount);
-  $('set-auto-count-hint').textContent = (typeof window.KQK.t === 'function')
-    ? window.KQK.t('settings.playback.auto_count', {
-        count: state.autoPlaylistCount,
-        _fallback: '当前：' + state.autoPlaylistCount + ' 首'
-      })
-    : ('当前：' + state.autoPlaylistCount + ' 首');
+  // v0.21.39：checkbox 已删，seg 回显直接以 state 为权威。
+  syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);
+  // v0.21.36：打开设置统一重算全部 seg 指示块（spin-seg 首开时 offsetLeft 才有效，滑动高亮不错位）。
+  syncAllSegIndicators();
+  // v0.21.31：自动播放列表上限设置项已删除（配置文件唯一入口）；n 仍从 /api/status 读回供队列构造。
 }
 
 // ---------- FR-25：歌曲列表表头右键 → 设置 → 列表 → 歌曲列表显示项 ----------
@@ -5370,13 +5780,9 @@ function openSettings() {
 let colSectionFlashTimer = 0;
 function openSettingsColumns() {
   openSettings();
-  // v0.20.0 scrollspy：只切高亮不自动滚动，随后手动定位到「歌曲列表显示项」并 flash。
   activateSettingsTab('columns', { scrollTo: false });
-  const content = document.querySelector('#settings-modal .settings-content');
   const section = $('set-columns-section');
-  if (!content || !section) return;
-  const delta = section.getBoundingClientRect().top - content.getBoundingClientRect().top;
-  content.scrollTop = Math.max(0, content.scrollTop + delta - 8);
+  if (!section) return;
   section.classList.remove('focus-flash');
   void section.offsetWidth;   // 强制重排，连续右键时动画也能重播。
   section.classList.add('focus-flash');
@@ -5392,51 +5798,37 @@ document.addEventListener('contextmenu', (e) => {
   openSettingsColumns();
 });
 
-// 渲染「歌曲列表显示项」配置（勾选可见 + ↑/↓ 调整顺序）。
+// 渲染「歌曲列表显示项」配置（v0.21.32：删占比显示——列宽由表头拖拽调整，
+// 此处只读条无交互价值；行 = 显示勾选 + 列名 + 六点握把拖拽调序；隐藏列整行灰显）。
 function renderColConfig() {
   const ul = $('col-config-list');
   ul.innerHTML = '';
-  state.columns.forEach((key, idx) => {
+  state.columns.forEach((key) => {
     const def = COLUMN_DEFS[key];
     const li = document.createElement('li');
     li.dataset.key = key;
+    li.classList.toggle('is-hidden-col', !state.visible.has(key));
     li.innerHTML =
-      `<input class="col-vis" type="checkbox" ${state.visible.has(key) ? 'checked' : ''} data-act="vis" />` +
-      `<span class="col-label">${esc(def.label)}</span>` +
-      `<button class="md-btn col-move" data-act="up" ${idx === 0 ? 'disabled' : ''}>↑</button>` +
-      `<button class="md-btn col-move" data-act="down" ${idx === state.columns.length - 1 ? 'disabled' : ''}>↓</button>`;
+      `<span class="col-drag" data-act="drag" title="拖动调整列顺序（键盘 Alt+↑/↓）" tabindex="0" role="button" aria-label="拖动调整「${esc(def.label)}」列顺序">⠿</span>` +
+      `<input class="col-vis" type="checkbox" ${state.visible.has(key) ? 'checked' : ''} data-act="vis" aria-label="显示「${esc(def.label)}」列" />` +
+      `<span class="col-label">${esc(def.label)}</span>`;
     ul.appendChild(li);
   });
 }
 
-// 渲染「列宽比例」列表（各列当前占比 + 占比条）。
-function renderColWidthUI() {
-  const ul = $('col-width-list');
-  if (!ul) return;
-  ul.innerHTML = '';
-  state.columns.forEach((key) => {
-    const def = COLUMN_DEFS[key];
-    const pct = Number(state.columnWidths[key]) || 0;
-    const li = document.createElement('li');
-    li.dataset.key = key;
-    li.innerHTML =
-      `<span class="col-label">${esc(def.label)}</span>` +
-      `<span class="col-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>` +
-      `<span class="col-pct">${pct.toFixed(1)}%</span>`;
-    ul.appendChild(li);
-  });
-}
+// 渲染「列宽比例」列表：v0.21.31 已融合进 renderColConfig 的单列表，此函数保留为别名兼容旧调用点。
+function renderColWidthUI() { renderColConfig(); }
 
 // 恢复默认列宽比例。
 $('set-reset-widths').addEventListener('click', async () => {
   state.columnWidths = Object.assign({}, DEFAULT_COL_WIDTHS);
-  renderColWidthUI();
+  renderColConfig();
   scheduleColumnWidths();
   await saveColumnWidths();
   setHintOk('已恢复默认列宽比例');
 });
 
-// 列配置交互：勾选切换可见、↑/↓ 调整顺序。
+// 列配置交互：勾选切换可见、握把拖拽（或 Alt+↑/↓ 键盘）调整顺序。
 // v0.20.1：即时保存——150ms 防抖合并连点、请求序号守卫丢弃过期响应、空列拦截回滚、失败恢复上次成功快照；
 // 本地 change / 排序即重绘列表，POST 成功且回包与本地一致时跳过二次重绘（避免点击中途 DOM 被换）。
 let colSaveSeq = 0;
@@ -5447,24 +5839,91 @@ function scheduleColumnVisibilitySave() {
   clearTimeout(colSaveTimer);
   colSaveTimer = setTimeout(saveColumnVisibility, 150);
 }
-$('col-config-list').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-act]');
-  if (!btn) return;
-  const li = btn.closest('li');
-  const key = li.dataset.key;
-  const idx = state.columns.indexOf(key);
-  let moved = false;
-  if (btn.dataset.act === 'up' && idx > 0) {
-    [state.columns[idx - 1], state.columns[idx]] = [state.columns[idx], state.columns[idx - 1]];
-    moved = true;
-  } else if (btn.dataset.act === 'down' && idx < state.columns.length - 1) {
-    [state.columns[idx + 1], state.columns[idx]] = [state.columns[idx], state.columns[idx + 1]];
-    moved = true;
-  }
-  if (!moved) return;
+// v0.20.1 的 ↑/↓ 点击调序：v0.21.31 改握把拖拽 + 键盘 Alt+↑/↓；此 click 委托移除，
+// 排序统一走 moveColumnAt()（交换逻辑与保存通道不变）。
+function moveColumnAt(idx, dir) {
+  const to = idx + dir;
+  if (to < 0 || to >= state.columns.length) return false;
+  [state.columns[idx], state.columns[to]] = [state.columns[to], state.columns[idx]];
   renderColLocal();
   scheduleColumnVisibilitySave();
-});
+  return true;
+}
+// v0.23.0：列排序 Alt+←/→ 快捷键删除（让位全局视图前进/后退）；握把拖拽保留。
+// 六点握把 pointer 拖拽：按住握把 → 整行跟随 → 越过相邻格中心**实时换位**，松手才提交 state.columns。
+// v0.22.5：显示项改两列网格（4×2），判定从单列「上下邻中线」升级为二维「最近格中心」——
+// 计算被拖行中心与其余 7 行中心的欧氏距离，最近者即为换位目标；DOM 顺序仍是唯一真源，
+// insertBefore 目标行后即完成换位，松手按最终 DOM 顺序提交（不依赖列数/行数假设）。
+{
+  const ul = $('col-config-list');
+  const cellCenter = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
+  let drag = null;
+  ul.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.col-drag');
+    if (!handle || e.button !== 0) return;
+    e.preventDefault();
+    const li = handle.closest('li');
+    drag = { li, key: li.dataset.key, startX: e.clientX, startY: e.clientY };
+    li.classList.add('is-dragging');
+    try { ul.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无真实 pointer，忽略 */ }
+  });
+  ul.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    drag.li.style.transform = `translate(${dx}px, ${dy}px)`;
+    // self = 跟随指针后的视觉中心；rest = 该行在网格里的静止中心（减去位移）。
+    const self = cellCenter(drag.li);
+    const rest = { x: self.x - dx, y: self.y - dy };
+    const restDist = Math.hypot(self.x - rest.x, self.y - rest.y);
+    let target = null, best = Infinity;
+    for (const r of Array.from(ul.children)) {
+      if (r === drag.li) continue;
+      const c = cellCenter(r);
+      const d = Math.hypot(c.x - self.x, c.y - self.y);
+      if (d < best) { best = d; target = r; }
+    }
+    // 视觉中心越过 own 与目标的中线（更靠近目标格而非静止格）才换位，避免微小移动误触发。
+    if (target && best < restDist) {
+      const rowsNow = Array.from(ul.children);
+      const from = rowsNow.indexOf(drag.li);
+      const to = rowsNow.indexOf(target);
+      if (from !== to) {
+        // 目标在 DOM 之后 → 插到目标之后；之前 → 插到目标之前（含跨列/跨行，无需知道列数）。
+        if (to > from) ul.insertBefore(drag.li, target.nextSibling);
+        else ul.insertBefore(drag.li, target);
+        drag.startX = e.clientX;
+        drag.startY = e.clientY;
+        drag.li.style.transform = '';
+      }
+    }
+  });
+  const finishDrag = (e) => {
+    if (!drag) return;
+    const { li, key } = drag;
+    li.classList.remove('is-dragging');
+    li.style.transform = '';
+    try { ul.releasePointerCapture(e.pointerId); } catch (err) { /* 同上 */ }
+    drag = null;
+    // 松手才提交：按最终 DOM 顺序同步 state.columns（顺序有变才走保存）。
+    const finalKeys = Array.from(ul.children).map((row) => row.dataset.key);
+    if (finalKeys.join() === state.columns.join()) return;
+    state.columns = finalKeys;
+    renderColLocal();
+    scheduleColumnVisibilitySave();
+  };
+  ul.addEventListener('pointerup', finishDrag);
+  ul.addEventListener('pointercancel', (e) => {
+    if (!drag) return;
+    drag.li.classList.remove('is-dragging');
+    drag.li.style.transform = '';
+    drag = null;
+    renderColLocal();   // 取消：按 state 顺序重绘回滚 DOM
+  });
+}
 $('col-config-list').addEventListener('change', (e) => {
   const cb = e.target.closest('input[data-act="vis"]');
   if (!cb) return;
@@ -5508,65 +5967,31 @@ async function saveColumnVisibility() {
   setHintOk('歌曲列表显示设置已保存');
 }
 
-// 设置 → 播放：n 写 app 级 [playback] 段，下次生成队列才生效（当前队列的 n 已快照）。
-// v0.20.1：原「应用」按钮移除，输入失焦即存；失败恢复上次成功值。
-{
-  const input = $('set-auto-count');
-  if (input) {
-    let countSaving = false;
-    const saveCount = async () => {
-      if (countSaving) return;
-      const n = clampAutoCount(input.value);
-      input.value = String(n);
-      if (n === state.autoPlaylistCount) return;
-      countSaving = true;
-      try {
-        const { data } = await api('/api/playback-prefs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ auto_playlist_count: n }),
-        });
-        if (!data || !data.ok) {
-          input.value = String(state.autoPlaylistCount);
-          $('set-auto-count-hint').textContent = (data && data.error) || '保存失败';
-          setHint('自动播放列表上限保存失败');
-          return;
-        }
-        state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count);
-        input.value = String(state.autoPlaylistCount);
-        $('set-auto-count-hint').textContent =
-          '已保存：' + state.autoPlaylistCount + ' 首（下次播放生效）';
-        flashSaved(input);
-        setHintOk('自动播放列表上限已保存：' + state.autoPlaylistCount + ' 首');
-      } finally { countSaving = false; }
-    };
-    input.addEventListener('change', saveCount);
-  }
-}
+// v0.21.31：设置 → 播放的「自动播放列表歌曲数上限」输入行与保存逻辑已删除；
+// 配置文件 [ui].auto_playlist_count 是唯一修改入口（钳制 [1,999]），前端只从 /api/status 读回。
 
-// v0.18.10：启动自动播放开关，change 即写 [playback]；失败回滚勾选。
+// v0.18.10：启动自动播放开关，切换即写 [playback]；失败回滚到 state 权威值。
+// v0.21.39：hidden checkbox 已删，seg 直持状态（bindSpinSeg 点击 → 保存 → 按 state 回显）。
 {
-  const box = $('set-auto-play-on-start');
-  if (box) box.addEventListener('change', async () => {
+  bindSpinSeg('set-auto-play-on-start-seg', async (on) => {
+    syncSpinSeg('set-auto-play-on-start-seg', on);   // 先落视觉，失败即被下方回滚覆盖
     const { data } = await api('/api/playback-prefs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ auto_play_on_start: box.checked }),
+      body: JSON.stringify({ auto_play_on_start: on }),
     });
     if (!data || !data.ok) {
       setHint((data && data.error) || '保存启动自动播放设置失败');
-      box.checked = !!state.autoPlayOnStart;
+      syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);
       return;
     }
     state.autoPlayOnStart = !!data.auto_play_on_start;
-    box.checked = state.autoPlayOnStart;
+    syncSpinSeg('set-auto-play-on-start-seg', state.autoPlayOnStart);
     setHintOk(state.autoPlayOnStart ? '已开启启动后自动播放' : '已关闭启动后自动播放');
   });
 }
 
-$('library-dir-cancel').addEventListener('click', () => {
-  $('library-dir-modal').hidden = true;
-});
+$('library-dir-cancel').addEventListener('click', () => closeChangeLibrary());
 $('library-dir-browse').addEventListener('click', browseLibraryDirectory);
 $('library-dir-save').addEventListener('click', saveLibraryDirectory);
 
@@ -5639,6 +6064,7 @@ async function saveLibraryDirectory() {
   }
 
   state.library_dir = data.library_dir;
+  libraryDirFromSettings = false;   // 换库成功走主界面扫描流程，不回设置
   $('library-dir-modal').hidden = true;
   // v0.19.6：后端已换库，先清旧库快照并拉新库曲源/队列，再扫描新库。
   await resetLibraryScopedState();
@@ -5749,97 +6175,74 @@ async function renderSourceOverviewStats() {
  *  仅当左栏自然高 >= 按钮竖排高时加 .side-actions 改竖排。收起态（右栏隐藏）跳过。resize 防抖重测。 */
 let srcLayoutTimer = null;
 function renderImportPrefs() {
-  const size = $('set-min-size');
-  const dur = $('set-min-duration');
-  if (size && dur) {
-    size.value = String(state.importPrefs.minSizeKb);
-    dur.value = String(state.importPrefs.minDurationSec);
-  }
-  const auto = $('ov-auto-update-on-start');
-  if (auto) auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
-  const fast = $('ov-fast-scan');
-  if (fast) fast.checked = !!state.importPrefs.fastScan;
+  // v0.22.4：两组阈值改三态 seg——数据值直读 state，回显走 syncSegGroup（active + aria-pressed + 指示块）。
+  syncSegGroup('filter-size-seg', 'size', String(state.importPrefs.minSizeKb));
+  syncSegGroup('filter-duration-seg', 'duration', String(state.importPrefs.minDurationSec));
+  const autoSeg = $('ov-auto-update-seg');
+  if (autoSeg) syncSpinSeg('ov-auto-update-seg', !!state.importPrefs.autoUpdateSourcesOnStart);
 }
 
-function clampImportPref(raw, max, fallback) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0 || n > max) return fallback;
-  return Math.round(n);
-}
-
-// v0.20.1：原「应用」按钮移除，两个筛选数值输入失焦即存（复用 clamp，失败 renderImportPrefs 恢复）。
+// v0.22.4：点档即存（原数字输入 + clamp 已删）。档位即权威数值：大小 0/500/1024KB、时长 0/30/60 秒。
+// 后端仍接受任意 0..max 值（测试写 700 等），这里只提供三个常用档；点当前档幂等、失败 renderImportPrefs 回滚。
 {
-  const sizeInput = $('set-min-size');
-  const durInput = $('set-min-duration');
-  if (sizeInput && durInput) {
-    let filterSaving = false;
-    const saveFilterPrefs = async () => {
-      if (filterSaving) return;
-      const minSizeKb = clampImportPref(sizeInput.value, 102400, state.importPrefs.minSizeKb);
-      const minDurationSec = clampImportPref(durInput.value, 3600, state.importPrefs.minDurationSec);
-      sizeInput.value = String(minSizeKb);
-      durInput.value = String(minDurationSec);
-      if (minSizeKb === state.importPrefs.minSizeKb
-          && minDurationSec === state.importPrefs.minDurationSec) return;
-      filterSaving = true;
-      try {
-        const { data } = await api('/api/import-prefs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
-        });
-        if (!data || !data.ok) {
-          renderImportPrefs();
-          setHint((data && data.error) || '保存歌曲筛选设置失败');
-          return;
-        }
-        state.importPrefs.minSizeKb = Number(data.min_size_kb);
-        state.importPrefs.minDurationSec = Number(data.min_duration_sec);
+  let filterSaving = false;
+  const saveFilterPrefs = async () => {
+    if (filterSaving) return;
+    const minSizeKb = state.importPrefs.minSizeKb;
+    const minDurationSec = state.importPrefs.minDurationSec;
+    filterSaving = true;
+    try {
+      const { data } = await api('/api/import-prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ min_size_kb: minSizeKb, min_duration_sec: minDurationSec }),
+      });
+      if (!data || !data.ok) {
         renderImportPrefs();
-        flashSaved($('set-min-size'));
-        setHintOk('歌曲筛选设置已保存');
-      } finally { filterSaving = false; }
-    };
-    sizeInput.addEventListener('change', saveFilterPrefs);
-    durInput.addEventListener('change', saveFilterPrefs);
-  }
+        setHint((data && data.error) || '保存歌曲筛选设置失败');
+        return;
+      }
+      state.importPrefs.minSizeKb = Number(data.min_size_kb);
+      state.importPrefs.minDurationSec = Number(data.min_duration_sec);
+      renderImportPrefs();
+      // v0.22.6：删行内 flashSaved（挂 .filter-ctrl 会撑高 seg 且只提示大小档）；统一用全局 toast。
+      setHintOk('歌曲筛选设置已保存');
+    } finally { filterSaving = false; }
+  };
+  const bindFilterSeg = (segId, dataKey, prop) => {
+    const seg = $(segId);
+    if (!seg) return;
+    seg.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('.seg-btn');
+      if (!btn || !seg.contains(btn)) return;
+      const want = Number(btn.dataset[dataKey]);
+      if (!Number.isFinite(want) || want === state.importPrefs[prop]) return;
+      state.importPrefs[prop] = want;
+      renderImportPrefs();
+      saveFilterPrefs();
+    });
+  };
+  bindFilterSeg('filter-size-seg', 'size', 'minSizeKb');
+  bindFilterSeg('filter-duration-seg', 'duration', 'minDurationSec');
 }
 
+// v0.21.39：hidden checkbox 已删，两个开关由 seg 直持状态（bindSpinSeg → 保存 → 按 state 回显）。
 {
-  const auto = $('ov-auto-update-on-start');
-  if (auto) auto.addEventListener('change', async () => {
+  bindSpinSeg('ov-auto-update-seg', async (on) => {
+    syncSpinSeg('ov-auto-update-seg', on);
     const { data } = await api('/api/import-prefs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ auto_update_sources_on_start: auto.checked }),
+      body: JSON.stringify({ auto_update_sources_on_start: on }),
     });
     if (!data || !data.ok) {
       setHint((data && data.error) || '保存启动自动更新设置失败');
-      auto.checked = !!state.importPrefs.autoUpdateSourcesOnStart;
+      syncSpinSeg('ov-auto-update-seg', !!state.importPrefs.autoUpdateSourcesOnStart);
       return;
     }
     state.importPrefs.autoUpdateSourcesOnStart = !!data.auto_update_sources_on_start;
-    auto.checked = state.importPrefs.autoUpdateSourcesOnStart;
-    setHintOk(auto.checked ? '已开启启动后自动更新曲源' : '已关闭启动后自动更新曲源');
-  });
-}
-
-{
-  const fast = $('ov-fast-scan');
-  if (fast) fast.addEventListener('change', async () => {
-    const { data } = await api('/api/import-prefs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fast_scan: fast.checked }),
-    });
-    if (!data || !data.ok) {
-      setHint((data && data.error) || '保存快速扫描设置失败');
-      fast.checked = !!state.importPrefs.fastScan;
-      return;
-    }
-    state.importPrefs.fastScan = !!data.fast_scan;
-    fast.checked = state.importPrefs.fastScan;
-    setHintOk(state.importPrefs.fastScan ? '已开启快速扫描（未变目录跳过检查）' : '已关闭快速扫描');
+    syncSpinSeg('ov-auto-update-seg', state.importPrefs.autoUpdateSourcesOnStart);
+    setHintOk(state.importPrefs.autoUpdateSourcesOnStart ? '已开启启动后自动更新曲源' : '已关闭启动后自动更新曲源');
   });
   const full = $('ov-full-scan');
   if (full) full.addEventListener('click', async () => {
@@ -5891,26 +6294,57 @@ function flashSaved(el, msg) {
   tag.textContent = msg || '✓ 已保存';
   tag.classList.add('is-on');
   clearTimeout(tag._timer);
-  tag._timer = setTimeout(() => tag.classList.remove('is-on'), 1200);
+  tag._timer = setTimeout(() => tag.classList.remove('is-on'), 800);
 }
 
-/** v0.21.24：进入设置页内嵌「新增曲源」态（原独立弹窗已收敛）。 */
+/** v0.22.6：恢复「添加曲源」独立窗口——重置 add-src-* 表单后显示，焦点落名称输入。
+ *  与设置页详情表单 src-* 用两套 id，互不干扰；历史 v0.12.11 实现，风格沿用现有 modal。 */
+function openSourceAddModal() {
+  $('add-src-name').value = '';
+  $('add-src-path').value = '';
+  $('add-src-probe').textContent = '';
+  $('sources-modal').hidden = false;
+  // v0.22.10：seg 自身持状态；先显示窗口再回显，指示块才可量到有效宽度。
+  setSourceMode('add-src', 'copy');
+  syncSourceModeUI('add-src');
+  $('add-src-name').focus();
+}
+function closeSourceAddModal() { $('sources-modal').hidden = true; }
+
+/** 独立窗口「添加曲源」：POST /api/sources，成功后关闭窗口、选中新曲源并刷新列表。 */
+async function saveAddSource() {
+  const payload = await sourcePayload('add-src');
+  if (!payload) return;
+  const { data } = await api('/api/sources', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
+  state.sources = data.sources || state.sources;
+  state.sourcesCurrentId = (data.source && data.source.id) || '';
+  closeSourceAddModal();
+  setHintOk(data.duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
+  renderSourcesList(); renderSourceForm();
+  if (state.activeTab === 'sources') loadSourceGroups();
+}
+
+/** 保留：设置页内嵌「新增曲源」态（v0.22.6 起新增改由独立窗口，此函数仅兼容既有断言）。 */
 function enterSourceCreate() {
   state.srcCreating = true;
   state.sourcesCurrentId = '';
+  const ib = $('src-info-block');
+  if (ib) ib.classList.add('creating');
   const form = $('src-form');
   form.hidden = false;
   form.classList.remove('is-builtin');
   setSourceFormReadonly(false);
   $('src-detail-title').textContent = '新增曲源';
-  $('src-detail-sub').textContent = '填写目录后自动检测类型，保存即添加到曲库来源。';
   $('src-name').value = '';
   $('src-path').value = '';
-  $('src-netease').checked = false;
-  $('src-enabled').checked = true;
+  setSourceEnabled('on');
   $('src-probe').textContent = '';
-  document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.checked = r.value === 'copy'; });
+  setSourceMode('src', 'copy');
   syncSourceModeUI('src');
+  syncSourceEnabledUI();
   syncSrcBlockLayout();
   $('src-name').focus();
 }
@@ -5934,8 +6368,21 @@ async function loadSources() {
   renderSourceForm();
 }
 
-/** 曲源信息列表（v0.12.14 A1）：与歌曲表同口径的简约紧凑单行 —— 名称 + 状态圆点。
- *  路径 / 类型 / 导入方式 / 启用 / 状态文案不再常显，统一放进 title 悬停提示；
+/** v0.22.16：右侧标题小字只保留失败 / 停用；运行中不再提示（用户拍板）。 */
+function sourceStatusInfo(s) {
+  if (s.enabled === false) return { key: 'disabled', text: t('sources.status_disabled', { _fallback: '已停用' }) };
+  // v0.22.16：运行中不再单独提示（用户拍板），避免导入期间文案闪烁。
+  if ((state.sourceStatus[s.id] || 'idle') === 'error') return { key: 'error', text: t('sources.status_error', { _fallback: '导入失败' }) };
+  return null;
+}
+
+/** 左栏状态胶囊：每行一个，含内置「本地曲库」与启用态。 */
+function sourceCapsuleInfo(s) {
+  return sourceStatusInfo(s) || { key: 'enabled', text: sourceLabels().stEnabled };
+}
+
+/** 曲源信息列表（v0.22.16）：内置「本地曲库」置首，全项带序号 + 状态胶囊。
+ *  路径 / 类型 / 导入方式仍收进 title 悬停提示；
  *  右侧详情表单仍是完整信息源。class / data-source-id / .src-state / .is-off / .is-builtin 保持不变。 */
 function renderSourcesList() {
   const box = $('sources-list');
@@ -5948,20 +6395,20 @@ function renderSourcesList() {
     empty.textContent = '暂无外部曲源';
     box.appendChild(empty);
   }
-  state.sources.forEach((s) => {
+  state.sources.forEach((s, i) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'settings-tab src-item' + (s.enabled ? '' : ' is-off')
+    btn.className = 'src-item' + (s.enabled ? '' : ' is-off')
       + (s.id === state.sourcesCurrentId ? ' active' : '');
     btn.dataset.sourceId = s.id;
     const name = s.name || s.path || '未命名曲源';
     const path = s.path || '未设置目录';
-    const st = state.sourceStatus[s.id] || 'idle';
-    const stLabel = { idle: L.stIdle, running: L.stRunning, done: L.stDone, error: L.stError }[st] || L.stIdle;
+    const info = sourceCapsuleInfo(s);
     btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal}，`
-      + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}，${stLabel}`;
-    btn.innerHTML = `<span class="src-row"><strong>${esc(name)}</strong>` +
-      `<span class="src-state st-${esc(st)}" title="${esc(stLabel)}"></span></span>`;
+      + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}`;
+    btn.innerHTML = `<span class="src-row"><span class="src-no">${i + 2}.</span><strong>${esc(name)}</strong>`
+      + `<span class="src-state st-${esc(info.key)}" title="${esc(info.text)}">${esc(info.text)}</span>`
+      + '</span>';
     btn.addEventListener('click', () => {
       // v0.14.9：点已展开的曲源再点一次 = 收起（chevron ▾→▸）；点别的 = 展开该项。
       state.sourcesCurrentId = state.sourcesCurrentId === s.id ? '' : s.id;
@@ -5970,24 +6417,24 @@ function renderSourcesList() {
     });
     box.appendChild(btn);
   });
-  // v0.12.12：内置特殊曲源，永远排在最后（与后端 groups 的 chain(once(...)) 顺序一致）。
+  // v0.12.12：内置特殊曲源；v0.22.16 起置首（与后端 groups 顺序一致），编号 1。
   // 不写配置、不占 id、不参与更新；点它只展示只读详情，删除 / 改名 / 导入入口全部不可用。
   const builtin = document.createElement('button');
   builtin.type = 'button';
-  builtin.className = 'settings-tab src-item is-builtin'
+  builtin.className = 'src-item is-builtin'
     + (state.sourcesCurrentId === LOCAL_LIBRARY_ID ? ' active' : '');
   builtin.dataset.sourceId = LOCAL_LIBRARY_ID;
   builtin.dataset.builtin = '1';
   builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
     + `${L.typeLibrary}，${L.builtinMeta}`;
-  builtin.innerHTML = `<span class="src-row"><strong>${esc(L.localLibrary)}</strong>` +
-    `<span class="src-state st-builtin" title="${esc(L.typeLibrary)}，${esc(L.builtinMeta)}"></span></span>`;
+  builtin.innerHTML = `<span class="src-row"><span class="src-no">1.</span><strong>${esc(L.localLibrary)}</strong>`
+    + `<span class="src-state st-enabled" title="${esc(L.stEnabled)}">${esc(L.stEnabled)}</span></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = state.sourcesCurrentId === LOCAL_LIBRARY_ID ? '' : LOCAL_LIBRARY_ID;
     renderSourcesList();
     renderSourceForm();
   });
-  box.appendChild(builtin);
+  box.insertBefore(builtin, box.firstChild);
   // v0.16.11：曲源数 / 启用数随列表实时更新（内置 local_scan 不计入）。
   const src = state.sources || [];
   const cSrc = $('ov-stat-sources'), cOn = $('ov-stat-enabled');
@@ -6013,6 +6460,7 @@ function sourceLabels() {
     stRunning: t('sources.status_running', { _fallback: '导入中' }),
     stDone: t('sources.status_done', { _fallback: '已完成' }),
     stError: t('sources.status_error', { _fallback: '导入失败' }),
+    stEnabled: t('sources.status_enabled', { _fallback: '已启用' }),
     modeCopy: t('sources.mode_copy', { _fallback: '复制' }),
     modeMove: t('sources.mode_move', { _fallback: '移动' }),
     typeNetease: t('sources.type_netease', { _fallback: '网易云曲源' }),
@@ -6124,6 +6572,7 @@ async function loadSourceTracks(id) {
   renderSourceGroups();
   renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
   state.viewSelection.sources = null;
+  commitNav();
 }
 
 
@@ -6132,64 +6581,130 @@ function setSourceFormReadonly(ro) {
   $('src-form').classList.toggle('is-builtin', ro);
   const block = $('src-info-block');
   if (block) block.classList.toggle('is-builtin', ro);
-  ['src-name', 'src-path', 'src-netease', 'src-enabled', 'src-browse',
-    'src-save', 'src-import', 'src-delete'].forEach((id) => {
+  ['src-name', 'src-path', 'src-browse',
+    'src-import'].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = ro;
   });
-  document.querySelectorAll('input[name="src-mode"]').forEach((r) => { r.disabled = ro; });
+  // v0.22.11：导入方式与曲源状态均为 .seg，禁用整组按钮；各档可用态由各自 sync*UI 细调。
+  const modeSeg = sourceModeSeg('src');
+  if (modeSeg) modeSeg.querySelectorAll('.seg-btn').forEach((b) => { b.disabled = ro; });
+  const stateSeg = sourceEnabledSeg();
+  if (stateSeg) stateSeg.querySelectorAll('.seg-btn').forEach((b) => { b.disabled = ro; });
 }
 
 /** 右侧详情：真实曲源可编辑；内置「本地曲库」只展示只读信息，不提供任何写操作。 */
 function renderSourceForm() {
-  if (state.srcCreating) { syncSrcBlockLayout(); return; } // 新增态由 enterSourceCreate 维护，不被列表重绘覆盖
+  if (state.srcCreating) { syncSrcBlockLayout(); srcSavedSig = ''; return; } // 新增态由 enterSourceCreate 维护，不被列表重绘覆盖
   const builtin = state.sourcesCurrentId === LOCAL_LIBRARY_ID;
   const s = builtin ? null : state.sources.find((x) => x.id === state.sourcesCurrentId);
   const L = sourceLabels();
   $('src-form').hidden = !s && !builtin;
-  $('src-empty').hidden = !!s || builtin;
+  // v0.22.5：#src-empty 空态提示整行已删（未选中时右栏留白，与 v0.22.1 空态整块隐藏同口径）；no-selection class 继续控制动作显隐。
   // v0.14.9：收起（未选中任何曲源）时右栏动作一并隐藏，避免留下无目标的按钮。
   const infoBlock = $('src-info-block');
-  if (infoBlock) infoBlock.classList.toggle('no-selection', !s && !builtin);
+  if (infoBlock) { infoBlock.classList.remove('creating'); infoBlock.classList.toggle('no-selection', !s && !builtin); }
   // 每次都先复位，保证从内置项切回真实曲源时表单完全恢复可编辑。
   setSourceFormReadonly(false);
-  if (!s && !builtin) { syncSrcBlockLayout(); return; }
+  if (!s && !builtin) { syncSrcBlockLayout(); srcSavedSig = ''; return; }
   $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
-  $('src-detail-sub').textContent = builtin ? L.builtinTip
-    : '可修改名称、目录、导入方式，或立即按此曲源导入曲库。';
+  const detailStatus = $('src-detail-status');
+  if (detailStatus) {
+    const info = builtin || !s ? null : sourceStatusInfo(s);
+    detailStatus.hidden = !info;
+    detailStatus.className = 'src-detail-status' + (info ? ' st-' + info.key : '');
+    detailStatus.textContent = info ? info.text : '';
+    if (info && info.key === 'error') detailStatus.title = '可点击「更新曲源」重试';
+    else detailStatus.removeAttribute('title');
+  }
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
-  $('src-netease').checked = builtin ? false : !!s.is_netease;
-  $('src-enabled').checked = builtin ? true : !!s.enabled;
-  document.querySelectorAll('input[name="src-mode"]').forEach((r) => {
-    r.checked = builtin ? r.value === 'copy' : r.value === (s.mode || 'copy');
-  });
+  setSourceEnabled(builtin ? 'on' : (s.enabled === false ? 'off' : 'on'));
+  setSourceMode('src', builtin ? 'copy' : (s.is_netease ? 'netease' : (s.mode || 'copy')));
   $('src-probe').textContent = '';
-  if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); return; }
+  if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); srcSavedSig = ''; return; }
   syncSourceModeUI('src');
+  syncSourceEnabledUI();
   syncSrcBlockLayout();
+  srcSavedSig = sourceFormSignature();
 }
 
-/** 复制 / 移动卡片状态：网易云来源强制复制并禁用「移动」。p = 'src'（详情）/ 'add-src'（添加窗口）。 */
-function syncSourceModeUI(p) {
-  const prefix = p || 'src';
-  const forced = $(prefix + '-netease').checked;
-  document.querySelectorAll(`input[name="${prefix}-mode"]`).forEach((r) => {
-    r.disabled = forced && r.value === 'move';
-    if (r.disabled) r.checked = false;
+/** v0.22.13：曲源设置三态 .seg 直持状态（data-mode）：网易云 / 复制 / 移动，不再有 hidden radio / checkbox。
+ *  p = 'src'（详情）/ 'add-src'（添加窗口）。 */
+function sourceModeSeg(prefix) { return $(prefix + '-mode-options'); }
+function sourceModeValue(prefix) {
+  const seg = sourceModeSeg(prefix);
+  const active = seg && seg.querySelector('.seg-btn.active[data-mode]');
+  return active ? active.dataset.mode : 'copy';
+}
+/** 回显 seg 状态：active / aria-pressed 为唯一真相，后端 payload 从此处取 mode。 */
+function setSourceMode(prefix, mode) {
+  const seg = sourceModeSeg(prefix);
+  if (!seg) return;
+  seg.querySelectorAll('.seg-btn[data-mode]').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
   });
-  if (forced) {
-    const copy = document.querySelector(`input[name="${prefix}-mode"][value="copy"]`);
-    if (copy) copy.checked = true;
-  }
   syncSourceOptionState(prefix);
 }
-function syncSourceOptionState(p) {
-  const prefix = p || 'src';
-  document.querySelectorAll(`#${prefix}-mode-options .imp-option`).forEach((label) => {
-    const input = label.querySelector('input[type="radio"]');
-    if (input) label.classList.toggle('is-checked', input.checked);
+/** 指示块几何：面板隐藏时 offsetWidth=0，交给 activateSettingsTab 在可见时统一重算。 */
+function syncSourceOptionState(prefix) {
+  const seg = sourceModeSeg(prefix);
+  if (!seg || seg.offsetWidth <= 0) return;
+  syncSegIndicator(seg);
+}
+function syncSourceModeUI(p) {
+  syncSourceOptionState(p || 'src');
+}
+/** v0.22.13：只读探测命中网易云时自动落到「网易云」档，否则从该档退回「复制」。 */
+function syncProbedSourceMode(prefix, probe) {
+  if (!probe) return;
+  if (probe.is_netease) setSourceMode(prefix, 'netease');
+  else if (sourceModeValue(prefix) === 'netease') setSourceMode(prefix, 'copy');
+  syncSourceOptionState(prefix);
+}
+/** v0.22.14：从「网易云」档切到复制/移动必须二次确认——该档承载「只加不删、强制复制」保护。
+ *  仅用户主动点档时调用；回显与探测自动切档不走这里。返回 true 才允许切换。 */
+async function confirmSourceModeSwitch(prefix, target) {
+  if (sourceModeValue(prefix) !== 'netease' || target === 'netease') return true;
+  const modeLabel = target === 'move'
+    ? t('sources.mode_move', { _fallback: '移动' })
+    : t('sources.mode_copy', { _fallback: '复制' });
+  return !!await showDialog({
+    title: t('sources.mode_confirm_title', { _fallback: '确认更改曲源设置' }),
+    text: t('sources.mode_confirm_text', {
+      mode: modeLabel,
+      _fallback: `该曲源已识别为网易云曲库，强制复制、只加不删。改为「${modeLabel}」会失去这层保护，确定继续吗？`,
+    }),
+    okText: t('sources.mode_confirm_ok', { _fallback: '确认更改' }),
   });
+}
+
+/** v0.22.11：曲源状态三态 seg（启用 / 禁用 / 删除）。删除是动作，永不作为持久选中态。 */
+function sourceEnabledSeg() { return $('src-enabled-seg'); }
+function sourceEnabledValue() {
+  const seg = sourceEnabledSeg();
+  const active = seg && seg.querySelector('.seg-btn.active[data-enabled]');
+  return active ? active.dataset.enabled : 'on';
+}
+function setSourceEnabled(value) {
+  const seg = sourceEnabledSeg();
+  if (!seg) return;
+  seg.querySelectorAll('.seg-btn[data-enabled]').forEach((b) => {
+    const on = b.dataset.enabled === value;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  if (seg.offsetWidth > 0) syncSegIndicator(seg);
+}
+/** 内置「本地曲库」与新增态没有可删除对象：删除档禁用；其它档沿用只读态总开关。 */
+function syncSourceEnabledUI() {
+  const seg = sourceEnabledSeg();
+  if (!seg) return;
+  const del = seg.querySelector('.seg-btn[data-enabled="delete"]');
+  if (del) del.disabled = $('src-form').classList.contains('is-builtin') || !!state.srcCreating;
+  if (seg.offsetWidth > 0) syncSegIndicator(seg);
 }
 
 /** 只读探测：选目录 / 手填路径后自动得出「是否网易云曲库 / 是否有 .ncm」。
@@ -6247,7 +6762,7 @@ async function pickSourceDir(p) {
     const probe = await probeSourceDir(data.path, false, prefix, true);
     if (probe) {
       if (!$((prefix + '-name')).value.trim()) $(prefix + '-name').value = probe.suggested_name || '';
-      if (prefix === 'add-src') $(prefix + '-netease').checked = !!probe.is_netease;
+      syncProbedSourceMode(prefix, probe);
     }
     syncSourceModeUI(prefix);
   } else if (!data || !data.ok) {
@@ -6262,55 +6777,86 @@ async function sourcePayload(prefix) {
   const probe = await probeSourceDir(path, false, prefix);
   if (!probe || !probe.exists) { setHint('来源目录不存在或不可访问'); return null; }
   // v0.21.24：新增态以只读探测结果为准（编辑态保留用户手动更正的类型）。
-  if (state.srcCreating) {
-    $('src-netease').checked = !!probe.is_netease;
-    syncSourceModeUI('src');
-  }
-  const netease = $(prefix + '-netease').checked;
-  const modeInput = document.querySelector(`input[name="${prefix}-mode"]:checked`);
+  if (state.srcCreating && prefix === 'src') syncProbedSourceMode('src', probe);
+  const selectedMode = sourceModeValue(prefix);
+  const netease = selectedMode === 'netease';
+  const mode = netease ? 'copy' : selectedMode;
   return {
     name: $(prefix + '-name').value.trim() || probe.suggested_name || '新来源',
     path,
     is_netease: netease,
-    mode: netease ? 'copy' : (modeInput ? modeInput.value : 'copy'),
-    enabled: $(prefix + '-enabled').checked,
+    mode: netease ? 'copy' : mode,
+    // v0.22.15：新曲源默认启用（原「启用此曲源」勾选框已删）；详情态由三态 seg 直持。
+    enabled: prefix === 'add-src' ? true : sourceEnabledValue() !== 'off',
   };
 }
 
-/** v0.21.24：新增态 POST /api/sources，编辑态 PUT /api/sources/:id（原独立弹窗已收敛）。 */
-async function saveSource() {
-  const payload = await sourcePayload('src');
-  if (!payload) return;
+/** v0.22.15：动态保存——表单快照去重，失败按 state 重绘回滚；请求串行防并发。 */
+let srcSavedSig = '';
+let srcSaveChain = Promise.resolve();
+function sourceFormSnapshot() {
+  if (state.srcCreating || !state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return null;
+  const n = $('src-name'), p = $('src-path');
+  if (!n || !p) return null;
+  const selected = sourceModeValue('src');
+  const is_netease = selected === 'netease';
+  return { name: n.value.trim(), path: p.value.trim(), is_netease,
+    mode: is_netease ? 'copy' : selected, enabled: sourceEnabledValue() !== 'off' };
+}
+function sourceFormSignature() {
+  const s = sourceFormSnapshot();
+  return s ? JSON.stringify(s) : '';
+}
+function queueSourceSave() {
+  const sig = sourceFormSignature();
+  if (!sig || sig === srcSavedSig) return srcSaveChain;
+  srcSavedSig = sig;
+  const payload = JSON.parse(sig);
+  const sid = state.sourcesCurrentId;
+  srcSaveChain = srcSaveChain.then(async () => {
+    const ok = await saveSource(payload, sid);
+    if (!ok && state.sourcesCurrentId === sid) renderSourceForm();  // state 仍是上次成功结果，整体回滚
+  }).catch(() => { if (state.sourcesCurrentId === sid) renderSourceForm(); });
+  return srcSaveChain;
+}
+
+/** v0.21.24：新增态 POST /api/sources，编辑态 PUT /api/sources/:id；v0.22.15 起由 blur / seg 点击自动触发。 */
+async function saveSource(payloadOverride, idOverride) {
+  const payload = payloadOverride || await sourcePayload('src');
+  if (!payload) return false;
   if (state.srcCreating) {
     const { data } = await api('/api/sources', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
-    if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
+    if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return false; }
     state.srcCreating = false;
     state.sources = data.sources || state.sources;
     state.sourcesCurrentId = (data.source && data.source.id) || '';
     setHintOk(data.duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
     renderSourcesList(); renderSourceForm();
+    srcSavedSig = sourceFormSignature();
     if (state.activeTab === 'sources') loadSourceGroups();
-    return;
+    return true;
   }
-  if (!state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
-  const { data } = await api(`/api/sources/${encodeURIComponent(state.sourcesCurrentId)}`, {
+  const sid = idOverride || state.sourcesCurrentId;
+  if (!sid || sid === LOCAL_LIBRARY_ID) return false;
+  const { data } = await api(`/api/sources/${encodeURIComponent(sid)}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存来源失败'); return; }
+  if (!data || !data.ok) { setHint((data && data.error) || '保存来源失败'); return false; }
   state.sources = data.sources || state.sources;
-  setHintOk('来源设置已保存');
+  setHintOk('来源设置已自动保存');
   renderSourcesList();
-  renderSourceForm();
+  if (state.sourcesCurrentId === sid) { renderSourceForm(); srcSavedSig = sourceFormSignature(); }
+  return true;
 }
 
 async function deleteSource() {
   // 内置「本地曲库」不可删除：按 id 先拦一道，find 不到真实记录再兜底。
-  if (state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
+  if (state.sourcesCurrentId === LOCAL_LIBRARY_ID) return false;
   const s = state.sources.find((x) => x.id === state.sourcesCurrentId);
-  if (!s) return;
+  if (!s) return false;
   const L = sourceLabels();
   const yes = await showDialog({
     title: L.del,
@@ -6320,15 +6866,16 @@ async function deleteSource() {
     }),
     okText: L.del,
   });
-  if (!yes) return;
+  if (!yes) return false;
   const { data } = await api(`/api/sources/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
-  if (!data || !data.ok) { setHint((data && data.error) || '删除来源失败'); return; }
+  if (!data || !data.ok) { setHint((data && data.error) || '删除来源失败'); return false; }
   state.sources = data.sources || [];
   state.sourcesCurrentId = '';
   setHintOk('来源已删除');
   renderSourcesList();
   renderSourceForm();
   if (state.activeTab === 'sources') loadSourceGroups();
+  return true;
 }
 
 /** 按来源导入：网易云来源在后端强制复制（只加不删），普通来源按所选方式。
@@ -6345,13 +6892,13 @@ async function importSource(id, opts) {
     return { ok: false };
   }
   state.sourceStatus[s.id] = 'running';
-  renderSourcesList();
+  renderSourcesList(); renderSourceForm();
   showProgressPanel(`曲源：${s.name || s.path}`);
   startProgressPolling();
   const { data } = await api(`/api/sources/${encodeURIComponent(s.id)}/import`, { method: 'POST' });
   finishProgressTask();
   state.sourceStatus[s.id] = (data && data.ok) ? 'done' : 'error';
-  renderSourcesList();
+  renderSourcesList(); renderSourceForm();
   if (!data || !data.ok) {
     if (!opts || !opts.silent) setHint((data && data.error) || '曲源导入失败');
     return { ok: false };
@@ -6396,6 +6943,9 @@ async function loadSourcesDuplicates() {
   state.duplicatesDir = data.pending_dir || state.duplicatesDir;
   state.duplicatesLogPath = data.log_path || '';
   updateDupBadge(data.count == null ? list.length : data.count);
+  // v0.22.1：块改名「待处理重复」且空态整块隐藏——有组才出现，不再常占一行高度。
+  const dupBlock = $('src-dup-section');
+  if (dupBlock) dupBlock.hidden = list.length === 0;
   $('src-dup-count').textContent = list.length
     ? `共 ${list.length} 组待处理（全部未决组一次展示）` : '暂无待处理的重复组';
   $('src-dup-path').textContent = state.duplicatesDir
@@ -6403,20 +6953,57 @@ async function loadSourcesDuplicates() {
   renderDuplicateGroups(list, $('src-dup-groups'));
 }
 
-// ---------- v0.21.24：添加曲源已收敛为设置页内嵌表单，独立弹窗绑定全部移除 ----------
-$('sources-add').addEventListener('click', enterSourceCreate);
+// ---------- v0.22.6：添加曲源恢复独立窗口（与详情表单 src-* 两套 id）----------
+$('sources-add').addEventListener('click', openSourceAddModal);
+$('sources-close') && $('sources-close').addEventListener('click', closeSourceAddModal);
+$('add-src-cancel').addEventListener('click', closeSourceAddModal);
+$('add-src-browse').addEventListener('click', () => pickSourceDir('add-src'));
+// v0.22.14：网易云档切出需二次确认，确认通过后才改自身状态。
+$('add-src-mode-options').addEventListener('click', async (e) => {
+  const b = e.target.closest('.seg-btn[data-mode]');
+  if (!b || b.disabled) return;
+  if (!(await confirmSourceModeSwitch('add-src', b.dataset.mode))) return;
+  setSourceMode('add-src', b.dataset.mode);
+});
+$('add-src-path').addEventListener('blur', async () => {
+  const p = $('add-src-path').value.trim();
+  if (!p) return;
+  const probe = await probeSourceDir(p, true, 'add-src');
+  if (probe) {
+    syncProbedSourceMode('add-src', probe);
+    if (!$('add-src-name').value.trim()) $('add-src-name').value = probe.suggested_name || '';
+  }
+});
+$('add-src-save').addEventListener('click', saveAddSource);
 
-$('src-browse').addEventListener('click', () => pickSourceDir('src'));
-$('src-netease').addEventListener('change', () => syncSourceModeUI('src'));
-document.querySelectorAll('input[name="src-mode"]').forEach((r) =>
-  r.addEventListener('change', () => syncSourceOptionState('src')));
+$('src-browse').addEventListener('click', async () => { await pickSourceDir('src'); queueSourceSave(); });
+$('src-mode-options').addEventListener('click', async (e) => {
+  const b = e.target.closest('.seg-btn[data-mode]');
+  if (!b || b.disabled) return;
+  if (!(await confirmSourceModeSwitch('src', b.dataset.mode))) return;
+  setSourceMode('src', b.dataset.mode);
+  queueSourceSave();
+});
+$('src-name').addEventListener('blur', queueSourceSave);
 $('src-path').addEventListener('blur', async () => {
   const p = $('src-path').value.trim();
   if (!p) return;
   await probeSourceDir(p, true, 'src');
+  queueSourceSave();
 });
-$('src-save').addEventListener('click', saveSource);
-$('src-delete').addEventListener('click', deleteSource);
+// v0.22.15：删「保存设置」按钮，改 blur / seg 点击即存；删除仍是 DELETE 动作，不复用保存。
+$('src-enabled-seg').addEventListener('click', async (e) => {
+  const b = e.target.closest('.seg-btn[data-enabled]');
+  if (!b || b.disabled) return;
+  const prev = sourceEnabledValue();
+  if (b.dataset.enabled === 'delete') {
+    const done = await deleteSource();
+    if (!done) setSourceEnabled(prev);
+    return;
+  }
+  setSourceEnabled(b.dataset.enabled);
+  queueSourceSave();
+});
 $('src-import').addEventListener('click', () => importSource());
 $('ov-update-all').addEventListener('click', updateAllEnabledSources);
 $('sv-refresh').addEventListener('click', loadSourceGroups);
@@ -6458,7 +7045,7 @@ function showInitWizard() {
   }
   $('wiz-netease-input').value = '';
   $('wiz-netease-status').textContent = '';
-  $('wiz-netease').checked = false;
+  setSourceMode('wiz', 'copy');
   const ncmReady = !!state.ncm_ready;
   $('wiz-ncm-status').textContent = ncmReady ? '插件状态：已安装' : '插件状态：未安装';
   const ncmBtn = $('wiz-ncm-install');
@@ -6478,7 +7065,7 @@ function renderWizStep() {
   const atFinish = (wizStep >= max);
   $('wiz-next').textContent = atFinish ? '完成' : '下一步';
   $('wiz-next').title = atFinish
-    ? (document.querySelector('input[name="wiz-mode"]:checked') || {}).value === 'move'
+    ? sourceModeValue('wiz') === 'move'
       ? '源文件移入曲库，原位置不再保留' : '保留源文件，只把副本加入曲库'
     : '';
   // 第 3 步（来源目录）与条件第 4 步（NCM 工具）都可选，可直接完成。
@@ -6506,9 +7093,9 @@ async function wizProbeForNcm() {
   wizNeedNcm = hit;
   if (sourcePath && sourceProbe) {
     const netease = !!sourceProbe.ncm_found || !!sourceProbe.is_netease;
-    $('wiz-netease').checked = netease;
+    syncProbedSourceMode('wiz', { is_netease: netease });
     $('wiz-netease-status').textContent = netease
-      ? '检测到 .ncm 文件：已按网易云曲库预勾选，只加不删、底部统一为「导入」（可手动取消勾选）'
+      ? '检测到 .ncm 文件：已切到「网易云」档，只加不删、底部统一为「导入」（可手动改档）'
       : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
   } else if (sourcePath) {
     $('wiz-netease-status').textContent = '已选择：' + sourcePath;
@@ -6547,22 +7134,23 @@ $('wiz-next').addEventListener('click', async () => {
   }
   // 进入「来源目录」步骤前，先探测曲库目录本身是否含 .ncm / 是网易云曲库。
   if (wizStep === 2) await wizProbeForNcm();
-  if (wizStep >= wizMaxStep()) {
-    const netease = !!$('wiz-netease').checked;
-    const checked = document.querySelector('input[name="wiz-mode"]:checked');
-    finishInit(netease ? 'copy' : (checked ? checked.value : 'copy'));
-    return;
-  }
+  if (wizStep >= wizMaxStep()) { finishInit(); return; }
   wizStep++; renderWizStep();
 });
 $('wiz-prev').addEventListener('click', () => { if (wizStep > 1) { wizStep--; renderWizStep(); } });
-$('wiz-skip').addEventListener('click', finishInit);
-$('wiz-netease').addEventListener('change', () => {
-  const netease = $('wiz-netease').checked;
-  renderWizStep();
-  $('wiz-netease-status').textContent = netease
+$('wiz-skip').addEventListener('click', () => finishInit());
+$('wiz-mode-options').addEventListener('click', async (e) => {
+  const b = e.target.closest('.seg-btn[data-mode]');
+  if (!b || b.disabled) return;
+  if (!(await confirmSourceModeSwitch('wiz', b.dataset.mode))) return;
+  setSourceMode('wiz', b.dataset.mode);
+  const mode = sourceModeValue('wiz');
+  $('wiz-netease-status').textContent = mode === 'netease'
     ? '网易云曲库按只加不删逻辑导入，底部统一为「导入」（保留源文件）'
-    : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
+    : mode === 'move'
+      ? '移动导入：源文件移入曲库，原位置不再保留'
+      : '复制导入：保留源文件，只把副本加入曲库（可手动改档）';
+  renderWizStep();
 });
 
 /** 向导第 4 步专用安装：直接调插件安装端点，只局部更新状态，不触发 refreshStatus
@@ -6592,14 +7180,14 @@ async function wizInstallNcm() {
 }
 $('wiz-ncm-install').addEventListener('click', wizInstallNcm);
 
-async function finishInit(requestedMode = 'copy') {
+async function finishInit() {
   const path = $('wiz-library-input').value.trim();
   if (!path) { setHint('请先指定曲库目录'); return; }
   const scheme = document.querySelector('input[name="wiz-scheme"]:checked').value;
-  const is_netease = !!$('wiz-netease').checked;
-  const mode = is_netease ? 'copy' : requestedMode;
+  const selectedMode = sourceModeValue('wiz');
+  const is_netease = selectedMode === 'netease';
+  const mode = is_netease ? 'copy' : selectedMode;
   const library_name = $('wiz-name-input').value.trim();
-  const eqAutoAnalyze = $('wiz-eq-auto-analyze') ? $('wiz-eq-auto-analyze').checked : true;
   setHint('初始化曲库中…');
   const r = await api('/api/library-directory', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6608,11 +7196,7 @@ async function finishInit(requestedMode = 'copy') {
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '初始化失败'); return; }
   state.library_dir = r.data.library_dir;
   state.library_name = r.data.library_name || library_name;
-  // v0.19.0：向导的后台分析开关与设置页共用 [playback].eq.auto_analyze_features。
-  await api('/api/playback-prefs', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ eq: { auto_analyze_features: eqAutoAnalyze } }),
-  }).catch(() => {});
+  // v0.21.32：向导的 auto_analyze 勾选框已删除——分析随「按曲风自动套用」派生，无需单独写偏好。
   // 插件化后向导不再指定 NCM 工具路径；如需转换请到「设置 → 插件」安装。
   // 来源目录：统一走 /api/sources（后端自动检测网易云 + 强制复制），不再有独立的网易云导入界面。
   const sourcePath = $('wiz-netease-input').value.trim();
@@ -6661,24 +7245,32 @@ async function finishInit(requestedMode = 'copy') {
   loadTracks($('search').value);
 }
 
-// ---------- 插件管理（L1 伪插件：当前仅 NCM 转换器）----------
+// ---------- 插件管理（L1 伪插件：当前仅自定义插件）----------
 function pluginNcm() {
   return (state.plugins || []).find((p) => p.id === 'ncm') || null;
 }
 
-/** 渲染插件页：左栏列表 + 右栏按钮（依安装/启用状态切换文案与显隐）。 */
-function renderPluginsPage() {
+/** 渲染插件页：loading 态先给反馈，检测完成后再显示真实列表。 */
+function renderPluginsPage(opts) {
   const list = $('plugin-list');
   if (!list) return;
-  const p = pluginNcm();
+  const loading = !!(opts && opts.loading);
+  const p = loading ? null : pluginNcm();
   if (!p) {
-    list.textContent = '未找到插件信息';
+    list.textContent = '';
     list.classList.add('plugin-empty');
-    // v0.17.0：插件信息缺失时同步隐藏右栏单项按钮，避免上一次渲染的显隐残留。
-    ['plugin-toggle', 'plugin-remove'].forEach((id) => {
-      const btn = $(id);
-      if (btn) btn.hidden = true;
+    const empty = document.createElement('div');
+    empty.innerHTML = loading
+      ? '<p>检测中…</p>'
+      : '<p>未发现插件</p><button class="md-btn" type="button" id="plugin-empty-install">安装插件</button>';
+    list.appendChild(empty);
+    const emptyInstall = $('plugin-empty-install');
+    if (emptyInstall) emptyInstall.addEventListener('click', () => {
+      const inst = $('plugin-install'); if (inst) inst.click();
     });
+    // v0.22.3：插件信息缺失时同步隐藏右栏三态分段，避免上一次渲染的显隐残留。
+    const stateSeg = $('plugin-state-seg');
+    if (stateSeg) stateSeg.hidden = true;
     return;
   }
   list.classList.remove('plugin-empty');
@@ -6695,14 +7287,14 @@ function renderPluginsPage() {
   head.className = 'plugin-item-head';
   const name = document.createElement('span');
   name.className = 'plugin-name';
-  name.textContent = p.name || 'NCM 转换器';
+  name.textContent = p.id === 'ncm' ? '自定义插件' : (p.name || '自定义插件');
   const badge = document.createElement('span');
   badge.className = 'plugin-badge ' + statusCls;
   badge.textContent = statusText;
   head.append(name, badge);
   const desc = document.createElement('div');
   desc.className = 'plugin-desc';
-  desc.textContent = p.description || '';
+  desc.textContent = p.id === 'ncm' ? '调用外部 ncmdump 工具读取加密音频文件；工具需自行准备。' : (p.description || '');
   const meta = document.createElement('div');
   meta.className = 'plugin-meta';
   const metaBits = [];
@@ -6711,21 +7303,27 @@ function renderPluginsPage() {
   meta.textContent = metaBits.join(' · ');
   item.append(head, desc, meta);
   list.replaceChildren(item);
-  const toggleBtn = $('plugin-toggle');
-  if (toggleBtn) {
-    toggleBtn.hidden = !p.installed;
-    toggleBtn.textContent = p.enabled ? '关闭插件' : '开启插件';
+  // v0.22.3：右栏三态分段——启用/停用映射 p.enabled（滑动指示块随之移动），删除不落选中态。
+  const stateSeg = $('plugin-state-seg');
+  if (stateSeg) {
+    stateSeg.hidden = !p.installed;
+    const wantAct = p.enabled ? 'enable' : 'disable';
+    stateSeg.querySelectorAll('.seg-btn').forEach((b) => {
+      const on = b.dataset.pluginAct === wantAct;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    syncSegIndicator(stateSeg);
   }
-  const removeBtn = $('plugin-remove');
-  if (removeBtn) removeBtn.hidden = !p.installed;
   // v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 积压链路取消）；
   // 原始 .ncm 留在源曲源，用户通过「更新曲源」/「处理散落 .ncm」显式转换。
 }
 
-/** 重取插件列表。v0.17.0：返回是否成功，供「重新检测」区分提示；失败不渲染、不假成功。 */
+/** 重取插件列表。v0.21.30：先显示「检测中…」，有结果后再落到真实列表 / 空状态。 */
 async function refreshPluginsPage() {
+  renderPluginsPage({ loading: true });
   const { data } = await api('/api/plugins');
-  if (!data || !data.ok) return false;
+  if (!data || !data.ok) { renderPluginsPage(); return false; }
   state.plugins = data.plugins || [];
   renderPluginsPage();
   return true;
@@ -6746,12 +7344,14 @@ async function installPlugin() {
   await refreshPluginsPage();
 }
 
-async function togglePlugin() {
+/** v0.22.3：三态分段的状态段——显式传目标态，点当前态不重复请求（幂等）。 */
+async function setPluginEnabled(want) {
   const p = pluginNcm();
-  if (!p) return;
+  if (!p || !p.installed) return;
+  if (p.enabled === want) return;
   const { data } = await api('/api/plugins/toggle', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: 'ncm', enabled: !p.enabled }),
+    body: JSON.stringify({ id: 'ncm', enabled: want }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '操作失败'); return; }
   setHintOk(data.enabled ? 'NCM 插件已开启' : 'NCM 插件已关闭（工具文件保留）');
@@ -6798,15 +7398,34 @@ $('plugin-refresh').addEventListener('click', async () => {
   if (ok) setHintOk('插件列表已重新检测');
   else setHint('插件列表检测失败，请稍后重试');
 });
-$('plugin-toggle').addEventListener('click', togglePlugin);
-$('plugin-remove').addEventListener('click', removePlugin);
+// v0.22.3：三态分段统一委托——状态段（启用/停用）走 setPluginEnabled，删除段保留确认弹窗。
+// 删除是动作不是状态：即使视觉上被选中也不落 active，重绘后由 enabled 决定指示块位置。
+const pluginStateSeg = $('plugin-state-seg');
+if (pluginStateSeg) pluginStateSeg.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('.seg-btn');
+  if (!btn || !pluginStateSeg.contains(btn)) return;
+  const act = btn.dataset.pluginAct;
+  if (act === 'enable' || act === 'disable') setPluginEnabled(act === 'enable');
+  else if (act === 'remove') removePlugin();
+});
 
 // ---------- 文件结构方案切换（重排）----------
+// v0.21.34：方案改 select 下拉 + change 触发统一确认弹窗（「应用并重排」按钮删除）；
+// 用户取消则把下拉回滚到当前方案；重组中下拉禁用防重复触发。
 async function applyScheme() {
-  const sel = document.querySelector('input[name="set-scheme"]:checked');
+  const sel = $('set-scheme-select');
   if (!sel) return;
-  if (sel.value === state.file_scheme) { setHint('文件结构方案未变化'); return; }
-  if (!confirm('切换方案将按新结构整体移动 / 重命名曲库文件，目录结构将大幅变化。重组中可暂停或结束（结束会整体回滚）。确定继续？')) return;
+  const target = sel.value;
+  if (target === state.file_scheme) return;   // 未变化静默返回
+  if (sel.disabled) { sel.value = state.file_scheme; return; }
+  const okGo = await showDialog({
+    title: '应用并重排曲库',
+    text: '切换方案将按新结构整体移动 / 重命名曲库文件，目录结构将大幅变化。\n' +
+      '重组中可暂停或结束（结束会整体回滚）。确定切换到该方案？',
+    okText: '应用并重排',
+  });
+  if (!okGo) { sel.value = state.file_scheme; return; }
+  sel.disabled = true;
 
   // v0.15.1：先弹进度面板并开始轮询，再发阻塞式重组请求；共用导入进度面板与暂停/结束按钮。
   showProgressPanel('曲库重组', 'reorg');
@@ -6814,17 +7433,20 @@ async function applyScheme() {
   setHint('正在按新方案重组曲库…');
   const { ok, data } = await api('/api/reorganize', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scheme: sel.value }),
+    body: JSON.stringify({ scheme: target }),
   });
+  sel.disabled = false;
   if (!ok || !data || !data.ok) {
+    sel.value = state.file_scheme;
     finishProgressTask();
     setHint((data && data.error) || '重组失败');
     return;
   }
   if (data.cancelled) {
+    sel.value = state.file_scheme;
     setHint('重组已结束，曲库已回滚到原结构');
   } else {
-    state.file_scheme = sel.value;
+    state.file_scheme = target;
     setHintOk(`重组完成：已移动 ${data.moved} 个文件，清理 ${data.pruned || 0} 个空目录`);
     loadTracks($('search').value);
   }
@@ -7179,13 +7801,7 @@ function syncNavIndicator(navSel, indicatorSel, tabSel) {
 }
 function syncMainNavIndicator() { syncNavIndicator('sidebar', '.tab-indicator', '.tab-btn'); }
 function syncSettingsNavIndicator() {
-  const nav = document.querySelector('#settings-modal .settings-nav');
-  if (!nav) return;
-  const indicator = nav.querySelector('.settings-tab-indicator');
-  const active = nav.querySelector('.settings-tab.active');
-  if (!indicator || !active) return;
-  nav.style.setProperty('--tab-y', active.offsetTop + 'px');
-  nav.style.setProperty('--tab-h', active.offsetHeight + 'px');
+  // v0.21.28：图标轨道无滑动指示条，保留空实现以兼容外部调用。
 }
 
 function syncSegGroup(groupId, dataKey, value) {
@@ -7252,12 +7868,11 @@ function renderAppearanceUI() {
     Math.abs(x - v) < Math.abs(best - v) ? x : best, 100);
   syncSegGroup('ap-bg-alpha-seg', 'alpha', String(snapAlpha(clampBgAlpha(a.bgAlpha))));
   syncSegGroup('ap-lyrics-opacity-seg', 'opacity', String(snapAlpha(clampLyricsOpacity(a.lyricsOpacity))));
-  // 交互增强 b 级：托盘开关回显。
+  // 托盘互斥选择回显（隐藏 checkbox 保留原 state / 持久化链路）。
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
   if (ctt) ctt.checked = !!state.closeToTray;
   if (mtt) mtt.checked = !!state.minimizeToTray;
-  // v0.21.17：主题模式分段不经过 syncSegGroup，这里统一重算全部 5 组指示块位置。
-  syncAllSegIndicators();
+  syncTraySegs();
 }
 
 // ---------- 布局皮肤（v0.15.0 起唯一 modern）----------
@@ -7362,6 +7977,20 @@ function initAppearanceEvents() {
   if (mtt) mtt.addEventListener('change', () => {
     state.minimizeToTray = mtt.checked;
     savePanePrefs({ minimize_to_tray: mtt.checked });
+  });
+  const cSeg = $('ap-close-action-seg');
+  if (cSeg) cSeg.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    const box = $('ap-close-to-tray');
+    if (box) { box.checked = b.dataset.closeAction === 'tray'; box.dispatchEvent(new Event('change')); }
+    syncTraySegs();
+  });
+  const mSeg = $('ap-minimize-action-seg');
+  if (mSeg) mSeg.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    const box = $('ap-minimize-to-tray');
+    if (box) { box.checked = b.dataset.minAction === 'tray'; box.dispatchEvent(new Event('change')); }
+    syncTraySegs();
   });
 
   const themeBtn = $('btn-theme');
@@ -7561,13 +8190,13 @@ function bindGroupDoubleClick(listId, view) {
   });
 }
 
-// ---------- FR-30：联网总闸 / 远程版本检测（本应用唯一联网点，默认全关） ----------
-// 设计约束（用户 2026-11-08 拍板）：
+// ---------- FR-30：版本更新检测（本应用唯一联网点，自动检查默认关闭） ----------
+// 设计约束（用户 2026-11-08 拍板，v0.21.30 精简总闸）：
 //   · 仅向 api.github.com 发起一次简单 GET，取 Release 元数据；不读 assets[]、不下载、不安装、不写盘。
 //   · 响应 256 KiB 流式上限 + 8s 硬超时 + 零自定义头；失败 / 404 / 限流 / 超限 / 非法 tag 一律静默。
 //   · 频率 = 启动触发 + 间隔节流（daily 24h / weekly 7d / monthly 滚动 30 天），无后台定时器、无轮询。
-//   · 总闸关闭时禁止一切非本机请求；子项值保留不清零，仅灰显禁用；关闭立即隐藏提示条与两个红点。
-//   · 设置红点持久已读（seenFor），关于红点在「本地版本 < 远端版本」期间常驻，查看页面不熄灭。
+//   · 自动检查只受 update_check_enabled 约束；「立即检查」由用户主动触发，可无视频率与自动开关。
+//   · 关闭自动检查立即隐藏提示条与两个红点；设置红点持久已读（seenFor），关于红点常驻至本地版本追平。
 //   · 缓存 / 已读标记 / 稍后状态放 localStorage，不污染 kqk-app.toml。
 const UPDATE_SOURCES = {
   github: {
@@ -7615,9 +8244,15 @@ function safeReleaseUrl(u) {
   } catch (e) { /* 非法 URL 回落 releases 页 */ }
   return UPDATE_SOURCES.github.page;
 }
+// v0.21.33：手动检查反馈显示在关于页版本号行（net-check-hint span 已随「立即检查」删除）。
 function setNetHint(msg) {
   const el = $('net-check-hint');
-  if (el) el.textContent = msg || '';
+  if (el) { el.textContent = msg || ''; return; }
+  // 回退：无独立提示 span 时写入上次检查时间行（手动检查路径专用，覆盖一次后由下次渲染刷新）。
+  const at = $('about-update-checked-at');
+  if (at && msg) {
+    if (msg === '正在检查更新…') at.textContent = '正在检查…';
+  }
 }
 function fmtCheckedAt(ms) {
   const n = Number(ms);
@@ -7664,9 +8299,8 @@ let updateCheckInFlight = false;
  */
 async function checkForUpdate(opts) {
   const o = opts || {};
-  // A3：总闸是硬门禁。关闭时绝不发出任何非本机请求，子项值仍保留。
-  if (!state.networkEnabled || !state.updateCheckEnabled) {
-    if (o.manual) setNetHint('请先开启联网总闸与「是否允许新版本检测」');
+  // v0.21.30：自动检查只受 update_check_enabled 约束；manual 由用户主动触发，视为已授权。
+  if (!state.updateCheckEnabled && !o.manual) {
     return { ok: false, reason: 'disabled' };
   }
   const cache = readUpdateCache();
@@ -7726,9 +8360,9 @@ function applyUpdateUI() {
   const remote = String(cache.latestVersion || '');
   const cmp = (remote && local) ? compareVersions(remote, local) : null;
   const hasUpdate = cmp !== null && cmp > 0;
-  const gate = !!(state.networkEnabled && state.updateCheckEnabled);
+  const gate = !!state.updateCheckEnabled;
 
-  // 提示条：总闸关闭立即隐藏；「稍后」只在本次会话隐藏，重启按 A6 重现。
+  // 提示条：自动检查关闭立即隐藏；「稍后」只在本次会话隐藏，重启按 A6 重现。
   const bar = $('update-bar');
   const showBar = gate && hasUpdate && !state.updateBarDismissed;
   if (bar) bar.hidden = !showBar;
@@ -7747,30 +8381,24 @@ function applyUpdateUI() {
   const dotAbout = $('update-dot-about');
   if (dotAbout) dotAbout.hidden = !(gate && hasUpdate);
 
-  // 关于页「更新状态」区：仅开启新版本检测时可见（消除与联网页重复，未开启不打扰）。
+  // v0.21.33：独立「更新状态」区已并入关于区（检查更新开关随行显隐），不再整区 hidden。
   const aboutSec = $('about-update-section');
-  if (aboutSec) aboutSec.hidden = !state.updateCheckEnabled;
+  if (aboutSec) aboutSec.hidden = false;
   renderAboutUpdateUI(hasUpdate, gate);
   renderNetworkUI(hasUpdate, gate);
 }
 
-// 关于页「更新状态」区（仅开启检测时可见）：版本信息 + 有更新时红字提示 + 下载入口。
+// 关于页更新信息（并入键值行）：最新版本 / 上次检查时间 + 有更新时红字提示与下载入口。
 function renderAboutUpdateUI(hasUpdate, gate) {
   const cache = readUpdateCache();
   const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
-  set('about-update-current', state.app_version ? ('v' + state.app_version) : '—');
   // 缓存的 latestVersion 取自 GitHub tag_name（形如 v0.9.0，已含前缀 v），直接显示即可，勿重复加 v。
-  set('about-update-latest', cache.latestVersion ? cache.latestVersion : '—');
+  set('about-update-latest', gate && cache.latestVersion ? cache.latestVersion : '—');
   set('about-update-checked-at', fmtCheckedAt(cache.checkedAt));
-  let status = '检测未启用';
-  if (gate && hasUpdate) status = '发现新版本';
-  else if (gate && cache.latestVersion) status = '已是最新版本';
-  else if (gate) status = '等待检查';
-  set('about-update-status', status);
 
   const note = $('about-update-note');
   const dl = $('about-update-download');
-  if (hasUpdate) {
+  if (gate && hasUpdate) {
     if (note) { note.textContent = '发现新版本 ' + cache.latestVersion + '（当前 v' + (state.app_version || '—') + '）'; note.hidden = false; }
     if (dl) { dl.href = safeReleaseUrl(cache.htmlUrl); dl.hidden = false; }
   } else {
@@ -7779,24 +8407,39 @@ function renderAboutUpdateUI(hasUpdate, gate) {
   }
 }
 
+// v0.21.33：更新源/频率下拉已删（配置保留 daily/github 兼容）；开关回显直接走 seg。
 function renderNetworkUI(hasUpdate, gate) {
-  const on = !!state.networkEnabled;
-  const toggle = $('set-network-enabled');
-  if (toggle) toggle.checked = on;
-  const sub = $('set-update-check-enabled');
-  if (sub) sub.checked = !!state.updateCheckEnabled;
-  const srcSel = $('set-update-source');
-  if (srcSel) srcSel.value = UPDATE_SOURCES[state.updateSource] ? state.updateSource : 'github';
-  const intSel = $('set-update-interval');
-  if (intSel) intSel.value = UPDATE_INTERVALS[state.updateInterval] ? state.updateInterval : 'daily';
-  // 总闸关闭 → 子项整体灰显 + 逐控件 disabled（值保留不清零）。
-  const box = $('set-network-subitems');
-  if (box) box.classList.toggle('is-disabled', !on);
-  ['set-update-check-enabled', 'set-update-source', 'set-update-interval', 'set-update-check-now'].forEach((id) => {
-    const el = $(id);
-    if (el) el.disabled = !on;
+  syncSpinSeg('set-update-check-seg', !!state.updateCheckEnabled);
+  // v0.21.30：总闸已移除，控件不再灰显；关闭自动检查只隐藏提示与红点。
+}
+
+// v0.21.35：seg 开/关切换 ↔ 既有 checkbox 的通用桥。
+// 每个 .spin-seg 与同 block 里的 hidden checkbox 一一对应：seg 点击 → 改 checked + 派发 change
+// （既有保存/回滚链路原样工作）；syncSpinSeg 由渲染方调用回显指示块。
+function syncSpinSeg(segId, on) {
+  const seg = document.getElementById(segId);
+  if (!seg) return;
+  seg.querySelectorAll('.seg-btn').forEach((b) => {
+    const active = (b.dataset.spin === 'on') === !!on;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
   });
-  // 状态信息已迁至「关于」页（仅开启检测时可见），此处仅同步控制项。
+  // v0.21.37：seg 所在 pane 隐藏时 offsetWidth=0，此时重算会把 --seg-w 写成 0（高亮消失）；
+  // 只更新 active 类，指示块几何留给 activateSettingsTab 在 pane 可见时统一重算。
+  if (seg.offsetWidth > 0) syncSegIndicator(seg);
+}
+
+// v0.21.39：hidden checkbox 已删，seg 直接持状态——bindSpinSeg 统一绑定：
+// 点击 seg 按钮 → 回调 cb(on) 负责改 state + 保存；成功/失败后以 state 为权威回显，
+// 失败回滚天然正确（视觉永远跟着 state 走，不再存在 checkbox 与 seg 两份真相）。
+function bindSpinSeg(segId, cb) {
+  const seg = document.getElementById(segId);
+  if (!seg) return;
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn');
+    if (!b || !seg.contains(b)) return;
+    cb(b.dataset.spin === 'on');
+  });
 }
 
 function saveNetworkPrefs(patch) {
@@ -7805,7 +8448,7 @@ function saveNetworkPrefs(patch) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   }).then(({ data }) => {
-    if (!data || !data.ok) setHint((data && data.error) || '保存联网偏好失败');
+    if (!data || !data.ok) setHint((data && data.error) || '保存更新偏好失败');
   }).catch(() => {});
 }
 
@@ -7840,40 +8483,27 @@ function openExternal(url) {
 }
 
 function initUpdateEvents() {
-  const master = $('set-network-enabled');
-  if (master) master.addEventListener('change', (e) => {
-    state.networkEnabled = !!e.target.checked;
-    // A3：关闭总闸立即隐藏提示条与两个红点；开启总闸**不自动打开**检测子项。
+  // v0.21.39：hidden checkbox 已删，「每天检测更新」由 seg 直持状态。
+  bindSpinSeg('set-update-check-seg', async (on) => {
+    syncSpinSeg('set-update-check-seg', on);
+    state.updateCheckEnabled = on;
     applyUpdateUI();
-    saveNetworkPrefs({ network_enabled: state.networkEnabled });
+    saveNetworkPrefs({ update_check_enabled: on });
     setNetHint('');
-    // 总闸 + 子项都已开启时按正常节流规则尝试一次（不会绕过频率、不会在关闭态发请求）。
-    if (state.networkEnabled && state.updateCheckEnabled) checkForUpdate({});
+    if (on) checkForUpdate({});
   });
-  const sub = $('set-update-check-enabled');
-  if (sub) sub.addEventListener('change', (e) => {
-    state.updateCheckEnabled = !!e.target.checked;
-    applyUpdateUI();
-    saveNetworkPrefs({ update_check_enabled: state.updateCheckEnabled });
-    if (state.networkEnabled && state.updateCheckEnabled) checkForUpdate({});
-  });
-  const src = $('set-update-source');
-  if (src) src.addEventListener('change', (e) => {
-    state.updateSource = UPDATE_SOURCES[e.target.value] ? e.target.value : 'github';
-    renderNetworkUI();
-    saveNetworkPrefs({ update_source: state.updateSource });
-  });
-  const interval = $('set-update-interval');
-  if (interval) interval.addEventListener('change', (e) => {
-    state.updateInterval = UPDATE_INTERVALS[e.target.value] ? e.target.value : 'daily';
-    renderNetworkUI();
-    saveNetworkPrefs({ update_check_interval: state.updateInterval });
-  });
-  const now = $('set-update-check-now');
-  if (now) now.addEventListener('click', () => {
-    // 手动：无视频率强制一次，失败原因只在此处反馈。
-    setNetHint('正在检查…');
+  // v0.21.33：更新源 / 检查频率下拉已删（配置键保留兼容，无 UI 入口）；开关绑定保留（元素移至关于页）。
+  // v0.21.33：「立即检查」按钮删除——点击关于页版本号触发手动检查（不受开关限制）。
+  const verBtn = $('about-version');
+  if (verBtn) verBtn.addEventListener('click', () => {
+    setNetHint('正在检查更新…');
     checkForUpdate({ manual: true, force: true });
+  });
+  // v0.23.6：左下版本号点击直达设置→关于页；关于页版本号按钮仍负责手动检查更新。
+  const railVer = $('brand-version');
+  if (railVer) railVer.addEventListener('click', () => {
+    openSettings();
+    activateSettingsTab('about', { scrollTo: false });
   });
   const later = $('update-bar-later');
   if (later) later.addEventListener('click', () => {
@@ -7910,8 +8540,8 @@ function startUpdateCheckOnce() {
   applyUpdateUI();
   if (updateStartupChecked) return;
   updateStartupChecked = true;
-  // refreshStatus() 已读回 [ui]；只有总闸 + 子项都开才发请求，异步不阻塞首屏。
-  if (state.networkEnabled && state.updateCheckEnabled) checkForUpdate({});
+  // refreshStatus() 已读回 [ui]；仅自动检查开启时才发请求，异步不阻塞首屏。
+  if (state.updateCheckEnabled) checkForUpdate({});
 }
 
 // ---------- 初始化 ----------
@@ -7937,7 +8567,7 @@ window.KQK.boot = function boot() {
   // 等窗口材质 IPC 完成并绘制首帧即可显示，数据随后填充，缩短点击到出界面的空窗。
   notifyFirstFramePainted();
   loadAbout();
-  // FR-30：联网页交互绑定先于 refreshStatus()，保证读回 [ui] 后所有投射函数都已就绪。
+  // FR-30：更新页交互绑定先于 refreshStatus()，保证读回 [ui] 后所有投射函数都已就绪。
   initUpdateEvents();
   renderNetworkUI();
   // FR-24：侧栏 / 音量交互绑定与初始状态（refreshStatus 读回配置后会再投射一次）。

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>K music</title>
+  <title>空谷 · K music</title>
   <!--KQK_BOOT_APPEARANCE-->
   <script src="radix.js"></script>
   <script>
@@ -97,20 +97,13 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">K music<span class="brand-version" id="brand-version" aria-label="版本号"></span></div>
-    <div class="library-name" id="library-name" title="曲库名称"></div>
-    <button id="btn-switch-library" class="icon-btn" type="button" title="切换曲库" aria-label="切换曲库">
-      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 6h-7.59l3.29-3.29L16 2l-6 6 6 6 1.7-1.71L13.41 10H21V6zM3 18h7.59l-3.29 3.29L8 22l6-6-6-6-1.7 1.71L10.59 14H3v4z"/></svg>
-    </button>
-    <!-- 曲库维护操作组：来源管理（纯图标 + 悬浮提示，未决状态为无数字小圆点）与重新扫描，紧邻切换曲库 -->
-    <div class="lib-extra-actions">
-      <button id="btn-sources" class="md-btn icon-btn lib-btn" type="button" title="曲源" aria-label="曲源">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5 9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
-        <i id="sources-badge" class="src-dot" hidden></i>
-      </button>
-      <button id="btn-rescan" class="md-btn icon-btn lib-btn" type="button" title="重新扫描曲库" aria-label="重新扫描曲库">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
-      </button>
+    <div class="brand">
+      <span class="brand-name"><span class="brand-cn src-tip" data-tip="空谷 · K music" tabindex="0" aria-describedby="brand-tip-desc">空谷</span><span class="tip-sr" id="brand-tip-desc" role="tooltip">空谷 · K music</span></span>
+      <div class="win-controls" id="win-controls">
+        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">─</button>
+        <button id="win-maximize" class="win-btn" type="button" aria-label="最大化 / 还原" title="最大化 / 还原">□</button>
+        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">×</button>
+      </div>
     </div>
     <!-- v0.12.3：搜索 / 计数 / 刷新上移到顶栏「重新扫描」图标右侧，原 .toolbar 整行隐藏。
          放大镜图标由 CSS 伪元素绘制（pointer-events:none，点击穿透到 input 不影响聚焦）。
@@ -118,23 +111,37 @@
     <div class="topbar-search" id="topbar-search">
       <input id="search" type="search" placeholder="搜索曲名 / 艺人 / 专辑" aria-label="搜索曲名 / 艺人 / 专辑" />
     </div>
+    <div class="nav-history" id="nav-history">
+      <button id="nav-back" class="nav-history-btn" type="button" title="后退（Alt+←，长按看历史）" aria-label="后退" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <button id="nav-forward" class="nav-history-btn" type="button" title="前进（Alt+→，长按看历史）" aria-label="前进" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+      </button>
+      <div class="ctx-menu nav-history-menu" id="nav-history-menu" role="menu" hidden></div>
+    </div>
     <div class="topbar-extras" id="topbar-extras">
       <span id="track-count" class="track-count">共 0 首</span>
     </div>
-    <div class="status" id="status">加载中…</div>
+    <div class="status" id="status">
+      <div class="status-lib-row">
+        <span class="library-name" id="library-name" title="曲库名称"></span>
+      </div>
+      <div class="status-text" id="status-text">加载中…</div>
+    </div>
     <div class="actions">
+      <button type="button" class="brand-version" id="brand-version" title="查看关于页" aria-label="查看关于页"></button>
+      <button id="btn-rescan" class="md-btn icon-btn" type="button" title="重新扫描曲库" aria-label="重新扫描曲库">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+      </button>
       <button id="btn-theme" class="md-btn icon-btn" type="button" title="切换明暗主题" aria-label="切换主题"></button>
       <!-- FR-30：设置按钮红点为「持久已读」未读标记，点一次消失，仅检测到更高版本才重新亮。 -->
-      <button id="btn-settings" class="md-btn has-dot">设置<i id="update-dot-settings" class="update-dot" hidden></i></button>
+      <button id="btn-settings" class="md-btn icon-btn has-dot" type="button" title="设置" aria-label="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        <i id="update-dot-settings" class="update-dot" hidden></i>
+      </button>
     </div>
   </header>
-
-  <!-- #32：隐藏系统标题栏后，由应用自绘最小化 / 最大化 / 关闭；顶栏空白区可拖动窗口。 -->
-  <div class="win-controls" id="win-controls">
-    <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">─</button>
-    <button id="win-maximize" class="win-btn" type="button" aria-label="最大化 / 还原" title="最大化 / 还原">□</button>
-    <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">×</button>
-  </div>
 
   <!-- v0.12.3：搜索 / 计数 / 刷新已上移到 .topbar（重新扫描图标右侧），本行整行隐藏。
        DOM 保留：initStageTitle() / switchTab() 仍写 data-title，窗口拖拽委托仍认 .toolbar。 -->
@@ -192,7 +199,7 @@
   <main class="layout">
     <nav class="sidebar" id="sidebar">
       <span class="tab-indicator" aria-hidden="true"></span>
-      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪"><span>全部曲库</span></button>
+      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪"><span>全部</span></button>
       <!-- v0.21.0：喜爱紧随「全部曲库」，高频入口优先；无二级栏，双击整组播放。 -->
       <button class="tab-btn" id="btn-favorites" type="button" data-icon="♥"
               title="喜爱（双击整组播放）" aria-label="喜爱">
@@ -293,8 +300,6 @@
       </div>
       <div class="pl-main">
         <div class="pl-main-head" id="al-main-head">
-          <!-- #30：仅 modern 皮肤的「整页封面墙」下出现，返回专辑墙；classic 恒隐藏。 -->
-          <button id="al-back" class="md-btn sm" type="button" hidden aria-label="返回专辑墙">← 返回</button>
           <span id="al-title">专辑内容</span>
         </div>
         <div id="al-content" class="pl-content">
@@ -357,9 +362,9 @@
   <footer class="player">
     <div class="player-info">
       <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
-      <div class="cover np-cover" id="np-cover"><span class="np-fallback" aria-hidden="true">♫</span></div>
+      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true">♫</span></div>
       <!-- v0.19.8：首行独立 .np-title 供超宽跑马灯测量；两行 .np-lyric 各含内层 .np-lyric-scroll/.np-lyric-text，供当前句跑马灯（内层滚动、外层淡入）。 -->
-      <div class="now-playing" id="now-playing"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span><span class="np-lyric np-lyric-next"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span></div>
+      <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span><span class="np-lyric np-lyric-next"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">
@@ -420,20 +425,19 @@
 
   <!-- v0.18.2：均衡器快捷面板；与歌词抽屉互斥，共用 --lyrics-alpha 半透明规则 -->
   <div class="eq-drawer" id="eq-quick" hidden>
-    <div class="eq-quick-body">
-      <div class="eq-switches">
-        <div class="eq-quick-left">
-          <label class="copy-opt"><input id="eq-quick-auto" type="checkbox" /> 按曲风自动套用</label>
-          <div class="eq-preset-row" id="eq-quick-preset-row">
-            <label for="eq-quick-preset">预设</label>
-            <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
+      <div class="eq-quick-body">
+        <div class="eq-switches">
+          <div class="eq-quick-left">
+            <button class="filter-chip" id="eq-quick-auto" type="button" aria-pressed="false" title="按曲风自动套用：开启后按当前歌曲曲风自动选 EQ 预设">自动套用</button>
+            <div class="eq-preset-row" id="eq-quick-preset-row">
+              <label for="eq-quick-preset">预设</label>
+              <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
+            </div>
+            <div id="eq-quick-current-genre" class="eq-current" hidden></div>
           </div>
-          <div id="eq-quick-current-genre" class="eq-current" hidden></div>
         </div>
-        <button id="eq-quick-reset" class="md-btn sm" type="button">重置</button>
+        <div class="eq-bands" id="eq-quick-bands"></div>
       </div>
-      <div class="eq-bands" id="eq-quick-bands"></div>
-    </div>
   </div>
 
   <div class="modal-mask" id="library-dir-modal" hidden>
@@ -462,7 +466,7 @@
        （由 renderWizStep 动态编排步骤，故步骤标题不再写死编号）。 -->
   <div class="modal-mask" id="init-wizard" hidden>
     <div class="modal init-wizard">
-      <h3>欢迎使用 K music — 初始化曲库</h3>
+      <h3>欢迎使用 空谷 · K music — 初始化曲库</h3>
       <p class="modal-hint">指定曲库目录与文件组织方式即可开始；来源目录可选填。</p>
 
       <div class="wizard-body">
@@ -477,7 +481,6 @@
         <div class="directory-picker">
           <input id="wiz-name-input" type="text" autocomplete="off" placeholder="给本曲库起个名字（便于区分多个曲库）" />
         </div>
-        <label class="copy-opt"><input id="wiz-eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
       </div>
 
       <div class="wizard-step" data-step="2" hidden>
@@ -500,10 +503,11 @@
           <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
         </div>
         <div id="wiz-netease-status" class="ncm-status" aria-live="polite"></div>
-        <label class="copy-opt" id="wiz-netease-row"><input type="checkbox" id="wiz-netease" /> 这是网易云曲库（按探测结果预填，可手动更正）</label>
-        <div class="wiz-mode-options" id="wiz-mode-options">
-          <label class="imp-option"><input type="radio" name="wiz-mode" value="copy" checked /><span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span><span class="imp-option-desc">保留源文件，只把副本加入曲库</span></span></label>
-          <label class="imp-option"><input type="radio" name="wiz-mode" value="move" /><span class="imp-option-body"><span class="imp-option-title">移动</span><span class="imp-option-desc">源文件移入曲库，原位置不再保留</span></span></label>
+        <div class="seg wiz-mode-options" id="wiz-mode-options" role="group" aria-label="导入方式">
+          <span class="seg-indicator" aria-hidden="true"></span>
+          <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+          <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留源文件，只把副本加入曲库">复制</button>
+          <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="源文件移入曲库，原位置不再保留。">移动</button>
         </div>
       </div>
 
@@ -538,41 +542,37 @@
         <div class="settings-head-text">
           <h3>设置</h3>
         </div>
-        <button id="settings-close" class="md-btn" type="button">关闭</button>
+        <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" title="关闭">关闭</button>
       </div>
 
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="设置分类">
-          <span class="settings-tab-indicator" aria-hidden="true"></span>
-          <button class="settings-tab active" type="button" data-tab="appearance">
+          <button class="settings-tab active" type="button" data-tab="appearance" title="界面">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
             <span><strong>界面</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="library">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
-            <span><strong>曲库</strong></span>
-          </button>
-          <button class="settings-tab" type="button" data-tab="import">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            <span><strong data-i18n="sources.title">曲源</strong></span>
-          </button>
-          <button class="settings-tab" type="button" data-tab="plugins">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
-            <span><strong>插件</strong></span>
-          </button>
-          <button class="settings-tab" type="button" data-tab="columns">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
-            <span><strong>列表</strong></span>
-          </button>
-          <button class="settings-tab" type="button" data-tab="playback">
+          <button class="settings-tab" type="button" data-tab="playback" title="播放">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
             <span><strong>播放</strong></span>
           </button>
-          <button class="settings-tab has-dot" type="button" data-tab="network">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.8 5.7 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.7-3.8-9S9.5 5.5 12 3z" /></svg>
-            <span><strong>联网</strong></span>
+          <button class="settings-tab" type="button" data-tab="columns" title="列表">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
+            <span><strong>列表</strong></span>
           </button>
-          <button class="settings-tab has-dot" type="button" data-tab="about">
+          <button class="settings-tab" type="button" data-tab="library" title="曲库">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
+            <span><strong>曲库</strong></span>
+          </button>
+          <button class="settings-tab" type="button" data-tab="import" title="曲源">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+            <span><strong data-i18n="sources.title">曲源</strong></span>
+          </button>
+          <button class="settings-tab" type="button" data-tab="plugins" title="插件">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
+            <span><strong>插件</strong></span>
+          </button>
+          <!-- v0.21.33：独立「更新」页并入关于（唯一开关=关于页「每天检测更新」复选框）；左导航七项。 -->
+          <button class="settings-tab has-dot" type="button" data-tab="about" title="关于">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
             <span><strong>关于</strong></span>
             <!-- FR-30：关于红点常驻（有更新且未升级就一直在），点开页面不熄灭。 -->
@@ -586,7 +586,6 @@
             <div class="settings-section">
         <div class="appearance-block">
           <div class="ap-label">主题模式</div>
-          <div class="ap-subhint" id="ap-theme-hint"></div>
           <div class="seg" id="ap-theme-seg">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-theme="light">浅色</button>
@@ -597,19 +596,18 @@
         <!-- v0.20.8：主题风格与明暗正交，切换即时生效无需重启。 -->
         <div class="appearance-block">
           <div class="ap-label">主题风格</div>
-          <div class="ap-subhint">切换整体视觉风格；光层与潮光透明度固定。</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false">原野</button>
-            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true">光层</button>
-            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false">潮光</button>
+            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false" title="实底不透明">回声</button>
+            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true" title="渐变铺陈，光线柔和">薄暮</button>
+            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false" title="桌面模糊，玻璃光泽">泛音</button>
           </div>
         </div>
         <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
         <div class="appearance-block" id="ap-bg-alpha-block">
-          <div class="ap-label">界面透明度</div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint">调整界面透明度；仅原野主题可调，40% 为可读性下限。</div>
-          <div class="seg" id="ap-bg-alpha-seg" aria-label="界面透明度">
+          <div class="ap-label">窗口背景不透明度</div>
+          <div class="ap-subhint" id="ap-bg-alpha-hint" title="40% 为可读性下限">仅回声主题可调</div>
+          <div class="seg" id="ap-bg-alpha-seg" aria-label="窗口背景不透明度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-alpha="100">100%</button>
             <button type="button" class="seg-btn" data-alpha="80">80%</button>
@@ -620,26 +618,14 @@
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
           <div class="ap-label">配色</div>
-          <div class="ap-subhint">调整按钮、选中态与顶栏配色；左侧栏保持中性深底。</div>
           <div class="accent-row">
             <div class="swatches" id="ap-accent-swatches"></div>
             <label class="custom-color"><input type="color" id="ap-accent-custom" /> 自定义</label>
           </div>
         </div>
-        <div class="appearance-block">
-          <div class="ap-label">列表密度</div>
-          <div class="ap-subhint">调整列表行高与内边距。</div>
-          <!-- 与上方「主题模式」同款分段控件，不再用下拉。 -->
-          <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
-            <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适（默认）</button>
-            <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
-          </div>
-        </div>
         <!-- v0.20.13：歌词透明度 4 档分段（100/80/60/40），点按一次写入一次。 -->
         <div class="appearance-block">
           <div class="ap-label">歌词 / 均衡器面板不透明度</div>
-          <div class="ap-subhint">调整面板底色；文字始终不透明，40% 最透。</div>
           <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-opacity="100">100%</button>
@@ -648,77 +634,171 @@
             <button type="button" class="seg-btn" data-opacity="40">40%</button>
           </div>
         </div>
+        <div class="appearance-block">
+          <div class="ap-label">列表密度</div>
+          <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适</button>
+            <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
+          </div>
+        </div>
       </div>
 
         <div class="settings-section" id="ap-tray-section">
-          <h4 data-i18n="settings.tray.title">窗口与托盘</h4>
           <div class="appearance-block">
-            <div class="ap-subhint" data-i18n="settings.tray.close_hint">关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。</div>
-            <label class="switch-row">
-              <span data-i18n="settings.tray.close">关闭时最小化到托盘</span>
-              <input type="checkbox" id="ap-close-to-tray" />
-            </label>
+            <div class="ap-label" id="ap-close-action-label" data-i18n="settings.tray.close">关闭窗口时</div>
+            <div class="seg" id="ap-close-action-seg" role="group" aria-labelledby="ap-close-action-label">
+              <span class="seg-indicator" aria-hidden="true"></span>
+              <button class="seg-btn active" type="button" data-close-action="tray" data-i18n="settings.tray.close_tray">最小化到托盘</button>
+              <button class="seg-btn" type="button" data-close-action="exit" data-i18n="settings.tray.close_exit">退出程序</button>
+            </div>
+            <input type="checkbox" id="ap-close-to-tray" hidden />
           </div>
           <div class="appearance-block">
-            <div class="ap-subhint" data-i18n="settings.tray.minimize_hint">最小化主窗口时隐藏到托盘（任务栏按钮消失），仅托盘可唤回。</div>
-            <label class="switch-row">
-              <span data-i18n="settings.tray.minimize">最小化时隐藏到托盘</span>
-              <input type="checkbox" id="ap-minimize-to-tray" />
-            </label>
+            <div class="ap-label" id="ap-minimize-action-label" data-i18n="settings.tray.minimize">最小化时</div>
+            <div class="seg" id="ap-minimize-action-seg" role="group" aria-labelledby="ap-minimize-action-label">
+              <span class="seg-indicator" aria-hidden="true"></span>
+              <button class="seg-btn active" type="button" data-min-action="taskbar" data-i18n="settings.tray.min_taskbar">保留任务栏</button>
+              <button class="seg-btn" type="button" data-min-action="tray" data-i18n="settings.tray.min_tray">隐藏到托盘</button>
+            </div>
+            <input type="checkbox" id="ap-minimize-to-tray" hidden />
           </div>
-          <div class="ap-tray-hint" id="ap-tray-hint"></div>
         </div>
           </div><!-- /pane: appearance -->
 
-          <div class="settings-pane" data-pane="library">
+          <div class="settings-pane" data-pane="playback">
 
-      <!-- v0.21.24：曲库信息改紧凑键值表（标签 76px / 内容 / 操作 100px），标题保留；id/data-* 与事件绑定不变。 -->
-      <div class="settings-section lib-block lib-info-block">
-        <h4>曲库信息</h4>
-        <div class="lib-info-row">
-          <div class="lib-info-main">
-            <label class="lib-info-label" for="set-name-input">曲库名称</label>
-            <div class="directory-picker">
-              <input id="set-name-input" type="text" autocomplete="off" placeholder="输入新的曲库名称" />
-            </div>
+      <!-- v0.21.31：播放/更新/关于子页行式统一为界面页同款两列网格（标签列 200px 左、控件右）。 -->
+      <!-- v0.21.33：块间距统一为 appearance-block 口径（细线 + 12px padding），删外层 section 叠加大间距。 -->
+      <div id="autoplay-on-start-section">
+        <div class="appearance-block">
+          <div class="ap-label"><span id="set-auto-play-on-start-label">启动后自动播放</span></div>
+          <div class="seg spin-seg" id="set-auto-play-on-start-seg" role="group" aria-labelledby="set-auto-play-on-start-label">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
           </div>
-          <div class="lib-info-actions">
-            <!-- v0.20.1：「保存名称」按钮移除，曲库名称改失焦 / 回车即存（core.js 绑定）；容器保留以维持 grid 三行对齐 -->
-          </div>
-        </div>
-        <div class="lib-info-row">
-          <div class="lib-info-main">
-            <span class="lib-info-label">曲库位置</span>
-            <div id="set-library-path" class="settings-value"></div>
-          </div>
-          <div class="lib-info-actions">
-            <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
-          </div>
-        </div>
-        <!-- v0.19.7：最近曲库；移除只删本列表记录，不删除曲库文件夹 -->
-        <div class="lib-info-row lib-history-row">
-          <div class="lib-info-main">
-            <span class="lib-info-label">最近曲库 <small class="lib-block-hint">移除仅删记录</small></span>
-            <div id="set-library-history" class="library-history-list"></div>
-          </div>
-          <div class="lib-info-actions"></div>
         </div>
       </div>
 
-      <div class="settings-section lib-block">
-        <div class="lib-block-main">
-          <h4>曲库文件结构方案</h4>
-          <div class="scheme-options" id="set-scheme-options">
-            <label><input type="radio" name="set-scheme" value="artist_album" /> 艺人 / 专辑 / 曲目</label>
-            <label><input type="radio" name="set-scheme" value="album" /> 专辑 / 曲目</label>
-            <label><input type="radio" name="set-scheme" value="artist" /> 艺人 / 曲目</label>
-            <label><input type="radio" name="set-scheme" value="flat" /> 平铺（曲名 - 艺人）</label>
+      <!-- v0.21.31：「自动播放列表歌曲数上限」设置项已删除；配置文件 [ui].auto_playlist_count（1–999）是唯一入口，改后重启生效。 -->
+
+      <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）；
+           十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
+           预设选「平坦」即重置，单曲重建走右键「重建歌曲特征」。 -->
+      <!-- v0.21.35：h4「均衡器」删除（「自动均衡器」行标签已表意）；自动开关改 seg 开/关切换。 -->
+      <div class="settings-section" id="eq-section">
+        <!-- v0.21.34：EQ 两列行式；自动开启时「预设」行整行灰显（标签+下拉）。 -->
+        <div class="appearance-block">
+          <div class="ap-label">自动均衡器</div>
+          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="自动均衡器" title="自动分析歌曲特征并适用">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
           </div>
         </div>
-        <div class="lib-block-actions">
-          <button id="set-apply-scheme" class="md-btn" type="button">应用并重排</button>
-          <p class="modal-hint warn lib-warn-hint">整体移动 / 重命名文件，重组可暂停或回滚</p>
+        <div class="appearance-block eq-preset-block">
+          <div class="ap-label"><label for="eq-preset">预设</label></div>
+          <select id="eq-preset" class="eq-select"></select>
         </div>
+        <div class="eq-bands" id="eq-bands"></div>
+        <div class="eq-preamp-row">
+          <label for="eq-preamp">前级</label>
+          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" title="前级增益" />
+          <span id="eq-preamp-value">0 dB</span>
+        </div>
+      </div>
+          </div><!-- /pane: playback -->
+
+          <div class="settings-pane" data-pane="columns">
+
+      <!-- v0.21.34：说明文字删除；「恢复默认列宽」进 h4 对应右栏（两列行式）。 -->
+      <div class="settings-section" id="set-columns-section">
+        <div class="appearance-block">
+          <div class="ap-label">歌曲列表显示项</div>
+          <ul id="col-config-list" class="col-config-list"></ul>
+        </div>
+        <div class="appearance-block">
+          <div class="ap-label">默认列宽</div>
+          <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
+        </div>
+      </div>
+          </div><!-- /pane: columns -->
+
+          <div class="settings-pane" data-pane="library">
+
+      <!-- v0.21.35：曲库信息单行——h4 占标签列、输入+按钮右栏同行；最近曲库行不变。
+           文件结构方案删「文件存放结构」左标签（label for 点击会触发下拉误聚焦，删除根治），
+           提示句移入下拉 title；行式 = h4 左 / 下拉右。 -->
+      <div class="settings-section lib-block lib-info-block">
+        <div class="lib-info-row lib-head-row">
+          <div class="lib-info-main"><h4>曲库信息</h4></div>
+          <div class="lib-info-actions">
+            <div class="directory-picker">
+              <input id="set-name-input" type="text" autocomplete="off" placeholder="曲库名称（失焦保存）" aria-label="曲库名称" />
+            </div>
+            <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
+          </div>
+        </div>
+        <!-- v0.19.7：最近曲库（首条为当前库）；移除只删本列表记录，不删除曲库文件夹 -->
+        <div class="lib-info-row lib-history-row">
+          <div class="lib-info-main"><span class="lib-info-label">最近曲库</span></div>
+          <div class="lib-info-actions lib-history-actions">
+            <div id="set-library-history" class="library-history-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section lib-block" id="set-scheme-section">
+        <div class="lib-info-row lib-head-row">
+          <div class="lib-info-main"><h4>曲库文件结构</h4></div>
+          <div class="lib-info-actions">
+            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案" title="切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚">
+              <option value="artist_album">艺人 / 专辑 / 曲目</option>
+              <option value="album">专辑 / 曲目</option>
+              <option value="artist">艺人 / 曲目</option>
+              <option value="flat">平铺（曲名 - 艺人）</option>
+            </select>
+          </div>
+        </div>
+        <!-- v0.21.36：「全量扫描」从曲源总览移入曲库页（作用对象是本地曲库文件，语义归属曲库）；行式 = h4 左 / 按钮右。 -->
+        <div class="lib-info-row">
+          <div class="lib-info-main"><span class="lib-info-label">同步曲库文件改动</span></div>
+          <div class="lib-info-actions">
+            <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- v0.22.6：歌曲筛选设置从曲源页迁入曲库页（阈值作用于导入/复制入库，语义归属曲库）。
+           v0.22.4 两档阈值改三态 seg（不限 / 500KB / 1MB、不限 / 30秒 / 1分钟）。 -->
+      <div class="settings-section src-pane-block src-block" id="src-filter-block">
+        <div class="src-block-main">
+          <h4>歌曲筛选设置</h4>
+          <div class="filter-row">
+            <span class="src-label">歌曲大小下限</span>
+            <div class="filter-ctrl">
+              <div class="seg" id="filter-size-seg" role="group" aria-label="歌曲大小下限">
+                <span class="seg-indicator" aria-hidden="true"></span>
+                <button class="seg-btn" type="button" data-size="0" aria-pressed="false">不限</button>
+                <button class="seg-btn" type="button" data-size="500" aria-pressed="true">500KB</button>
+                <button class="seg-btn" type="button" data-size="1024" aria-pressed="false">1MB</button>
+              </div>
+            </div>
+          </div>
+          <div class="filter-row">
+            <span class="src-label">时长下限</span>
+            <div class="filter-ctrl">
+              <div class="seg" id="filter-duration-seg" role="group" aria-label="时长下限">
+                <span class="seg-indicator" aria-hidden="true"></span>
+                <button class="seg-btn" type="button" data-duration="0" aria-pressed="false">不限</button>
+                <button class="seg-btn" type="button" data-duration="30" aria-pressed="true">30秒</button>
+                <button class="seg-btn" type="button" data-duration="60" aria-pressed="false">1分钟</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- v0.20.1：「应用」按钮移除；v0.22.4 改点档即存（core.js 绑定，复用 syncSegGroup）。 -->
       </div>
           </div><!-- /pane: library -->
 
@@ -727,100 +807,99 @@
 
             <!-- v0.21.24：曲源总览 + 曲源列表同框（共享一张卡片，中间分隔线），两 block id 与 .src-split 锚点保留。 -->
             <div class="src-workbench">
-            <!-- v0.16.11：曲源总览——三项统计横排（曲源 / 已启用 / 歌曲）+ 右栏「全部更新」组内唯一 primary -->
-            <!-- v0.20.0：原 pane-head 的「?」概念提示（曲库 vs 曲源）随 pane-head 精简迁移到「曲源总览」标题旁 -->
+            <!-- v0.22.13：曲源总览行式——统计数字与「全部更新」同置标题行右栏（按钮在前、左缘对齐），
+                 下方仅留「自动更新启用的曲源」一行；添加曲源已移入列表块右栏常显。
+                 曲源列表见下方独立块；src-* / ov-* id 全部保留作断言锚点。 -->
             <div class="settings-section src-pane-block src-block" id="src-overview-block">
               <div class="src-block-main">
-                <h4>曲源总览 <span class="src-tip" id="ov-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" tabindex="0" aria-label="说明" aria-describedby="ov-tip-desc">?</span><span class="tip-sr" id="ov-tip-desc" role="tooltip">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span></h4>
+                <h4 id="ov-tip" class="src-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" tabindex="0" aria-describedby="ov-tip-desc">曲源总览</h4>
+                <span class="tip-sr" id="ov-tip-desc" role="tooltip">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span>
+                <div class="appearance-block">
+                  <div class="ap-label" data-i18n="sources.auto_update">自动更新启用的曲源</div>
+                  <div class="seg spin-seg" id="ov-auto-update-seg" role="group" aria-label="自动更新启用的曲源">
+                    <span class="seg-indicator" aria-hidden="true"></span>
+                    <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+                    <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+                  </div>
+                </div>
+              </div>
+              <div class="src-block-actions">
+                <!-- v0.22.13：按钮在统计数字前，右栏与列表块同宽 340px 保证按钮左缘对齐。 -->
+                <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
                 <div class="src-overview-stats">
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
                 </div>
-                <label class="copy-opt"><input type="checkbox" id="ov-auto-update-on-start" /> 启动时自动更新曲源</label>
-                <label class="copy-opt"><input type="checkbox" id="ov-fast-scan" /> 快速扫描曲库（目录未变时跳过文件检查）</label>
-              </div>
-              <div class="src-block-actions">
-                <!-- v0.20.1：滚动流高亮收敛——「全部更新」由 primary 降级为普通描边按钮（设置面板外 primary 不动） -->
-                <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
-                <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">立即全量</button>
               </div>
             </div>
 
-            <!-- v0.16.11：曲源信息——左栏 summary + 列表 + 点选树形展开详情（含导入方式）；
-                 右栏：添加曲源 + 保存/更新/删除。.src-split 保留作断言锚点；src-*/ov-* id 一律不变。 -->
+            <!-- v0.22.7：曲源列表——左栏仅列表，右栏「按钮 + 修改表单」；点选曲源才显示表单，
+                 去掉旧树形竖线与 chevron。.src-split 保留作断言锚点；src-*/ov-* id 一律不变。 -->
             <div class="settings-section src-pane-block src-block src-split" id="src-info-block">
               <div class="src-block-main">
+                <!-- v0.22.15：A 行式——「添加曲源」并入标题行，列表与标题左缘齐平。 -->
+                <div class="src-head-row">
+                  <h4 data-i18n="sources.list_title">曲源列表</h4>
+                </div>
                 <!-- v0.16.2：汇总行仅作操作反馈，空闲态隐藏；由 renderSourceSummary() 控制显隐与 2.5s 自动收起 -->
                 <span id="ov-summary" class="ov-summary" hidden>已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
-                <div id="src-empty" class="sources-empty">选择左侧曲源查看与编辑；添加曲源请点右侧按钮。</div>
-                <div id="src-form" hidden>
-                  <h5 id="src-detail-title">曲源详情</h5>
-                  <p class="modal-hint" id="src-detail-sub">可修改名称、目录、导入方式，或立即按此曲源导入曲库。</p>
-                  <label class="src-label" for="src-name">名称
-                    <span class="src-tip" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-label="说明" aria-describedby="src-name-tip-desc">?</span><span class="tip-sr" id="src-name-tip-desc" role="tooltip">仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属</span>
-                  </label>
-                  <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" aria-describedby="src-name-tip-desc" /></div>
-                  <label class="src-label" for="src-path">曲源目录</label>
-                  <div class="directory-picker">
-                    <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
-                    <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
-                  </div>
-                  <div id="src-probe" class="ncm-status"></div>
-                  <label class="copy-opt" id="src-netease-row"><input type="checkbox" id="src-netease" /> 这是网易云曲库（自动检测得出，可手动更正）</label>
-                  <label class="copy-opt"><input type="checkbox" id="src-enabled" checked /> 启用此曲源</label>
-                  <div class="src-mode-wrap">
-                    <span class="src-label">导入方式</span>
-                    <div class="scheme-options imp-options" id="src-mode-options">
-                      <label class="imp-option" title="保留源文件，把副本加入曲库">
-                        <input type="radio" name="src-mode" value="copy" checked />
-                        <span class="imp-option-body"><span class="imp-option-title">复制<span class="imp-badge">推荐</span></span></span>
-                      </label>
-                      <label class="imp-option" title="源文件移入曲库，原位置不再保留">
-                        <input type="radio" name="src-mode" value="move" />
-                        <span class="imp-option-body"><span class="imp-option-title">移动</span></span>
-                      </label>
-                    </div>
-                  </div>
-                </div>
               </div>
               <div class="src-block-actions">
-                <!-- 全局按钮：始终可见，不受 no-selection / is-builtin 隐藏（那两态只隐藏下面的曲源相关动作） -->
-                <div class="ov-toolbar src-global-actions">
+                <!-- v0.22.16：右上动作行——更新曲源（可隐藏）在左、添加曲源（常显）在右。 -->
+                <div class="src-actions">
+                  <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新曲源</button>
                   <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
                 </div>
-                <div class="modal-actions src-actions">
-                  <button id="src-save" class="md-btn" type="button">保存设置</button>
-                  <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新</button>
-                  <button id="src-delete" class="md-btn" type="button">删除曲源</button>
+                <div id="src-form" hidden>
+                  <div class="src-title-row">
+                    <h5 id="src-detail-title">曲源详情</h5>
+                    <span id="src-detail-status" class="src-detail-status" hidden></span>
+                  </div>
+                  <div class="src-field-row">
+                    <label class="src-label src-tip" for="src-name" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-describedby="src-name-tip-desc">名称</label>
+                    <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" aria-describedby="src-name-tip-desc" /></div>
+                  </div>
+                  <span class="tip-sr" id="src-name-tip-desc" role="tooltip">仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属</span>
+                  <div class="src-field-row">
+                    <label class="src-label" for="src-path">曲源目录</label>
+                    <div class="directory-picker">
+                      <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
+                      <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
+                    </div>
+                  </div>
+                  <div id="src-probe" class="ncm-status"></div>
+                  <!-- v0.22.11：启用 / 禁用 / 删除三态 seg；删除是动作（二次确认），确认后不留选中态。 -->
+                  <div class="src-state-wrap">
+                    <span class="src-label">曲源状态</span>
+                    <div class="seg src-state-seg" id="src-enabled-seg" role="group" aria-label="曲源状态">
+                      <span class="seg-indicator" aria-hidden="true"></span>
+                      <button class="seg-btn active" type="button" data-enabled="on" aria-pressed="true" title="参与曲库同步与更新">启用</button>
+                      <button class="seg-btn" type="button" data-enabled="off" aria-pressed="false" title="保留曲源但不参与更新">禁用</button>
+                      <button class="seg-btn" type="button" data-enabled="delete" aria-pressed="false" title="移除曲源记录，不删除文件或歌曲">删除</button>
+                    </div>
+                  </div>
+                  <div class="src-mode-wrap">
+                    <span class="src-label">曲源设置</span>
+                    <!-- v0.22.13：网易云 / 复制 / 移动三态分段（.seg 自身持状态）；网易云档强制复制、只加不删，说明只进 title / aria-label。 -->
+                    <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="曲源设置">
+                      <span class="seg-indicator" aria-hidden="true"></span>
+                      <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+                      <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
+                      <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
             </div><!-- /src-workbench -->
 
-            <!-- 2. 歌曲筛选设置：入库复制的大小 / 时长阈值（0 = 不启用） -->
-            <div class="settings-section src-pane-block src-block" id="src-filter-block">
+            <!-- 3. 待处理重复（v0.22.1 由「导入状态」改名并正名；空态整块隐藏，有组才出现） -->
+            <div class="settings-section src-pane-block src-block" id="src-dup-section" hidden>
               <div class="src-block-main">
-                <h4>歌曲筛选设置</h4>
-                <div class="filter-row">
-                  <label class="src-label" for="set-min-size">最小文件大小（KB）<small>0 = 不启用</small></label>
-                  <input id="set-min-size" class="filter-input" type="number" min="0" max="102400" step="1" title="0 表示不启用" />
-                </div>
-                <div class="filter-row">
-                  <label class="src-label" for="set-min-duration">最短时长（秒）<small>0 = 不启用</small></label>
-                  <input id="set-min-duration" class="filter-input" type="number" min="0" max="3600" step="1" title="0 表示不启用" />
-                </div>
-              </div>
-              <!-- v0.20.1：「应用」按钮移除，筛选数值改失焦即存（core.js 绑定，复用 clamp） -->
-            </div>
-
-            <!-- 3. 导入状态：待处理重复（历史已拆为独立块 v0.16.1） -->
-            <div class="settings-section src-pane-block src-block" id="src-dup-section">
-              <div class="src-block-main">
-                <h4><span>导入状态</span>
+                <h4><span>待处理重复</span>
                   <i id="sources-nav-badge" class="dup-badge" hidden>0</i></h4>
-                <h5 class="dup-sub-title" data-i18n="sources.duplicates">待处理重复</h5>
                 <p class="modal-hint" id="sources-dup-sub">逐组选择要保留的版本；「本次跳过」不改动任何文件。</p>
                 <div class="dup-count" id="src-dup-count"></div>
                 <div class="dup-path" id="src-dup-path"></div>
@@ -832,200 +911,75 @@
               </div>
             </div>
 
-            <!-- 4. 同步 / 导入历史：v0.16.1 拆为独立块，清除按钮进右栏，与其余两块风格一致；折叠摘要与 id/事件不变 -->
-            <div class="settings-section src-pane-block src-block" id="src-history-section">
-              <div class="src-block-main">
-                <h4>同步 / 导入历史</h4>
-                <button id="src-history-toggle" class="src-history-summary" type="button" aria-expanded="false">
-                  <span id="src-history-summary-text">暂无历史记录</span>
-                  <span class="src-history-chevron" aria-hidden="true">▸</span>
-                </button>
-                <div id="src-history-body" class="src-history-body" hidden>
-                  <p class="modal-hint">记录在 .mt/sync-import.jsonl；清除后可重新对比同一首歌。</p>
-                </div>
-              </div>
-              <div class="src-block-actions">
-                <button id="set-dup-clear-history" class="md-btn" type="button">清除历史</button>
-              </div>
-            </div>
-
           </div><!-- /pane: import -->
 
-          <!-- 插件管理页：左栏插件列表 + 右栏竖排按钮；当前仅自定义插件一项。 -->
+          <!-- 插件管理页：标题行放全局操作，插件条目与单项操作共用同一右栏。 -->
           <div class="settings-pane" data-pane="plugins">
-
-            <!-- 通用插件操作：面向整个插件体系（将来多插件共用），不属于任何单项卡片，故不带阴影边框。 -->
-            <div class="plugin-global-actions" id="plugin-global-actions">
-              <button id="plugin-install" class="md-btn" type="button">安装插件</button>
-              <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
-              <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
-            </div>
-
             <div class="settings-section plugin-block" id="plugin-block">
+              <div class="plugin-block-head">
+                <h4>插件管理</h4>
+                <div class="plugin-global-actions" id="plugin-global-actions">
+                  <button id="plugin-install" class="md-btn" type="button">安装插件</button>
+                  <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
+                  <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
+                </div>
+              </div>
               <div class="plugin-block-main">
                 <div id="plugin-list" class="plugin-list"></div>
               </div>
+              <!-- v0.22.3：单项操作改三态分段（与主题风格同款 .seg）；启用/停用为持久态，删除为动作段。 -->
               <div class="plugin-block-actions">
-                <button id="plugin-toggle" class="md-btn" type="button" hidden>关闭插件</button>
-                <button id="plugin-remove" class="md-btn danger" type="button" hidden>删除插件</button>
+                <div class="seg" id="plugin-state-seg" role="group" aria-label="插件状态与操作" hidden>
+                  <span class="seg-indicator" aria-hidden="true"></span>
+                  <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false">启用</button>
+                  <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false">停用</button>
+                  <button class="seg-btn" type="button" data-plugin-act="remove" aria-pressed="false">删除</button>
+                </div>
               </div>
             </div>
           </div><!-- /pane: plugins -->
 
-          <div class="settings-pane" data-pane="columns">
-
-      <div class="settings-section" id="set-columns-section">
-        <h4>歌曲列表显示项</h4>
-        <p class="modal-hint">勾选显示列并用 ↑ / ↓ 调顺序；默认隐藏「文件大小 / 导入时间 / 创建时间」。也可在列表<b>表头</b>右键直达本页。</p>
-        <ul id="col-config-list" class="col-config-list"></ul>
-        <!-- v0.20.1：「应用显示设置」按钮移除，勾选 / 调序即时保存（150ms 防抖 + 序号守卫 + 空列拦截 + 失败回滚） -->
-      </div>
-
-      <div class="settings-section">
-        <h4>歌曲列表列宽比例</h4>
-        <p class="modal-hint">拖动表头分隔线调整列宽。</p>
-        <ul id="col-width-list" class="col-width-list"></ul>
-        <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
-      </div>
-          </div><!-- /pane: columns -->
-
-          <div class="settings-pane" data-pane="playback">
-
-      <div class="settings-section" id="autoplay-on-start-section">
-        <h4>启动后自动播放</h4>
-        <p class="modal-hint">开启后启动即从上次歌曲开头播放；关闭时只恢复队列、不出声。</p>
-        <label class="copy-opt"><input id="set-auto-play-on-start" type="checkbox" /> 启动后自动播放上次歌曲</label>
-      </div>
-
-      <div class="settings-section">
-        <h4>自动播放列表歌曲数上限</h4>
-        <p class="modal-hint">曲库 / 专辑 / 歌手页按列表顺序生成临时队列，最多 <b>n</b> 首（1–200），下次播放生效。</p>
-        <details class="hint-detail">
-          <summary>作用范围说明</summary>
-          <p class="modal-hint">
-            该数值<b>只影响自动生成的播放列表</b>：不会改动任何播放列表的内容、列表行数或导出文件；
-            用户自己创建的有名播放列表始终按其全量曲目播放。<br />
-            修改后，<b>下一次</b>触发播放时才生效，当前正在播放的列表不变。<br />
-            <b>双击左侧二级列表（专辑 / 歌手 / 播放列表）会播放该列表全量曲目，不受此上限约束</b>（FR-24 新增入口）。
-          </p>
-        </details>
-        <div class="playback-count-row">
-          <label for="set-auto-count">最多列入</label>
-          <input id="set-auto-count" class="playback-count-input" type="number" min="1" max="200" step="1" value="20" />
-          <span>首</span>
-          <!-- v0.20.1：「应用」按钮移除，输入失焦即存（clamp 复用） -->
-        </div>
-        <p class="modal-hint" id="set-auto-count-hint"></p>
-      </div>
-
-      <div class="settings-section" id="eq-section">
-        <h4>均衡器</h4>
-        <div class="eq-switches">
-          <label class="copy-opt"><input id="eq-auto" type="checkbox" /> 按曲风自动套用</label>
-          <div class="eq-preset-row">
-            <label for="eq-preset">预设</label>
-            <select id="eq-preset" class="eq-select"></select>
-          </div>
-        </div>
-        <label class="copy-opt"><input id="eq-auto-analyze" type="checkbox" checked /> 允许后台自动分析歌曲特征（用于自动均衡器，需少量 CPU，默认开启）</label>
-        <div id="eq-analysis-status" class="eq-analysis-status"></div>
-        <div class="eq-bands" id="eq-bands"></div>
-        <div class="eq-preamp-row">
-          <label for="eq-preamp">前级</label>
-          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" title="前级增益" />
-          <span id="eq-preamp-value">0 dB</span>
-        </div>
-        <div class="eq-actions">
-          <!-- v0.20.1：「应用」删除——滑块拖动本就实时 applyEqGains + saveEqPrefs，按钮为纯冗余 -->
-          <button id="eq-reset" class="md-btn" type="button">重置</button>
-          <button id="eq-reanalyze" class="md-btn" type="button">重新分析全部</button>
-        </div>
-      </div>
-          </div><!-- /pane: playback -->
-
-          <!-- FR-30：联网设置页。默认全部关闭；总闸关闭时子项只灰显禁用、值保留不清零。 -->
-          <div class="settings-pane" data-pane="network">
-
-            <div class="settings-section">
-              <h4>联网总闸</h4>
-              <p class="modal-hint">默认<b>不联网</b>；开总闸后还需单独打开「新版本检测」才会请求。</p>
-              <details class="hint-detail">
-                <summary>联网范围说明</summary>
-                <p class="modal-hint">
-                  当前唯一联网点是启动时向 <code>api.github.com</code> 发起一次 <b>只读</b> GET，
-                  获取 GitHub 正式 Release 的版本元数据（单次响应上限 256 KiB、8 秒超时、无重试、无后台轮询）。
-                  <b>不上传任何曲库、机器或个人信息</b>；程序<b>不会自动下载或安装</b>任何文件，只提供下载链接由你自行决定。
-                </p>
-              </details>
-              <label class="net-toggle-row" for="set-network-enabled">
-                <input id="set-network-enabled" type="checkbox" />
-                <span>允许联网功能</span>
-              </label>
-            </div>
-
-            <div class="settings-section" id="set-network-subitems">
-              <h4>版本更新检测</h4>
-              <label class="net-toggle-row" for="set-update-check-enabled">
-                <input id="set-update-check-enabled" type="checkbox" />
-                <span>是否允许新版本检测</span>
-              </label>
-              <div class="net-field-row">
-                <label for="set-update-source">更新源</label>
-                <select id="set-update-source">
-                  <option value="github">GitHub（api.github.com）</option>
-                </select>
-              </div>
-              <div class="net-field-row">
-                <label for="set-update-interval">检查频率</label>
-                <select id="set-update-interval">
-                  <option value="daily">每天（默认）</option>
-                  <option value="weekly">每周</option>
-                  <option value="monthly">每月（30 天）</option>
-                </select>
-              </div>
-              <p class="modal-hint">启动后触发 + 间隔节流，不后台轮询；总闸关闭时本区灰显、值保留。</p>
-            </div>
-
-            <div class="settings-section">
-              <h4>检查状态</h4>
-              <div class="net-check-actions">
-                <button id="set-update-check-now" class="md-btn" type="button">立即检查</button>
-                <span class="net-check-hint" id="net-check-hint"></span>
-              </div>
-            </div>
-          </div><!-- /pane: network -->
-
           <div class="settings-pane" data-pane="about">
 
+      <!-- v0.21.33：更新功能并入关于——「更新」左导航与独立 pane 删除；
+           版本号可点击=手动检查更新（悬浮提示+主色高亮）；
+           「每天检测更新」为唯一开关（频率固定每天、更新源仅 GitHub，无 UI）；
+           检测结果（最新版本 / 上次检查时间 / 前往下载）并入键值行与红字提示。 -->
+      <!-- v0.21.34：应用名称括描述（about-desc 独立行删除）；版本号常态显性主色（可点暗示）；
+           配置摘要行删除，状态文案并入「配置文件详情」折叠内。 -->
       <div class="settings-section" id="about-section">
         <h4>关于</h4>
         <dl class="about-list">
           <div class="about-row"><dt>应用名称</dt><dd id="about-name">—</dd></div>
-          <div class="about-row"><dt>版本号</dt><dd id="about-version">—</dd></div>
+          <div class="about-row"><dt>版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" title="点击检查更新（后台每天自动检测一次）">—</button></dd></div>
           <div class="about-row"><dt>作者</dt><dd id="about-author">—</dd></div>
           <div class="about-row"><dt>项目主页</dt><dd><a id="about-homepage" href="https://github.com/KKitStudio/k-music" target="_blank" rel="noopener">—</a></dd></div>
           <div class="about-row"><dt>开源许可证</dt><dd id="about-license">—</dd></div>
           <div class="about-row"><dt>技术栈</dt><dd id="about-tech">—</dd></div>
-        </dl>
-        <p class="modal-hint" id="about-desc">—</p>
-      </div>
-
-      <div class="settings-section" id="about-update-section" hidden>
-        <h4>更新状态</h4>
-        <dl class="about-list">
-          <div class="about-row"><dt>当前版本</dt><dd id="about-update-current">—</dd></div>
           <div class="about-row"><dt>检测到的最新版本</dt><dd id="about-update-latest">—</dd></div>
           <div class="about-row"><dt>上次检查时间</dt><dd id="about-update-checked-at">—</dd></div>
-          <div class="about-row"><dt>更新状态</dt><dd id="about-update-status">—</dd></div>
         </dl>
         <p class="update-note" id="about-update-note" hidden></p>
         <a class="md-btn about-update-download" id="about-update-download" href="#" target="_blank" rel="noopener" hidden>前往下载</a>
       </div>
 
+      <div class="settings-section" id="about-update-section">
+        <div class="appearance-block">
+          <div class="ap-label"><span id="set-update-check-label">每天检测更新</span></div>
+          <div class="seg spin-seg" id="set-update-check-seg" role="group" aria-labelledby="set-update-check-label">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+          </div>
+        </div>
+      </div>
+
       <div class="settings-section">
-        <h4>配置文件</h4>
-        <p id="cfg-summary" class="modal-hint cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
+        <div class="appearance-block cfg-detail-block">
+          <div class="ap-label"><label for="cfg-detail-toggle">配置文件</label></div>
+          <details class="hint-detail" id="cfg-detail-toggle"><summary>配置文件详情</summary>
         <div id="cfg-detail" hidden>
+          <p class="modal-hint" id="cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
           <p class="modal-hint">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
             仅按需更新版本信息；只有出现结构或字段不兼容时才会重建（原文件备份为 <code>*.conflict-<版本>.bak</code>）。</p>
           <dl class="about-list">
@@ -1036,11 +990,46 @@
             <div class="about-row"><dt>曲库配置版本</dt><dd id="cfg-library-version">—</dd></div>
           </dl>
         </div>
+        </details>
+        </div>
         <p class="modal-hint config-conflict" id="cfg-conflict" hidden></p>
       </div>
           </div><!-- /pane: about -->
         </div><!-- /settings-content -->
-      </div><!-- /settings-layout -->
+      </div><!-- /settings-layout -->    </div>
+  </div>
+
+  <!-- v0.22.13：添加曲源独立窗口（由设置→曲源列表右栏的「添加曲源」按钮打开）。
+       DOM 必须放在 #settings-modal 之后——同为 .modal-mask z-index:50，后者盖前者，
+       这样添加窗口才能盖住设置窗口；又放在 #pl-dialog-modal 之前，通用对话框仍盖在最上。
+       与设置页曲源列表详情表单用两套 id（add-src-* / src-*），互不干扰；风格沿用现有 modal。 -->
+  <div class="modal-mask" id="sources-modal" hidden>
+    <div class="modal source-add-modal">
+      <h3 data-i18n="sources.add_title">添加曲源</h3>
+      <p class="modal-hint">选择一个本地歌曲目录，系统会自动检测它是否是网易云曲库。</p>
+      <div class="src-field-row">
+        <label class="src-label" for="add-src-name">名称</label>
+        <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
+      </div>
+      <div class="src-field-row">
+        <label class="src-label" for="add-src-path">曲源目录</label>
+        <div class="directory-picker">
+          <input id="add-src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
+          <button id="add-src-browse" class="md-btn" type="button">浏览…</button>
+        </div>
+      </div>
+      <div id="add-src-probe" class="ncm-status"></div>
+      <!-- v0.22.13：与详情表单同款三态分段（网易云 / 复制 / 移动）；说明只作悬浮提示。 -->
+      <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="曲源设置">
+        <span class="seg-indicator" aria-hidden="true"></span>
+        <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+        <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
+        <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
+      </div>
+      <div class="modal-actions">
+        <button id="add-src-cancel" class="md-btn" type="button">取消</button>
+        <button id="add-src-save" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
+      </div>
     </div>
   </div>
 
@@ -1115,6 +1104,7 @@
         <div id="dup-groups" class="dup-groups"></div>
       </div>
       <div class="modal-actions dup-actions">
+        <button id="set-dup-clear-history" class="md-btn danger" type="button" title="清除后可重新对比同一首歌">清除历史</button>
         <button id="dup-later" class="md-btn" type="button">稍后处理</button>
         <button id="dup-apply" class="md-btn primary" type="button">应用所选</button>
       </div>

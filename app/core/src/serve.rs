@@ -630,6 +630,7 @@ fn build_router(
         .route("/api/eq-analysis/status", get(eq_analysis_status_handler))
         .route("/api/eq-analysis/priority", post(eq_analysis_priority_handler))
         .route("/api/eq-analysis/reanalyze", post(eq_analysis_reanalyze_handler))
+        .route("/api/eq-analysis/reanalyze-track", post(eq_analysis_reanalyze_track_handler))
         // FR-30：远程版本检测成功后写一行本地诊断日志（仅版本号，前端失败路径不发请求）。
         .route("/api/update-check/log", post(update_check_log_handler))
         .route("/api/playstate", get(playstate_get_handler).post(playstate_post_handler))
@@ -756,9 +757,12 @@ async fn tray_state_handler(
 }
 
 // ---------- v0.19.0 音频特征后台分析（独立队列，不复用导入进度） ----------
+// v0.21.32 分析/套用解耦：`auto_analyze_features` 配置键保留兼容但不再参与判定——
+// 「按曲风自动套用」即同时代表「允许后台自动分析」（用户口径：开自动均衡器 =
+// 按特征码套用 + 后台为缺特征歌曲生成特征码）。旧配置 false + 曲风自动开 → 视为启用。
 
 fn eq_analysis_enabled(cfg: &Config) -> bool {
-    cfg.playback.eq.auto_by_genre && cfg.playback.eq.auto_analyze_features
+    cfg.playback.eq.auto_by_genre
 }
 
 /// 枚举需要分析的曲目；已有特征文件或失败标记的计为 skipped，绝不为不同清晰度重复入队。
@@ -956,6 +960,48 @@ async fn eq_analysis_reanalyze_handler(State(st): State<AppState>) -> Response {
     let (jobs, _) = build_eq_jobs(&st, None);
     st.eq_analysis.reset(jobs);
     crate::log::event(&cfg, "eq-feature", "reanalyze all requested");
+    axum::Json(serde_json::json!({ "ok": true, "status": st.eq_analysis.status() })).into_response()
+}
+
+/// v0.21.32 单曲「重建歌曲特征」（右键菜单入口）：
+/// 删除该曲旧特征/失败标记后插队重析。与自动套用开关解耦——即使关着也照常重建，
+/// 特征落盘供下次开启时立即生效；仅要求曲库已配置。
+async fn eq_analysis_reanalyze_track_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<EqAnalysisPriorityRequest>,
+) -> Response {
+    if !*st.library_configured.lock().unwrap() {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "no_library" })).into_response();
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    let identity = {
+        let conn = st.read_conn.lock().unwrap();
+        crate::db::list_tracks(&conn, None, None, false, false)
+            .ok()
+            .and_then(|tracks| tracks.into_iter().find(|t| t.local_id == body.local_id))
+            .map(|t| crate::eq_features::identity_hash(t.artist.as_deref().unwrap_or(""), &t.name, t.duration_ms))
+    };
+    let Some(identity) = identity else {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "not_found" })).into_response();
+    };
+    // 删除该曲旧特征与失败标记（强制重建，不等 worker 判 skipped）。
+    let dir = cfg.paths.download_root.join(".mt").join("eq-features");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.file_stem().and_then(|s| s.to_str()) == Some(identity.as_str())
+                && path.extension().and_then(|e| e.to_str()).map_or(false, |e| e == "bin" || e == "failed")
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    let (jobs, _) = build_eq_jobs(&st, Some(&identity));
+    if jobs.is_empty() {
+        return axum::Json(serde_json::json!({ "ok": false, "reason": "no_job" })).into_response();
+    }
+    st.eq_analysis.enqueue(jobs, true);
+    crate::log::event(&cfg, "eq-feature", &format!("reanalyze track {} requested", body.local_id));
     axum::Json(serde_json::json!({ "ok": true, "status": st.eq_analysis.status() })).into_response()
 }
 
@@ -3674,9 +3720,18 @@ async fn sources_groups_handler(State(st): State<AppState>) -> Response {
             unspecified = unspecified.saturating_add(*n);
         }
     }
-    let groups: Vec<serde_json::Value> = sources
-        .iter()
-        .map(|s| {
+    // v0.22.16：内置「本地曲库」置首（与设置曲源列表同序）。
+    let groups: Vec<serde_json::Value> = std::iter::once(serde_json::json!({
+        "id": db::UNSPECIFIED_SOURCE,
+        "name": "本地曲库",
+        "count": unspecified,
+        "enabled": true,
+        "path": "",
+        "is_netease": false,
+        "mode": "copy",
+        "watch": false
+    }))
+        .chain(sources.iter().map(|s| {
             let n = counts
                 .iter()
                 .find(|(k, _)| k == &s.id)
@@ -3692,17 +3747,7 @@ async fn sources_groups_handler(State(st): State<AppState>) -> Response {
                 "mode": s.mode,
                 "watch": s.watch
             })
-        })
-        .chain(std::iter::once(serde_json::json!({
-            "id": db::UNSPECIFIED_SOURCE,
-            "name": "本地曲库",
-            "count": unspecified,
-            "enabled": true,
-            "path": "",
-            "is_netease": false,
-            "mode": "copy",
-            "watch": false
-        })))
+        }))
         .collect();
     axum::Json(serde_json::json!({
         "ok": true,

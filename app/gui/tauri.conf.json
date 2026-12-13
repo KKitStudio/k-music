@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "K music",
+  "productName": "空谷 · K music",
   "version": "0.22.16",
   "identifier": "com.musicmt.app",
   "build": {

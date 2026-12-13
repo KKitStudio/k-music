@@ -128,24 +128,17 @@ html.skin-modern .topbar {
   border-right: 0.5px solid var(--rail-line); box-shadow: none;
 }
 html.skin-modern .brand {
-  display: grid; grid-template-columns: 50px minmax(0, 1fr); grid-template-rows: 22px 28px;
-  column-gap: 10px; row-gap: 0; align-items: center; flex: none;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 22px 28px;
+  row-gap: 0; align-items: center; flex: none;
   font-family: var(--font-brand);
   font-size: 14px; font-weight: 650; letter-spacing: .02em;
-  white-space: nowrap; padding: 0;
+  white-space: nowrap; padding-left: 12px;
 }
-/* v0.23.6：蓝方块改 L1 品牌标识——沿用 app 图标的 K + 底部飘带、去掉 music 字标；
-   50×50 / 圆角 8 / 主色底与 grid 第一列几何全部不动，仅把伪元素文字换成内嵌 SVG。 */
-html.skin-modern .brand::before {
-  content: ""; grid-column: 1; grid-row: 1 / 3;
-  align-self: start; width: 50px; height: 50px; border-radius: 8px;
-  background-color: var(--primary);
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'><text x='512' y='610' text-anchor='middle' font-family='Segoe Script,Segoe Print,cursive' font-weight='700' font-size='520' fill='white'>K</text><path d='M150 760 C300 816,430 742,560 774 C690 806,800 790,892 720' fill='none' stroke='white' stroke-width='18' stroke-linecap='round' opacity='0.9'/></svg>");
-  background-position: center; background-size: 40px 40px; background-repeat: no-repeat;
-  -webkit-mask: none; mask: none;
-}
+/* v0.23.7：蓝方块伪元素整体删除（连 base.css 的 22px 音符底也一并屏蔽）；
+   品牌区保留两行（窗口键 / 「空谷」），左缘与 rail 其它内容同用 12px 基准。 */
+html.skin-modern .brand::before { content: none; }
 html.skin-modern .brand-name {
-  grid-column: 2; grid-row: 2; align-self: end;
+  grid-column: 1; grid-row: 2; align-self: end;
   display: flex; align-items: baseline; gap: 5px;
   font-family: var(--font-brand); font-size: 14px; font-weight: 650; letter-spacing: .02em;
 }

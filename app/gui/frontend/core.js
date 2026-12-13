@@ -2597,10 +2597,9 @@ function renderEqValues() {
     const el = $(id);
     if (el) { el.value = state.eq.preset || 'flat'; el.disabled = autoOn; }
   });
-  // v0.21.39：checkbox 已删，自动开关回显直接投射到设置页 seg（浮窗 eq-quick-auto 仍是真实控件）。
+  // v0.22.15：自动开关回显投射到设置页 seg 与浮窗胶囊开关（同一 state，无 checkbox）。
   syncSpinSeg('eq-auto-seg', autoOn);
-  const eqQuickAuto = $('eq-quick-auto');
-  if (eqQuickAuto) eqQuickAuto.checked = autoOn;
+  syncEqQuickChip(autoOn);
   // v0.21.32：auto-analyze 勾选框（设置页 + 向导）已删除；分析随「按曲风自动套用」派生。
   ['eq-section', 'eq-quick'].forEach((id) => {
     const box = $(id);
@@ -2630,10 +2629,17 @@ function eqBandHtml(prefix, i) {
     '" type="range" min="-12" max="12" step="0.5" value="0" aria-label="' + EQ_BAND_LABELS[i] + ' Hz" />' +
     '<span class="eq-freq">' + EQ_BAND_LABELS[i] + '</span></div>';
 }
+/** v0.22.15：EQ 浮窗「自动套用」改小胶囊开关，与音质筛选同款选中态。 */
+function syncEqQuickChip(on) {
+  const b = $('eq-quick-auto');
+  if (!b) return;
+  b.classList.toggle('active', !!on);
+  b.setAttribute('aria-pressed', String(!!on));
+}
+
 function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
-  const eqQuickAuto = $('eq-quick-auto');
-  if (eqQuickAuto) eqQuickAuto.checked = !!on;
+  syncEqQuickChip(!!on);
   syncSpinSeg('eq-auto-seg', !!on);   // v0.21.39：seg 直持状态，state 即权威回显
   if (on) {
     applyEqForCurrentTrack();
@@ -2713,10 +2719,10 @@ function setupEq() {
     if (el && !el.children.length) el.innerHTML = options;
   });
   renderEqUI();
-  // v0.21.39：设置页自动均衡器改 seg 直持状态（checkbox 已删）；浮窗 eq-quick-auto 仍是真实控件，保留 change 绑定。
+  // v0.22.15：设置页 seg 与浮窗胶囊共用 setEqAuto（state 为唯一真相）。
   bindSpinSeg('eq-auto-seg', (on) => setEqAuto(on));
   const eqQuickAutoBox = $('eq-quick-auto');
-  if (eqQuickAutoBox) eqQuickAutoBox.addEventListener('change', () => setEqAuto(eqQuickAutoBox.checked));
+  if (eqQuickAutoBox) eqQuickAutoBox.addEventListener('click', () => setEqAuto(!state.eq.auto_by_genre));
   ['eq-preset', 'eq-quick-preset'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('change', () => setEqPreset(el.value));
@@ -6116,7 +6122,6 @@ function flashSaved(el, msg) {
 function openSourceAddModal() {
   $('add-src-name').value = '';
   $('add-src-path').value = '';
-  $('add-src-enabled').checked = true;
   $('add-src-probe').textContent = '';
   $('sources-modal').hidden = false;
   // v0.22.10：seg 自身持状态；先显示窗口再回显，指示块才可量到有效宽度。
@@ -6208,7 +6213,7 @@ function renderSourcesList() {
   state.sources.forEach((s) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'settings-tab src-item' + (s.enabled ? '' : ' is-off')
+    btn.className = 'src-item' + (s.enabled ? '' : ' is-off')
       + (s.id === state.sourcesCurrentId ? ' active' : '');
     btn.dataset.sourceId = s.id;
     const name = s.name || s.path || '未命名曲源';
@@ -6231,7 +6236,7 @@ function renderSourcesList() {
   // 不写配置、不占 id、不参与更新；点它只展示只读详情，删除 / 改名 / 导入入口全部不可用。
   const builtin = document.createElement('button');
   builtin.type = 'button';
-  builtin.className = 'settings-tab src-item is-builtin'
+  builtin.className = 'src-item is-builtin'
     + (state.sourcesCurrentId === LOCAL_LIBRARY_ID ? ' active' : '');
   builtin.dataset.sourceId = LOCAL_LIBRARY_ID;
   builtin.dataset.builtin = '1';
@@ -6389,7 +6394,7 @@ function setSourceFormReadonly(ro) {
   const block = $('src-info-block');
   if (block) block.classList.toggle('is-builtin', ro);
   ['src-name', 'src-path', 'src-browse',
-    'src-save', 'src-import'].forEach((id) => {
+    'src-import'].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = ro;
   });
@@ -6402,7 +6407,7 @@ function setSourceFormReadonly(ro) {
 
 /** 右侧详情：真实曲源可编辑；内置「本地曲库」只展示只读信息，不提供任何写操作。 */
 function renderSourceForm() {
-  if (state.srcCreating) { syncSrcBlockLayout(); return; } // 新增态由 enterSourceCreate 维护，不被列表重绘覆盖
+  if (state.srcCreating) { syncSrcBlockLayout(); srcSavedSig = ''; return; } // 新增态由 enterSourceCreate 维护，不被列表重绘覆盖
   const builtin = state.sourcesCurrentId === LOCAL_LIBRARY_ID;
   const s = builtin ? null : state.sources.find((x) => x.id === state.sourcesCurrentId);
   const L = sourceLabels();
@@ -6413,7 +6418,7 @@ function renderSourceForm() {
   if (infoBlock) infoBlock.classList.toggle('no-selection', !s && !builtin);
   // 每次都先复位，保证从内置项切回真实曲源时表单完全恢复可编辑。
   setSourceFormReadonly(false);
-  if (!s && !builtin) { syncSrcBlockLayout(); return; }
+  if (!s && !builtin) { syncSrcBlockLayout(); srcSavedSig = ''; return; }
   $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
   const detailStatus = $('src-detail-status');
   if (detailStatus) {
@@ -6429,10 +6434,11 @@ function renderSourceForm() {
   setSourceEnabled(builtin ? 'on' : (s.enabled === false ? 'off' : 'on'));
   setSourceMode('src', builtin ? 'copy' : (s.is_netease ? 'netease' : (s.mode || 'copy')));
   $('src-probe').textContent = '';
-  if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); return; }
+  if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); srcSavedSig = ''; return; }
   syncSourceModeUI('src');
   syncSourceEnabledUI();
   syncSrcBlockLayout();
+  srcSavedSig = sourceFormSignature();
 }
 
 /** v0.22.13：曲源设置三态 .seg 直持状态（data-mode）：网易云 / 复制 / 移动，不再有 hidden radio / checkbox。
@@ -6592,38 +6598,70 @@ async function sourcePayload(prefix) {
     path,
     is_netease: netease,
     mode: netease ? 'copy' : mode,
-    // v0.22.11：详情表单状态由三态 seg 直持；添加窗口仍是 checkbox（尚无曲源可删）。
-    enabled: prefix === 'add-src' ? $(prefix + '-enabled').checked : sourceEnabledValue() !== 'off',
+    // v0.22.15：新曲源默认启用（原「启用此曲源」勾选框已删）；详情态由三态 seg 直持。
+    enabled: prefix === 'add-src' ? true : sourceEnabledValue() !== 'off',
   };
 }
 
-/** v0.21.24：新增态 POST /api/sources，编辑态 PUT /api/sources/:id（原独立弹窗已收敛）。 */
-async function saveSource() {
-  const payload = await sourcePayload('src');
-  if (!payload) return;
+/** v0.22.15：动态保存——表单快照去重，失败按 state 重绘回滚；请求串行防并发。 */
+let srcSavedSig = '';
+let srcSaveChain = Promise.resolve();
+function sourceFormSnapshot() {
+  if (state.srcCreating || !state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return null;
+  const n = $('src-name'), p = $('src-path');
+  if (!n || !p) return null;
+  const selected = sourceModeValue('src');
+  const is_netease = selected === 'netease';
+  return { name: n.value.trim(), path: p.value.trim(), is_netease,
+    mode: is_netease ? 'copy' : selected, enabled: sourceEnabledValue() !== 'off' };
+}
+function sourceFormSignature() {
+  const s = sourceFormSnapshot();
+  return s ? JSON.stringify(s) : '';
+}
+function queueSourceSave() {
+  const sig = sourceFormSignature();
+  if (!sig || sig === srcSavedSig) return srcSaveChain;
+  srcSavedSig = sig;
+  const payload = JSON.parse(sig);
+  const sid = state.sourcesCurrentId;
+  srcSaveChain = srcSaveChain.then(async () => {
+    const ok = await saveSource(payload, sid);
+    if (!ok && state.sourcesCurrentId === sid) renderSourceForm();  // state 仍是上次成功结果，整体回滚
+  }).catch(() => { if (state.sourcesCurrentId === sid) renderSourceForm(); });
+  return srcSaveChain;
+}
+
+/** v0.21.24：新增态 POST /api/sources，编辑态 PUT /api/sources/:id；v0.22.15 起由 blur / seg 点击自动触发。 */
+async function saveSource(payloadOverride, idOverride) {
+  const payload = payloadOverride || await sourcePayload('src');
+  if (!payload) return false;
   if (state.srcCreating) {
     const { data } = await api('/api/sources', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
-    if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return; }
+    if (!data || !data.ok) { setHint((data && data.error) || '添加曲源失败'); return false; }
     state.srcCreating = false;
     state.sources = data.sources || state.sources;
     state.sourcesCurrentId = (data.source && data.source.id) || '';
     setHintOk(data.duplicated ? '该目录已是曲源，未重复添加' : '来源已添加');
     renderSourcesList(); renderSourceForm();
+    srcSavedSig = sourceFormSignature();
     if (state.activeTab === 'sources') loadSourceGroups();
-    return;
+    return true;
   }
-  if (!state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return;
-  const { data } = await api(`/api/sources/${encodeURIComponent(state.sourcesCurrentId)}`, {
+  const sid = idOverride || state.sourcesCurrentId;
+  if (!sid || sid === LOCAL_LIBRARY_ID) return false;
+  const { data } = await api(`/api/sources/${encodeURIComponent(sid)}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!data || !data.ok) { setHint((data && data.error) || '保存来源失败'); return; }
+  if (!data || !data.ok) { setHint((data && data.error) || '保存来源失败'); return false; }
   state.sources = data.sources || state.sources;
-  setHintOk('来源设置已保存');
+  setHintOk('来源设置已自动保存');
   renderSourcesList();
-  renderSourceForm();
+  if (state.sourcesCurrentId === sid) { renderSourceForm(); srcSavedSig = sourceFormSignature(); }
+  return true;
 }
 
 async function deleteSource() {
@@ -6750,20 +6788,22 @@ $('add-src-path').addEventListener('blur', async () => {
 });
 $('add-src-save').addEventListener('click', saveAddSource);
 
-$('src-browse').addEventListener('click', () => pickSourceDir('src'));
+$('src-browse').addEventListener('click', async () => { await pickSourceDir('src'); queueSourceSave(); });
 $('src-mode-options').addEventListener('click', async (e) => {
   const b = e.target.closest('.seg-btn[data-mode]');
   if (!b || b.disabled) return;
   if (!(await confirmSourceModeSwitch('src', b.dataset.mode))) return;
   setSourceMode('src', b.dataset.mode);
+  queueSourceSave();
 });
+$('src-name').addEventListener('blur', queueSourceSave);
 $('src-path').addEventListener('blur', async () => {
   const p = $('src-path').value.trim();
   if (!p) return;
   await probeSourceDir(p, true, 'src');
+  queueSourceSave();
 });
-$('src-save').addEventListener('click', saveSource);
-// v0.22.11：状态 seg 直持启用 / 禁用；「删除」是动作，取消或失败时回弹到原档。
+// v0.22.15：删「保存设置」按钮，改 blur / seg 点击即存；删除仍是 DELETE 动作，不复用保存。
 $('src-enabled-seg').addEventListener('click', async (e) => {
   const b = e.target.closest('.seg-btn[data-enabled]');
   if (!b || b.disabled) return;
@@ -6774,6 +6814,7 @@ $('src-enabled-seg').addEventListener('click', async (e) => {
     return;
   }
   setSourceEnabled(b.dataset.enabled);
+  queueSourceSave();
 });
 $('src-import').addEventListener('click', () => importSource());
 $('ov-update-all').addEventListener('click', updateAllEnabledSources);
@@ -6816,7 +6857,7 @@ function showInitWizard() {
   }
   $('wiz-netease-input').value = '';
   $('wiz-netease-status').textContent = '';
-  $('wiz-netease').checked = false;
+  setSourceMode('wiz', 'copy');
   const ncmReady = !!state.ncm_ready;
   $('wiz-ncm-status').textContent = ncmReady ? '插件状态：已安装' : '插件状态：未安装';
   const ncmBtn = $('wiz-ncm-install');
@@ -6836,7 +6877,7 @@ function renderWizStep() {
   const atFinish = (wizStep >= max);
   $('wiz-next').textContent = atFinish ? '完成' : '下一步';
   $('wiz-next').title = atFinish
-    ? (document.querySelector('input[name="wiz-mode"]:checked') || {}).value === 'move'
+    ? sourceModeValue('wiz') === 'move'
       ? '源文件移入曲库，原位置不再保留' : '保留源文件，只把副本加入曲库'
     : '';
   // 第 3 步（来源目录）与条件第 4 步（NCM 工具）都可选，可直接完成。
@@ -6864,9 +6905,9 @@ async function wizProbeForNcm() {
   wizNeedNcm = hit;
   if (sourcePath && sourceProbe) {
     const netease = !!sourceProbe.ncm_found || !!sourceProbe.is_netease;
-    $('wiz-netease').checked = netease;
+    syncProbedSourceMode('wiz', { is_netease: netease });
     $('wiz-netease-status').textContent = netease
-      ? '检测到 .ncm 文件：已按网易云曲库预勾选，只加不删、底部统一为「导入」（可手动取消勾选）'
+      ? '检测到 .ncm 文件：已切到「网易云」档，只加不删、底部统一为「导入」（可手动改档）'
       : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
   } else if (sourcePath) {
     $('wiz-netease-status').textContent = '已选择：' + sourcePath;
@@ -6905,22 +6946,23 @@ $('wiz-next').addEventListener('click', async () => {
   }
   // 进入「来源目录」步骤前，先探测曲库目录本身是否含 .ncm / 是网易云曲库。
   if (wizStep === 2) await wizProbeForNcm();
-  if (wizStep >= wizMaxStep()) {
-    const netease = !!$('wiz-netease').checked;
-    const checked = document.querySelector('input[name="wiz-mode"]:checked');
-    finishInit(netease ? 'copy' : (checked ? checked.value : 'copy'));
-    return;
-  }
+  if (wizStep >= wizMaxStep()) { finishInit(); return; }
   wizStep++; renderWizStep();
 });
 $('wiz-prev').addEventListener('click', () => { if (wizStep > 1) { wizStep--; renderWizStep(); } });
-$('wiz-skip').addEventListener('click', finishInit);
-$('wiz-netease').addEventListener('change', () => {
-  const netease = $('wiz-netease').checked;
-  renderWizStep();
-  $('wiz-netease-status').textContent = netease
+$('wiz-skip').addEventListener('click', () => finishInit());
+$('wiz-mode-options').addEventListener('click', async (e) => {
+  const b = e.target.closest('.seg-btn[data-mode]');
+  if (!b || b.disabled) return;
+  if (!(await confirmSourceModeSwitch('wiz', b.dataset.mode))) return;
+  setSourceMode('wiz', b.dataset.mode);
+  const mode = sourceModeValue('wiz');
+  $('wiz-netease-status').textContent = mode === 'netease'
     ? '网易云曲库按只加不删逻辑导入，底部统一为「导入」（保留源文件）'
-    : '未检测到 .ncm 文件，可按需选择复制导入或移动导入';
+    : mode === 'move'
+      ? '移动导入：源文件移入曲库，原位置不再保留'
+      : '复制导入：保留源文件，只把副本加入曲库（可手动改档）';
+  renderWizStep();
 });
 
 /** 向导第 4 步专用安装：直接调插件安装端点，只局部更新状态，不触发 refreshStatus
@@ -6950,12 +6992,13 @@ async function wizInstallNcm() {
 }
 $('wiz-ncm-install').addEventListener('click', wizInstallNcm);
 
-async function finishInit(requestedMode = 'copy') {
+async function finishInit() {
   const path = $('wiz-library-input').value.trim();
   if (!path) { setHint('请先指定曲库目录'); return; }
   const scheme = document.querySelector('input[name="wiz-scheme"]:checked').value;
-  const is_netease = !!$('wiz-netease').checked;
-  const mode = is_netease ? 'copy' : requestedMode;
+  const selectedMode = sourceModeValue('wiz');
+  const is_netease = selectedMode === 'netease';
+  const mode = is_netease ? 'copy' : selectedMode;
   const library_name = $('wiz-name-input').value.trim();
   setHint('初始化曲库中…');
   const r = await api('/api/library-directory', {

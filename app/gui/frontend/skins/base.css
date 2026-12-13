@@ -1356,6 +1356,15 @@ input[type="radio"], input[type="checkbox"] {
 .eq-quick-body .eq-preset-row { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
 .eq-quick-body .eq-preset-row label { color: var(--text-soft); }
 .eq-quick-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* v0.22.15：EQ 浮窗自动套用改小胶囊开关（filter-chip 视觉），26px 高不撑重顶部。 */
+#eq-quick-auto.filter-chip {
+  height: 26px; padding: 0 9px; border: 0.5px solid var(--divider); border-radius: 13px;
+  background: var(--chip-bg); color: var(--text-soft); font-size: 12px; cursor: pointer;
+}
+#eq-quick-auto.filter-chip:hover { border-color: var(--primary); color: var(--text); }
+#eq-quick-auto.filter-chip.active {
+  background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600;
+}
 .eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; }
 .eq-quick-body .eq-band input[type="range"] { height: 80px; }
 .eq-quick-body .eq-preset-row[hidden] { display: none; }
@@ -1566,7 +1575,7 @@ html.has-accent {
 #settings-modal #eq-reset, #settings-modal #eq-reanalyze,
 #settings-modal #set-update-check-now,
 #settings-modal #ov-update-all, #settings-modal #sources-add,
-#settings-modal #src-save, #settings-modal #src-import,
+#settings-modal #src-import,
 #settings-modal #src-dup-apply,
 #settings-modal #set-apply-filter,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh {
@@ -2094,8 +2103,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-detail-status.st-error::before { color: var(--danger, #DC2626); background: var(--danger, #DC2626); }
 #settings-modal .src-pane .src-detail-status.st-error { background: transparent; }
 #settings-modal .src-pane .sources-list { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
-#settings-modal .src-pane .settings-tab.src-item { padding: 9px 11px; }
-#settings-modal .src-pane .settings-tab.src-item small {
+#settings-modal .src-pane .src-item { padding: 9px 11px; }
+#settings-modal .src-pane .src-item small {
   white-space: normal; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
   -webkit-line-clamp: 1; -webkit-box-orient: vertical; word-break: break-all;
 }
@@ -2120,11 +2129,13 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-actions { justify-content: flex-start; flex-wrap: wrap; }
 /* v0.22.11：删除并入状态 seg，右栏动作按钮只留保存 / 更新，横排右对齐、各 100×38px */
 #settings-modal .src-pane #src-info-block .src-actions { flex-direction: row; flex-wrap: nowrap; justify-content: flex-start; gap: 8px; }
-/* v0.22.11：左栏列表与标题留空间，首行与右栏选中后的「曲源详情」标题齐平。
-   左：h4 行高 20 + margin-bottom 8 = 28；右：按钮 38 + 表单上间距 10 = 48，故补 20px。 */
-#settings-modal .src-pane #src-info-block .src-block-main #sources-list {
-  margin-top: 20px;
+/* v0.22.15 A：标题行并排（添加曲源在标题右侧），列表首行紧贴标题；左右标题同高。 */
+#settings-modal .src-pane #src-info-block .src-head-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px;
 }
+#settings-modal .src-pane #src-info-block .src-head-row h4 { margin: 0; }
+#settings-modal .src-pane #src-info-block .src-title-row { align-items: center; }
+#settings-modal .src-pane #src-info-block .src-title-row #src-import { margin-left: auto; }
 /* v0.14.6：空态提示紧凑纯文字（无背景、无边框、左对齐）；v0.14.8 起也用于块②未选中时的占位。 */
 #settings-modal .src-pane .sources-empty {
   padding: 0; border: 0; border-radius: 0;
@@ -2137,7 +2148,6 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* NCM 路径输入框：未配置时 hidden（DOM 保留供 JS 取值）；选中工具后 JS 解除 hidden。 */
 /* v0.12.12：内置「本地曲库」只读态 —— 隐藏操作按钮、禁用字段。动作按钮已移到右栏，
    故隐藏作用域从 #src-form 改为块② .is-builtin；左栏字段仍按 #src-form.is-builtin。 */
-#settings-modal .src-pane #src-info-block.is-builtin #src-save,
 #settings-modal .src-pane #src-info-block.is-builtin #src-import,
 #settings-modal .src-pane #src-info-block.is-builtin #src-browse,
 #settings-modal .src-pane #src-info-block.is-builtin .src-mode-wrap,
@@ -2146,9 +2156,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
    曲源总览块的「全部更新」独立在总览块右栏，不受这两态影响 */
 #settings-modal .src-pane #src-info-block.no-selection .src-mode-wrap,
 #settings-modal .src-pane #src-info-block.no-selection #src-browse,
-#settings-modal .src-pane #src-info-block.no-selection #src-save,
 #settings-modal .src-pane #src-info-block.no-selection #src-import { display: none; }
-#settings-modal .src-pane .settings-tab.src-item.is-builtin {
+#settings-modal .src-pane .src-item.is-builtin {
   box-shadow: inset 3px 0 0 var(--primary);
 }
 /* 窄屏：四块退回单栏、按钮横排块底（宽屏才保持右栏 240px） */
@@ -2171,36 +2180,36 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .sources-list {
   gap: 0; border: 0; border-radius: 0;
 }
-#settings-modal .src-pane .sources-list .settings-tab.src-item {
+#settings-modal .src-pane .sources-list .src-item {
   gap: 8px; padding: 7px 10px; min-height: 30px;
   border: 0; border-radius: 0; background: transparent; color: var(--text);
   border-bottom: 0.5px solid color-mix(in srgb, var(--divider) 60%, transparent);
   box-shadow: none; text-align: left; line-height: 1.35;
   transition: background .12s, color .12s;
 }
-#settings-modal .src-pane .sources-list .settings-tab.src-item:last-child { border-bottom: 0; }
-#settings-modal .src-pane .sources-list .settings-tab.src-item > .src-row {
+#settings-modal .src-pane .sources-list .src-item:last-child { border-bottom: 0; }
+#settings-modal .src-pane .sources-list .src-item > .src-row {
   display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; width: 100%;
 }
 /* v0.22.7：去树形展开——曲源列表项不再显示 chevron ▸/▾，选中态仅靠底色 + 左侧主色竖条表达 */
-#settings-modal .src-pane .sources-list .settings-tab.src-item strong {
+#settings-modal .src-pane .sources-list .src-item strong {
   flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: inherit;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-#settings-modal .src-pane .sources-list .settings-tab.src-item .src-state { flex: none; margin: 0; }
-#settings-modal .src-pane .sources-list .settings-tab.src-item.is-off { opacity: .55; }
+#settings-modal .src-pane .sources-list .src-item .src-state { flex: none; margin: 0; }
+#settings-modal .src-pane .sources-list .src-item.is-off { opacity: .55; }
 /* 内置项不再常驻竖条，只在选中时显示，避免与 active 竖条叠加成两条 */
-#settings-modal .src-pane .sources-list .settings-tab.src-item.is-builtin { box-shadow: none; }
-#settings-modal .src-pane .sources-list .settings-tab.src-item:hover {
+#settings-modal .src-pane .sources-list .src-item.is-builtin { box-shadow: none; }
+#settings-modal .src-pane .sources-list .src-item:hover {
   background: color-mix(in srgb, var(--primary) 6%, transparent); color: var(--text);
 }
-#settings-modal .src-pane .sources-list .settings-tab.src-item.active {
+#settings-modal .src-pane .sources-list .src-item.active {
   background: color-mix(in srgb, var(--primary) 10%, var(--surface));
   color: var(--primary); box-shadow: inset 2px 0 0 var(--primary);
 }
 /* 窄屏下设置导航会隐藏 small，此处列表已无 small，仅需保证单行仍撑满 */
 @media (max-width: 780px) {
-  #settings-modal .src-pane .sources-list .settings-tab.src-item { width: 100%; }
+  #settings-modal .src-pane .sources-list .src-item { width: 100%; }
 }
 
 /* ---------- 曲源总览整页紧凑化：只压本页四块，作用域限于 #settings-modal .src-pane ----------
@@ -2528,7 +2537,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .save-flash.is-on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .save-flash { transition: none; } }
 /* v0.21.24：向导最后一步导入方式二选一卡片 */
-.wiz-mode-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.wiz-mode-options { margin-top: 8px; }
 .wiz-mode-options .imp-option { padding: 9px 11px; }
 .wiz-mode-options .imp-option-desc { display: block; margin-top: 2px; font-size: 12px; color: var(--text-soft); }
 /* v0.21.24：通用对话框纯确认场景可隐藏取消键 */

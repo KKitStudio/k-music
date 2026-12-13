@@ -788,6 +788,7 @@ html.skin-modern #settings-modal .src-block > .src-block-actions{grid-column:2;g
    src-block-main 的 h4/汇总/列表强制落左栏第 1 列；右栏跨行铺满、顶部对齐。 */
 html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto 1fr;column-gap:16px}
 html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
+html.skin-modern #settings-modal #src-info-block > .src-block-main > .src-head-row{grid-column:1;grid-row:1}
 html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:stretch;align-self:start;margin-top:0;
   display:flex;flex-direction:column;align-items:stretch;gap:0}
 html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start;gap:8px;flex-direction:row;flex-wrap:nowrap}
@@ -817,8 +818,9 @@ html.skin-modern #settings-modal #src-filter-block .seg-btn{min-width:58px;text-
 /* 列表与控件（v0.21.31：col-width-list 已融合进 col-config-list，仅保留选择器兼容） */
 html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list,
-html.skin-modern #settings-modal .scheme-options,
-html.skin-modern #settings-modal .src-pane .sources-list{max-width:620px}
+html.skin-modern #settings-modal .scheme-options{max-width:620px}
+/* v0.22.15：EQ 胶囊开关选中态沿用筛选胶囊的淡底描边，不引入实心重块。 */
+html.skin-modern #eq-quick-auto.filter-chip.active{background:color-mix(in srgb,var(--primary) 12%,var(--surface));color:var(--primary);border-color:color-mix(in srgb,var(--primary) 45%,var(--divider));box-shadow:none}
 html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list{border:none;border-radius:0;margin:0 0 14px}
 /* v0.22.5：歌曲列表显示项 8 条改两列网格铺满右栏（4 行 × 2 列），消除右侧大块留白；
@@ -960,7 +962,7 @@ html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minma
 html.skin-modern #settings-modal #src-overview-block .src-overview-stats{gap:14px;flex-wrap:nowrap}
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .md-btn{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #src-info-block .src-block-main > h4{grid-column:1;grid-row:1;align-self:start;margin:0}
+html.skin-modern #settings-modal #src-info-block .src-block-main > .src-head-row{grid-column:1;grid-row:1;align-self:center;margin:0}
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
 /* 曲库页删名称标签后：名称行输入框在右栏（actions 列），main 列留空以维持两列骨架；
    v0.21.36：右栏控件起点对齐界面页 ctrl 列（gap 14px 同源，不再 justify-self:end 拉到行尾）。 */

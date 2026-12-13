@@ -956,6 +956,18 @@ body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
   border-radius: var(--radius); box-shadow: var(--shadow-lg);
 }
 .ctx-menu[hidden] { display: none; }
+/* v0.23.0：视图历史前进后退（两套皮肤共用 DOM，modern 另有定位规则） */
+.nav-history-btn {
+  width: 28px; height: 28px; padding: 0; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.32);
+  border-radius: 8px; cursor: pointer;
+}
+.nav-history-btn svg { width: 16px; height: 16px; display: block; }
+.nav-history-btn:disabled { opacity: .35; cursor: default; }
+.nav-history-btn:not(:disabled):hover { background: rgba(255,255,255,.26); }
+.nav-history-menu[hidden] { display: none; }
+.nav-history-menu .ctx-item-current { font-weight: 600; color: var(--primary); }
 .ctx-menu-head {
   padding: 7px 14px 9px; margin: 0 0 4px; font-size: 12px; font-weight: 600;
   color: var(--text-soft); border-bottom: 1px solid var(--divider);
@@ -2007,15 +2019,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .lib-extra-actions .lib-btn:hover {
   background: rgba(255, 255, 255, .16); opacity: 1; filter: none; box-shadow: none;
 }
-.lib-extra-actions .lib-btn svg { width: 18px; height: 18px; display: block; }
-/* 未决重复只显示小圆点，不再渲染数字；hidden 由下方 ID 规则隐藏。 */
-.src-dot {
-  position: absolute; top: 1px; right: 1px;
-  display: block; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--primary); box-shadow: 0 0 0 2px var(--on-primary, #fff);
-  pointer-events: none;
-}
-#sources-badge[hidden], #sources-nav-badge[hidden] { display: none; }
+/* v0.23.0：未决重复红点删除，改状态栏文字提示；设置页数字胶囊保留 */
+#sources-nav-badge[hidden] { display: none; }
 
 /* ---------- 曲源总览子页（v0.12.11 起为设置子页，非独立弹窗） ---------- */
 

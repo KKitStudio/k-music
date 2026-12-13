@@ -72,12 +72,11 @@ html.skin-modern {
   --radius: 12px;
   --radius-lg: 16px;
   --rail-w: 236px;
-  --rail-head-h: 152px;
+  --rail-head-h: 80px;
   /* v0.12.2：曲库卡片右侧三枚维护图标的尺寸 / 间距 / 定位基准。
      无头 Edge 实测 brand 高 59px + padding-top 16 + gap 6 => 卡片 top=81px、高 46px。
      窄屏 @media 在文件后半段覆盖尺寸值，故基础值必须定义在 media 之前。 */
-  --rail-hbtn: 28px; --rail-hgap: 4px; --rail-hinset: 22px;
-  --rail-hpad: 104px; --rail-htop: 81px; --rail-hh: 46px;
+  /* v0.23.0: 3-icon positioning vars removed */
   --stage-head-h: 62px;
   --player-h: 80px;
 }
@@ -129,53 +128,42 @@ html.skin-modern .topbar {
   border-right: 0.5px solid var(--rail-line); box-shadow: none;
 }
 html.skin-modern .brand {
-  display: grid; grid-template-columns: 50px minmax(0, 1fr); grid-template-rows: auto auto;
+  display: grid; grid-template-columns: 60px minmax(0, 1fr); grid-template-rows: 22px 20px 14px;
   column-gap: 10px; align-items: center; flex: none;
   font-family: var(--font-brand);
   font-size: 14px; font-weight: 650; letter-spacing: .02em;
-  white-space: nowrap; padding: 2px 8px 7px;
+  white-space: nowrap; padding: 2px 0 7px;
 }
 /* v0.13.3：K 方块放大为 50×50 圆角 8px 正方形，上沿对齐「空谷 · K music」文字顶；
    内嵌 K 随方块放大为 40px 装饰字（不纳入文本四档字号），保留品牌手写体。
    第一列随宽度同步 30→50px（见 .brand grid-template-columns）；
    height 需显式覆盖 classic.css 的 .brand::before{height:22px}。 */
 html.skin-modern .brand::before {
-  content: "K"; grid-column: 1; grid-row: 1 / 3;
-  align-self: start; width: 50px; height: 50px; border-radius: 8px;
+  content: "K"; grid-column: 1; grid-row: 1 / 4;
+  align-self: start; width: 60px; height: 60px; border-radius: 8px;
   background: var(--primary); color: var(--on-primary, #fcfcfc);
   -webkit-mask: none; mask: none;
-  display: grid; place-items: center; font: 700 40px/1 var(--font-brand);
+  display: grid; place-items: center; font: 700 46px/1 var(--font-brand);
+}
+html.skin-modern .brand-name {
+  grid-column: 2; grid-row: 2; align-self: center;
+  font-family: var(--font-brand); font-size: 14px; font-weight: 650; letter-spacing: .02em;
 }
 /* #34：品牌区第二行改为编译期版本号（core.js 由 /api/status 的 app_version 写入），
    删除原来的英文副标题；经典皮肤下 .brand-version 隐藏。 */
 html.skin-modern .brand-version {
   display: block; /* 覆盖 classic.css 的 .brand-version{display:none}，否则第二行不渲染 */
-  grid-column: 2; grid-row: 2; align-self: start;
+  grid-column: 2; grid-row: 3; align-self: start;
   font-family: var(--font-text);
   font-size: 10px; font-weight: 400; letter-spacing: .14em;
   color: var(--rail-muted); white-space: nowrap;
 }
 html.skin-modern .library-name {
-  max-width: 100%; font-size: 12px; font-weight: 600; opacity: 1;
-  padding: 7px 10px; border-radius: var(--radius);
-  background: var(--rail-hover); border: 0.5px solid var(--rail-line);
+  max-width: 100%; min-width: 0; font-size: 12px; font-weight: 600; opacity: 1;
+  color: var(--rail-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer;
 }
-html.skin-modern .library-name::before {
-  content: "当前曲库"; display: block; margin-bottom: 2px;
-  font-size: 10px; font-weight: 400; letter-spacing: .14em; text-transform: uppercase;
-  color: var(--rail-muted);
-}
-/* v0.12.2：切换曲库与「来源管理 / 重新扫描」两枚图标同排收进曲库卡片右侧。
-   位置由 --rail-h* 变量统一计算（定义见本文件 v0.12.2 段），窄屏断点只改变量。 */
-html.skin-modern #btn-switch-library {
-  position: absolute;
-  right: calc(var(--rail-hinset) + var(--rail-hbtn) + var(--rail-hbtn) + var(--rail-hgap) + var(--rail-hgap));
-  top: calc(var(--rail-htop) + (var(--rail-hh) - var(--rail-hbtn)) / 2);
-  width: var(--rail-hbtn); height: var(--rail-hbtn);
-  color: var(--rail-muted); opacity: .9;
-}
-html.skin-modern #btn-switch-library:hover { background: var(--rail-hover); opacity: 1; }
-
+html.skin-modern .library-name:hover { color: var(--primary); }
 /* rail 下段：曲库状态 + 版本/设置（沿用真实 DOM 节点，仅用 fixed  reposition） */
 html.skin-modern .status {
   position: fixed; left: 12px; bottom: calc(var(--player-h) - 16px);
@@ -186,10 +174,24 @@ html.skin-modern .status {
   color: var(--rail-muted);
 }
 html.skin-modern .status::before {
-  content: "曲库状态"; display: block; margin-bottom: 4px;
+  content: "当前曲库"; display: block; margin-bottom: 4px;
   font-size: 10px; font-weight: 650; letter-spacing: .16em; text-transform: uppercase;
   color: var(--rail-text); opacity: .5;
 }
+html.skin-modern .status-lib-row {
+  display: flex; align-items: center; gap: 6px; margin-bottom: 4px;
+}
+html.skin-modern .status-lib-row .lib-btn {
+  width: 24px; height: 24px; flex: none; padding: 0; position: relative;
+  background: transparent; color: var(--rail-muted); border-color: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+html.skin-modern .status-lib-row .lib-btn svg { width: 15px; height: 15px; display: block; }
+html.skin-modern .status-text { display: block; font-size: 10px; color: var(--rail-muted); }
+html.skin-modern .status-text.has-dups {
+  color: var(--primary); cursor: pointer; font-weight: 600;
+}
+html.skin-modern .status-text.has-dups:hover { text-decoration: underline; }
 html.skin-modern .actions {
   position: fixed; left: 12px; bottom: 12px;
   width: calc(var(--rail-w) - 24px); z-index: 31;
@@ -213,11 +215,6 @@ html.skin-modern .sidebar {
   background: var(--rail); color: var(--rail-text);
   border: none; border-right: 0.5px solid var(--rail-line);
   border-radius: 0; box-shadow: none;
-}
-html.skin-modern .sidebar::before {
-  content: "浏览"; padding: 10px 10px 6px;
-  font-size: 10px; font-weight: 650; letter-spacing: .16em; text-transform: uppercase;
-  color: var(--rail-muted); opacity: .55;
 }
 html.skin-modern .tab-btn {
   height: 38px; font-size: 13px; color: var(--rail-muted);
@@ -251,9 +248,30 @@ html.skin-modern #hint.hint-bar:empty { display: none; }
    所以 --rail-head-h 与 v0.12.2 校准的三枚维护图标定位完全不受影响。 */
 html.skin-modern .topbar-search {
   position: fixed; left: 12px; top: calc(var(--rail-head-h) + 8px);
-  width: calc(var(--rail-w) - 24px); height: 34px; z-index: 31; flex: none;
+  width: calc(var(--rail-w) - 24px - 68px); height: 34px; z-index: 31; flex: none;
 }
 html.skin-modern .topbar-search::before { background: var(--rail-muted); }
+/* v0.23.0：搜索框右侧前进后退双按钮（28px，始终显示、无历史灰显） */
+html.skin-modern .nav-history {
+  position: fixed; right: 12px; top: calc(var(--rail-head-h) + 8px);
+  height: 34px; z-index: 32; display: flex; align-items: center; gap: 4px;
+}
+html.skin-modern .nav-history-btn {
+  width: 28px; height: 28px; padding: 0; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--rail-text); border: 0.5px solid var(--rail-line);
+  border-radius: var(--radius-sm); cursor: pointer;
+}
+html.skin-modern .nav-history-btn svg { width: 16px; height: 16px; display: block; }
+html.skin-modern .nav-history-btn:disabled {
+  color: var(--rail-muted); opacity: .35; cursor: default;
+}
+html.skin-modern .nav-history-btn:not(:disabled):hover {
+  background: var(--rail-hover); color: var(--primary);
+}
+html.skin-modern .nav-history-menu {
+  position: absolute; top: 40px; right: 0; min-width: 180px; max-width: 240px;
+}
 html.skin-modern .topbar-search #search {
   height: 34px; border-radius: var(--radius); font-size: 12px;
   background: var(--surface-2); color: var(--text);
@@ -358,16 +376,13 @@ html.skin-modern #al-back { margin-right: 10px; }
 @media (max-width: 1100px) {
   html.skin-modern {
     --rail-w: 196px;
-    --rail-hbtn: 26px; --rail-hgap: 3px; --rail-hinset: 20px; --rail-hpad: 96px;
   }
 }
 @media (max-width: 860px) {
   html.skin-modern {
-    --rail-w: 168px; --rail-head-h: 140px;
-    --rail-hbtn: 24px; --rail-hgap: 2px; --rail-hinset: 16px; --rail-hpad: 82px;
+    --rail-w: 168px; --rail-head-h: 72px;
   }
   html.skin-modern .layout { padding: 0; gap: 0; }
-  html.skin-modern .lib-extra-actions .lib-btn svg { width: 15px; height: 15px; }
 }
 
 /* ---------- v0.12.3：自绘窗口控制条移到 rail 顶部右侧 ---------- */
@@ -376,9 +391,8 @@ html.skin-modern #al-back { margin-right: 10px; }
 html.skin-modern .win-controls {
   /* v0.21.6：三枚窗口键上沿与「空谷 · K music」文字上沿（实测 y=22px）对齐，不再高出一行。
      本行高度 24px、按钮垂直居中：常规 22px 按钮需 top=21，窄屏 18px 按钮需 top=19。 */
-  position: fixed; left: calc(var(--rail-w) - 82px); right: auto; top: 21px;
-  height: 24px; padding: 0; gap: 2px; z-index: 34;
-  color: var(--rail-text);
+  position: static; height: 22px; padding: 0; gap: 2px;
+  color: var(--rail-text); justify-self: end;
   /* v0.21.16 / v0.21.17：窗口拉伸跨断点时 --rail-w 跳变，给 left/top 加过渡避免三键瞬移；
      v0.21.17 延至 250ms 并补 width（窄屏 .win-btn 22→18px 也平滑）。250ms 是 AH9 合法档，
      ease-out 由上方全局规则统一提供。 */
@@ -395,7 +409,6 @@ html.skin-modern .win-btn.win-close:hover { background: var(--danger, #e54d2e); 
 /* 必须写在基础规则之后，否则同特异性声明会被后面的覆盖（CSS 级联顺序）。
    真机硬下限 1280（CSS 视口约 1250）不命中；这里只守护 demo 的 1080/900 尺寸。 */
 @media (max-width: 1100px) {
-  html.skin-modern .win-controls { left: calc(var(--rail-w) - 60px); top: 19px; }
   html.skin-modern .win-btn { width: 18px; height: 18px; font-size: 10px; }
 }
 /* 原型：「共 N 首」在列表筛选条右端，小字弱化；刷新按钮紧随其后。 */
@@ -502,12 +515,7 @@ html.skin-modern .src-tip::after { background: var(--rail); color: var(--rail-te
    ------------------------------------------------------------ */
 /* min-height 让空曲库名时卡片仍保持 44px，图标始终落在卡片内（border-box 全局生效）。 */
 html.skin-modern .library-name {
-  padding-right: var(--rail-hpad); min-width: 0; min-height: var(--rail-hh);
-}
-html.skin-modern .lib-extra-actions {
-  position: absolute; left: auto; right: var(--rail-hinset);
-  top: var(--rail-htop); height: var(--rail-hh);
-  display: flex; align-items: center; gap: var(--rail-hgap); z-index: 33;
+  min-width: 0;
 }
 html.skin-modern .lib-btn {
   width: var(--rail-hbtn); height: var(--rail-hbtn);

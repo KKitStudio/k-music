@@ -121,6 +121,10 @@ const state = {
   // v0.12.7：第 6 个视图「曲源」加入分视图选中态，避免跨页串详情。
   viewSelection: { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null },
   activeTab: 'library',
+  // v0.23.0：视图切换历史栈（前进/后退）。每条 = {tab, key, scroll}；key 为二级选中标识。
+  navHistory: [],
+  navIndex: -1,
+  navReplaying: false,
   groupLoads: { albums: null, artists: null },
   // 播放列表（本地曲库内用户自建，local_id 体系）。
   playlists: [],
@@ -1193,9 +1197,23 @@ async function refreshStatus(prefetchedTracks) {
 }
 
 function updateChrome() {
-  const st = $('status');
-  // 只显示曲库状态；NCM 工具状态由设置页曲源分区承载，左下角不再重复提示。
-  st.textContent = state.library_configured ? '曲库就绪' : '未指定曲库';
+  const box = $('status');
+  const st = $('status-text');
+  if (!st || !box) return;
+  // v0.23.0：状态栏文字提示待处理重复（替代原曲源图标红点）；点击直达设置→曲源。
+  const dup = Number(state.pendingDuplicates) || 0;
+  st.textContent = dup > 0
+    ? (state.library_configured ? dup + ' 组待处理重复' : '未指定曲库 · ' + dup + ' 组待处理重复')
+    : (state.library_configured ? '曲库就绪' : '未指定曲库');
+  const clickable = dup > 0;
+  st.classList.toggle('has-dups', clickable);
+  if (clickable) {
+    st.setAttribute('role', 'button');
+    st.setAttribute('tabindex', '0');
+    st.setAttribute('aria-label', dup + ' 组待处理重复，点击前往曲源处理');
+  } else {
+    st.removeAttribute('role'); st.removeAttribute('tabindex'); st.removeAttribute('aria-label');
+  }
 }
 
 // ---------- 分组列表字段格式化 ----------
@@ -4288,27 +4306,15 @@ const DUP_ORIGIN_LABELS = {
 function updateDupBadge(n) {
   const count = Number(n) || 0;
   state.pendingDuplicates = count;
-  // v0.12.2：顶栏入口改纯图标，未决状态只显示无数字小圆点；组数仍写在悬浮提示里，
-  // 来源管理弹窗左侧沿用数字胶囊，数量信息不丢失。
-  const dot = $('sources-badge');
-  if (dot) dot.hidden = count === 0;
+  // v0.23.0：顶栏曲源图标删除，未决状态改由左下状态栏文字承担（点击直达曲源）。
   const nav = $('sources-nav-badge');
   if (nav) {
     nav.textContent = String(count);
     nav.hidden = count === 0;
   }
-  const btn = $('btn-sources');
-  if (btn) {
-    const label = (window.KQK && typeof window.KQK.t === 'function')
-      ? window.KQK.t('sources.btn', { _fallback: '曲源' })
-      : '曲源';
-    btn.setAttribute('aria-label', label);
-    btn.title = count
-      ? `${count} 组待处理重复文件，点开「${label}」处理`
-      : `${label}（暂无待处理重复文件）`;
-  }
   const sub = $('sources-dup-sub');
   if (sub) sub.textContent = count ? `${count} 组未决` : '逐组对比与决策';
+  updateChrome();
 }
 
 /** 轻量刷新：只读 /api/status 的角标字段，不重置外观 / 列表 / 选中态。
@@ -4486,8 +4492,6 @@ async function submitDuplicateDecisions(prefix = 'dup') {
   loadTracks($('search').value);
 }
 
-// v0.12.11：顶栏「曲源总览」入口改为打开设置并落到「曲源总览」子页（不弹独立窗口）。
-$('btn-sources').addEventListener('click', openSourcesPage);
 $('dup-later').addEventListener('click', () => {
   // W4：稍后处理不提交决策，挂起文件保持留在 .mt/pending-duplicates/。
   closeDuplicatesDialog();
@@ -4613,6 +4617,137 @@ document.addEventListener('click', (e) => {
   loadTracks(state.tracksQuery);
 });
 
+// ============ v0.23.0：视图切换历史（前进 / 后退） ============
+// 历史栈只记录「用户主动导航」产生的落点，回放时不写栈（navReplaying 守卫）。
+const NAV_SCROLL_IDS = ['library-scroll', 'pl-content', 'al-content', 'ar-content', 'sv-content'];
+const NAV_TAB_LABEL = {
+  library: '全部曲库', playlists: '播放列表', albums: '专辑',
+  artists: '歌手', favorites: '喜爱', sources: '曲源'
+};
+function navKey() {
+  switch (state.activeTab) {
+    case 'albums': return state.currentAlbum ? state.currentAlbum.name : '';
+    case 'artists': return state.currentArtist ? state.currentArtist.name : '';
+    case 'playlists': return state.currentPlaylist ? String(state.currentPlaylist.id) : '';
+    case 'sources': return state.currentSource ? String(state.currentSource.id) : '';
+    default: return '';
+  }
+}
+function navScroll() {
+  const map = {};
+  NAV_SCROLL_IDS.forEach((id) => { const el = $(id); if (el) map[id] = el.scrollTop; });
+  return map;
+}
+function navRestoreScroll(map) {
+  if (!map) return;
+  NAV_SCROLL_IDS.forEach((id) => {
+    const el = $(id);
+    if (el && typeof map[id] === 'number') el.scrollTop = map[id];
+  });
+}
+function navLabel(entry) {
+  if (!entry) return '';
+  const base = NAV_TAB_LABEL[entry.tab] || '视图';
+  if (!entry.key) return base;
+  if (entry.tab === 'playlists') {
+    const pl = state.playlists.find((p) => String(p.id) === entry.key);
+    return base + ' · ' + (pl ? pl.name : entry.key);
+  }
+  if (entry.tab === 'sources') {
+    return base + ' · ' + entry.key;
+  }
+  return base + ' · ' + entry.key;
+}
+function navSyncButtons() {
+  const back = $('nav-back'), fwd = $('nav-forward');
+  if (back) back.disabled = state.navIndex <= 0;
+  if (fwd) fwd.disabled = state.navIndex < 0 || state.navIndex >= state.navHistory.length - 1;
+}
+// 提交一次导航落点：去重 / 截断前进分支 / 上限 50。
+function commitNav() {
+  if (state.navReplaying) return;
+  const snap = { tab: state.activeTab, key: navKey(), scroll: navScroll() };
+  const cur = state.navHistory[state.navIndex];
+  if (cur && cur.tab === snap.tab && cur.key === snap.key) {
+    cur.scroll = snap.scroll;
+    navSyncButtons();
+    return;
+  }
+  if (state.navIndex < state.navHistory.length - 1) {
+    state.navHistory.length = state.navIndex + 1;
+  }
+  state.navHistory.push(snap);
+  if (state.navHistory.length > 50) state.navHistory.shift();
+  state.navIndex = state.navHistory.length - 1;
+  navSyncButtons();
+}
+// Tab 点击入口：切换后提交历史。
+function navigateTab(tab) {
+  switchTab(tab);
+  commitNav();
+}
+// 回放历史条目：不写栈，恢复 tab + 二级选中 + 滚动。
+async function goNavTo(idx) {
+  if (idx < 0 || idx >= state.navHistory.length || idx === state.navIndex) return;
+  const target = state.navHistory[idx];
+  state.navIndex = idx;
+  state.navReplaying = true;
+  try {
+    if (state.activeTab !== target.tab) switchTab(target.tab);
+    const pending = state.groupLoads[target.tab];
+    if (pending) await pending;
+    if (target.key) {
+      if (target.tab === 'albums') await selectAlbum(target.key);
+      else if (target.tab === 'artists') await selectArtist(target.key);
+      else if (target.tab === 'playlists' && /^\d+$/.test(target.key)) await selectPlaylist(Number(target.key));
+      else if (target.tab === 'sources') await loadSourceTracks(target.key);
+    }
+    navRestoreScroll(target.scroll);
+  } finally {
+    state.navReplaying = false;
+    navSyncButtons();
+    closeNavMenu();
+  }
+}
+function goNav(delta) { goNavTo(state.navIndex + delta); }
+// 长按 / 右键弹出历史下拉：列出该方向可达的条目，点选直达。
+function openNavMenu(dir) {
+  const menu = $('nav-history-menu');
+  if (!menu) return;
+  const anchor = dir === 'back' ? $('nav-back') : $('nav-forward');
+  menu.innerHTML = '';
+  const indices = [];
+  if (dir === 'back') {
+    for (let i = state.navIndex - 1; i >= 0; i--) indices.push(i);
+  } else {
+    for (let i = state.navIndex + 1; i < state.navHistory.length; i++) indices.push(i);
+  }
+  if (!indices.length) return;
+  const head = document.createElement('div');
+  head.className = 'ctx-menu-head';
+  head.textContent = dir === 'back' ? '之前访问' : '之后访问';
+  menu.appendChild(head);
+  const items = document.createElement('div');
+  items.className = 'ctx-menu-items';
+  indices.forEach((i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ctx-item';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = navLabel(state.navHistory[i]);
+    b.addEventListener('click', (e) => { e.stopPropagation(); goNavTo(i); });
+    items.appendChild(b);
+  });
+  menu.appendChild(items);
+  menu.hidden = false;
+  if (anchor) {
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = (r.bottom + 6) + 'px';
+    menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
+  }
+}
+function closeNavMenu() { const m = $('nav-history-menu'); if (m) m.hidden = true; }
+
 // ---------- 左侧 tab 选择栏（全部曲库 / 播放列表 / 专辑 / 歌手 / 喜爱）----------
 // #32：收藏与专辑/歌手同级，只是没有二级栏：直接复用 #library-pane 的单张歌曲表格。
 function switchTab(tab) {
@@ -4676,15 +4811,67 @@ function switchTab(tab) {
   // 保证列表数据始终为权威；先 renderTracks 防空表闪烁，再 loadTracks 拉取最新。
   if (tab === 'library') loadTracks($('search').value);
 }
-$('tab-library').addEventListener('click', () => switchTab('library'));
-$('tab-playlists').addEventListener('click', () => switchTab('playlists'));
-$('tab-albums').addEventListener('click', () => switchTab('albums'));
-$('tab-artists').addEventListener('click', () => switchTab('artists'));
-$('btn-favorites').addEventListener('click', () => switchTab('favorites'));
+$('tab-library').addEventListener('click', () => navigateTab('library'));
+$('tab-playlists').addEventListener('click', () => navigateTab('playlists'));
+$('tab-albums').addEventListener('click', () => navigateTab('albums'));
+$('tab-artists').addEventListener('click', () => navigateTab('artists'));
+$('btn-favorites').addEventListener('click', () => navigateTab('favorites'));
 $('btn-favorites').addEventListener('dblclick', () => { playAllFavorites(); });
 // v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
 // switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
-$('tab-sources').addEventListener('click', () => switchTab('sources'));
+$('tab-sources').addEventListener('click', () => navigateTab('sources'));
+
+// v0.23.0：前进后退按钮交互（单击导航 / 长按 450ms 或右键出历史下拉）。
+(function initNavHistoryButtons() {
+  const back = $('nav-back'), fwd = $('nav-forward');
+  const bindOne = (btn, dir, delta) => {
+    if (!btn) return;
+    let timer = null, longFired = false;
+    btn.addEventListener('pointerdown', (e) => {
+      if (btn.disabled || e.button !== 0) return;
+      longFired = false;
+      timer = setTimeout(() => { longFired = true; openNavMenu(dir); }, 450);
+    });
+    const clear = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    btn.addEventListener('pointerup', () => { clear(); });
+    btn.addEventListener('pointerleave', () => { clear(); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (longFired) { longFired = false; return; } goNav(delta); });
+    btn.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openNavMenu(dir); });
+  };
+  bindOne(back, 'back', -1);
+  bindOne(fwd, 'forward', 1);
+  // Alt+← / Alt+→ 全局前进后退；输入框聚焦时跳过。
+  document.addEventListener('keydown', (e) => {
+    if (!e.altKey) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault();
+    goNav(e.key === 'ArrowLeft' ? -1 : 1);
+  });
+  // 点击空白处关闭历史下拉。
+  document.addEventListener('click', (e) => {
+    const m = $('nav-history-menu');
+    if (!m || m.hidden) return;
+    if (!e.target.closest || !e.target.closest('#nav-history-menu, #nav-back, #nav-forward')) closeNavMenu();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNavMenu(); });
+  // 首条落点 = 启动视图，保证第一次跳页后即可后退。
+  if (!state.navHistory.length) {
+    state.navHistory.push({ tab: state.activeTab, key: navKey(), scroll: navScroll() });
+    state.navIndex = 0;
+  }
+  navSyncButtons();
+})();
+
+// v0.23.0：状态栏待处理重复文字点击 → 打开设置→曲源处理。
+(function initStatusDupClick() {
+  const st = $('status-text');
+  if (!st) return;
+  const go = () => { if (state.pendingDuplicates > 0 && typeof openSourcesPage === 'function') openSourcesPage(); };
+  st.addEventListener('click', go);
+  st.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+})();
 
 // #30：boot 不调用 switchTab，首屏若已是 modern 皮肤也要有 stage 标题。
 (function initStageTitle() {
@@ -4879,6 +5066,7 @@ async function selectPlaylist(id) {
   // 切换播放列表 → 旧列表内的曲级选中不再适用。
   state.viewSelection.playlists = null;
   await loadPlaylistTracks(id);
+  commitNav();
 }
 
 // 载入播放列表曲目并渲染。并发守卫：只认最后一次请求，避免快速切换时旧响应覆盖新列表。
@@ -5250,6 +5438,7 @@ async function selectAlbum(name) {
   // 切换专辑 → 清空该页曲级选中（旧的曲目选中属于上一个专辑）。
   state.viewSelection.albums = null;
   await loadAlbumTracks(name);
+  commitNav();
 }
 
 // 并发守卫：只认最后一次请求，避免快速切换专辑时旧响应覆盖新列表。
@@ -5292,6 +5481,7 @@ async function selectArtist(name) {
   // 切换歌手 → 清空该页曲级选中（旧的曲目选中属于上一个歌手）。
   state.viewSelection.artists = null;
   await loadArtistTracks(name);
+  commitNav();
 }
 
 // 并发守卫：只认最后一次请求，避免快速切换歌手时旧响应覆盖新列表。
@@ -5401,8 +5591,6 @@ function closeChangeLibrary() {
   }
 }
 $('set-change-library').addEventListener('click', () => openChangeLibrary(undefined, true));
-// 顶栏 ✎：直接切换曲库（点击即可选择其它曲库目录）。
-$('btn-switch-library').addEventListener('click', () => openChangeLibrary());
 // 顶栏曲库名称也可点击触发切换。
 $('library-name').addEventListener('click', () => openChangeLibrary());
 // 修改曲库名称：写回本曲库 .mt/config.toml（多曲库 / 多用户区分）。
@@ -5655,21 +5843,7 @@ function moveColumnAt(idx, dir) {
   scheduleColumnVisibilitySave();
   return true;
 }
-// 键盘可达：握把聚焦后 Alt+↑/↓ 移动一行（两列网格 = DOM ±2）、Alt+←/→ 移动一列（±1）。
-// 拖拽的无障碍等价通道；v0.22.5 由单列线性 ±1 升级为二维网格语义。
-$('col-config-list').addEventListener('keydown', (e) => {
-  if (!e.altKey) return;
-  const dir = { ArrowUp: -2, ArrowDown: 2, ArrowLeft: -1, ArrowRight: 1 }[e.key];
-  if (dir === undefined) return;
-  const handle = e.target.closest('.col-drag');
-  if (!handle) return;
-  e.preventDefault();
-  const li = handle.closest('li');
-  const idx = state.columns.indexOf(li.dataset.key);
-  if (moveColumnAt(idx, dir)) {
-    handle.focus();   // 重绘后焦点回归握把，连续操作不丢焦点
-  }
-});
+// v0.23.0：列排序 Alt+←/→ 快捷键删除（让位全局视图前进/后退）；握把拖拽保留。
 // 六点握把 pointer 拖拽：按住握把 → 整行跟随 → 越过相邻格中心**实时换位**，松手才提交 state.columns。
 // v0.22.5：显示项改两列网格（4×2），判定从单列「上下邻中线」升级为二维「最近格中心」——
 // 计算被拖行中心与其余 7 行中心的欧氏距离，最近者即为换位目标；DOM 顺序仍是唯一真源，
@@ -6392,6 +6566,7 @@ async function loadSourceTracks(id) {
   renderSourceGroups();
   renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
   state.viewSelection.sources = null;
+  commitNav();
 }
 
 

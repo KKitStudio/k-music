@@ -97,20 +97,14 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">空谷 · K music<span class="brand-version" id="brand-version" aria-label="版本号"></span></div>
-    <div class="library-name" id="library-name" title="曲库名称"></div>
-    <button id="btn-switch-library" class="icon-btn" type="button" title="切换曲库" aria-label="切换曲库">
-      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 6h-7.59l3.29-3.29L16 2l-6 6 6 6 1.7-1.71L13.41 10H21V6zM3 18h7.59l-3.29 3.29L8 22l6-6-6-6-1.7 1.71L10.59 14H3v4z"/></svg>
-    </button>
-    <!-- 曲库维护操作组：来源管理（纯图标 + 悬浮提示，未决状态为无数字小圆点）与重新扫描，紧邻切换曲库 -->
-    <div class="lib-extra-actions">
-      <button id="btn-sources" class="md-btn icon-btn lib-btn" type="button" title="曲源" aria-label="曲源">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5 9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
-        <i id="sources-badge" class="src-dot" hidden></i>
-      </button>
-      <button id="btn-rescan" class="md-btn icon-btn lib-btn" type="button" title="重新扫描曲库" aria-label="重新扫描曲库">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
-      </button>
+    <div class="brand">
+      <span class="brand-name">空谷 · K music</span>
+      <span class="brand-version" id="brand-version" aria-label="版本号"></span>
+      <div class="win-controls" id="win-controls">
+        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">─</button>
+        <button id="win-maximize" class="win-btn" type="button" aria-label="最大化 / 还原" title="最大化 / 还原">□</button>
+        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">×</button>
+      </div>
     </div>
     <!-- v0.12.3：搜索 / 计数 / 刷新上移到顶栏「重新扫描」图标右侧，原 .toolbar 整行隐藏。
          放大镜图标由 CSS 伪元素绘制（pointer-events:none，点击穿透到 input 不影响聚焦）。
@@ -118,10 +112,27 @@
     <div class="topbar-search" id="topbar-search">
       <input id="search" type="search" placeholder="搜索曲名 / 艺人 / 专辑" aria-label="搜索曲名 / 艺人 / 专辑" />
     </div>
+    <div class="nav-history" id="nav-history">
+      <button id="nav-back" class="nav-history-btn" type="button" title="后退（Alt+←，长按看历史）" aria-label="后退" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button id="nav-forward" class="nav-history-btn" type="button" title="前进（Alt+→，长按看历史）" aria-label="前进" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+      <div class="ctx-menu nav-history-menu" id="nav-history-menu" role="menu" hidden></div>
+    </div>
     <div class="topbar-extras" id="topbar-extras">
       <span id="track-count" class="track-count">共 0 首</span>
     </div>
-    <div class="status" id="status">加载中…</div>
+    <div class="status" id="status">
+      <div class="status-lib-row">
+        <span class="library-name" id="library-name" title="曲库名称"></span>
+        <button id="btn-rescan" class="md-btn icon-btn lib-btn" type="button" title="重新扫描曲库" aria-label="重新扫描曲库">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+        </button>
+      </div>
+      <div class="status-text" id="status-text">加载中…</div>
+    </div>
     <div class="actions">
       <button id="btn-theme" class="md-btn icon-btn" type="button" title="切换明暗主题" aria-label="切换主题"></button>
       <!-- FR-30：设置按钮红点为「持久已读」未读标记，点一次消失，仅检测到更高版本才重新亮。 -->
@@ -131,13 +142,6 @@
       </button>
     </div>
   </header>
-
-  <!-- #32：隐藏系统标题栏后，由应用自绘最小化 / 最大化 / 关闭；顶栏空白区可拖动窗口。 -->
-  <div class="win-controls" id="win-controls">
-    <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">─</button>
-    <button id="win-maximize" class="win-btn" type="button" aria-label="最大化 / 还原" title="最大化 / 还原">□</button>
-    <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">×</button>
-  </div>
 
   <!-- v0.12.3：搜索 / 计数 / 刷新已上移到 .topbar（重新扫描图标右侧），本行整行隐藏。
        DOM 保留：initStageTitle() / switchTab() 仍写 data-title，窗口拖拽委托仍认 .toolbar。 -->

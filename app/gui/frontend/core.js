@@ -4624,7 +4624,7 @@ document.addEventListener('click', (e) => {
 // 历史栈只记录「用户主动导航」产生的落点，回放时不写栈（navReplaying 守卫）。
 const NAV_SCROLL_IDS = ['library-scroll', 'pl-content', 'al-content', 'ar-content', 'sv-content'];
 const NAV_TAB_LABEL = {
-  library: '全部', playlists: '播放列表', albums: '专辑',
+  library: '全部', playlists: '列表', albums: '专辑',
   artists: '歌手', favorites: '喜爱', sources: '曲源'
 };
 function navKey() {
@@ -4763,7 +4763,7 @@ function switchTab(tab) {
   const toolbar = document.querySelector('.toolbar');
   if (toolbar) {
     toolbar.dataset.title = ({
-      library: '全部', playlists: '播放列表', albums: '专辑', artists: '歌手',
+      library: '全部', playlists: '列表', albums: '专辑', artists: '歌手',
       favorites: '喜爱', sources: '曲源'
     })[tab] || '全部';
   }

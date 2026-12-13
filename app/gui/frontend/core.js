@@ -8499,6 +8499,12 @@ function initUpdateEvents() {
     setNetHint('正在检查更新…');
     checkForUpdate({ manual: true, force: true });
   });
+  // v0.23.6：左下版本号点击直达设置→关于页；关于页版本号按钮仍负责手动检查更新。
+  const railVer = $('brand-version');
+  if (railVer) railVer.addEventListener('click', () => {
+    openSettings();
+    activateSettingsTab('about', { scrollTo: false });
+  });
   const later = $('update-bar-later');
   if (later) later.addEventListener('click', () => {
     state.updateBarDismissed = true;   // 仅本次会话隐藏，不写缓存 → 重启按 A6 重现

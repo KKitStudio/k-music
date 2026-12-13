@@ -340,7 +340,7 @@ html.skin-modern .lyrics-drawer { bottom: calc(var(--player-h) + 16px); }
 /* ============================================================
    #30 专辑「整页封面墙」：仅 modern + 专辑 grid 生效
    二级栏铺满 pane 成为多列大封面墙；点卡片后 .pl-main 浮起显示曲目表格，
-   「← 返回」/ ESC 回到墙。core.js 只切两个 class，表格/列宽/播放队列全不动。
+   ESC / 全局后退回到墙（v0.23.4 已删局部「← 返回」按钮）。core.js 只切两个 class，表格/列宽/播放队列全不动。
    ============================================================ */
 html.skin-modern #albums-pane.album-wall { position: relative; }
 html.skin-modern #albums-pane.album-wall .pl-sidebar {
@@ -367,7 +367,6 @@ html.skin-modern #albums-pane.album-wall.album-picked .pl-main {
 }
 html.skin-modern #albums-pane.album-wall .pane-handle,
 html.skin-modern #albums-pane.album-wall .pane-resizer { display: none; }
-html.skin-modern #al-back { margin-right: 10px; }
 
 /* ---------- 窄屏收窄 rail，保证表格可用宽度 ---------- */
 @media (max-width: 1100px) {

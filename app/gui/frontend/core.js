@@ -4636,6 +4636,11 @@ function navKey() {
     default: return '';
   }
 }
+// v0.23.4：专辑墙「墙 ↔ 详情」二级态也纳入历史，供全局前进后退回放。
+function navPicked() {
+  const pane = $('albums-pane');
+  return !!(pane && state.activeTab === 'albums' && pane.classList.contains('album-picked'));
+}
 function navScroll() {
   const map = {};
   NAV_SCROLL_IDS.forEach((id) => { const el = $(id); if (el) map[id] = el.scrollTop; });
@@ -4669,9 +4674,9 @@ function navSyncButtons() {
 // 提交一次导航落点：去重 / 截断前进分支 / 上限 50。
 function commitNav() {
   if (state.navReplaying) return;
-  const snap = { tab: state.activeTab, key: navKey(), scroll: navScroll() };
+  const snap = { tab: state.activeTab, key: navKey(), scroll: navScroll(), picked: navPicked() };
   const cur = state.navHistory[state.navIndex];
-  if (cur && cur.tab === snap.tab && cur.key === snap.key) {
+  if (cur && cur.tab === snap.tab && cur.key === snap.key && cur.picked === snap.picked) {
     cur.scroll = snap.scroll;
     navSyncButtons();
     return;
@@ -4705,6 +4710,10 @@ async function goNavTo(idx) {
       else if (target.tab === 'playlists' && /^\d+$/.test(target.key)) await selectPlaylist(Number(target.key));
       else if (target.tab === 'sources') await loadSourceTracks(target.key);
     }
+    // v0.23.4：selectAlbum 回放会强制进入详情，须按快照纠正墙/详情态；
+    // 离开专辑 Tab 时一并清掉，避免下次切回仍停在详情。
+    const albPane = $('albums-pane');
+    if (albPane) albPane.classList.toggle('album-picked', target.tab === 'albums' && !!target.picked);
     navRestoreScroll(target.scroll);
   } finally {
     state.navReplaying = false;
@@ -5373,17 +5382,15 @@ function setAlbumView(mode) {
 }
 
 // #30：仅 modern + 专辑 grid 生效的封面墙状态。classic 下 album-wall / album-picked
-// 全部清除、返回按钮恒隐藏，保证 classic 1:1 不受影响。
+// 全部清除，保证 classic 1:1 不受影响。
 function syncAlbumWall() {
   const pane = $('albums-pane');
-  const back = $('al-back');
   // 用 <html> 的皮肤类判断，避免 boot 顺序上的变量初始化依赖（TDZ）。
   const wall = document.documentElement.classList.contains('skin-modern') && state.albumView === 'grid';
   if (pane) {
     pane.classList.toggle('album-wall', wall);
     if (!wall) pane.classList.remove('album-picked');
   }
-  if (back) back.hidden = !wall;
 }
 
 // 视图切换按钮 + 封面兜底（error 不冒泡，须用捕获阶段委托）。
@@ -5403,14 +5410,7 @@ function syncAlbumWall() {
     // 只隐藏 img，露出常驻 fallback；不删节点，避免破图与 DOM 结构抖动。
     img.style.display = 'none';
   }, true);
-  // #30：整页封面墙的「← 返回」/ ESC。仅当 album-picked 存在时才动作，classic 恒无副作用。
-  const back = $('al-back');
-  if (back) {
-    back.addEventListener('click', () => {
-      const pane = $('albums-pane');
-      if (pane) pane.classList.remove('album-picked');
-    });
-  }
+  // #30：整页封面墙的 ESC 返回（v0.23.4 局部按钮已删）。仅当 album-picked 存在时才动作，classic 恒无副作用。
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const pane = $('albums-pane');
@@ -5436,7 +5436,7 @@ async function selectAlbum(name) {
     if (x.dataset.name === name) { x.classList.add('selected'); break; }
   }
   $('al-title').textContent = a ? a.name : '专辑内容';
-  // #30：modern 封面墙下点卡片 → 浮起专辑曲目表格（← 返回 可回到墙）。
+  // #30：modern 封面墙下点卡片 → 浮起专辑曲目表格（ESC / 全局后退可回到墙）。
   if (document.documentElement.classList.contains('skin-modern') && state.albumView === 'grid') {
     const pane = $('albums-pane');
     if (pane) pane.classList.add('album-picked');

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>K music</title>
+  <title>空谷 · K music</title>
   <!--KQK_BOOT_APPEARANCE-->
   <script src="radix.js"></script>
   <script>
@@ -97,7 +97,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">K music<span class="brand-version" id="brand-version" aria-label="版本号"></span></div>
+    <div class="brand">空谷 · K music<span class="brand-version" id="brand-version" aria-label="版本号"></span></div>
     <div class="library-name" id="library-name" title="曲库名称"></div>
     <button id="btn-switch-library" class="icon-btn" type="button" title="切换曲库" aria-label="切换曲库">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 6h-7.59l3.29-3.29L16 2l-6 6 6 6 1.7-1.71L13.41 10H21V6zM3 18h7.59l-3.29 3.29L8 22l6-6-6-6-1.7 1.71L10.59 14H3v4z"/></svg>
@@ -464,7 +464,7 @@
        （由 renderWizStep 动态编排步骤，故步骤标题不再写死编号）。 -->
   <div class="modal-mask" id="init-wizard" hidden>
     <div class="modal init-wizard">
-      <h3>欢迎使用 K music — 初始化曲库</h3>
+      <h3>欢迎使用 空谷 · K music — 初始化曲库</h3>
       <p class="modal-hint">指定曲库目录与文件组织方式即可开始；来源目录可选填。</p>
 
       <div class="wizard-body">
@@ -839,19 +839,21 @@
                 <!-- v0.22.15：A 行式——「添加曲源」并入标题行，列表与标题左缘齐平。 -->
                 <div class="src-head-row">
                   <h4 data-i18n="sources.list_title">曲源列表</h4>
-                  <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
                 </div>
                 <!-- v0.16.2：汇总行仅作操作反馈，空闲态隐藏；由 renderSourceSummary() 控制显隐与 2.5s 自动收起 -->
                 <span id="ov-summary" class="ov-summary" hidden>已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
               </div>
               <div class="src-block-actions">
+                <!-- v0.22.16：右上动作行——更新曲源（可隐藏）在左、添加曲源（常显）在右。 -->
+                <div class="src-actions">
+                  <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新曲源</button>
+                  <button id="sources-add" class="md-btn" type="button" data-i18n="sources.add">添加曲源</button>
+                </div>
                 <div id="src-form" hidden>
-                  <!-- v0.22.15：右栏标题与左栏「曲源列表」齐平，更新曲源并入标题行。 -->
                   <div class="src-title-row">
                     <h5 id="src-detail-title">曲源详情</h5>
                     <span id="src-detail-status" class="src-detail-status" hidden></span>
-                    <button id="src-import" class="md-btn" type="button" data-i18n="sources.import_once">更新曲源</button>
                   </div>
                   <div class="src-field-row">
                     <label class="src-label src-tip" for="src-name" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-describedby="src-name-tip-desc">名称</label>

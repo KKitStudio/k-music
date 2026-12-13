@@ -1,4 +1,4 @@
-// K music 简体中文资源字典（当前唯一 locale：zh-CN）。
+// 空谷 · K music 简体中文资源字典（当前唯一 locale：zh-CN）。
 // 语义 key 采用点分命名空间；值里的 {name} 是插值占位（中文无复数，英文需要复数规则时另行扩展）。
 // 本轮只收录示范模块「窗口与托盘」的静态文案与一处动态文案，
 // 其余界面文案按模块分轮迁入；迁移期间未标注的中文原文保持不变。
@@ -54,6 +54,7 @@
     'sources.status_done': '已完成',
     'sources.status_error': '导入失败',
     'sources.status_disabled': '已停用',
+    'sources.status_enabled': '已启用',
     'sources.mode_confirm_title': '确认更改曲源设置',
     'sources.mode_confirm_text': '该曲源已识别为网易云曲库，强制复制、只加不删。改为「{mode}」会失去这层保护，确定继续吗？',
     'sources.mode_confirm_ok': '确认更改',

@@ -135,7 +135,7 @@ html.skin-modern .brand {
   font-size: 14px; font-weight: 650; letter-spacing: .02em;
   white-space: nowrap; padding: 2px 8px 7px;
 }
-/* v0.13.3：K 方块放大为 50×50 圆角 8px 正方形，上沿对齐「K music」文字顶；
+/* v0.13.3：K 方块放大为 50×50 圆角 8px 正方形，上沿对齐「空谷 · K music」文字顶；
    内嵌 K 随方块放大为 40px 装饰字（不纳入文本四档字号），保留品牌手写体。
    第一列随宽度同步 30→50px（见 .brand grid-template-columns）；
    height 需显式覆盖 classic.css 的 .brand::before{height:22px}。 */
@@ -374,7 +374,7 @@ html.skin-modern #al-back { margin-right: 10px; }
 /* .win-controls 是 body 的直接子元素（不在 .topbar 内），故用 fixed 相对视口定位：
    rail 左边界恒为 0，left = rail-w - 82 使三键右端留 12px。classic 保持右上角 1:1。 */
 html.skin-modern .win-controls {
-  /* v0.21.6：三枚窗口键上沿与「K music」文字上沿（实测 y=22px）对齐，不再高出一行。
+  /* v0.21.6：三枚窗口键上沿与「空谷 · K music」文字上沿（实测 y=22px）对齐，不再高出一行。
      本行高度 24px、按钮垂直居中：常规 22px 按钮需 top=21，窄屏 18px 按钮需 top=19。 */
   position: fixed; left: calc(var(--rail-w) - 82px); right: auto; top: 21px;
   height: 24px; padding: 0; gap: 2px; z-index: 34;

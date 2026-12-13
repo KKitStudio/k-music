@@ -1,4 +1,4 @@
-// K music 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
+// 空谷 · K music 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
 // 设计要点：网易云服务端登录/下载已移除（2026-10-29）；本地导入源仅「从本地网易云曲库更新」按钮。
 
 const $ = (id) => document.getElementById(id);
@@ -1237,7 +1237,7 @@ function updateLibraryName() {
 }
 
 // ---------- 关于（应用元信息） ----------
-// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「K music vX.Y.Z」同源。
+// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「空谷 · K music vX.Y.Z」同源。
 async function loadAbout() {
   const { data } = await api('/api/about');
   if (data) state.about = data;
@@ -1250,7 +1250,7 @@ function renderAbout() {
   // 版本号：文档标题（窗口标题栏已显示版本号，顶栏不再重复徽标）。
   const ver = a && a.version ? a.version : '';
   if (ver) {
-    document.title = (a.name || 'K music') + ' v' + ver;
+    document.title = (a.name || '空谷 · K music') + ' v' + ver;
   }
   if (!a) return;
   const set = (id, text) => {
@@ -6151,6 +6151,8 @@ async function saveAddSource() {
 function enterSourceCreate() {
   state.srcCreating = true;
   state.sourcesCurrentId = '';
+  const ib = $('src-info-block');
+  if (ib) ib.classList.add('creating');
   const form = $('src-form');
   form.hidden = false;
   form.classList.remove('is-builtin');
@@ -6186,18 +6188,21 @@ async function loadSources() {
   renderSourceForm();
 }
 
-/** v0.22.12：列表小点 / 右侧标题小字只显示需要用户关注的状态。
- *  运行中 > 已停用 > 导入失败；idle / done 不提示，避免暗示「还没导入过歌曲」。 */
+/** v0.22.16：右侧标题小字只保留失败 / 停用；运行中不再提示（用户拍板）。 */
 function sourceStatusInfo(s) {
-  const st = state.sourceStatus[s.id] || 'idle';
-  if (st === 'running') return { key: 'running', text: t('sources.status_running', { _fallback: '导入中' }) + '…' };
-  if (!s.enabled) return { key: 'disabled', text: t('sources.status_disabled', { _fallback: '已停用' }) };
-  if (st === 'error') return { key: 'error', text: t('sources.status_error', { _fallback: '导入失败' }) };
+  if (s.enabled === false) return { key: 'disabled', text: t('sources.status_disabled', { _fallback: '已停用' }) };
+  // v0.22.16：运行中不再单独提示（用户拍板），避免导入期间文案闪烁。
+  if ((state.sourceStatus[s.id] || 'idle') === 'error') return { key: 'error', text: t('sources.status_error', { _fallback: '导入失败' }) };
   return null;
 }
 
-/** 曲源信息列表（v0.12.14 A1）：与歌曲表同口径的简约紧凑单行 —— 名称 + 状态圆点。
- *  路径 / 类型 / 导入方式 / 启用 / 状态文案不再常显，统一放进 title 悬停提示；
+/** 左栏状态胶囊：每行一个，含内置「本地曲库」与启用态。 */
+function sourceCapsuleInfo(s) {
+  return sourceStatusInfo(s) || { key: 'enabled', text: sourceLabels().stEnabled };
+}
+
+/** 曲源信息列表（v0.22.16）：内置「本地曲库」置首，全项带序号 + 状态胶囊。
+ *  路径 / 类型 / 导入方式仍收进 title 悬停提示；
  *  右侧详情表单仍是完整信息源。class / data-source-id / .src-state / .is-off / .is-builtin 保持不变。 */
 function renderSourcesList() {
   const box = $('sources-list');
@@ -6210,7 +6215,7 @@ function renderSourcesList() {
     empty.textContent = '暂无外部曲源';
     box.appendChild(empty);
   }
-  state.sources.forEach((s) => {
+  state.sources.forEach((s, i) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'src-item' + (s.enabled ? '' : ' is-off')
@@ -6218,11 +6223,11 @@ function renderSourcesList() {
     btn.dataset.sourceId = s.id;
     const name = s.name || s.path || '未命名曲源';
     const path = s.path || '未设置目录';
-    const info = sourceStatusInfo(s);
+    const info = sourceCapsuleInfo(s);
     btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal}，`
       + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}`;
-    btn.innerHTML = `<span class="src-row"><strong>${esc(name)}</strong>`
-      + (info ? `<span class="src-state st-${esc(info.key)}" title="${esc(info.text)}"></span>` : '')
+    btn.innerHTML = `<span class="src-row"><span class="src-no">${i + 2}.</span><strong>${esc(name)}</strong>`
+      + `<span class="src-state st-${esc(info.key)}" title="${esc(info.text)}">${esc(info.text)}</span>`
       + '</span>';
     btn.addEventListener('click', () => {
       // v0.14.9：点已展开的曲源再点一次 = 收起（chevron ▾→▸）；点别的 = 展开该项。
@@ -6232,7 +6237,7 @@ function renderSourcesList() {
     });
     box.appendChild(btn);
   });
-  // v0.12.12：内置特殊曲源，永远排在最后（与后端 groups 的 chain(once(...)) 顺序一致）。
+  // v0.12.12：内置特殊曲源；v0.22.16 起置首（与后端 groups 顺序一致），编号 1。
   // 不写配置、不占 id、不参与更新；点它只展示只读详情，删除 / 改名 / 导入入口全部不可用。
   const builtin = document.createElement('button');
   builtin.type = 'button';
@@ -6242,13 +6247,14 @@ function renderSourcesList() {
   builtin.dataset.builtin = '1';
   builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
     + `${L.typeLibrary}，${L.builtinMeta}`;
-  builtin.innerHTML = `<span class="src-row"><strong>${esc(L.localLibrary)}</strong></span>`;
+  builtin.innerHTML = `<span class="src-row"><span class="src-no">1.</span><strong>${esc(L.localLibrary)}</strong>`
+    + `<span class="src-state st-enabled" title="${esc(L.stEnabled)}">${esc(L.stEnabled)}</span></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = state.sourcesCurrentId === LOCAL_LIBRARY_ID ? '' : LOCAL_LIBRARY_ID;
     renderSourcesList();
     renderSourceForm();
   });
-  box.appendChild(builtin);
+  box.insertBefore(builtin, box.firstChild);
   // v0.16.11：曲源数 / 启用数随列表实时更新（内置 local_scan 不计入）。
   const src = state.sources || [];
   const cSrc = $('ov-stat-sources'), cOn = $('ov-stat-enabled');
@@ -6274,6 +6280,7 @@ function sourceLabels() {
     stRunning: t('sources.status_running', { _fallback: '导入中' }),
     stDone: t('sources.status_done', { _fallback: '已完成' }),
     stError: t('sources.status_error', { _fallback: '导入失败' }),
+    stEnabled: t('sources.status_enabled', { _fallback: '已启用' }),
     modeCopy: t('sources.mode_copy', { _fallback: '复制' }),
     modeMove: t('sources.mode_move', { _fallback: '移动' }),
     typeNetease: t('sources.type_netease', { _fallback: '网易云曲源' }),
@@ -6415,7 +6422,7 @@ function renderSourceForm() {
   // v0.22.5：#src-empty 空态提示整行已删（未选中时右栏留白，与 v0.22.1 空态整块隐藏同口径）；no-selection class 继续控制动作显隐。
   // v0.14.9：收起（未选中任何曲源）时右栏动作一并隐藏，避免留下无目标的按钮。
   const infoBlock = $('src-info-block');
-  if (infoBlock) infoBlock.classList.toggle('no-selection', !s && !builtin);
+  if (infoBlock) { infoBlock.classList.remove('creating'); infoBlock.classList.toggle('no-selection', !s && !builtin); }
   // 每次都先复位，保证从内置项切回真实曲源时表单完全恢复可编辑。
   setSourceFormReadonly(false);
   if (!s && !builtin) { syncSrcBlockLayout(); srcSavedSig = ''; return; }

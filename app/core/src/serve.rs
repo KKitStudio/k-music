@@ -3720,9 +3720,18 @@ async fn sources_groups_handler(State(st): State<AppState>) -> Response {
             unspecified = unspecified.saturating_add(*n);
         }
     }
-    let groups: Vec<serde_json::Value> = sources
-        .iter()
-        .map(|s| {
+    // v0.22.16：内置「本地曲库」置首（与设置曲源列表同序）。
+    let groups: Vec<serde_json::Value> = std::iter::once(serde_json::json!({
+        "id": db::UNSPECIFIED_SOURCE,
+        "name": "本地曲库",
+        "count": unspecified,
+        "enabled": true,
+        "path": "",
+        "is_netease": false,
+        "mode": "copy",
+        "watch": false
+    }))
+        .chain(sources.iter().map(|s| {
             let n = counts
                 .iter()
                 .find(|(k, _)| k == &s.id)
@@ -3738,17 +3747,7 @@ async fn sources_groups_handler(State(st): State<AppState>) -> Response {
                 "mode": s.mode,
                 "watch": s.watch
             })
-        })
-        .chain(std::iter::once(serde_json::json!({
-            "id": db::UNSPECIFIED_SOURCE,
-            "name": "本地曲库",
-            "count": unspecified,
-            "enabled": true,
-            "path": "",
-            "is_netease": false,
-            "mode": "copy",
-            "watch": false
-        })))
+        }))
         .collect();
     axum::Json(serde_json::json!({
         "ok": true,

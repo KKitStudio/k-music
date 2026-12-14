@@ -425,6 +425,37 @@ fn refresh_existing_metadata(
     Ok(())
 }
 
+/// v0.23.17：切歌时单曲检测并按标签就地刷新。
+/// 仅当磁盘 (size, mtime) 与库内记录不一致时才 lofty 抽取 + UPDATE；
+/// 内容未变返回 Ok(false)（绝大多数切歌走此路径，零额外抽取）。
+/// 半写文件导致抽取失败时静默返回 Ok(false)，不写库、不提示，下次切歌再试。
+/// 写连接用 try_lock：导入长事务占用时跳过，本次不刷新，交给下次扫描/切歌。
+pub fn refresh_track_if_changed(
+    cfg: &Config,
+    path_s: &str,
+    db_size: i64,
+    db_mtime: Option<i64>,
+    write_conn: &Connection,
+) -> Result<bool> {
+    let path = Path::new(path_s);
+    let md = match std::fs::metadata(path) {
+        Ok(md) if md.len() > 0 => md,
+        _ => return Ok(false), // 文件不可访问/半写：交给 verify 与全量扫描，静默跳过
+    };
+    let size = md.len() as i64;
+    let mtime = metadata_mtime_secs(&md);
+    let changed = size != db_size || (mtime != 0 && db_mtime != Some(mtime));
+    if !changed {
+        return Ok(false);
+    }
+    let c = match duplicates::candidate_from_audio(cfg, path, FileMode::Scan, Origin::Scan) {
+        Ok(c) => c,
+        Err(_) => return Ok(false), // 静默跳过半写 / 探测失败
+    };
+    refresh_existing_metadata(cfg, write_conn, &c, path)?;
+    Ok(true)
+}
+
 /// 从已取得的 `Metadata` 取修改时间（秒，UNIX 纪元）。不可得返回 0（视为未缓存）。
 fn metadata_mtime_secs(md: &Metadata) -> i64 {
     use std::time::UNIX_EPOCH;

@@ -128,31 +128,31 @@ html.skin-modern .topbar {
   border-right: 0.5px solid var(--rail-line); box-shadow: none;
 }
 html.skin-modern .brand {
-  display: grid; grid-template-columns: 50px minmax(0, 1fr); grid-template-rows: 50px;
+  /* v0.23.13：右侧两行——顶行「空谷」(左) + 窗口三键(右)，底行版本号；图标跨两行贴顶。 */
+  display: grid; grid-template-columns: 50px minmax(0, 1fr); grid-template-rows: 28px 22px;
   column-gap: 10px; row-gap: 0; align-items: center; flex: none;
   font-family: var(--font-brand);
   font-size: 14px; font-weight: 650; letter-spacing: .02em;
   white-space: nowrap; padding: 0;
 }
-/* v0.23.8：恢复 v0.23.6 的 50×50 蓝色 K 方块（取 app 图标 K+飘带、去 music 字标），
-   置于「空谷」左侧；同时把「空谷」上提到窗口三键同一行，头部仍 72px。
-   -webkit-mask 显式清掉 base.css 的 22px 音符底。 */
-html.skin-modern .brand::before {
-  content: ""; grid-column: 1; grid-row: 1;
-  align-self: center; width: 50px; height: 50px; border-radius: 8px;
-  background-color: var(--primary);
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'><text x='512' y='610' text-anchor='middle' font-family='Segoe Script,Segoe Print,cursive' font-weight='700' font-size='520' fill='white'>K</text><path d='M150 760 C300 816,430 742,560 774 C690 806,800 790,892 720' fill='none' stroke='white' stroke-width='18' stroke-linecap='round' opacity='0.9'/></svg>");
-  background-position: center; background-size: 40px 40px; background-repeat: no-repeat;
-  -webkit-mask: none; mask: none;
+/* v0.23.11：rail 品牌图标改「山水听音」内联 SVG——同一图形直接绑 --primary / --rail-base，
+   随主题色即时变化；base.css 的 22px 音符伪元素一并清空，50×50 与 grid 第 1 列布局不变。 */
+html.skin-modern .brand::before { content: none; }
+html.skin-modern .brand-icon {
+  grid-column: 1; grid-row: 1 / 3; align-self: start;
+  display: block; width: 50px; height: 50px; border-radius: 8px; overflow: hidden;
+  line-height: 0;
 }
+html.skin-modern .brand-icon > svg { display: block; width: 100%; height: 100%; }
 html.skin-modern .brand-name {
-  /* v0.23.10：「空谷」下沿贴齐蓝色方块底；三键仍贴顶，形成对角错落。 */
-  grid-column: 2; grid-row: 1; justify-self: start; align-self: end;
+  /* v0.23.14：顶行左对齐，但整体下移 8px——空谷中心 30px 接近图标中心 37px，
+     与三键（仍贴顶）形成轻微错落，不再吊在图标顶。 */
+  grid-column: 2; grid-row: 1; justify-self: start; align-self: start; margin-top: 8px;
   display: flex; align-items: baseline; gap: 5px;
   font-family: var(--font-brand); font-size: 14px; font-weight: 650; letter-spacing: .02em;
 }
 /* v0.23.6：主界面常驻只显示「空谷」；完整品牌名改为悬停 / 键盘聚焦气泡。 */
-html.skin-modern .brand-cn { font-size: 18px; font-weight: 650; line-height: 1; }
+html.skin-modern .brand-cn { font-size: 20px; font-weight: 400; line-height: 1; }
 html.skin-modern .brand-cn::after {
   top: calc(100% + 8px); bottom: auto; left: 0;
   background: var(--rail-base); color: var(--rail-text);
@@ -166,13 +166,15 @@ html.skin-modern .brand-cn:hover::after, html.skin-modern .brand-cn:focus-visibl
 /* #34：品牌区第二行改为编译期版本号（core.js 由 /api/status 的 app_version 写入），
    删除原来的英文副标题；经典皮肤下 .brand-version 隐藏。 */
 html.skin-modern .brand-version {
+  /* v0.23.13：版本号从 .actions 移回品牌区底行，贴图标底、左对齐。 */
   display: block; /* 覆盖 classic.css 的 .brand-version{display:none} */
+  grid-column: 2; grid-row: 2; justify-self: start; align-self: end;
   font-family: var(--font-text);
   font-size: 10px; font-weight: 400; letter-spacing: .14em;
   color: var(--rail-muted); white-space: nowrap;
   background: transparent; border: 0; padding: 0; cursor: pointer;
 }
-/* v0.23.6：左下版本号可点击直达设置→关于页。 */
+/* v0.23.13：品牌区版本号可点击直达设置→关于页。 */
 html.skin-modern .brand-version:hover { color: var(--primary); text-decoration: underline; }
 html.skin-modern .brand-version:focus-visible { outline: 0.5px solid var(--primary); outline-offset: 2px; }
 html.skin-modern .library-name {
@@ -289,7 +291,6 @@ html.skin-modern .nav-history-btn:not(:disabled):hover {
 html.skin-modern .nav-history-menu {
   position: absolute; top: 40px; right: 0; min-width: 180px; max-width: 240px;
 }
-html.skin-modern .actions .brand-version { align-self: center; }
 html.skin-modern .topbar-search #search {
   height: 34px; border-radius: var(--radius) 0 0 var(--radius); font-size: 12px;
   background: var(--surface-2); color: var(--text);
@@ -389,48 +390,32 @@ html.skin-modern #albums-pane.album-wall.album-picked .pl-main {
 html.skin-modern #albums-pane.album-wall .pane-handle,
 html.skin-modern #albums-pane.album-wall .pane-resizer { display: none; }
 
-/* ---------- 窄屏收窄 rail，保证表格可用宽度 ---------- */
-@media (max-width: 1100px) {
-  html.skin-modern {
-    --rail-w: 196px;
-  }
-}
-@media (max-width: 860px) {
-  html.skin-modern {
-    --rail-w: 168px; --rail-head-h: 64px;
-  }
-  html.skin-modern .layout { padding: 0; gap: 0; }
-}
+/* v0.23.14：rail 尺寸固定——宽度恒 236px / 头部恒 72px，不随窗口宽窄断点变化，
+   避免拉伸时图标 / 空谷 / 版本号 / 三键 reposition 跳动。 */
 
 /* ---------- v0.12.3：自绘窗口控制条移到 rail 顶部右侧 ---------- */
 /* .win-controls 是 body 的直接子元素（不在 .topbar 内），故用 fixed 相对视口定位：
    rail 左边界恒为 0，left = rail-w - 82 使三键右端留 12px。classic 保持右上角 1:1。 */
 html.skin-modern .win-controls {
-  /* v0.21.6：三枚窗口键上沿与「空谷 · K music」文字上沿（实测 y=22px）对齐，不再高出一行。
-     本行高度 24px、按钮垂直居中：常规 22px 按钮需 top=21，窄屏 18px 按钮需 top=19。 */
+  /* v0.23.14：三键固定在品牌顶行右端，与「空谷」上沿对齐；本行高度 22px。 */
   position: static; height: 22px; padding: 0; gap: 2px;
   color: var(--rail-text); justify-self: end;
-  /* v0.23.9：三键上沿与蓝色方块 /「空谷」上沿对齐；显式占第 1 行第 2 列右端。
-     align-items:start 覆盖基础层 center——窄屏 18px 键否则在 22px 容器里居中，比容器顶低 2px。 */
+  /* v0.23.9 / v0.23.14：显式占第 1 行第 2 列右端；align-items:start 覆盖基础层 center，避免容器居中造成上下偏移。 */
   grid-column: 2; grid-row: 1; align-self: start; align-items: start;
-  /* v0.21.16 / v0.21.17：窗口拉伸跨断点时 --rail-w 跳变，给 left/top 加过渡避免三键瞬移；
-     v0.21.17 延至 250ms 并补 width（窄屏 .win-btn 22→18px 也平滑）。250ms 是 AH9 合法档，
+  /* v0.21.16 / v0.23.14：保留 left/top/width 250ms 过渡以平滑偶发布局变化（AH9 合法档）；
+     rail 宽度与三键尺寸已固定，窗口拉伸时不再触发跨断点尺寸跳变。
      ease-out 由上方全局规则统一提供。 */
   transition: left 250ms, top 250ms, width 250ms;
 }
 html.skin-modern .win-btn {
   width: 22px; height: 22px; font-size: 12px; border-radius: var(--radius-sm);
   color: var(--rail-muted); opacity: 1;
-  /* v0.21.17：窄屏 22→18px 时按钮尺寸也平滑缩放，250ms 走三档。 */
+  /* v0.21.17 / v0.23.14：保留尺寸过渡；三键当前恒为 22px，不再窄屏缩放。 */
   transition: width 250ms, height 250ms;
 }
 html.skin-modern .win-btn:hover { background: var(--rail-hover); color: var(--rail-text); }
 html.skin-modern .win-btn.win-close:hover { background: var(--danger, #e54d2e); color: #fcfcfc; }
-/* 必须写在基础规则之后，否则同特异性声明会被后面的覆盖（CSS 级联顺序）。
-   真机硬下限 1280（CSS 视口约 1250）不命中；这里只守护 demo 的 1080/900 尺寸。 */
-@media (max-width: 1100px) {
-  html.skin-modern .win-btn { width: 18px; height: 18px; font-size: 10px; }
-}
+/* v0.23.14：三键尺寸固定 22px，不再随窄屏断点缩到 18px（消除拉伸跳变）。 */
 /* 原型：「共 N 首」在列表筛选条右端，小字弱化；刷新按钮紧随其后。 */
 html.skin-modern #track-filter-bar .track-count {
   margin-left: auto; background: transparent; padding: 0 4px;

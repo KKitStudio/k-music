@@ -1,16 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- K music v5 蓝色版（正式应用图标）：v4 蓝底基础上文字上移、底部飘带加粗加深；保留低饱和蓝底与「K music」字标+飘带构图 -->
-  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#D5E1F2"/><stop offset="1" stop-color="#B9CCE8"/>
-  </linearGradient></defs>
-  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#bg)"/>
-  <text x="496" y="496" text-anchor="middle"
-        font-family="'Segoe Script', 'Segoe Print', cursive" font-weight="700" fill="#324A6E">
-    <tspan font-size="269">K</tspan><tspan font-size="192" dx="36">music</tspan>
-  </text>
-  <g fill="none" stroke="#324A6E" stroke-linecap="round">
-    <path d="M 150 733 C 300 789, 430 715, 560 747 C 690 779, 800 763, 892 693"
-          stroke-width="14" opacity="0.78"/>
-    <path d="M 892 693 C 900 687, 906 683, 910 675" stroke-width="12" opacity="0.70"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">山水听音 · 蓝色主题（默认）</title>
+  <desc id="desc">默认蓝色主题色的写意山水图标，适配深色 rail。</desc>
+  <rect width="512" height="512" rx="112" fill="#E6F4FE"/>
+  <circle cx="356" cy="145" r="42" fill="#0090FF" opacity=".78"/>
+  <path d="M48 323c43-41 74-81 117-65 38 15 53-27 90-38 34-9 48 38 86 47s67-16 123 35v128H48Z" fill="#8EC8F6" opacity=".9"/>
+  <path d="M48 347c54-27 79-63 117-51s37 58 77 64c40 7 55-58 96-69 46-13 73 33 126 51v102H48Z" fill="#394A43"/>
+  <path d="M112 386c49-24 82-8 126 3s94-23 157-1" fill="none" stroke="#0090FF" stroke-linecap="round" stroke-width="15" opacity=".78"/>
+  <path d="M174 416c48-16 100 8 151-5" fill="none" stroke="#F0F7FC" stroke-linecap="round" stroke-width="8"/>
 </svg>

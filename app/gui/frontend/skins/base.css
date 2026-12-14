@@ -2498,8 +2498,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
+/* v0.23.9：去掉 cursor:help（问号指针已过时且打断阅读），提示由气泡本身 + hover 文字变色表达；
+   保留 position:relative 供 ::after 气泡定位；提示仍可键盘聚焦，aria-describedby / role=tooltip 不变。 */
 .src-tip {
-  position: relative; cursor: help;
+  position: relative;
 }
 .src-tip:hover, .src-tip:focus-visible { color: var(--primary); }
 .src-tip::after {

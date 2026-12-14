@@ -146,8 +146,8 @@ html.skin-modern .brand::before {
   -webkit-mask: none; mask: none;
 }
 html.skin-modern .brand-name {
-  /* v0.23.9：上沿贴齐蓝色方块顶（主流标题栏做法），不再在 50px 行里垂直居中。 */
-  grid-column: 2; grid-row: 1; justify-self: start; align-self: start;
+  /* v0.23.10：「空谷」下沿贴齐蓝色方块底；三键仍贴顶，形成对角错落。 */
+  grid-column: 2; grid-row: 1; justify-self: start; align-self: end;
   display: flex; align-items: baseline; gap: 5px;
   font-family: var(--font-brand); font-size: 14px; font-weight: 650; letter-spacing: .02em;
 }
@@ -157,6 +157,9 @@ html.skin-modern .brand-cn::after {
   top: calc(100% + 8px); bottom: auto; left: 0;
   background: var(--rail-base); color: var(--rail-text);
   border: 0.5px solid var(--rail-line);
+  /* v0.23.10：气泡用正文栈（否则继承品牌手写体，中文回退后比 "K music" 显小）；
+     气泡下移会盖住搜索框上半，属瞬时悬停态，接受覆盖。 */
+  font-family: var(--font-text);
 }
 html.skin-modern .brand-cn::after, html.skin-modern .brand-cn:focus::after { opacity: 0; }
 html.skin-modern .brand-cn:hover::after, html.skin-modern .brand-cn:focus-visible::after { opacity: 1; }

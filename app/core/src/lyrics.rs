@@ -128,23 +128,43 @@ pub fn extract_embedded(path: &Path) -> Option<String> {
     embedded_via_lofty(path)
 }
 
+/// 判断标签项是否为歌词键。
+///
+/// lofty 0.21 起把 Vorbis Comment 的 `LYRICS` / ID3v2 的 `USLT` 归一化为已知键
+/// `ItemKey::Lyrics`，不再落在 `ItemKey::Unknown`；未收录的别名（如
+/// `UNSYNCEDLYRICS`）仍保留为 `Unknown`。两条路径都要认，否则标准 `LYRICS` 漏读。
+fn is_lyrics_key(key: &ItemKey) -> bool {
+    match key {
+        ItemKey::Lyrics => true,
+        ItemKey::Unknown(k) => matches!(
+            k.to_ascii_uppercase().as_str(),
+            "LYRICS" | "UNSYNCEDLYRICS" | "LYRIC" | "LYRICSUSLT" | "UNSYNCEDLYRIC"
+        ),
+        _ => false,
+    }
+}
+
+/// 从一组标签项中取第一段非空歌词文本。
+fn lyrics_text_from_items<'a>(items: impl Iterator<Item = &'a lofty::tag::TagItem>) -> Option<String> {
+    for item in items {
+        if !is_lyrics_key(item.key()) {
+            continue;
+        }
+        let Some(text) = item.value().text() else { continue };
+        let t = text.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    None
+}
+
 /// 经 lofty 通用标签读取内嵌歌词（Vorbis Comment 的 LYRICS 类键）。
 fn embedded_via_lofty(path: &Path) -> Option<String> {
     let tagged = Probe::open(path).ok()?.read().ok()?;
     for tag in tagged.tags() {
-        for item in tag.items() {
-            let ItemKey::Unknown(k) = item.key() else { continue };
-            if !matches!(
-                k.to_ascii_uppercase().as_str(),
-                "LYRICS" | "UNSYNCEDLYRICS" | "LYRIC" | "LYRICSUSLT" | "UNSYNCEDLYRIC"
-            ) {
-                continue;
-            }
-            let Some(text) = item.value().text() else { continue };
-            let t = text.trim();
-            if !t.is_empty() {
-                return Some(t.to_string());
-            }
+        if let Some(text) = lyrics_text_from_items(tag.items()) {
+            return Some(text);
         }
     }
     None
@@ -424,6 +444,35 @@ mod tests {
         tag.extend_from_slice(&body);
 
         assert_eq!(parse_id3v2_uslt(&tag).as_deref(), Some("你好世界"));
+    }
+
+    #[test]
+    fn lyrics_keys_cover_known_and_unknown_forms() {
+        use lofty::tag::TagType;
+        // lofty 0.21 起把 Vorbis 的 `LYRICS` 归一化成已知键，属本次漏读根因。
+        let known = ItemKey::from_key(TagType::VorbisComments, "LYRICS");
+        assert!(matches!(known, ItemKey::Lyrics));
+        assert!(is_lyrics_key(&known));
+        // 未被 lofty 收录的别名仍走 Unknown，继续命中。
+        for alias in ["UNSYNCEDLYRICS", "LYRIC", "LYRICSUSLT", "UNSYNCEDLYRIC"] {
+            let k = ItemKey::from_key(TagType::VorbisComments, alias);
+            assert!(matches!(k, ItemKey::Unknown(_)), "{alias} 应为 Unknown");
+            assert!(is_lyrics_key(&k), "{alias} 应命中");
+        }
+        // 非歌词键不得命中。
+        assert!(!is_lyrics_key(&ItemKey::from_key(TagType::VorbisComments, "TITLE")));
+    }
+
+    #[test]
+    fn embedded_vorbis_lyrics_item_is_extracted() {
+        use lofty::prelude::*;
+        use lofty::tag::{ItemValue, Tag, TagItem, TagType};
+        // 构造 Vorbis Comment：已知 LYRICS 键（lofty 归一化形态）+ 一个无关键。
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.push(TagItem::new(ItemKey::Lyrics, ItemValue::Text("[00:01.00]hi".into())));
+        tag.push(TagItem::new(ItemKey::TrackTitle, ItemValue::Text("song".into())));
+        let text = lyrics_text_from_items(tag.items()).expect("应提取到内嵌歌词");
+        assert_eq!(text, "[00:01.00]hi");
     }
 
     #[test]

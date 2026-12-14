@@ -786,6 +786,24 @@ pub fn lookup_path_by_local_id(conn: &Connection, local_id: i64) -> Result<Optio
     Ok(p)
 }
 
+/// v0.23.17：取单曲增量门控所需的 (路径, 大小, 修改时间秒)。
+/// 供切歌自动刷新按 local_id 比对磁盘与库内记录；无记录返回 None。
+pub fn lookup_track_stat_by_local_id(
+    conn: &Connection,
+    local_id: i64,
+) -> Result<Option<(String, i64, Option<i64>)>> {
+    let row: Option<(String, i64, Option<i64>)> = conn
+        .query_row(
+            "SELECT file_path, file_size, file_mtime FROM download_records
+             WHERE local_id=?1 AND status='downloaded' AND file_path IS NOT NULL
+             ORDER BY local_id DESC LIMIT 1",
+            params![local_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(row)
+}
+
 /// 取某曲目的元数据（供详情面板），按 local_id 检索。
 pub fn get_track_by_local_id(conn: &Connection, local_id: i64) -> Result<Option<TrackView>> {
     let opt: Option<TrackView> = conn

@@ -561,6 +561,7 @@ fn build_router(
         .route("/api/window/control", post(window_control_handler))
         .route("/api/tracks/:id/favorite", post(track_favorite_handler))
         .route("/api/tracks/:id/verify", post(track_verify_handler))
+        .route("/api/tracks/:id/refresh", post(track_refresh_handler))
         .route("/api/tracks/delete", post(track_delete_handler))
         .route("/api/tracks/reveal", post(track_reveal_handler))
         .route("/api/track/:id", get(track_handler))
@@ -798,6 +799,7 @@ fn build_eq_jobs(st: &AppState, only_identity: Option<&str>) -> (Vec<crate::eq_f
             file_path: path,
             duration_secs: t.duration_ms.map(|ms| (ms.max(0) / 1000) as u64),
             display: format!("{} - {}", artist, t.name),
+            format_hint: t.format.clone(),
         });
     }
     (jobs, skipped)
@@ -841,7 +843,11 @@ fn spawn_eq_analysis_worker(st: AppState) {
                 if !write_queue.is_current(generation) {
                     return EqAnalysisWorkerOutcome::Stale;
                 }
-                match crate::eq_features::analyze_representative_segments(&job.file_path, job.duration_secs) {
+                match crate::eq_features::analyze_representative_segments(
+                    &job.file_path,
+                    job.duration_secs,
+                    job.format_hint.as_deref(),
+                ) {
                     Ok(feature) => match crate::eq_features::write_feature(&root, &job.identity, &feature) {
                         Ok(()) => EqAnalysisWorkerOutcome::Done,
                         Err(e) => EqAnalysisWorkerOutcome::Failed(e.to_string()),
@@ -1401,6 +1407,90 @@ async fn track_verify_handler(
             .into_response(),
         Err(e) => err_json(&e.to_string()),
     }
+}
+
+/// v0.23.17：切歌时单曲检测 + 就地刷新元数据。
+/// 磁盘 (size,mtime) 与库内一致 → 零操作返回 changed=false；
+/// 变了 → lofty 重抽并 UPDATE，返回刷新后的 track；抽取失败静默跳过。
+/// 若歌手/歌名/时长（EQ identity）变化，删旧特征文件并入队重算，避免一直用兜底曲线。
+async fn track_refresh_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Response {
+    if id <= 0 {
+        return err_json("local_id 无效");
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    let cfg_in = cfg.clone();
+    let read_conn = st.read_conn.clone();
+    let write_conn = st.conn.clone();
+    let res = blocking(move || -> crate::Result<(bool, Option<db::TrackView>, String, String)> {
+        // 阶段1：读 stat 与旧 identity，随即释放读锁。
+        let (path_s, db_size, db_mtime, old_identity) = {
+            let rc = read_conn.lock().unwrap();
+            let stat = db::lookup_track_stat_by_local_id(&rc, id)?;
+            let old = db::get_track_by_local_id(&rc, id)?;
+            let identity = old
+                .as_ref()
+                .map(|t| crate::eq_features::identity_hash(t.artist.as_deref().unwrap_or(""), &t.name, t.duration_ms))
+                .unwrap_or_default();
+            match stat {
+                Some((p, sz, mt)) => (Some(p), Some(sz), mt, identity),
+                None => (None, None, None, identity),
+            }
+        };
+        let (path_s, db_size) = match (path_s, db_size) {
+            (Some(p), Some(s)) => (p, s),
+            _ => return Ok((false, None, String::new(), String::new())),
+        };
+        // 阶段2：try_lock 写连接刷新（导入长事务占用则本次跳过）。
+        let changed = if let Ok(wc) = write_conn.try_lock() {
+            library::refresh_track_if_changed(&cfg_in, &path_s, db_size, db_mtime, &wc)?
+        } else {
+            false
+        };
+        // 阶段3：回读最新 view 与新 identity。
+        let (new_view, new_identity) = {
+            let rc = read_conn.lock().unwrap();
+            let nv = db::get_track_by_local_id(&rc, id)?;
+            let ni = nv
+                .as_ref()
+                .map(|t| crate::eq_features::identity_hash(t.artist.as_deref().unwrap_or(""), &t.name, t.duration_ms))
+                .unwrap_or_default();
+            (nv, ni)
+        };
+        Ok((changed, new_view, old_identity, new_identity))
+    })
+    .await;
+    let (changed, view, old_identity, new_identity) = match res {
+        Ok(v) => v,
+        Err(e) => return err_json(&e.to_string()),
+    };
+    // EQ identity 变化：删旧特征 + 插队重算（无感后台）。
+    if changed && !old_identity.is_empty() && old_identity != new_identity {
+        let dir = cfg.paths.download_root.join(".mt").join("eq-features");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.file_stem().and_then(|s| s.to_str()) == Some(old_identity.as_str())
+                    && p.extension().and_then(|e| e.to_str()).map_or(false, |e| e == "bin" || e == "failed")
+                {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let (jobs, _) = build_eq_jobs(&st, Some(&new_identity));
+        if !jobs.is_empty() {
+            st.eq_analysis.enqueue(jobs, true);
+        }
+    }
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "id": id,
+        "changed": changed,
+        "track": view,
+    }))
+    .into_response()
 }
 
 /// 切换某曲目的收藏标记（按 local_id，路径参数）。只写 download_records.favorite。

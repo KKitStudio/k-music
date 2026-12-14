@@ -98,7 +98,24 @@
 <body>
   <header class="topbar">
     <div class="brand">
+      <span class="brand-icon" role="img" aria-label="山水听音">
+        <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+          <style>
+            .bi-paper  { fill: color-mix(in srgb, var(--primary, #0090ff) 8%, #F7F1E3); stroke: var(--rail-base, #222222); stroke-width: 6; }
+            .bi-accent { fill: var(--primary, #0090ff); }
+            .bi-soft   { fill: color-mix(in srgb, var(--primary, #0090ff) 48%, #F7F1E3); }
+            .bi-stream { stroke: var(--primary, #0090ff); }
+          </style>
+          <rect class="bi-paper" x="3" y="3" width="506" height="506" rx="112"/>
+          <circle class="bi-accent" cx="356" cy="145" r="42" opacity=".78"/>
+          <path class="bi-soft" d="M48 323c43-41 74-81 117-65 38 15 53-27 90-38 34-9 48 38 86 47s67-16 123 35v128H48Z" opacity=".9"/>
+          <path d="M48 347c54-27 79-63 117-51s37 58 77 64c40 7 55-58 96-69 46-13 73 33 126 51v102H48Z" fill="#394A43"/>
+          <path class="bi-stream" d="M112 386c49-24 82-8 126 3s94-23 157-1" fill="none" stroke-linecap="round" stroke-width="15" opacity=".78"/>
+          <path d="M174 416c48-16 100 8 151-5" fill="none" stroke="#F7F1E8" stroke-linecap="round" stroke-width="8"/>
+        </svg>
+      </span>
       <span class="brand-name"><span class="brand-cn src-tip" data-tip="空谷 · K music" tabindex="0" aria-describedby="brand-tip-desc">空谷</span><span class="tip-sr" id="brand-tip-desc" role="tooltip">空谷 · K music</span></span>
+      <button type="button" class="brand-version" id="brand-version" title="查看关于页" aria-label="查看关于页"></button>
       <div class="win-controls" id="win-controls">
         <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">─</button>
         <button id="win-maximize" class="win-btn" type="button" aria-label="最大化 / 还原" title="最大化 / 还原">□</button>
@@ -130,7 +147,6 @@
       <div class="status-text" id="status-text">加载中…</div>
     </div>
     <div class="actions">
-      <button type="button" class="brand-version" id="brand-version" title="查看关于页" aria-label="查看关于页"></button>
       <button id="btn-rescan" class="md-btn icon-btn" type="button" title="重新扫描曲库" aria-label="重新扫描曲库">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
       </button>

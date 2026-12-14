@@ -131,6 +131,8 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 /* #34：版本号徽标只在现代皮肤的左栏品牌区显示，经典顶栏保持 1:1 不加字。 */
 .brand-version { display: none; }
+/* v0.23.11：山水听音品牌图标只在现代皮肤启用；经典顶栏继续用原音符伪元素。 */
+.brand-icon { display: none; }
 .brand::before {
   content: ""; width: 22px; height: 22px; border-radius: 6px;
   background: rgba(255, 255, 255, 0.22);
@@ -716,6 +718,8 @@ body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
 .list-pane { display: flex; flex-direction: column; }
 /* v0.21.18-after：同 .pl-content，横向 overflow 收 hidden 兜底多余横条，纵向保留。 */
 .list-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+/* 窗口拉伸期间冻结滚动条占位：松手后由 resize idle 移除类，再一次性更新滚动条。 */
+html.is-resizing .list-scroll { overflow-y: hidden; }
 
 /* 歌手页歌曲表：窄窗（如 900px 最小窗口）下保底宽度，避免「艺人 / 专辑」列被省略号截断；
    容器 .pl-content 已是 overflow:auto，宽度不足时横向滚动（同下载表格的既有做法）。 */
@@ -787,6 +791,10 @@ body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: var(--np-lyric-alpha, .72); transform: none; }
 }
+/* 窗口尺寸调整期间（拖动 / 最大化 / 贴靠）统一暂停 CSS 动画，120ms idle 后由 core.js 移除 is-resizing 恢复。 */
+html.is-resizing *,
+html.is-resizing *::before,
+html.is-resizing *::after { animation-play-state: paused !important; }
 /* 当前句跑马灯：副本间隔 24px，时长/位移由 core.js 实测写入内层变量。 */
 .np-lyric.is-marquee .np-lyric-scroll {
   animation: np-lyric-marquee var(--marquee-duration, 10s) linear infinite;
@@ -2498,8 +2506,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
+/* v0.23.9：去掉 cursor:help（问号指针已过时且打断阅读），提示由气泡本身 + hover 文字变色表达；
+   保留 position:relative 供 ::after 气泡定位；提示仍可键盘聚焦，aria-describedby / role=tooltip 不变。 */
 .src-tip {
-  position: relative; cursor: help;
+  position: relative;
 }
 .src-tip:hover, .src-tip:focus-visible { color: var(--primary); }
 .src-tip::after {

@@ -754,11 +754,10 @@ pub fn candidate_from_audio(
     let meta = extract(audio)?;
     let (name, artist, album) = derive_names(audio, &meta);
     let artist = artist.unwrap_or_default();
-    let format = audio
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    // v0.23.17：format 取 lofty 探测到的真实容器（extract 已写入 meta.format），
+    // 不再盲目信文件后缀。Copy/Move 归位文件名用真实格式，避免「MP3 改名 .flac
+    // 被错标无损、还按 .flac 归位」；探测不到时 extract 已回退到扩展名。
+    let format = meta.format.clone();
     let target = if mode == FileMode::Scan {
         audio.to_path_buf()
     } else {

@@ -99,6 +99,9 @@ pub struct EqAnalysisJob {
     pub file_path: PathBuf,
     pub duration_secs: Option<u64>,
     pub display: String,
+    /// 库登记的真实容器扩展名（v0.23.17）；传给 symphonia 作 hint，
+    /// 避免错扩展名误导探测。构造处从 TrackView.format 取。
+    pub format_hint: Option<String>,
 }
 
 #[derive(Default)]
@@ -405,10 +408,20 @@ fn analyze_window(samples: &[f32], rate: u32) -> WindowStats {
 ///
 /// 顺序解码到最后一个窗口结束即停；若容器/编解码器不支持所需格式，`symphonia` 会返回错误，
 /// 调用方写失败标记并跳过，绝不影响播放。
-pub fn analyze_representative_segments(path: &Path, duration_secs: Option<u64>) -> Result<EqFeatureFile> {
+///
+/// `format_hint` 传入库登记的真实容器扩展名（如 mp3/flac）；优先用它而非路径后缀，
+/// 避免「内容 MP3 改名 .flac」时错误 hint 误导探测。为 None 时回退到路径后缀。
+pub fn analyze_representative_segments(
+    path: &Path,
+    duration_secs: Option<u64>,
+    format_hint: Option<&str>,
+) -> Result<EqFeatureFile> {
     let file = File::open(path)?;
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+    let ext = format_hint
+        .filter(|s| !s.is_empty())
+        .or_else(|| path.extension().and_then(|e| e.to_str()));
+    if let Some(ext) = ext {
         hint.with_extension(ext);
     }
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -620,6 +633,7 @@ mod tests {
             file_path: PathBuf::from("test.mp3"),
             duration_secs: Some(120),
             display: id.to_string(),
+            format_hint: Some("mp3".to_string()),
         }
     }
 
@@ -714,7 +728,7 @@ mod tests {
             bytes.extend_from_slice(&((value * 32767.0) as i16).to_le_bytes());
         }
         fs::write(&path, bytes).unwrap();
-        let feature = analyze_representative_segments(&path, Some(1)).unwrap();
+        let feature = analyze_representative_segments(&path, Some(1), None).unwrap();
         assert!(feature.rms > 0.0);
         assert!(feature.band_energy_db.iter().all(|v| v.is_finite()));
         assert!(feature.centroid > 0.0);

@@ -2194,7 +2194,22 @@ function scheduleColumnWidths() {
     document.querySelectorAll('.track-table').forEach((t) => applyColumnWidths(t));
   });
 }
-window.addEventListener('resize', scheduleColumnWidths);
+// 仅宽度变化才重排：纵向 resize 不改变列宽，避免滚动条出现/消失引发列宽反馈抖动。
+// 不加延迟，横向拉伸仍逐帧跟手。
+let lastResizeWidth = window.innerWidth;
+let resizeEndTimer = 0;
+window.addEventListener('resize', () => {
+  // 拉伸期间冻结滚动条占位，松手 120ms 后再让浏览器一次性决定，避免竖向 resize 抖动。
+  document.documentElement.classList.add('is-resizing');
+  clearTimeout(resizeEndTimer);
+  resizeEndTimer = setTimeout(() => {
+    document.documentElement.classList.remove('is-resizing');
+  }, 120);
+
+  if (window.innerWidth === lastResizeWidth) return;
+  lastResizeWidth = window.innerWidth;
+  scheduleColumnWidths();
+});
 
 // 为业务列表头挂上拖拽手柄，并应用当前列宽。
 function setupColumnResize(table) {
@@ -3060,12 +3075,22 @@ function setupNowPlayingMarquee(attempt) {
 }
 
 let npMarqueeResizeTimer = null;
+let lastPlayerMarqueeSize = null;
+function playerMarqueeSizeKey() {
+  const np = $('now-playing');
+  if (!np) return '';
+  return np.clientWidth + 'x' + Math.round(np.getBoundingClientRect().height);
+}
 window.addEventListener('resize', () => {
   clearTimeout(npMarqueeResizeTimer);
   npMarqueeResizeTimer = setTimeout(() => {
+    const sizeKey = playerMarqueeSizeKey();
+    // 播放栏尺寸被 80/64px 夹住后继续调整不重建；尺寸真变才在动画暂停期重算一次。
+    if (lastPlayerMarqueeSize !== null && sizeKey === lastPlayerMarqueeSize) return;
+    lastPlayerMarqueeSize = sizeKey;
     setupNowPlayingMarquee();
     setupNpLyricMarquee();
-  }, 120);
+  }, 100);
 });
 
 /** v0.21.24：当前句歌词超宽跑马灯。文本在内层 .np-lyric-text，副本挂在内层 .np-lyric-scroll；
@@ -3165,10 +3190,81 @@ function setNowPlayingTitle(text, id) {
   });
 })();
 
+// v0.23.17：切歌时检测单曲文件是否被三方软件原地改过（改标签/封面/歌词→size/mtime 变），
+// 变了则后端就地刷新 DB 并返回最新 track，这里完整同步到界面。非阻塞，不延迟第一声。
+// 边界：只覆盖同路径内容变动；改扩展名/改名/移动文件感知不到（旧路径 stat 失效），仍靠全量扫描。
+async function applyTrackRefresh(id, t) {
+  if (!t || !Number(t.local_id)) return;
+  const nid = Number(t.local_id);
+  // ① 6 个内存视图统一替换该曲对象字段（不换引用，避免队列/选中态失效）。
+  ['tracks', 'playlistTracks', 'albumTracks', 'artistTracks', 'favoriteTracks', 'sourceTracks'].forEach((k) => {
+    (state[k] || []).forEach((x) => {
+      if (Number(x.local_id) !== nid) return;
+      x.name = t.name; x.artist = t.artist; x.album = t.album;
+      x.format = t.format; x.sample_rate = t.sample_rate; x.bit_depth = t.bit_depth;
+      x.bitrate = t.bitrate; x.channels = t.channels; x.duration_ms = t.duration_ms;
+      x.quality_tier = t.quality_tier; x.file_size = t.file_size;
+      x.genre = t.genre; x.year = t.year; x.has_lyrics = t.has_lyrics;
+      x.unavailable = !!t.unavailable;
+    });
+  });
+  // ② 队列显示摘要同步。
+  const pmeta = state.playback && state.playback.meta;
+  if (pmeta && pmeta[nid]) {
+    pmeta[nid] = { name: t.name || '', artist: t.artist || '', genre: t.genre || '' };
+  }
+  // ③ 局部更新所有表格该曲行的文字单元格（不整表重建）。
+  // 按语义 class 定位而非列索引：四张表列结构不同，按索引会错位。
+  document.querySelectorAll('.track-table tr[data-id]').forEach((tr) => {
+    if (String(tr.dataset.id) !== String(nid)) return;
+    const nameText = tr.querySelector('.name-cell .name-text');
+    if (nameText) nameText.textContent = t.name || '';
+    const artist = tr.querySelector('.artist-text');
+    if (artist) {
+      artist.textContent = t.artist || '';
+      if (t.artist) { artist.dataset.value = t.artist; artist.removeAttribute('hidden'); }
+      else artist.setAttribute('hidden', '');
+    }
+    const album = tr.querySelector('.album-text');
+    if (album) {
+      album.textContent = t.album || '';
+      if (t.album) { album.dataset.value = t.album; album.removeAttribute('hidden'); }
+      else album.setAttribute('hidden', '');
+    }
+    const badge = tr.querySelector('.quality-badge');
+    if (badge) {
+      const label = qualityLabel(t.quality_tier);
+      if (label) { badge.textContent = label; badge.title = label; badge.removeAttribute('hidden'); }
+      else badge.setAttribute('hidden', '');
+    }
+  });
+  // ④ 正在播放栏标题（用 live 摘要，不重建歌词节点）。
+  if (state.playback && state.playback.queue[state.playback.index] === nid) {
+    const m = pmeta && pmeta[nid];
+    const npTitle = document.querySelector('#now-playing .np-title');
+    if (npTitle && m) npTitle.textContent = (m.name || ('#' + nid)) + (m.artist ? ' — ' + m.artist : '');
+    if (state.nowViewOpen) syncNowViewMeta();
+    updateMediaSessionMetadata();
+  }
+  // ⑤ 若正在歌手/专辑分组页，重新拉分组，避免老分组名残留 / 归属过期。
+  if (state.activeTab === 'albums') loadAlbums();
+  else if (state.activeTab === 'artists') loadArtists();
+}
+
+async function maybeRefreshTrackOnPlay(id) {
+  if (!Number(id)) return;
+  try {
+    const { ok, data } = await api('/api/tracks/' + Number(id) + '/refresh', { method: 'POST' });
+    if (ok && data && data.changed && data.track) await applyTrackRefresh(id, data.track);
+  } catch (_) { /* 离线 / 后端忙：静默，不影响播放 */ }
+}
+
 function playCurrent() {
   const pb = state.playback;
   const id = pb.queue[pb.index];
   if (!id) { setHint('播放列表已空'); return; }
+  // v0.23.17：所有切歌（双击 / 回车 / 上下首 / 自动推进 / 点队列）都经此，统一触发检测。
+  maybeRefreshTrackOnPlay(id);
   const m = pb.meta[id] || {};
   // v0.18.2：平坦 = 关闭，不建图、保持原生 <audio> 链路；自动套出非平坦曲线时才在手势内建图。
   if (state.eq) {
@@ -3178,8 +3274,13 @@ function playCurrent() {
   // v0.19.0：非阻塞查表；命中则覆盖兜底曲线，缺失则插队补算，不影响第一声。
   if (state.eq && state.eq.auto_by_genre) refreshEqFeatureForCurrentTrack(id);
   // v0.21.11：启动恢复已设好 src 与 pendingResumeMs 时不再重设，否则会把续播位置冲掉。
+  // v0.23.16：真正切换 audio.src（手动切歌 / 自动推进 / 失效跳过）时清掉 pendingResumeMs，
+  // 避免新曲的 loadedmetadata 误跳到上一首的续播位置；src 未变（启动恢复首次定位）则保留。
   const wantSrc = '/api/audio/' + id;
-  if (audio.src !== new URL(wantSrc, location.href).href) audio.src = wantSrc;
+  if (audio.src !== new URL(wantSrc, location.href).href) {
+    audio.src = wantSrc;
+    pendingResumeMs = 0;
+  }
   audio.play().catch(() => {});
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''), id);
   // v0.17.7：按钮 ⏸/▶ 由 audio 的 play/pause/error 事件驱动（真实状态），
@@ -3770,8 +3871,12 @@ function parseLrc(text) {
   return { timed, lines, plain: text || '' };
 }
 
+// 歌词请求序号：切歌 / 切库 / 开抽屉会并发拉歌词，只有最后一次响应可写状态与 UI。
+// v0.23.16：仿 tracksReq 的守卫模式，避免上一首的慢响应晚到覆盖新歌歌词（播放栏 / 抽屉 / 全屏层）。
+let lyricsReq = 0;
 // 拉取并渲染歌词（local_id 为空则清空）。
 async function loadLyrics(localId) {
+  const seq = ++lyricsReq;
   state.lyrics = null;
   state.lyricsIndex = -1;
   state.lyricsSource = '';
@@ -3792,6 +3897,8 @@ async function loadLyrics(localId) {
   if (nvSrc) nvSrc.textContent = '';
   if (!localId) { renderLyrics(); return; }
   const { data } = await api('/api/lyrics/' + localId);
+  // 过期响应（期间又切歌 / 切库 / 重开抽屉）直接丢弃：不改 state、不碰播放栏 / 抽屉 / 全屏层 / 来源标签。
+  if (seq !== lyricsReq) return;
   if (!data || !data.ok) { renderLyrics(); return; }
   const text = data.text || '';
   if (!text.trim()) { renderLyrics(); return; }
@@ -4261,7 +4368,7 @@ $('queue-list').addEventListener('click', (e) => {
 
 // ---------- 顶栏「重新扫描曲库」（原工具栏「扫描曲库」迁移，逻辑不变） ----------
 $('btn-rescan').addEventListener('click', async () => {
-  setHint('扫描中…');
+  setHint('更新中…');
   const { data } = await api('/api/scan', { method: 'POST' });
   const scanOk = !!(data && data.ok);
   let msg = scanOk
@@ -6366,6 +6473,18 @@ async function loadSources() {
   }
   renderSourcesList();
   renderSourceForm();
+  syncRescanButtonTitle();
+}
+
+// v0.23.17：左下「重新扫描」按钮是大更新（曲库 + 全部启用曲源），
+// 无启用曲源时只更新曲库。title/aria 按当前曲源启用状态动态，避免文案与实际不符。
+function syncRescanButtonTitle() {
+  const btn = $('btn-rescan');
+  if (!btn) return;
+  const hasEnabled = (state.sources || []).some((s) => s.enabled);
+  const label = hasEnabled ? '更新曲库和曲源' : '更新曲库';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
 }
 
 /** v0.22.16：右侧标题小字只保留失败 / 停用；运行中不再提示（用户拍板）。 */

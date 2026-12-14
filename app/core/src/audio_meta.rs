@@ -1,13 +1,19 @@
 //! 音频元数据采集（lofty，纯 Rust）。对应 docs/03 §5。
 //! 抽取采样率/位深/码率/声道/时长，并尽力提取内嵌专辑封面。
 use crate::Result;
+use lofty::file::FileType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use std::path::Path;
 
 #[derive(Debug, Clone, Default)]
 pub struct AudioMeta {
+    /// 入库登记的格式：优先取 lofty 探测到的真实容器类型（见 `real_format`），
+    /// 仅当探测不到时回退到文件扩展名。解决「MP3 内容改名 .flac 被错标无损」。
     pub format: String,
+    /// lofty 按内容探测到的真实容器类型映射的扩展名；与文件后缀可能不同。
+    /// Copy/Move 归位时用它拼目标文件名，避免沿用错误的扩展名。
+    pub real_format: Option<String>,
     pub sample_rate: Option<u32>,
     pub bit_depth: Option<u8>,
     pub bitrate: Option<u32>,
@@ -29,6 +35,29 @@ fn ext_of(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+/// 把 lofty 按内容探测到的容器类型映射为规范扩展名。
+/// FileType 无 Display，且是 `#[non_exhaustive]`，必须带 `_` 兜底；
+/// Custom（自定义 resolver）沿用调用方传入的文件后缀。
+fn file_type_ext(ft: &FileType, fallback_ext: &str) -> String {
+    let ext = match ft {
+        FileType::Aac => "aac",
+        FileType::Aiff => "aiff",
+        FileType::Ape => "ape",
+        FileType::Flac => "flac",
+        FileType::Mpeg => "mp3",
+        FileType::Mp4 => "m4a",
+        FileType::Mpc => "mpc",
+        FileType::Opus => "opus",
+        FileType::Vorbis => "ogg",
+        FileType::Speex => "spx",
+        FileType::Wav => "wav",
+        FileType::WavPack => "wv",
+        FileType::Custom(_) => fallback_ext,
+        _ => fallback_ext,
+    };
+    ext.to_ascii_lowercase()
+}
+
 /// 抽取文件音质元数据与基础标签。
 pub fn extract(path: &Path) -> Result<AudioMeta> {
     let mut meta = AudioMeta {
@@ -36,6 +65,13 @@ pub fn extract(path: &Path) -> Result<AudioMeta> {
         ..Default::default()
     };
     let tagged = Probe::open(path).map_err(|e| anyhow::anyhow!("lofty open: {e}"))?.read()?;
+    // 按内容探测真实容器类型：修正「扩展名与内容不符」导致的格式/质量档误判。
+    // 探测失败或未知容器时沿用扩展名（meta.format 初始值），保持向后兼容。
+    let detected = file_type_ext(&tagged.file_type(), &meta.format);
+    if !detected.is_empty() {
+        meta.real_format = Some(detected.clone());
+        meta.format = detected;
+    }
     let props = tagged.properties();
     meta.sample_rate = props.sample_rate();
     meta.channels = props.channels();
@@ -132,7 +168,24 @@ pub fn quality_tier_from_parts(
 
 #[cfg(test)]
 mod tests {
+    use super::file_type_ext;
     use super::quality_tier_from_parts as tier;
+    use lofty::file::FileType;
+
+    #[test]
+    fn file_type_maps_to_canonical_extension() {
+        assert_eq!(file_type_ext(&FileType::Mpeg, "flac"), "mp3");
+        assert_eq!(file_type_ext(&FileType::Flac, "mp3"), "flac");
+        assert_eq!(file_type_ext(&FileType::Mp4, "aac"), "m4a");
+        assert_eq!(file_type_ext(&FileType::Vorbis, "mp3"), "ogg");
+        assert_eq!(file_type_ext(&FileType::Opus, "ogg"), "opus");
+        assert_eq!(file_type_ext(&FileType::Wav, "flac"), "wav");
+        assert_eq!(file_type_ext(&FileType::WavPack, "wav"), "wv");
+        assert_eq!(file_type_ext(&FileType::Aiff, "wav"), "aiff");
+        // Custom / 未知回退到传入后缀，不凭空造扩展名。
+        assert_eq!(file_type_ext(&FileType::Custom("wat"), "xyz"), "xyz");
+        assert_eq!(file_type_ext(&FileType::Mpeg, ""), "mp3");
+    }
 
     #[test]
     fn quality_tier_uses_strict_hires_and_lossless_containers() {

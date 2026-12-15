@@ -72,16 +72,31 @@
     'progress.done': '已完成',
     'progress.conn_error': '连接异常，进度刷新暂不可用',
     'progress.stopped_keep': '已停止，保留已入库',
-    // v0.24.0：拖动外部歌曲文件进主界面歌曲列表。
-    'drop.importing': '正在导入拖入的文件…',
+    // v0.24.0：拖动外部歌曲文件进主界面歌曲列表（弱提示信息量增强，同轮收尾）。
+    'drop.importing': '正在导入「{name}」…',
+    'drop.importing_folder': '正在导入文件夹「{name}」…',
+    'drop.importing_many': '正在导入 {n} 项：{names}…',
     'drop.done': '拖入完成：{detail}',
-    'drop.none': '拖入完成：未导入可播放的歌曲',
+    'drop.none': '未导入可播放歌曲：{reason}',
     'drop.imported': '入库 {n} 首',
     'drop.upgraded': '升级 {n} 首',
-    'drop.skipped': '跳过 {n} 首',
+    'drop.skipped': '跳过 {n} 首（{detail}）',
+    'drop.skip_existing': '已存在 {n}',
+    'drop.skip_lower': '品质低 {n}',
+    'drop.skip_intra': '同源选优 {n}',
+    'drop.held': '挂起 {n} 首待决策',
+    'drop.failed_count': '失败 {n} 首',
+    'drop.filtered': '过滤 {n} 首',
     'drop.ncm_skip': '跳过 {n} 个加密文件',
     'drop.ncm_no_plugin': '未安装转换插件，跳过 {n} 个 .ncm（原文件保留）',
-    'drop.failed': '拖入导入失败'
+    'drop.detail': '明细：{items}',
+    'drop.playing_new': '正在播放《{name}》（新入库）',
+    'drop.playing_existing': '正在播放《{name}》（库内版本）',
+    'drop.none_ncm_plugin': '{n} 个 .ncm 需转换插件（未安装），原文件保留',
+    'drop.none_filtered': '{n} 首未通过大小/时长筛选',
+    'drop.none_noaudio': '所拖文件均非支持的音频/歌词格式',
+    'drop.none_allfailed': '{n} 个文件导入失败',
+    'drop.failed': '拖入导入失败：{reason}'
   };
   var K = root.KQK = root.KQK || {};
   K.LANG = K.LANG || {};

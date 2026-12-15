@@ -8759,16 +8759,36 @@ function setDropHighlight(on) {
   if (el) el.classList.toggle('is-drop-target', !!on);
 }
 
-/** 刷新曲库列表后，按 local_id 找到曲目并播放（拖入即播放）。 */
+/** 刷新曲库列表后，按 local_id 找到曲目并播放（拖入即播放）。返回被播放曲名（供提示用）。 */
 async function playDroppedTrack(localId) {
-  if (localId == null) return false;
+  if (localId == null) return null;
   let t = (state.tracks || []).find((x) => String(x.local_id) === String(localId));
   if (!t) {
     const { ok, data } = await api('/api/track/' + localId);
     if (ok && data && data.track) t = data.track;
   }
-  if (!t) return false;
-  try { playTrack(t, 'library'); return true; } catch (e) { return false; }
+  if (!t) return null;
+  try { playTrack(t, 'library'); return t.name || ''; } catch (e) { return null; }
+}
+
+/** 从拖入路径里取显示名（最后一段）；文件与文件夹都用 basename，符合 Tauri payload 语义。 */
+function dropEntryName(p) {
+  const s = String(p || '').replace(/\\/g, '/');
+  return s.split('/').filter(Boolean).pop() || s;
+}
+
+/** 「正在导入…」提示：单文件显示文件名、单文件夹显示文件夹名、多项显示数量 + 前两项名。 */
+function importingMessage(list) {
+  if (list.length === 1) {
+    const name = dropEntryName(list[0]);
+    const ext = (String(list[0]).split('.').pop() || '').toLowerCase();
+    const isFile = ['flac', 'mp3', 'wav', 'wma', 'aac', 'm4a', 'ogg', 'oga', 'opus', 'ape', 'alac', 'aiff', 'aif', 'wv', 'lrc', 'ncm'].includes(ext);
+    return isFile
+      ? t('drop.importing', { name, _fallback: `正在导入「${name}」…` })
+      : t('drop.importing_folder', { name, _fallback: `正在导入文件夹「${name}」…` });
+  }
+  const names = list.slice(0, 2).map(dropEntryName).join('、');
+  return t('drop.importing_many', { n: list.length, names, _fallback: `正在导入 ${list.length} 项：${names}…` });
 }
 
 /** 拖入导入完成：刷新列表 / 曲源分组，按 outcome 联动播放与弱提示。 */
@@ -8783,23 +8803,72 @@ async function applyDropResult(data) {
   const fallback = outcomes.find((o) =>
     ['skipped', 'lower', 'intra'].includes(o.status) && o.local_id != null);
   const target = playable || fallback;
-  if (target) await playDroppedTrack(target.local_id);
+  const playedName = target ? (await playDroppedTrack(target.local_id)) : null;
 
-  // 弱提示汇总（永远给出，即使无可播放曲目）。
-  const ncmSkipped = outcomes.filter((o) => o.status === 'ncm_skipped');
+  // 弱提示汇总（永远给出，即使无可播放曲目）：细分原因 + 明细（≤3）+ 播放声明。
+  const byStatus = {};
+  outcomes.forEach((o) => { byStatus[o.status] = (byStatus[o.status] || 0) + 1; });
+  const ncmSkipped = byStatus.ncm_skipped || 0;
   const parts = [];
   if (data.imported) parts.push(t('drop.imported', { _fallback: `入库 ${data.imported} 首`, n: data.imported }));
   if (data.upgraded) parts.push(t('drop.upgraded', { _fallback: `升级 ${data.upgraded} 首`, n: data.upgraded }));
-  if (data.skipped) parts.push(t('drop.skipped', { _fallback: `跳过 ${data.skipped} 首`, n: data.skipped }));
-  if (ncmSkipped.length) {
-    parts.push(data.ncm_ready
-      ? t('drop.ncm_skip', { _fallback: `跳过 ${ncmSkipped.length} 个加密文件`, n: ncmSkipped.length })
-      : t('drop.ncm_no_plugin', { _fallback: `未安装转换插件，跳过 ${ncmSkipped.length} 个 .ncm（原文件保留）`, n: ncmSkipped.length }));
+  // 跳过细分：曲库已存在 / 品质低 / 同源选优；NCM 加密跳过单列。
+  const skipBits = [];
+  if (byStatus.skipped) skipBits.push(t('drop.skip_existing', { _fallback: `已存在 ${byStatus.skipped}`, n: byStatus.skipped }));
+  if (byStatus.lower) skipBits.push(t('drop.skip_lower', { _fallback: `品质低 ${byStatus.lower}`, n: byStatus.lower }));
+  if (byStatus.intra) skipBits.push(t('drop.skip_intra', { _fallback: `同源选优 ${byStatus.intra}`, n: byStatus.intra }));
+  const skipTotal = (byStatus.skipped || 0) + (byStatus.lower || 0) + (byStatus.intra || 0);
+  if (skipTotal) {
+    parts.push(t('drop.skipped', { _fallback: `跳过 ${skipTotal} 首（${skipBits.join('、')}）`, n: skipTotal, detail: skipBits.join('、') }));
   }
-  const msg = parts.length
-    ? t('drop.done', { _fallback: `拖入完成：${parts.join('，')}`, detail: parts.join('，') })
-    : t('drop.none', { _fallback: '拖入完成：未导入可播放的歌曲' });
-  setHintOk(msg);
+  if (data.held) parts.push(t('drop.held', { _fallback: `挂起 ${data.held} 首待决策`, n: data.held }));
+  if (data.failed) parts.push(t('drop.failed_count', { _fallback: `失败 ${data.failed} 首`, n: data.failed }));
+  if (data.filtered) parts.push(t('drop.filtered', { _fallback: `过滤 ${data.filtered} 首`, n: data.filtered }));
+  if (ncmSkipped) {
+    parts.push(data.ncm_ready
+      ? t('drop.ncm_skip', { _fallback: `跳过 ${ncmSkipped} 个加密文件`, n: ncmSkipped })
+      : t('drop.ncm_no_plugin', { _fallback: `未安装转换插件，跳过 ${ncmSkipped} 个 .ncm（原文件保留）`, n: ncmSkipped }));
+  }
+  // 明细：取有 reason 或值得点名的 outcome，最多 3 条。
+  const detailItems = outcomes
+    .filter((o) => ['skipped', 'lower', 'intra', 'failed', 'ncm_skipped'].includes(o.status))
+    .slice(0, 3)
+    .map((o) => `${o.fname || ''}${o.reason ? '：' + o.reason : ''}`);
+  if (detailItems.length) {
+    parts.push(t('drop.detail', { _fallback: `明细：${detailItems.join('；')}`, items: detailItems.join('；') }));
+  }
+  // 播放声明：让「拖入即播放」有明确反馈（新入库 / 库内版本）。
+  if (playedName) {
+    const isNew = target && ['imported', 'upgraded', 'restored'].includes(target.status);
+    parts.push(isNew
+      ? t('drop.playing_new', { _fallback: `正在播放《${playedName}》（新入库）`, name: playedName })
+      : t('drop.playing_existing', { _fallback: `正在播放《${playedName}》（库内版本）`, name: playedName }));
+  }
+  // 是否有「实质处置」：只有入库/升级/跳过/挂起/失败/过滤才算完成；纯 ncm_skipped 属无结果。
+  const hasDisposition = !!(data.imported || data.upgraded || skipTotal || data.held || data.failed || data.filtered);
+  if (hasDisposition) {
+    setHintOk(t('drop.done', { _fallback: `拖入完成：${parts.join('｜')}`, detail: parts.join('｜') }));
+    return;
+  }
+  // 无处置结果：说明具体原因（无插件 / 未过筛选 / 全失败 / 非音频）。
+  let reason;
+  if (ncmSkipped && !data.ncm_ready) {
+    reason = t('drop.none_ncm_plugin', { _fallback: `${ncmSkipped} 个 .ncm 需转换插件（未安装），原文件保留`, n: ncmSkipped });
+  } else if (ncmSkipped) {
+    reason = t('drop.ncm_skip', { _fallback: `跳过 ${ncmSkipped} 个加密文件`, n: ncmSkipped });
+  } else if (data.filtered) {
+    reason = t('drop.none_filtered', { _fallback: `${data.filtered} 首未通过大小/时长筛选`, n: data.filtered });
+  } else if (data.failed) {
+    reason = t('drop.none_allfailed', { _fallback: `${data.failed} 个文件导入失败`, n: data.failed });
+  } else {
+    reason = t('drop.none_noaudio', { _fallback: '所拖文件均非支持的音频/歌词格式' });
+  }
+  // 无结果时也带明细（如具体哪个 .ncm 被跳过），信息更完整。
+  const noneDetail = outcomes.slice(0, 3).map((o) => `${o.fname || ''}${o.reason ? '：' + o.reason : ''}`);
+  const noneText = noneDetail.length
+    ? `${reason}｜` + t('drop.detail', { _fallback: `明细：${noneDetail.join('；')}`, items: noneDetail.join('；') })
+    : reason;
+  setHintOk(t('drop.none', { _fallback: `未导入可播放歌曲：${noneText}`, reason: noneText }));
 }
 
 /** 处理一次落点：收集路径 → POST → 联动。 */
@@ -8807,14 +8876,15 @@ async function handleFileDrop(paths) {
   setDropHighlight(false);
   const list = (paths || []).filter((p) => typeof p === 'string' && p);
   if (!list.length) return;
-  setHint(t('drop.importing', { _fallback: '正在导入拖入的文件…' }), { autoHideMs: 0 });
+  setHint(importingMessage(list), { autoHideMs: 0 });
   const { ok, data } = await api('/api/import-files', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths: list, source_id: DROP_SOURCE_ID }),
   });
   if (!ok || !data || !data.ok) {
-    setHint(t('drop.failed', { _fallback: '拖入导入失败' }));
+    const reason = (data && data.error) || '服务未响应';
+    setHint(t('drop.failed', { _fallback: `拖入导入失败：${reason}`, reason }));
     return;
   }
   await applyDropResult(data);

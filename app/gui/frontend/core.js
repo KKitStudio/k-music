@@ -4435,7 +4435,8 @@ $('btn-rescan').addEventListener('click', async () => {
   if (scanOk) {
     try {
       await loadSources();
-      const enabled = (state.sources || []).filter((s) => s.enabled);
+      // v0.24.3：与「全部更新」同口径——拖入收纳不计入可更新曲源。
+      const enabled = (state.sources || []).filter((s) => s.enabled && !isDropSource(s.id));
       if (enabled.length) {
         await updateAllEnabledSources();
         const ss = state.sourceSummary || {};
@@ -6549,7 +6550,8 @@ async function loadSources() {
 function syncRescanButtonTitle() {
   const btn = $('btn-rescan');
   if (!btn) return;
-  const hasEnabled = (state.sources || []).some((s) => s.enabled);
+  // v0.24.3：拖入收纳不参与曲源更新，不计入「有启用曲源」判定。
+  const hasEnabled = (state.sources || []).some((s) => s.enabled && !isDropSource(s.id));
   const label = hasEnabled ? '更新曲库和曲源' : '更新曲库';
   btn.title = label;
   btn.setAttribute('aria-label', label);
@@ -6557,6 +6559,8 @@ function syncRescanButtonTitle() {
 
 /** v0.22.16：右侧标题小字只保留失败 / 停用；运行中不再提示（用户拍板）。 */
 function sourceStatusInfo(s) {
+  // v0.24.3：拖入收纳不参与任何曲源更新，永不显示导入状态（含历史残留 error）。
+  if (isDropSource(s.id)) return null;
   if (s.enabled === false) return { key: 'disabled', text: t('sources.status_disabled', { _fallback: '已停用' }) };
   // v0.22.16：运行中不再单独提示（用户拍板），避免导入期间文案闪烁。
   if ((state.sourceStatus[s.id] || 'idle') === 'error') return { key: 'error', text: t('sources.status_error', { _fallback: '导入失败' }) };
@@ -6626,7 +6630,8 @@ function renderSourcesList() {
   const src = state.sources || [];
   const cSrc = $('ov-stat-sources'), cOn = $('ov-stat-enabled');
   if (cSrc) cSrc.textContent = String(src.length);
-  if (cOn) cOn.textContent = String(src.filter((s) => s.enabled).length);
+  // v0.24.3：拖入收纳不计入「启用曲源数」（它不参与任何曲源更新）。
+  if (cOn) cOn.textContent = String(src.filter((s) => s.enabled && !isDropSource(s.id)).length);
 }
 
 // ==========================================================================
@@ -6698,7 +6703,8 @@ function renderSourceSummary(settle) {
 /** 更新全部曲源：严格按列表顺序串行 await（全局只有一份 import_progress，并发会互相覆盖）。 */
 async function updateAllEnabledSources() {
   if (state.sourceUpdatingAll) return;
-  const enabled = (state.sources || []).filter((s) => s.enabled);
+  // v0.24.3：拖入收纳没有上游目录，不参与「全部更新」（后端端点本就会拒绝，前端不再发无效请求）。
+  const enabled = (state.sources || []).filter((s) => s.enabled && !isDropSource(s.id));
   state.sourceUpdatingAll = true;
   state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0, filtered: 0, intra: 0, upgraded: 0, low: 0 };
   renderSourceSummary();
@@ -7087,6 +7093,8 @@ async function importSource(id, opts) {
   const sid = id || state.sourcesCurrentId;
   // 内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
   if (sid === LOCAL_LIBRARY_ID) return { ok: false };
+  // v0.24.3：拖入收纳只能经拖放入口导入，不参与按曲源更新（含「全部更新」串行调用）。
+  if (isDropSource(sid)) return { ok: false };
   const s = state.sources.find((x) => x.id === sid);
   if (!s) return { ok: false };
   if (!s.enabled) {

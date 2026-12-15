@@ -124,7 +124,8 @@ fn spawn_boot_scan(
         let auto_sources: Vec<config::SourceEntry> = if cfg.import.auto_update_sources_on_start {
             cfg.sources
                 .iter()
-                .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
+                // v0.24.3：拖入收纳没有上游目录，不参与启动自动更新（与前端「全部更新」同口径）。
+                .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE && s.id != db::DROP_SOURCE_ID)
                 .cloned()
                 .collect()
         } else {

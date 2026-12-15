@@ -215,18 +215,19 @@
   <main class="layout">
     <nav class="sidebar" id="sidebar">
       <span class="tab-indicator" aria-hidden="true"></span>
-      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪"><span>全部</span></button>
+      <!-- v0.23.18：6 个一级 Tab 悬浮提示统一「双击播放」；aria-label 保持与可见文字一致。 -->
+      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪" title="双击播放"><span>全部</span></button>
       <!-- v0.21.0：喜爱紧随「全部曲库」，高频入口优先；无二级栏，双击整组播放。 -->
       <button class="tab-btn" id="btn-favorites" type="button" data-icon="♥"
-              title="喜爱（双击整组播放）" aria-label="喜爱">
+              title="双击播放" aria-label="喜爱">
         <span>喜爱</span><span class="fav-entry-count" id="fav-count">0</span>
       </button>
-      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰"><span>播放列表</span></button>
-      <button class="tab-btn" id="tab-albums" type="button" data-icon="◉"><span>专辑</span></button>
-      <button class="tab-btn" id="tab-artists" type="button" data-icon="♫"><span>歌手</span></button>
+      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰" title="双击播放"><span>播放列表</span></button>
+      <button class="tab-btn" id="tab-albums" type="button" data-icon="◉" title="双击播放"><span>专辑</span></button>
+      <button class="tab-btn" id="tab-artists" type="button" data-icon="♫" title="双击播放"><span>歌手</span></button>
       <!-- v0.12.7：一级 Tab「曲源」，与专辑/歌手同构的二级列表 + 三级歌曲表 -->
       <button class="tab-btn" id="tab-sources" type="button" data-icon="⇥"
-              title="曲源" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
+              title="双击播放" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
       <button class="pane-handle" id="handle-sidebar" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单">‹</button>
       <div class="pane-resizer" data-resize="sidebar" title="拖动调整一级菜单宽度"></div>
     </nav>

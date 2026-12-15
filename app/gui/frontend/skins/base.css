@@ -263,7 +263,8 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 .pp-head { display: flex; align-items: center; gap: 8px; }
 .pp-title { font-size: 14px; font-weight: 600; color: var(--text); flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pp-count { font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums; flex: none; }
+/* v0.24.2：N/M 从头部移到面板底部主行，14px 粗体、随状态点着色，与胶囊同构。 */
+.pp-count { font-size: 14px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; flex: none; }
 .pp-close {
   flex: none; width: 24px; height: 24px; line-height: 1; padding: 0;
   border: none; border-radius: 6px; cursor: pointer;
@@ -293,11 +294,6 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 @media (prefers-reduced-motion: reduce) { .pp-bar.indeterminate .pp-bar-fill { animation: none; width: 100%; } }
 
-/* v0.17.2：转换 / 导入两行分类计数（仅展示，非独立进度条） */
-.pp-split { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-soft); }
-.pp-split-item { font-variant-numeric: tabular-nums; }
-.pp-split-item b { color: var(--text); font-weight: 600; }
-
 /* v0.15.1：重组已用 / 预计剩余时间（空串不占位） */
 .pp-time {
   font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums;
@@ -305,41 +301,46 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .pp-time:empty { display: none; }
 
-/* 当前正在处理的文件 */
-.pp-current {
-  font-size: 12.5px; color: var(--text); line-height: 1.4;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  min-height: 18px;
+/* v0.24.2：动作日志三列表（歌名 / 状态 / 说明）。固定 10 行 × 20px，超出滚动。 */
+.pp-table[hidden] { display: none; }
+.pp-log-head, .pp-log-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) 60px minmax(0, 92px);
+  column-gap: 8px; align-items: center;
 }
-
-/* 动作日志 */
+.pp-log-head {
+  font-size: 11px; color: var(--text-soft); padding: 0 2px 4px;
+  border-bottom: 1px solid var(--divider);
+}
 .pp-log {
   list-style: none; margin: 0; padding: 0;
-  max-height: 168px; overflow-y: auto;
+  height: 200px; overflow-y: auto; /* 10 行 × 20px；行高 12px×1.5 + padding 1px×2 */
   font-size: 12px; line-height: 1.5;
-  border-top: 1px solid var(--divider); padding-top: 6px;
+  scrollbar-width: thin;
 }
-.pp-log-item {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
-  padding: 1px 0; color: var(--text-soft);
-}
-.pp-log-verb { flex: none; font-weight: 600; color: var(--primary); }
-.pp-log-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.pp-log-status { flex: none; }
-/* 说明消息独占一行并允许换行：NCM 工具报错、暂存原因等长文本不被裁切 */
-.pp-log-msg {
-  flex: 0 0 100%; max-width: 100%;
-  white-space: normal; overflow: visible; text-overflow: clip;
-  word-break: break-word; line-height: 1.45; color: var(--text-soft);
-}
-/* 状态着色：失败红、挂起橙、跳过灰（v0.17.3：待转换状态已删，st-pending 规则保留兼容旧快照不误伤） */
-.pp-log-item.st-failed .pp-log-status { color: #d32f2f; font-weight: 600; }
-.pp-log-item.st-pending .pp-log-status { color: var(--warn-text); font-weight: 600; }
+.pp-log:empty { display: none; }
+.pp-log-item { min-height: 20px; padding: 1px 2px; color: var(--text-soft); }
+.pp-log-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-log-name { color: var(--text); }
+.pp-log-status { font-variant-numeric: tabular-nums; font-weight: 600; }
+.pp-log-note { color: var(--text-soft); }
+/* 状态着色：失败红、挂起橙、跳过灰、入库绿、待入库/转换中主色 */
+.pp-log-item.st-failed .pp-log-status { color: #DC2626; }
+.pp-log-item.st-pending .pp-log-status { color: var(--warn-text); }
+.pp-log-item.st-held .pp-log-status { color: var(--warn-text); }
 .pp-log-item.st-skipped .pp-log-status { color: var(--text-soft); }
 .pp-log-item.st-imported .pp-log-status { color: var(--success); }
+.pp-log-item.st-converted .pp-log-status { color: var(--primary); }
+.pp-log-item.st-current .pp-log-status { color: var(--primary); }
 
-/* 底部汇总 */
-.pp-summary { font-size: 12px; color: var(--text-soft); border-top: 1px solid var(--divider); padding-top: 6px; }
+/* v0.24.2：底部两行统计——结果分布（次）+ 状态点 N/M（主，与胶囊同构） */
+.pp-summary { font-size: 12px; color: var(--text-soft); }
+.pp-summary:empty { display: none; }
+.pp-primary { display: flex; align-items: center; gap: 8px; }
+.pp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex: none; }
+.pp-primary.st-paused .pp-dot { background: #D97706; }
+.pp-primary.st-stopped .pp-dot { background: #DC2626; }
+.pp-primary.st-done .pp-dot { background: #16A34A; }
+.pp-primary.st-error .pp-dot { background: #64748B; }
 
 /* ---------- 主体布局 ---------- */
 .layout { flex: 1; display: flex; min-height: 0; gap: 12px; padding: 12px; position: relative; }
@@ -1744,7 +1745,7 @@ html.has-accent {
 }
 /* ---------- 浮层：限制高度并允许 flex 子项收缩，避免小窗口遮挡 ---------- */
 .progress-panel { max-height: calc(100vh - 36px); }
-.progress-panel .pp-log { min-height: 0; flex: 0 1 auto; }
+.progress-panel .pp-table { min-height: 0; flex: 0 1 auto; overflow: hidden; }
 .lyrics-drawer .lyrics-body { min-height: 0; }
 
 /* ---------- 小窗口适配（GUI 最小 900×600；此处覆盖更窄 / 更矮场景） ---------- */
@@ -1758,7 +1759,7 @@ html.has-accent {
   #settings-modal .settings-tab small { display: none; }
 }
 @media (max-height: 620px) {
-  .progress-panel .pp-log { max-height: 100px; }
+  .progress-panel .pp-log { height: 100px; } /* v0.24.2 矮窗口压到 5 行 */
 }
 
 /* ============================================================
@@ -2431,8 +2432,14 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .progress-pill.st-stopped .pill-dot { background: #DC2626; }
 .progress-pill.st-done .pill-dot { background: #16A34A; }
 .progress-pill.st-error .pill-dot { background: #64748B; }
-.pill-count { font-variant-numeric: tabular-nums; font-weight: 600; }
-.pill-status { color: var(--text-soft); }
+/* v0.24.2：胶囊加来源前缀，与面板主进度行同构；来源可截断防撑破胶囊。 */
+.pill-source {
+  min-width: 0; max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text);
+}
+.pill-source:empty { display: none; }
+.pill-count { font-variant-numeric: tabular-nums; font-weight: 600; flex: none; }
+.pill-status { color: var(--text-soft); flex: none; }
 @media (prefers-reduced-motion: reduce) { .progress-pill { transition: none; } }
 
 /* ============================================================

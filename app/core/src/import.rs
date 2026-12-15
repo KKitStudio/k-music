@@ -1122,8 +1122,11 @@ fn stage_ncm_audio(
         let _ = std::fs::copy(lrc, &stage.with_extension("lrc"));
     }
     let audio_out = convert_ncm(cfg, &stage)?;
-    // v0.17.4：阶段①转换成功 ≠ 已入库；用 Converted 状态避免前端误显示「已入库」。
-    tracker.log(ImportAction::Convert, fname, EntryStatus::Converted, "转换完成");
+    // v0.24.2：阶段①转换成功 ≠ 已入库；Converted 状态 + 说明写明生成的新文件名，
+    // 供进度面板三列表「说明」列展示（纯展示文案，不参与判重缓存）。
+    let out_name = fname_of(&audio_out).to_string_lossy().into_owned();
+    let convert_msg = format!("生成新文件 {}", out_name);
+    tracker.log(ImportAction::Convert, fname, EntryStatus::Converted, &convert_msg);
     // 只清理中转副本（含 sidecar 副本），原始 .ncm/.lrc 留在源曲源。
     let _ = std::fs::remove_file(&stage);
     if sidecar.is_some() {

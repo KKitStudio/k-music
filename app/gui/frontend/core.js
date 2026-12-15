@@ -460,11 +460,17 @@ const ACTION_LABELS = {
 };
 const STATUS_LABELS = {
   imported: '已入库',
-  converted: '已转换',
+  converted: '待入库',
   skipped: '已跳过',
   held: '重复挂起',
   failed: '失败',
 };
+
+// v0.24.2：说明列去掉与状态列重复的尾缀（"…，跳过"等），只留真正原因。
+function progressNote(message) {
+  if (!message) return '';
+  return String(message).replace(/[，,]\s*(跳过|已跳过|失败|入库|已入库)\s*$/, '');
+}
 
 function showProgressPanel(title, kind) {
   state.progressTitle = title || '正在处理…';
@@ -507,20 +513,12 @@ function showProgressPanel(title, kind) {
   // 复位空积压模式隐藏的子元素与进度条状态。
   const bar = panel.querySelector('.pp-bar');
   if (bar) { bar.hidden = false; bar.classList.remove('indeterminate'); }
+  const table = $('pp-table');
+  if (table) table.hidden = false;
   const log = $('pp-log');
   if (log) { log.hidden = false; log.innerHTML = ''; }
-  const cur = $('pp-current');
-  if (cur) cur.hidden = false;
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = false;
-  $('pp-current').textContent = '';
-  // v0.17.2：两行分类计数复位。
-  const split = $('pp-split');
-  if (split) split.hidden = false;
-  const convertedEl = $('pp-converted');
-  if (convertedEl) convertedEl.textContent = '0';
-  const importedEl = $('pp-imported');
-  if (importedEl) importedEl.textContent = '0';
   const timeEl = $('pp-time');
   if (timeEl) timeEl.textContent = '';
   $('pp-summary').textContent = '';
@@ -537,12 +535,10 @@ function showProgressEmpty(line) {
   $('pp-title').textContent = state.progressTitle || '处理完成';
   const bar = panel.querySelector('.pp-bar');
   if (bar) { bar.hidden = true; bar.classList.remove('indeterminate'); }
+  const table = $('pp-table');
+  if (table) table.hidden = true;
   const log = $('pp-log');
   if (log) { log.hidden = true; log.innerHTML = ''; }
-  const cur = $('pp-current');
-  if (cur) { cur.hidden = true; cur.textContent = ''; }
-  const split = $('pp-split');
-  if (split) split.hidden = true;
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = true;
   $('pp-count').textContent = '';
@@ -694,23 +690,23 @@ function renderProgress(p) {
     }
   }
 
-  // 计数：已处理 / 总数。
+  // 计数：主行 N/M（v0.24.2 从头部移到底部主行，样式与胶囊同构）。
   const count = $('pp-count');
   if (count) {
     count.textContent = p.total > 0 ? `${p.processed} / ${p.total}` : `${p.processed}`;
   }
+  const primary = $('pp-primary');
+  if (primary) {
+    // 状态类跟随胶囊口径，供状态点着色。
+    let pm = 'updating';
+    if (p.cancelled) pm = 'stopped';
+    else if (p.paused) pm = 'paused';
+    else if (p.total > 0 && p.processed >= p.total && !p.running) pm = 'done';
+    primary.className = 'pp-primary st-' + pm;
+  }
 
   // v0.17.2：转换 / 导入两行分类计数（后端 converted 为结果计数，imported 为入库数）。
   // 重组（kind=reorg）不是导入流程，隐藏这两行。
-  const split = $('pp-split');
-  if (split) {
-    split.hidden = progressState.kind === 'reorg';
-    const c = $('pp-converted');
-    if (c) c.textContent = String(Number(p.converted) || 0);
-    const imp = $('pp-imported');
-    if (imp) imp.textContent = String(Number(p.imported) || 0);
-  }
-
   // 进度条：总数未知（扫描阶段）时用不确定态（CSS 动画）。
   const fill = $('pp-bar-fill');
   if (fill) {
@@ -724,18 +720,7 @@ function renderProgress(p) {
     }
   }
 
-  // 当前处理：文件名 + 当前动作（复制/移动/转换/暂存）。
-  const cur = $('pp-current');
-  if (cur) {
-    const verb = p.current_action ? (ACTION_LABELS[p.current_action] || p.current_action) : '';
-    if (p.current_file) {
-      cur.textContent = verb ? `${verb}：${p.current_file}` : p.current_file;
-      cur.title = cur.textContent;
-    } else {
-      cur.textContent = '';
-      cur.title = '';
-    }
-  }
+  // v0.24.2：当前处理文件并入三列日志首行（状态=动作+"中"、说明空），不再单独占一行。
 
   // v0.15.1：重组显示已用 / 预计剩余时间（线性外推；暂停期间不计入已用）。
   const timeEl = $('pp-time');
@@ -763,29 +748,44 @@ function renderProgress(p) {
     }
   }
 
-  // 动作日志：后端 recent 为「新的在前」，按 seq 游标取增量（不重不漏）。
+  // v0.24.2：三列动作日志（歌名 / 状态 / 说明）。后端 recent「新的在前」，按 seq 取增量（不重不漏）。
+  // 顺序不改：反向插入使列表「旧在上、新在下」；同一文件多行并存（不删旧）。
   const log = $('pp-log');
   if (log) {
     const fresh = (p.recent || []).filter((e) => (e.seq || 0) > progressState.logSeq);
+    const running = p.running && !p.cancelled && !p.finished && !progressState.finished;
+    const verb = p.current_action ? (ACTION_LABELS[p.current_action] || p.current_action) : '';
+    // 当前处理行置顶：状态=动作+"中"（如 复制中/转换中），说明空；任务收敛后隐藏。
+    let curRow = log.querySelector('.pp-log-current');
+    if (!curRow) {
+      curRow = document.createElement('li');
+      curRow.className = 'pp-log-item pp-log-current st-current';
+      curRow.innerHTML = '<span class="pp-log-name"></span><span class="pp-log-status"></span><span class="pp-log-note"></span>';
+      log.insertBefore(curRow, log.firstChild);
+    }
+    if (running && p.current_file) {
+      curRow.hidden = false;
+      const nameEl = curRow.querySelector('.pp-log-name');
+      const stEl = curRow.querySelector('.pp-log-status');
+      nameEl.textContent = p.current_file;
+      nameEl.title = p.current_file;
+      stEl.textContent = verb ? verb + '中' : '处理中';
+    } else {
+      curRow.hidden = true;
+    }
     if (fresh.length) {
-      // fresh 是新→旧，反向插入使列表始终「旧在上、新在下」（符合阅读习惯）。
+      // fresh 是新→旧，反向插入使历史行「旧在上、新在下」；当前处理行始终在最顶。
       for (let i = fresh.length - 1; i >= 0; i--) {
         const e = fresh[i];
         progressState.logSeq = Math.max(progressState.logSeq, e.seq || 0);
         const li = document.createElement('li');
         li.className = 'pp-log-item st-' + e.status;
-        const verb = ACTION_LABELS[e.action] || e.action;
         const st = STATUS_LABELS[e.status] || e.status;
-        li.innerHTML = `<span class="pp-log-verb">${esc(verb)}</span>` +
-          `<span class="pp-log-name" title="${esc(e.name)}">${esc(e.name)}</span>` +
-          `<span class="pp-log-status">${esc(st)}</span>`;
-        if (e.message) {
-          const m = document.createElement('span');
-          m.className = 'pp-log-msg';
-          m.textContent = '（' + e.message + '）';
-          li.appendChild(m);
-        }
-        log.insertBefore(li, log.firstChild);
+        const note = progressNote(e.message);
+        li.innerHTML = `<span class="pp-log-name" title="${esc(e.name)}">${esc(e.name)}</span>` +
+          `<span class="pp-log-status">${esc(st)}</span>` +
+          `<span class="pp-log-note" title="${esc(note)}">${esc(note)}</span>`;
+        log.insertBefore(li, curRow.nextSibling);
         // 只保留最近 60 条 DOM 节点，避免长时间导入堆积。
         while (log.children.length > 60) log.removeChild(log.lastChild);
       }
@@ -836,6 +836,9 @@ function setProgressPillMode(mode) {
 function renderProgressPill(p) {
   const count = $('pill-count');
   if (count) count.textContent = p && p.total > 0 ? `${p.processed} / ${p.total}` : `${(p && p.processed) || 0}`;
+  // v0.24.2：胶囊补来源（与面板主进度行同构），CSS 限宽省略防撑破。
+  const src = $('pill-source');
+  if (src) src.textContent = (p && p.source) || '';
   if (p && p.cancelled) setProgressPillMode('stopped');
   showProgressPill();
 }

@@ -1581,6 +1581,15 @@ async function playAllFavorites() {
   startPlayback(state.favoriteTracks[0], 'favorites', { fullGroup: true });
 }
 
+// v0.23.18：双击「全部」Tab = 当前筛选列表整组全量播放。双击前的两次 click
+// 已切回 library；这里再 await 一次权威集合，避免从其它视图双击时用到过期列表。
+async function playAllLibrary() {
+  if (state.activeTab !== 'library') switchTab('library');
+  await loadTracks($('search').value);
+  if (!state.tracks.length) { setHint('当前列表没有可播放的歌曲'); return; }
+  startPlayback(state.tracks[0], 'library', { fullGroup: true });
+}
+
 (function initFavoritesEntry() {
   const play = $('favorites-play');
   if (play) play.addEventListener('click', playAllFavorites);
@@ -4935,10 +4944,17 @@ $('tab-playlists').addEventListener('click', () => navigateTab('playlists'));
 $('tab-albums').addEventListener('click', () => navigateTab('albums'));
 $('tab-artists').addEventListener('click', () => navigateTab('artists'));
 $('btn-favorites').addEventListener('click', () => navigateTab('favorites'));
-$('btn-favorites').addEventListener('dblclick', () => { playAllFavorites(); });
 // v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
 // switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
 $('tab-sources').addEventListener('click', () => navigateTab('sources'));
+// v0.23.18：6 个一级 Tab 双击整组播放；单击导航行为一字不改。
+// playTabAll 声明在下方（函数声明提升），此处直接引用。
+[['tab-library', 'library'], ['btn-favorites', 'favorites'],
+ ['tab-playlists', 'playlists'], ['tab-albums', 'albums'],
+ ['tab-artists', 'artists'], ['tab-sources', 'sources']].forEach(([id, tab]) => {
+  const el = $(id);
+  if (el) el.addEventListener('dblclick', () => playTabAll(tab));
+});
 
 // v0.23.0：前进后退按钮交互（单击导航 / 长按 450ms 或右键出历史下拉）。
 (function initNavHistoryButtons() {
@@ -8287,16 +8303,47 @@ function setupVolume() {
 }
 // 双击二级列表项 → 播放该列表整组全量（T1）。单击委托会先跑两次 selectXxx，
 // 这里显式 await 最后一次，并发守卫只认最后一次请求，保证曲目加载完成后才有队列。
-async function playGroupFromList(view, li) {
-  const keyField = view === 'playlists' ? 'id' : 'name';
-  const key = li.dataset[keyField];
-  if (key === undefined || key === '') return;
+// v0.23.18：抽出 playGroupByKey 供一级 Tab 双击选组复用；二级项双击行为不变。
+async function playGroupByKey(view, key) {
+  if (key === undefined || key === null || key === '') return;
   if (view === 'playlists') await selectPlaylist(Number(key));
   else if (view === 'albums') await selectAlbum(key);
   else if (view === 'artists') await selectArtist(key);
+  else if (view === 'sources') await loadSourceTracks(key);
   const first = sourceTracks(view).find((x) => Number(x.local_id) > 0);
   if (!first) { setHint('该列表暂无可播放的歌曲'); return; }
   startPlayback(first, view, { fullGroup: true });
+}
+async function playGroupFromList(view, li) {
+  const keyField = view === 'playlists' ? 'id' : 'name';
+  await playGroupByKey(view, li.dataset[keyField]);
+}
+
+// v0.23.18：一级 Tab 双击整组播放。只有 shuffle 才随机选组，其余三种模式
+// （顺序 / 列表循环 / 单曲循环）都取界面顺序第一组；候选限非空组，全空只提示。
+// 曲源的顺序第一组是内置「本地曲库」（v0.22.16 置首），按拍板口径不跳过。
+async function playTabAll(tab) {
+  if (tab === 'library') return playAllLibrary();
+  if (tab === 'favorites') return playAllFavorites();
+  // 真实双击前已有两次 click 完成导航；这里兜底保证合成双击 / 无障碍触发也切到来源视图。
+  if (state.activeTab !== tab) switchTab(tab);
+  const cfg = {
+    playlists: { load: loadPlaylists, list: () => state.playlists, key: 'id' },
+    albums: { load: loadAlbums, list: () => state.albums, key: 'name' },
+    artists: { load: loadArtists, list: () => state.artists, key: 'name' },
+    sources: { load: loadSourceGroups, list: () => state.sourceGroups, key: 'id' },
+  }[tab];
+  if (!cfg) return;
+  await cfg.load();
+  const groups = (cfg.list() || []).filter((g) => {
+    const n = g.track_count == null ? g.count : g.track_count;
+    return Number(n) > 0;
+  });
+  if (!groups.length) { setHint('当前没有可播放的分组'); return; }
+  const g = state.playback.mode === 'shuffle'
+    ? groups[Math.floor(Math.random() * groups.length)]
+    : groups[0];
+  await playGroupByKey(tab, g[cfg.key]);
 }
 function bindGroupDoubleClick(listId, view) {
   const ul = $(listId);

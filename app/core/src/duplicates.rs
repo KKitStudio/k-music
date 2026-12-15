@@ -1051,15 +1051,40 @@ fn finalize_with_hook_inner(
         };
         let first = &candidates[effective[0]];
         let bucket = duration_bucket(first.duration_ms);
-        let existing = match identity_index.as_deref_mut() {
+        let mut existing = match identity_index.as_deref_mut() {
             Some(index) => index.get(&first.artist, &first.name, bucket, &exclude),
             None => existing_for(conn, &first.artist, &first.name, bucket, &exclude)?,
         };
+        // v0.24.1：拖入的文件就是库内那条记录本身时，exclude 会把「自己」排除，
+        // existing 落空 → 判成 Import 并在落库时把 source_kind 覆盖成新曲源。
+        // 按同路径找回自身（身份/时长桶已由 buckets 保证一致），标记为同路径跳过。
+        let mut self_path_skip = false;
+        if existing.is_none() {
+            if let Some(e) = existing_all_for(conn, &first.artist, &first.name, bucket)?
+                .into_iter()
+                .find(|e| e.file_path == first.source && !e.unavailable)
+            {
+                existing = Some(e);
+                self_path_skip = true;
+            }
+        }
         // v0.24.0：把命中的库内曲目 local_id 回传给 hook（跳过/升级时前端要播放对应歌曲）。
         if let (Some(h), Some(e)) = (hook, existing.as_ref()) {
             for &i in &effective {
                 h.on_existing(i, e);
             }
+        }
+        // v0.24.1：同一文件已在库 → 直接跳过，不动文件、不改 source_kind / local_id。
+        if self_path_skip {
+            for &i in &effective {
+                if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                out.skipped += 1;
+                out.dispositions[i] = Disposition::Skipped;
+                log_for_candidate(&mut log_buf, "skip", &candidates[i], "ok", Some("已在曲库中（同一文件）"));
+                if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                settled[i] = true;
+            }
+            continue;
         }
         // v0.17.7：曲源重导命中不可访问记录 → 原位恢复（保留 local_id、清标），
         // 跳过质量判定（旧文件已不在，无从比较）。Scan 路径不在此处理 —— 文件放回原路径
@@ -2061,6 +2086,40 @@ mod tests {
                 .count(),
             2
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finalize_same_source_path_skips_and_keeps_source_kind() {
+        use crate::db;
+        let dir = std::env::temp_dir().join(format!("kqk-selfpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".mt")).unwrap();
+        let cfg = crate::config::build_library_config(&dir, "artist_album", "");
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+        // 库内已有记录：file_path 与候选 source 完全相同，归属 src-a。
+        let path = "/lib/same.flac";
+        db::upsert_local_record_with_source(
+            &conn, path, "Same", Some("A"), None, Some(228093),
+            Some("flac"), Some(44100), Some(16), Some(954), Some(2), Some("lossless"),
+            1000, 0, None, None, None, Some("src-a"), None, None,
+        ).unwrap();
+        let kind: String = conn.query_row("SELECT source_kind FROM download_records WHERE file_path=?1", params![path], |r| r.get(0)).unwrap();
+        assert_eq!(kind, "src-a");
+
+        // 拖入同一个文件：source == 库内 file_path，source_id 为 drop_inbox。
+        let mut c = hook_candidate("Same", path);
+        c.target = path.into();
+        c.duration_ms = Some(228093);
+        c.source_id = Some(crate::db::DROP_SOURCE_ID.to_string());
+        let out = finalize_with_hook(&cfg, &conn, std::slice::from_ref(&c), None).unwrap();
+
+        assert_eq!(out.imported, 0, "同一文件不得当新文件入库");
+        assert_eq!(out.skipped, 1, "应判 Skipped");
+        assert_eq!(out.dispositions[0], Disposition::Skipped);
+        let kind: String = conn.query_row("SELECT source_kind FROM download_records WHERE file_path=?1", params![path], |r| r.get(0)).unwrap();
+        assert_eq!(kind, "src-a", "source_kind 必须不变");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

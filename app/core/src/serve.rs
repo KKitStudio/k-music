@@ -728,6 +728,22 @@ mod boot_appearance_tests {
         let s = r##"{"theme":"dark","accent":"#7e57c2","saved":true}"##;
         assert_eq!(escape_for_inline_script(s), s);
     }
+
+    #[test]
+    fn eq_ids_from_outcomes_only_new_or_upgraded() {
+        use crate::import::FileOutcome;
+        let mk = |status: &str, id: Option<i64>| FileOutcome {
+            fname: "x".into(), status: status.into(), local_id: id, reason: String::new(),
+        };
+        // 全跳过（拖入库内已有歌曲）→ 零 EQ 排队，不扫全库。
+        assert!(super::eq_ids_from_outcomes(&[mk("skipped", Some(1)), mk("lower", Some(2))]).is_empty());
+        // 只取新入库 / 升级 / 恢复的 local_id；挂起 / 失败 / 无 id 一律不算。
+        let ids = super::eq_ids_from_outcomes(&[
+            mk("imported", Some(10)), mk("upgraded", Some(11)), mk("restored", Some(12)),
+            mk("skipped", Some(13)), mk("failed", Some(14)), mk("imported", None),
+        ]);
+        assert_eq!(ids, vec![10, 11, 12]);
+    }
 }
 
 /// 单实例：第二个 GUI 进程请求「已有实例」把主窗口带回前台。
@@ -807,6 +823,61 @@ fn build_eq_jobs(st: &AppState, only_identity: Option<&str>) -> (Vec<crate::eq_f
         });
     }
     (jobs, skipped)
+}
+
+/// v0.24.2：从逐条结果中提取「需要排 EQ」的 local_id——只有新入库 / 升级 / 恢复算，
+/// 跳过 / 低质 / 同源 / 挂起 / 失败 / 加密跳过一律不算。纯函数，便于单测。
+fn eq_ids_from_outcomes(outcomes: &[crate::import::FileOutcome]) -> Vec<i64> {
+    outcomes
+        .iter()
+        .filter(|o| matches!(o.status.as_str(), "imported" | "upgraded" | "restored"))
+        .filter_map(|o| o.local_id)
+        .collect()
+}
+
+/// v0.24.2：只为本次导入新入库 / 升级的曲目排 EQ，不做全库扫描。
+/// 拖入等场景常是「全部跳过」，此时零 EQ 排队；从 outcome 的 local_id 直接查单曲构造 job。
+fn enqueue_eq_for_import(st: &AppState, outcomes: &[crate::import::FileOutcome]) {
+    if !*st.library_configured.lock().unwrap() {
+        return;
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return;
+    }
+    let root = cfg.paths.download_root.clone();
+    let ids = eq_ids_from_outcomes(outcomes);
+    if ids.is_empty() {
+        return;
+    }
+    let mut jobs = Vec::new();
+    {
+        let conn = st.read_conn.lock().unwrap();
+        for id in ids {
+            let Ok(Some(t)) = db::get_track_by_local_id(&conn, id) else { continue };
+            let path = std::path::PathBuf::from(&t.file_path);
+            if !path.is_file() {
+                continue;
+            }
+            let artist = t.artist.as_deref().unwrap_or("");
+            let identity = crate::eq_features::identity_hash(artist, &t.name, t.duration_ms);
+            if crate::eq_features::feature_path(&root, &identity).exists()
+                || crate::eq_features::failure_path(&root, &identity).exists()
+            {
+                continue;
+            }
+            jobs.push(crate::eq_features::EqAnalysisJob {
+                identity,
+                file_path: path,
+                duration_secs: t.duration_ms.map(|ms| (ms.max(0) / 1000) as u64),
+                display: format!("{} - {}", artist, t.name),
+                format_hint: t.format.clone(),
+            });
+        }
+    }
+    if !jobs.is_empty() {
+        st.eq_analysis.enqueue(jobs, false);
+    }
 }
 
 fn enqueue_missing_eq_features(st: &AppState, priority_identity: Option<&str>) {
@@ -2391,15 +2462,27 @@ async fn ncm_organize_handler(
             ) {
                 Ok(import::ImportOutcome::Imported) => {
                     r.imported += 1;
+                    // v0.24.2：回读新入库 local_id 供 EQ 精准排队（不扫全库）。
+                    let local_id = db::get_track_by_path(&c, &pb.to_string_lossy())
+                        .ok().flatten().map(|v| v.local_id);
+                    r.outcomes.push(import::FileOutcome {
+                        fname: fname.clone(), status: "imported".into(), local_id, reason: String::new(),
+                    });
                     t.end_file(crate::progress::EntryStatus::Imported);
                 }
                 Ok(import::ImportOutcome::Skipped) => {
                     r.skipped += 1;
+                    r.outcomes.push(import::FileOutcome {
+                        fname: fname.clone(), status: "skipped".into(), local_id: None, reason: String::new(),
+                    });
                     t.end_file(crate::progress::EntryStatus::Skipped);
                 }
                 Ok(import::ImportOutcome::Held) => {
                     // 重复已挂起：落盘等 GUI 批量对比，不就地默认保留第一个（W7–W13）。
                     r.held += 1;
+                    r.outcomes.push(import::FileOutcome {
+                        fname: fname.clone(), status: "held".into(), local_id: None, reason: String::new(),
+                    });
                     t.end_file(crate::progress::EntryStatus::Held);
                 }
                 Err(e) => {
@@ -2421,13 +2504,15 @@ async fn ncm_organize_handler(
     tracker.finish();
     // 清空共享散件列表：已处理的自然消失；失败/用户遗留的由下次扫描重新发现。
     st.last_ncm_found.lock().unwrap().clear();
+    enqueue_eq_for_import(&st, &res.outcomes); // v0.24.2：只排本次入库曲目，不扫全库
     axum::Json(serde_json::json!({
         "ok": true,
         "imported": res.imported,
         "skipped": res.skipped,
         "ncm_skipped": res.ncm_skipped,
         "failed": res.failed,
-        "held": res.held
+        "held": res.held,
+        "outcomes": res.outcomes
     }))
     .into_response()
 }
@@ -3966,7 +4051,7 @@ async fn import_handler(
     tracker.finish();
     match res {
         Ok(r) => {
-            enqueue_missing_eq_features(&st, None);
+            enqueue_eq_for_import(&st, &r.outcomes); // v0.24.2：只排本次新入库曲目，不扫全库
             axum::Json(serde_json::json!({
                 "ok": true, "imported": r.imported, "skipped": r.skipped,
                 "failed": r.failed, "held": r.held,
@@ -4028,7 +4113,7 @@ async fn import_files_handler(
     tracker.finish();
     match res {
         Ok(r) => {
-            enqueue_missing_eq_features(&st, None);
+            enqueue_eq_for_import(&st, &r.outcomes); // v0.24.2：只排本次新入库曲目，不扫全库
             axum::Json(serde_json::json!({
                 "ok": true,
                 "imported": r.imported, "skipped": r.skipped,

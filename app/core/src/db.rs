@@ -447,6 +447,9 @@ pub fn backfill_quality_tiers(conn: &Connection) -> Result<usize> {
 /// `track_from_row()` 固定列序改动。
 pub const UNSPECIFIED_SOURCE: &str = "local_scan";
 
+/// v0.24.0：拖入歌曲专用曲源固定 id（不可删、可改名；无曲目时主界面隐藏）。
+pub const DROP_SOURCE_ID: &str = "drop_inbox";
+
 pub fn upsert_local_record(
     conn: &Connection,
     file_path: &str,

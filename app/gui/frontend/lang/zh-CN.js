@@ -71,7 +71,17 @@
     'progress.stopped': '已停止',
     'progress.done': '已完成',
     'progress.conn_error': '连接异常，进度刷新暂不可用',
-    'progress.stopped_keep': '已停止，保留已入库'
+    'progress.stopped_keep': '已停止，保留已入库',
+    // v0.24.0：拖动外部歌曲文件进主界面歌曲列表。
+    'drop.importing': '正在导入拖入的文件…',
+    'drop.done': '拖入完成：{detail}',
+    'drop.none': '拖入完成：未导入可播放的歌曲',
+    'drop.imported': '入库 {n} 首',
+    'drop.upgraded': '升级 {n} 首',
+    'drop.skipped': '跳过 {n} 首',
+    'drop.ncm_skip': '跳过 {n} 个加密文件',
+    'drop.ncm_no_plugin': '未安装转换插件，跳过 {n} 个 .ncm（原文件保留）',
+    'drop.failed': '拖入导入失败'
   };
   var K = root.KQK = root.KQK || {};
   K.LANG = K.LANG || {};

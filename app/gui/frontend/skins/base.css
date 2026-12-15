@@ -718,6 +718,9 @@ body.mask-drag-hover #settings-modal .settings-modal * { cursor: auto; }
 .list-pane { display: flex; flex-direction: column; }
 /* v0.21.18-after：同 .pl-content，横向 overflow 收 hidden 兜底多余横条，纵向保留。 */
 .list-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+/* v0.24.0：拖外部文件进歌曲列表时的高亮引导（全窗口接收，列表区给视觉反馈）。 */
+#library-pane.is-drop-target,
+#library-scroll.is-drop-target { outline: 2px dashed var(--primary, #3b82f6); outline-offset: -2px; }
 /* 窗口拉伸期间冻结滚动条占位：松手后由 resize idle 移除类，再一次性更新滚动条。 */
 html.is-resizing .list-scroll { overflow-y: hidden; }
 

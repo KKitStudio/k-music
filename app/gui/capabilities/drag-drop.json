@@ -1,0 +1,12 @@
+{
+  "identifier": "drag-drop",
+  "description": "v0.24.0：允许前端监听 Tauri 原生文件拖放事件（tauri://drag-enter/over/leave/drop），把外部歌曲文件拖进主界面歌曲列表；窗口经 WebviewUrl::External 加载本机 axum 页面，Tauri ACL 判为 Origin::Remote，须显式放行来源",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*"]
+  },
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

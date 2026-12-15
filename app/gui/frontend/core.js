@@ -6264,6 +6264,9 @@ state.srcCreating = false; // v0.21.24：设置页内嵌新增曲源态（收敛
 // unspecified_id 一致。它只存在于前端列表（绝不写 [[sources]] 配置），因此天然不参与
 // 曲源 CRUD 与「更新全部曲源」；曲库文件夹内由扫描登记的歌曲归到这个分组。
 const LOCAL_LIBRARY_ID = 'local_scan';
+/** v0.24.0：拖入专用曲源（固定 id、不可删、可改名；无曲目时主界面隐藏）。 */
+const DROP_SOURCE_ID = 'drop_inbox';
+function isDropSource(id) { return id === DROP_SOURCE_ID; }
 
 /** 打开设置并落到「曲源总览」子页；四块常显内容一次性刷新，无新增定时器。 */
 async function openSourcesPage() {
@@ -6689,9 +6692,12 @@ async function loadSourceGroups() {
 }
 
 function renderSourceGroups() {
-  const items = (state.sourceGroups || []).map((g) => ({
-    id: g.id, name: sourceGroupName(g), track_count: g.count || 0,
-  }));
+  const items = (state.sourceGroups || [])
+    // v0.24.0：拖入收纳无曲目时不在主界面曲源分组显示（设置页仍可见可改名）。
+    .filter((g) => !(g.id === DROP_SOURCE_ID && !(g.count || 0)))
+    .map((g) => ({
+      id: g.id, name: sourceGroupName(g), track_count: g.count || 0,
+    }));
   renderGroupList('sv-list', items, '暂无曲源', 'id', state.currentSource && state.currentSource.id);
 }
 
@@ -6711,15 +6717,16 @@ async function loadSourceTracks(id) {
 }
 
 
-/** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把右栏动作整体隐藏）。 */
-function setSourceFormReadonly(ro) {
+/** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把右栏动作整体隐藏）。
+ *  v0.24.0：keepName=true 时（拖入专用曲源）保留名称可编辑，其余字段仍禁用。 */
+function setSourceFormReadonly(ro, keepName) {
   $('src-form').classList.toggle('is-builtin', ro);
   const block = $('src-info-block');
   if (block) block.classList.toggle('is-builtin', ro);
   ['src-name', 'src-path', 'src-browse',
     'src-import'].forEach((id) => {
     const el = $(id);
-    if (el) el.disabled = ro;
+    if (el) el.disabled = ro && !(keepName && id === 'src-name');
   });
   // v0.22.11：导入方式与曲源状态均为 .seg，禁用整组按钮；各档可用态由各自 sync*UI 细调。
   const modeSeg = sourceModeSeg('src');
@@ -6752,12 +6759,21 @@ function renderSourceForm() {
     if (info && info.key === 'error') detailStatus.title = '可点击「更新曲源」重试';
     else detailStatus.removeAttribute('title');
   }
+  const isDrop = !builtin && s && isDropSource(s.id);
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
-  setSourceEnabled(builtin ? 'on' : (s.enabled === false ? 'off' : 'on'));
-  setSourceMode('src', builtin ? 'copy' : (s.is_netease ? 'netease' : (s.mode || 'copy')));
+  setSourceEnabled(builtin || isDrop ? 'on' : (s.enabled === false ? 'off' : 'on'));
+  setSourceMode('src', builtin || isDrop ? 'copy' : (s.is_netease ? 'netease' : (s.mode || 'copy')));
   $('src-probe').textContent = '';
   if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); srcSavedSig = ''; return; }
+  // v0.24.0：拖入专用曲源只开放名称编辑，路径 / 导入方式 / 状态只读。
+  if (isDrop) {
+    setSourceFormReadonly(true, true);
+    if (detailStatus) detailStatus.hidden = true;
+    syncSrcBlockLayout();
+    srcSavedSig = sourceFormSignature(); // drop 签名只含 name，与 queueSourceSave 一致
+    return;
+  }
   syncSourceModeUI('src');
   syncSourceEnabledUI();
   syncSrcBlockLayout();
@@ -6933,6 +6949,8 @@ function sourceFormSnapshot() {
   if (state.srcCreating || !state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return null;
   const n = $('src-name'), p = $('src-path');
   if (!n || !p) return null;
+  // v0.24.0：拖入专用曲源只允许改名，签名只含 name（与 saveSource 的 PUT 载荷一致）。
+  if (isDropSource(state.sourcesCurrentId)) return { name: n.value.trim() };
   const selected = sourceModeValue('src');
   const is_netease = selected === 'netease';
   return { name: n.value.trim(), path: p.value.trim(), is_netease,
@@ -8716,6 +8734,114 @@ function startUpdateCheckOnce() {
 // Phase A（2026-11-08，换界面友好化改造）：原「初始化区」整体包进 window.KQK.boot()，
 // 不再在脚本加载时自动执行；改由薄壳 app.js 在 DOM 就绪后触发，使 core 逻辑与 skin 装配解耦。
 window.KQK = window.KQK || {};
+// ==========================================================================
+// v0.24.0：拖动外部歌曲文件进主界面歌曲列表（专用曲源 drop_inbox）
+// 全窗口接收 Tauri 原生文件拖放；仅在歌曲列表区显示高亮引导。
+// 落点整批 POST /api/import-files，按逐条 outcome 联动播放 / NCM 弱提示。
+// （DROP_SOURCE_ID 常量在文件上方 LOCAL_LIBRARY_ID 旁定义）
+// ==========================================================================
+let dropDepth = 0;
+
+function dropZoneEl() {
+  return $('library-pane') || $('library-scroll') || null;
+}
+
+/** 解析 drive-drop 事件里的绝对路径；兼容 payload.paths 与 payload.path 两种形状。 */
+function dragPathsFromPayload(payload) {
+  if (!payload) return [];
+  if (Array.isArray(payload.paths)) return payload.paths.filter((p) => typeof p === 'string');
+  if (typeof payload.path === 'string') return [payload.path];
+  return [];
+}
+
+function setDropHighlight(on) {
+  const el = dropZoneEl();
+  if (el) el.classList.toggle('is-drop-target', !!on);
+}
+
+/** 刷新曲库列表后，按 local_id 找到曲目并播放（拖入即播放）。 */
+async function playDroppedTrack(localId) {
+  if (localId == null) return false;
+  let t = (state.tracks || []).find((x) => String(x.local_id) === String(localId));
+  if (!t) {
+    const { ok, data } = await api('/api/track/' + localId);
+    if (ok && data && data.track) t = data.track;
+  }
+  if (!t) return false;
+  try { playTrack(t, 'library'); return true; } catch (e) { return false; }
+}
+
+/** 拖入导入完成：刷新列表 / 曲源分组，按 outcome 联动播放与弱提示。 */
+async function applyDropResult(data) {
+  // 刷新列表与曲源分组（新歌可能在专用曲源视图下）。
+  await loadTracks();
+  if (typeof loadSourceGroups === 'function') await loadSourceGroups();
+  const outcomes = (data && data.outcomes) || [];
+  // 播放优先级：imported/upgraded/restored → skipped/lower/intra（库内对应曲目）。
+  const playable = outcomes.find((o) =>
+    ['imported', 'upgraded', 'restored'].includes(o.status) && o.local_id != null);
+  const fallback = outcomes.find((o) =>
+    ['skipped', 'lower', 'intra'].includes(o.status) && o.local_id != null);
+  const target = playable || fallback;
+  if (target) await playDroppedTrack(target.local_id);
+
+  // 弱提示汇总（永远给出，即使无可播放曲目）。
+  const ncmSkipped = outcomes.filter((o) => o.status === 'ncm_skipped');
+  const parts = [];
+  if (data.imported) parts.push(t('drop.imported', { _fallback: `入库 ${data.imported} 首`, n: data.imported }));
+  if (data.upgraded) parts.push(t('drop.upgraded', { _fallback: `升级 ${data.upgraded} 首`, n: data.upgraded }));
+  if (data.skipped) parts.push(t('drop.skipped', { _fallback: `跳过 ${data.skipped} 首`, n: data.skipped }));
+  if (ncmSkipped.length) {
+    parts.push(data.ncm_ready
+      ? t('drop.ncm_skip', { _fallback: `跳过 ${ncmSkipped.length} 个加密文件`, n: ncmSkipped.length })
+      : t('drop.ncm_no_plugin', { _fallback: `未安装转换插件，跳过 ${ncmSkipped.length} 个 .ncm（原文件保留）`, n: ncmSkipped.length }));
+  }
+  const msg = parts.length
+    ? t('drop.done', { _fallback: `拖入完成：${parts.join('，')}`, detail: parts.join('，') })
+    : t('drop.none', { _fallback: '拖入完成：未导入可播放的歌曲' });
+  setHintOk(msg);
+}
+
+/** 处理一次落点：收集路径 → POST → 联动。 */
+async function handleFileDrop(paths) {
+  setDropHighlight(false);
+  const list = (paths || []).filter((p) => typeof p === 'string' && p);
+  if (!list.length) return;
+  setHint(t('drop.importing', { _fallback: '正在导入拖入的文件…' }), { autoHideMs: 0 });
+  const { ok, data } = await api('/api/import-files', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths: list, source_id: DROP_SOURCE_ID }),
+  });
+  if (!ok || !data || !data.ok) {
+    setHint(t('drop.failed', { _fallback: '拖入导入失败' }));
+    return;
+  }
+  await applyDropResult(data);
+}
+
+/** 注册 Tauri v2 原生文件拖放事件；非 GUI（CLI serve / 浏览器预览）静默跳过。 */
+function initFileDrop() {
+  let listen = null;
+  try {
+    if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === 'function') {
+      listen = window.__TAURI__.event.listen.bind(window.__TAURI__.event);
+    }
+  } catch (e) { /* 非 GUI 环境忽略 */ }
+  if (!listen) return;
+  const safeListen = (evt, cb) => { try { return listen(evt, cb); } catch (e) { return null; } };
+  safeListen('tauri://drag-enter', () => { dropDepth++; setDropHighlight(true); });
+  safeListen('tauri://drag-over', () => { setDropHighlight(true); });
+  safeListen('tauri://drag-leave', () => {
+    dropDepth = Math.max(0, dropDepth - 1);
+    if (dropDepth === 0) setDropHighlight(false);
+  });
+  safeListen('tauri://drag-drop', (e) => {
+    dropDepth = 0;
+    handleFileDrop(dragPathsFromPayload(e && e.payload));
+  });
+}
+
 window.KQK.boot = function boot() {
   // v0.20.3 埋点：首帧 → 列表可选中的端到端耗时（console.debug，仅诊断用）。
   bootT0 = performance.now();
@@ -8727,6 +8853,7 @@ window.KQK.boot = function boot() {
   // 防御式调用：旧 dist/frontend 缺少 lang/ 脚本时优雅降级为中文原文，不阻断启动。
   if (typeof window.KQK.applyI18n === 'function') window.KQK.applyI18n();
   initAppearanceEvents();
+  initFileDrop(); // v0.24.0：外部歌曲文件拖入（Tauri 原生文件拖放）
   setupMediaSession();
   applyAppearance();
   // v0.20.15：首帧通知从「等数据渲染完」提前到这里——外观令牌已落定、

@@ -493,6 +493,9 @@ fn build_router(
     library_configured: bool,
     config_status: crate::config::ConfigStatus,
 ) -> Router {
+    // v0.24.0：拖入专用曲源固定 id，缺则补一条并就地落盘（不随内置 local_scan 走）。
+    let mut cfg = cfg;
+    ensure_drop_source(&mut cfg, &config_path);
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
     let import_progress = crate::progress::ProgressTracker::new();
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
@@ -596,6 +599,7 @@ fn build_router(
         .route("/api/network-prefs", get(network_prefs_get_handler).post(network_prefs_post_handler))
         .route("/api/window-prefs", get(window_prefs_get_handler).post(window_prefs_post_handler))
         .route("/api/import", post(import_handler))
+        .route("/api/import-files", post(import_files_handler))
         .route("/api/import-netease", post(import_netease_handler))
         .route("/api/import-progress", get(import_progress_handler))
         .route("/api/import-cancel", post(import_cancel_handler))
@@ -3471,6 +3475,30 @@ fn sources_error(msg: String) -> Response {
     axum::Json(serde_json::json!({ "ok": false, "error": msg })).into_response()
 }
 
+/// v0.24.0：确保「拖入收纳」专用曲源存在（固定 id、不可删、可改名）。
+/// 缺则在曲库配置里追加一条（path 为空、不参与目录扫描 / 自动更新），就地写盘并同步内存。
+/// 失败仅告警，不阻断服务启动（下次启动会重试）。
+fn ensure_drop_source(cfg: &mut Config, config_path: &Path) {
+    if cfg.sources.iter().any(|s| s.id == db::DROP_SOURCE_ID) {
+        return;
+    }
+    cfg.sources.push(config::SourceEntry {
+        id: db::DROP_SOURCE_ID.to_string(),
+        name: "拖入收纳".to_string(),
+        path: String::new(),
+        is_netease: false,
+        mode: "copy".to_string(),
+        enabled: true,
+        watch: false,
+    });
+    let normalized = normalized_sources(&cfg.sources);
+    if let Err(e) = config::save_sources_in_place(config_path, &normalized) {
+        eprintln!("[v0.24.0] 写入拖入专用曲源失败（下次启动重试）：{e}");
+    }
+    // save_sources_in_place 内部会 normalize；内存同步用 normalize 后的值。
+    cfg.sources = normalized;
+}
+
 /// `GET /api/sources`：来源列表 + 角标所需的重复组数 / NCM 工具状态。
 async fn sources_get_handler(State(st): State<AppState>) -> Response {
     let (sources, ncm_ready, pending_duplicates) = {
@@ -3609,6 +3637,23 @@ async fn sources_update_handler(
     let Some(mut entry) = current.iter().find(|s| s.id == id).cloned() else {
         return err_json("来源不存在");
     };
+    // v0.24.0：拖入收纳专用曲源只允许改名，忽略 path / mode / is_netease / enabled / watch 变更。
+    if id == db::DROP_SOURCE_ID {
+        if let Some(n) = body.get("name").and_then(|v| v.as_str()) {
+            entry.name = n.trim().chars().take(120).collect();
+            if entry.name.is_empty() {
+                entry.name = "拖入收纳".to_string();
+            }
+        }
+        let next: Vec<config::SourceEntry> = current.into_iter().map(|s| if s.id == id { entry.clone() } else { s }).collect();
+        return match persist_sources(&st, &next) {
+            Ok(list) => axum::Json(serde_json::json!({
+                "ok": true,
+                "sources": list.iter().map(source_json).collect::<Vec<_>>()
+            })).into_response(),
+            Err(e) => sources_error(e),
+        };
+    }
     let mut path_changed = false;
     if let Some(p) = body.get("path").and_then(|v| v.as_str()) {
         let p = p.trim().to_string();
@@ -3667,6 +3712,10 @@ async fn sources_delete_handler(
     if id == db::UNSPECIFIED_SOURCE {
         return err_json("本地曲库是内置曲源，不能删除");
     }
+    // v0.24.0：拖入收纳为固定专用曲源，不可删除。
+    if id == db::DROP_SOURCE_ID {
+        return err_json("拖入收纳是专用曲源，不能删除");
+    }
     let current = st.cfg.lock().unwrap().sources.clone();
     if !current.iter().any(|s| s.id == id) {
         return err_json("来源不存在");
@@ -3692,6 +3741,10 @@ async fn sources_import_handler(
     // v0.12.12：内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
     if id == db::UNSPECIFIED_SOURCE {
         return err_json("本地曲库是内置曲源，不能按曲源导入");
+    }
+    // v0.24.0：拖入收纳没有上游目录，只能经拖放入口导入。
+    if id == db::DROP_SOURCE_ID {
+        return err_json("拖入收纳不能按曲源导入，请直接把文件拖进歌曲列表");
     }
     let (cfg, source) = {
         let g = st.cfg.lock().unwrap();
@@ -3922,6 +3975,73 @@ async fn import_handler(
             }))
         }
         .into_response(),
+        Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
+            .into_response(),
+    }
+}
+
+/// v0.24.0：`POST /api/import-files` —— 拖外部文件进主界面歌曲列表的导入端点。
+/// body: `{ paths: string[], source_id?: string }`（缺省 source_id=drop_inbox，固定复制）。
+/// 复用 import_paths → import_batch 的判重 / 转换 / 归位 / 歌词随行链路；
+/// 返回逐条 outcomes（含 local_id）供前端「拖入即播放」与 NCM 弱提示联动。
+async fn import_files_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let paths: Vec<String> = body
+        .get("paths")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return axum::Json(serde_json::json!({ "ok": false, "error": "文件列表为空" })).into_response();
+    }
+    let source_id = body
+        .get("source_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(db::DROP_SOURCE_ID)
+        .to_string();
+    // 专用曲源固定复制；仅当未提供 source_id 时强制 drop_inbox，显式传其它 id 时按配置 mode 取。
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.conn.clone();
+    let tracker = st.import_progress.clone();
+    let sid_for_import = source_id.clone();
+    let ncm_ready = cfg.ncm.tool_ready();
+    let label = format!("拖入 {} 个文件", paths.len());
+    tracker.start(&label);
+    let t = tracker.clone();
+    let paths_for_task = paths.clone();
+    let res = blocking(move || {
+        let c = conn.lock().unwrap();
+        import::import_paths(
+            &cfg,
+            &c,
+            &paths_for_task,
+            ImportMode::Copy,
+            Origin::Manual,
+            Some(&sid_for_import),
+            &t,
+        )
+    })
+    .await;
+    tracker.finish();
+    match res {
+        Ok(r) => {
+            enqueue_missing_eq_features(&st, None);
+            axum::Json(serde_json::json!({
+                "ok": true,
+                "imported": r.imported, "skipped": r.skipped,
+                "failed": r.failed, "held": r.held,
+                "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
+                "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored,
+                "ncm_skipped": r.ncm_skipped, "restored": r.restored,
+                "ncm_ready": ncm_ready,
+                "outcomes": r.outcomes,
+                "source_id": source_id
+            }))
+            .into_response()
+        }
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
             .into_response(),
     }

@@ -46,6 +46,23 @@ pub struct ImportResult {
     pub lower_quality_ignored: u32,
     /// v0.17.7：曲源重导命中不可访问记录、原位恢复（清标）的数量。
     pub restored: u32,
+    /// v0.24.0：逐条处置结果（供拖入导入「跳过/升级即播放对应歌曲」与 NCM 弱提示联动）。
+    #[serde(default)]
+    pub outcomes: Vec<FileOutcome>,
+}
+
+/// v0.24.0：单个文件的导入处置结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileOutcome {
+    /// 源文件名（含扩展名），用于弱提示展示。
+    pub fname: String,
+    /// 处置类别：imported / upgraded / restored / skipped / lower / intra / held / filtered / failed / ncm_skipped。
+    pub status: String,
+    /// 可播放曲目的 local_id：入库/升级/恢复=新曲目，跳过/低质/同源=库内命中曲目；无则 None。
+    pub local_id: Option<i64>,
+    /// 处置备注（跳过/失败原因）。
+    #[serde(default)]
+    pub reason: String,
 }
 
 /// 导入单文件的结果（供 serve / CLI 计数）。
@@ -179,6 +196,68 @@ pub fn import_folder_with_progress(
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
     import_batch(cfg, conn, collect_sources(src), mode, origin, None, tracker, false)
+}
+
+/// v0.24.0：拖外部文件进主界面专用曲源的导入入口。
+/// 接收已解析的本地绝对路径列表：可播放音频与 `.ncm` 进入现有 `import_batch`（判重 / 转换 /
+/// 归位 / 歌词随行全复用），其它文件忽略。
+/// 歌词配对：拖入的 `.lrc`（可能与音频来自不同目录）按同名 stem 复制一份到音频同目录，
+/// 让 `candidate_from_audio` 的 `find_sidecar` 命中——沿用现状的「同目录同名 .lrc 随歌归位」。
+/// 复制失败静默忽略（不阻断音频入库）。
+pub fn import_paths(
+    cfg: &Config,
+    conn: &Connection,
+    paths: &[String],
+    mode: ImportMode,
+    origin: Origin,
+    source_id: Option<&str>,
+    tracker: &ProgressTracker,
+) -> Result<ImportResult> {
+    let mut audio_paths: Vec<PathBuf> = Vec::new();
+    let mut lrc_paths: Vec<PathBuf> = Vec::new();
+    for s in paths {
+        let p = PathBuf::from(s);
+        if !p.is_file() {
+            continue;
+        }
+        if is_playable_audio(&p) || is_ncm(&p) {
+            audio_paths.push(p);
+        } else if p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("lrc"))
+            .unwrap_or(false)
+        {
+            lrc_paths.push(p);
+        }
+    }
+    // 同名歌词复制到音频所在目录（仅当目标不存在），供 find_sidecar 命中。
+    for audio in &audio_paths {
+        let Some(stem) = audio.file_stem().and_then(|s| s.to_str()) else { continue };
+        let Some(dir) = audio.parent() else { continue };
+        let target_lrc = dir.join(format!("{stem}.lrc"));
+        if target_lrc.is_file() {
+            continue;
+        }
+        if let Some(src_lrc) = lrc_paths.iter().find(|l| {
+            l.file_stem().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case(stem))
+                .unwrap_or(false)
+        }) {
+            let _ = std::fs::copy(src_lrc, &target_lrc);
+        }
+    }
+    let items: Vec<SourceItem> = audio_paths
+        .into_iter()
+        .map(|path| {
+            let fname = fname_of(&path).to_string_lossy().to_string();
+            let kind = if is_ncm(&path) { SourceKind::Ncm } else { SourceKind::Audio };
+            let (size, mtime) = std::fs::metadata(&path)
+                .map(|md| (md.len() as i64, metadata_mtime_secs(&md)))
+                .unwrap_or((0, 0));
+            SourceItem { fname, path, kind, size, mtime }
+        })
+        .collect();
+    import_batch(cfg, conn, items, mode, origin, source_id, tracker, false)
 }
 
 /// 带曲源归属的导入：`source_id` 写入每首候选，最终落到 `download_records.source_kind`。
@@ -503,6 +582,8 @@ struct ImportHook<'a> {
     conn: &'a Connection,
     meta: Vec<CandidateMeta>,
     res: RefCell<ImportResult>,
+    /// v0.24.0：index → 判重命中的库内曲目 local_id（跳过/低质/同源时供前端播放对应歌曲）。
+    existing_ids: RefCell<std::collections::HashMap<usize, i64>>,
 }
 
 impl<'a> ImportHook<'a> {
@@ -522,6 +603,12 @@ impl duplicates::BatchHook for ImportHook<'_> {
         let Some(m) = self.meta.get(index) else { return };
         self.tracker.begin_file(&m.fname);
         self.tracker.set_action(m.action);
+    }
+
+    fn on_existing(&self, index: usize, existing: &duplicates::Existing) {
+        self.existing_ids
+            .borrow_mut()
+            .insert(index, existing.local_id);
     }
 
     fn on_settled(&self, index: usize, c: &Candidate, disposition: &Disposition) {
@@ -608,6 +695,32 @@ impl duplicates::BatchHook for ImportHook<'_> {
                 EntryStatus::Failed
             }
         };
+        // v0.24.0：逐条处置结果（拖入导入据此联动播放 / 弱提示）。不改动上面的计数与日志口径。
+        let (outcome_status, reason) = match disposition {
+            Disposition::Imported | Disposition::Updated => ("imported", ""),
+            Disposition::Skipped => ("skipped", "曲库中已存在"),
+            Disposition::IntraSourceSkipped => ("intra", "同源质量等价，已自动选优"),
+            Disposition::Upgraded => ("upgraded", "质量更好，已自动替换旧版本"),
+            Disposition::LowerQualityIgnored => ("lower", "质量低于库内版本，已静默忽略"),
+            Disposition::Restored => ("restored", "曲源重导：已原位恢复"),
+            Disposition::Held => ("held", "重复文件已挂起，等待对比决策"),
+            Disposition::Failed(msg) => ("failed", msg.as_str()),
+        };
+        let local_id = match disposition {
+            Disposition::Imported | Disposition::Updated | Disposition::Upgraded | Disposition::Restored => {
+                db::get_track_by_path(self.conn, &c.target)
+                    .ok()
+                    .flatten()
+                    .map(|v| v.local_id)
+            }
+            _ => self.existing_ids.borrow().get(&index).copied(),
+        };
+        res.outcomes.push(FileOutcome {
+            fname: m.fname.clone(),
+            status: outcome_status.to_string(),
+            local_id,
+            reason: reason.to_string(),
+        });
         self.tracker.end_file(status);
     }
 
@@ -649,6 +762,7 @@ fn merge_result(dst: &mut ImportResult, s: ImportResult) {
     dst.upgraded += s.upgraded;
     dst.lower_quality_ignored += s.lower_quality_ignored;
     dst.restored += s.restored;
+    dst.outcomes.extend(s.outcomes);
 }
 
 /// v0.17.4 流式批次的公共实现：逐首「收集 → 判重 → 归位 → 结算」，一首落定再处理下一首。
@@ -897,6 +1011,7 @@ fn import_batch(
                 conn,
                 meta: vec![meta],
                 res: RefCell::new(ImportResult::default()),
+                existing_ids: RefCell::new(std::collections::HashMap::new()),
             };
             if let Some(ref mut index) = identity_index {
                 duplicates::finalize_with_hook_indexed(cfg, conn, std::slice::from_ref(&c), Some(&hook), index)?;
@@ -908,22 +1023,42 @@ fn import_batch(
             match p {
                 Prepared::Skipped { fname, action, reason } => {
                     res.skipped += 1;
-                    if reason.starts_with("未配置 NCM 工具") {
+                    let ncm_no_tool = reason.starts_with("未配置 NCM 工具");
+                    if ncm_no_tool {
                         res.ncm_skipped += 1;
                     }
                     tracker.log(action, &fname, EntryStatus::Skipped, &reason);
                     tracker.end_file(EntryStatus::Skipped);
+                    // v0.24.0：无 NCM 工具的 .ncm 单独标记，前端据此做弱提示 + 按歌名匹配播放。
+                    res.outcomes.push(FileOutcome {
+                        status: if ncm_no_tool { "ncm_skipped".to_string() } else { "skipped".to_string() },
+                        fname,
+                        local_id: None,
+                        reason,
+                    });
                 }
                 Prepared::Filtered { fname, action, reason } => {
                     res.filtered += 1;
                     tracker.log(action, &fname, EntryStatus::Skipped, &reason);
                     tracker.end_file(EntryStatus::Skipped);
+                    res.outcomes.push(FileOutcome {
+                        status: "filtered".to_string(),
+                        fname,
+                        local_id: None,
+                        reason,
+                    });
                 }
                 Prepared::Failed { fname, message, action } => {
                     res.failed += 1;
                     eprintln!("导入失败 {fname}: {message}");
                     tracker.log(action, &fname, EntryStatus::Failed, &message);
                     tracker.end_file(EntryStatus::Failed);
+                    res.outcomes.push(FileOutcome {
+                        status: "failed".to_string(),
+                        fname,
+                        local_id: None,
+                        reason: message,
+                    });
                 }
             }
         }
@@ -1500,5 +1635,65 @@ mod import_ncm_tests {
         assert!(p2.ncm_found && p2.is_netease, "仅 .ncm 应触发网易云判定");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+// v0.24.0：拖入导入（import_paths / FileOutcome）相关单测。
+#[cfg(test)]
+mod drop_import_tests {
+    use super::*;
+    use crate::config;
+
+    #[test]
+    fn file_outcome_serde_roundtrip_keeps_local_id_and_status() {
+        let o = FileOutcome {
+            fname: "song.flac".to_string(),
+            status: "skipped".to_string(),
+            local_id: Some(42),
+            reason: "曲库中已存在".to_string(),
+        };
+        let json = serde_json::to_string(&o).unwrap();
+        let back: FileOutcome = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.fname, "song.flac");
+        assert_eq!(back.status, "skipped");
+        assert_eq!(back.local_id, Some(42), "跳过时须回传库内 local_id 供前端播放");
+    }
+
+    #[test]
+    fn import_paths_empty_and_missing_files_return_empty() {
+        let root = std::env::temp_dir().join(format!("mt_drop_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+        let tracker = ProgressTracker::new();
+        let r = import_paths(
+            &cfg,
+            &conn,
+            &[],
+            ImportMode::Copy,
+            Origin::Manual,
+            Some(crate::db::DROP_SOURCE_ID),
+            &tracker,
+        )
+        .unwrap();
+        assert_eq!(r.imported, 0);
+        assert!(r.outcomes.is_empty());
+
+        // 不存在的文件路径被忽略，不 panic、不进 outcomes。
+        let r2 = import_paths(
+            &cfg,
+            &conn,
+            &["C:/does-not-exist/song.flac".to_string()],
+            ImportMode::Copy,
+            Origin::Manual,
+            Some(crate::db::DROP_SOURCE_ID),
+            &tracker,
+        )
+        .unwrap();
+        assert_eq!(r2.imported, 0);
+        assert!(r2.outcomes.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

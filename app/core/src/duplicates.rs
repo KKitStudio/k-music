@@ -973,6 +973,9 @@ pub trait BatchHook {
     fn on_begin(&self, index: usize, c: &Candidate);
     fn on_settled(&self, index: usize, c: &Candidate, disposition: &Disposition);
     fn is_cancelled(&self) -> bool;
+    /// v0.24.0：判重命中库内曲目时回传其 local_id，供拖入导入「跳过即播放对应歌曲」联动。
+    /// 默认空实现，既有 hook（RecordingHook / 启动扫描）零改动。
+    fn on_existing(&self, _index: usize, _existing: &Existing) {}
 }
 
 /// 把候选按三元组分桶，批次结束统一判定；只在这一步写 DB / 搬文件 / 登记挂起组。
@@ -1052,6 +1055,12 @@ fn finalize_with_hook_inner(
             Some(index) => index.get(&first.artist, &first.name, bucket, &exclude),
             None => existing_for(conn, &first.artist, &first.name, bucket, &exclude)?,
         };
+        // v0.24.0：把命中的库内曲目 local_id 回传给 hook（跳过/升级时前端要播放对应歌曲）。
+        if let (Some(h), Some(e)) = (hook, existing.as_ref()) {
+            for &i in &effective {
+                h.on_existing(i, e);
+            }
+        }
         // v0.17.7：曲源重导命中不可访问记录 → 原位恢复（保留 local_id、清标），
         // 跳过质量判定（旧文件已不在，无从比较）。Scan 路径不在此处理 —— 文件放回原路径
         // 由 scan_library 的 reconcile_unavailable 清标；这里只认非 Scan 的新文件导入。

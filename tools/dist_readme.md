@@ -59,14 +59,24 @@
 > - 不内置任何盗版资源；
 > - 不存储第三方平台音频；
 > - 仅做本地播放与接口调用示例；
-> - 商用需自行替换音源授权。
+> - 音频素材的授权由使用者自行确认（与本项目软件许可证无关）。
+> - 本项目软件采用 GPL-3.0-or-later 许可，商用无需额外申请软件授权。
 
 ## 目录内容
 - `k_music.exe` —— **主入口**：双击即启动（自带后端 HTTP 服务 + 桌面窗口）。
   > 构建产物原名 `mt-gui.exe`，由 `tools\package_gui.bat` 在拷入发布目录时改名；手动从 `target\release\` 拷贝时也请改成此名，避免与旧入口并存。
-- `mt-cli.exe` —— 命令行工具（可选）：`scan` / `import` / `import-netease` / `ncm-organize` / `library` / `serve` / `--version`。
 - `frontend/` —— 前端静态资源（GUI 后端同源提供，请勿删除或改名）。
 - `plugin/` —— 插件目录，默认只有 `README.md` 说明。需要转换网易云 `.ncm` 加密歌曲时，在此目录放入你自备的 `ncmdump.exe`，或在「设置 → 插件」页点「安装插件…」自动复制进来。程序不随包分发任何解密工具。
+
+## 被 Windows 拦截怎么办
+
+从 GitHub 下载的 exe 首次运行时，Windows 可能弹出安全提示。本项目未做数字签名（签名证书需付费），会触发系统默认防护，按提示类型处理即可：
+
+- **「Windows 已保护你的电脑」**：点「更多信息」→「仍要运行」；或右键 exe → 属性 → 勾选「解除锁定」→ 确定后再运行。
+- **「智能应用控制已阻止此应用」**（Win11）：Windows 安全中心 → 应用和浏览器控制 → 智能应用控制 → 关闭，再重新运行。
+- **公司/学校电脑提示「由组织管理」**：这是单位下发的策略，个人无法解除，请联系管理员。
+
+程序不联网、不上传数据，源码与构建脚本全部公开可核对。
 
 ## 使用
 1. 双击 `k_music.exe`。
@@ -130,20 +140,10 @@
 - 检测成功仅在曲库 `.mt/app.log` 写一行版本号记录（如 `local=0.8.1 remote=0.9.0`）；缓存与红点已读状态只存 WebView 本地存储，不写入 `kqk-app.toml`。
 
 ## 想自己重新打包？
-项目根目录执行 `tools\package_gui.bat`（Windows 双击即可）：编译 release，把 `target\release\mt-gui.exe` 拷成 `k_music.exe`、`mt-cli.exe` 原样拷入，并清理旧版残留的 `dist\mt-gui.exe`（避免两个入口并存）。**前端静态资源（`frontend/`）已由 `app/gui/build.rs` 在 `cargo build` 编译期自动同步到本文件夹**，无需手动拷贝。
+项目根目录执行 `tools\package_gui.bat`（Windows 双击即可）：编译 release，把 `target\release\mt-gui.exe` 拷成 `k_music.exe`，并清理旧版残留的 `dist\mt-gui.exe`。CLI 仍会编译供内部测试使用，但不再拷进本发布目录。**前端静态资源（`frontend/`）已由 `app/gui/build.rs` 在 `cargo build` 编译期自动同步到本文件夹**，无需手动拷贝。
 
 > 打包脚本**不会删除或覆盖**本目录下的运行时配置（`kqk-app.toml` / `.guest\` / `library.db` / `app.log`），你在 `dist\` 里的测试配置会一直保留；其中 `.guest\` 由应用自身管理，同样请勿手动删除（详见「运行时生成的文件」）。
 > 脚本本身必须保持 **CRLF 行尾 + 纯 ASCII**（文件头部有「编写规范」说明）：否则 cmd.exe 解析会错乱，把行拆成非法命令。
-
-## 命令行快速自检（可选）
-```
-mt-cli.exe library <曲库目录> artist_album   # 初始化曲库
-mt-cli.exe scan                                # 扫描建库（自动发现曲库内散落的 .ncm 并提示）
-mt-cli.exe import <文件夹> [copy|move]         # 从外部文件夹导入到曲库
-mt-cli.exe import-netease                     # 从「本地网易云音乐曲库目录」增量合并（只加不删）
-mt-cli.exe ncm-organize                        # 处理散落 .ncm（原件不删不挪；有工具转换入库、无工具跳过）
-mt-cli.exe --version                           # 显示版本号 / 作者 / 项目主页
-```
 
 ## 导入进度（逐首明细）
 - 导入 / 从本地网易云曲库更新时，右下角弹出**进度面板**：进度条（已处理/总数）、当前正在处理的文件与动作、**逐条动作日志**、以及入库/跳过/失败统计与「已转换待入库 / 已入库」两行分类计数。转换成功一首即判重入库一首，歌曲列表随导入过程实时增长。

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 音频元数据采集（lofty，纯 Rust）。对应 docs/03 §5。
 //! 抽取采样率/位深/码率/声道/时长，并尽力提取内嵌专辑封面。
 use crate::Result;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 曲库扫描与文件整理入库。
 //! - scan_library：遍历 download_root，抽取音质元数据并入库（本地文件 song_id 为 NULL）。
 //! - 内部工具：derive_names / target_path / convert_ncm 同时供 import 模块复用。

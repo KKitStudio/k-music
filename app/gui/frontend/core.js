@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // 空谷 · K music 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
 // 设计要点：网易云服务端登录/下载已移除（2026-10-29）；本地导入源仅「从本地网易云曲库更新」按钮。
 
@@ -411,6 +412,9 @@ const progressState = {
   emptyMode: false,
   // 自动消失定时器（空积压 + 正常完成场景共用）。
   autoHideTimer: null,
+  // v0.24.2：完成态延时消失——当前档位时长（断言可读）+ 用户是否正在查看面板（hover/交互时为 true，暂停消失）。
+  autoHideMs: 0,
+  viewing: false,
   // v0.14.5：任务是否已结算完成（决定完成态收口：标题/按钮/spinner/自动消失）。
   finished: false,
   // v0.14.5：用户是否已点「×」彻底关闭（此类不再自动弹面板/胶囊，但后台任务继续）。
@@ -460,11 +464,17 @@ const ACTION_LABELS = {
 };
 const STATUS_LABELS = {
   imported: '已入库',
-  converted: '已转换',
+  converted: '待入库',
   skipped: '已跳过',
   held: '重复挂起',
   failed: '失败',
 };
+
+// v0.24.2：说明列去掉与状态列重复的尾缀（"…，跳过"等），只留真正原因。
+function progressNote(message) {
+  if (!message) return '';
+  return String(message).replace(/[，,]\s*(跳过|已跳过|失败|入库|已入库)\s*$/, '');
+}
 
 function showProgressPanel(title, kind) {
   state.progressTitle = title || '正在处理…';
@@ -493,6 +503,7 @@ function showProgressPanel(title, kind) {
   progressState.failStreak = 0;
   progressState.taskActive = true;
   progressState.lastSnapshot = null;
+  progressState.viewing = false; // v0.24.2：新一轮任务重置查看标记
   // v0.17.1：新一轮任务重置导入明细游标与缓冲。
   progressState.importSeq = 0;
   progressState.pendingImports = [];
@@ -507,20 +518,12 @@ function showProgressPanel(title, kind) {
   // 复位空积压模式隐藏的子元素与进度条状态。
   const bar = panel.querySelector('.pp-bar');
   if (bar) { bar.hidden = false; bar.classList.remove('indeterminate'); }
+  const table = $('pp-table');
+  if (table) table.hidden = false;
   const log = $('pp-log');
   if (log) { log.hidden = false; log.innerHTML = ''; }
-  const cur = $('pp-current');
-  if (cur) cur.hidden = false;
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = false;
-  $('pp-current').textContent = '';
-  // v0.17.2：两行分类计数复位。
-  const split = $('pp-split');
-  if (split) split.hidden = false;
-  const convertedEl = $('pp-converted');
-  if (convertedEl) convertedEl.textContent = '0';
-  const importedEl = $('pp-imported');
-  if (importedEl) importedEl.textContent = '0';
   const timeEl = $('pp-time');
   if (timeEl) timeEl.textContent = '';
   $('pp-summary').textContent = '';
@@ -537,12 +540,10 @@ function showProgressEmpty(line) {
   $('pp-title').textContent = state.progressTitle || '处理完成';
   const bar = panel.querySelector('.pp-bar');
   if (bar) { bar.hidden = true; bar.classList.remove('indeterminate'); }
+  const table = $('pp-table');
+  if (table) table.hidden = true;
   const log = $('pp-log');
   if (log) { log.hidden = true; log.innerHTML = ''; }
-  const cur = $('pp-current');
-  if (cur) { cur.hidden = true; cur.textContent = ''; }
-  const split = $('pp-split');
-  if (split) split.hidden = true;
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = true;
   $('pp-count').textContent = '';
@@ -550,11 +551,22 @@ function showProgressEmpty(line) {
   if (sum) { sum.hidden = false; sum.textContent = line; }
 }
 
-// 几秒后自动收起进度面板（空积压场景用）；重复调用不会叠加定时器。
+// v0.24.2：完成态两段式延时消失。
+// - 基础延时 AUTO_HIDE_BASE_MS：任务完成后先给足查看时间（旧值 2.5s 太短）；
+// - 大延时 AUTO_HIDE_IDLE_MS：用户查看/操作过面板后，离开再给一段更长时间；
+// - 用户正在查看（viewing=true）时暂停消失，直到 pointerleave 才重新启动。
+const AUTO_HIDE_BASE_MS = 8000;
+const AUTO_HIDE_IDLE_MS = 20000;
+
+// 安排自动消失；重复调用不叠加。autoHideMs 记录档位供断言读取。
 function scheduleAutoHideProgressPanel(ms) {
   clearAutoHideProgressPanel();
+  progressState.autoHideMs = ms;
   progressState.autoHideTimer = setTimeout(() => {
     progressState.autoHideTimer = null;
+    progressState.autoHideMs = 0;
+    // 到点仍在查看（如鼠标未离开）→ 顺延一个大延时，不强行消失。
+    if (progressState.viewing) { scheduleAutoHideProgressPanel(AUTO_HIDE_IDLE_MS); return; }
     progressState.emptyMode = false;
     finishProgressPanel();
   }, ms);
@@ -564,6 +576,23 @@ function clearAutoHideProgressPanel() {
   if (progressState.autoHideTimer) {
     clearTimeout(progressState.autoHideTimer);
     progressState.autoHideTimer = null;
+  }
+  progressState.autoHideMs = 0;
+}
+
+/** v0.24.2：用户 hover / 点击 / 滚动面板 → 暂停自动消失（查看期间不消失）。 */
+function holdProgressAutoHide() {
+  if (!progressState.finished) return; // 仅完成态需要防消失；进行中本无定时器
+  progressState.viewing = true;
+  clearAutoHideProgressPanel();
+}
+
+/** v0.24.2：鼠标离开面板 → 若此前在查看，重新启动大延时；期间再交互会再次 hold。 */
+function releaseProgressAutoHide() {
+  if (!progressState.viewing) return;
+  progressState.viewing = false;
+  if (progressState.finished && !progressState.dismissed) {
+    scheduleAutoHideProgressPanel(AUTO_HIDE_IDLE_MS);
   }
 }
 
@@ -694,23 +723,23 @@ function renderProgress(p) {
     }
   }
 
-  // 计数：已处理 / 总数。
+  // 计数：主行 N/M（v0.24.2 从头部移到底部主行，样式与胶囊同构）。
   const count = $('pp-count');
   if (count) {
     count.textContent = p.total > 0 ? `${p.processed} / ${p.total}` : `${p.processed}`;
   }
+  const primary = $('pp-primary');
+  if (primary) {
+    // 状态类跟随胶囊口径，供状态点着色。
+    let pm = 'updating';
+    if (p.cancelled) pm = 'stopped';
+    else if (p.paused) pm = 'paused';
+    else if (p.total > 0 && p.processed >= p.total && !p.running) pm = 'done';
+    primary.className = 'pp-primary st-' + pm;
+  }
 
   // v0.17.2：转换 / 导入两行分类计数（后端 converted 为结果计数，imported 为入库数）。
   // 重组（kind=reorg）不是导入流程，隐藏这两行。
-  const split = $('pp-split');
-  if (split) {
-    split.hidden = progressState.kind === 'reorg';
-    const c = $('pp-converted');
-    if (c) c.textContent = String(Number(p.converted) || 0);
-    const imp = $('pp-imported');
-    if (imp) imp.textContent = String(Number(p.imported) || 0);
-  }
-
   // 进度条：总数未知（扫描阶段）时用不确定态（CSS 动画）。
   const fill = $('pp-bar-fill');
   if (fill) {
@@ -724,18 +753,7 @@ function renderProgress(p) {
     }
   }
 
-  // 当前处理：文件名 + 当前动作（复制/移动/转换/暂存）。
-  const cur = $('pp-current');
-  if (cur) {
-    const verb = p.current_action ? (ACTION_LABELS[p.current_action] || p.current_action) : '';
-    if (p.current_file) {
-      cur.textContent = verb ? `${verb}：${p.current_file}` : p.current_file;
-      cur.title = cur.textContent;
-    } else {
-      cur.textContent = '';
-      cur.title = '';
-    }
-  }
+  // v0.24.2：当前处理文件并入三列日志首行（状态=动作+"中"、说明空），不再单独占一行。
 
   // v0.15.1：重组显示已用 / 预计剩余时间（线性外推；暂停期间不计入已用）。
   const timeEl = $('pp-time');
@@ -763,34 +781,63 @@ function renderProgress(p) {
     }
   }
 
-  // 动作日志：后端 recent 为「新的在前」，按 seq 游标取增量（不重不漏）。
+  // v0.24.2：三列动作日志（歌名 / 状态 / 说明）。后端 recent「新的在前」，按 seq 取增量（不重不漏）。
+  // 顺序不改：反向插入使列表「旧在上、新在下」；同一文件多行并存（不删旧）。
   const log = $('pp-log');
   if (log) {
     const fresh = (p.recent || []).filter((e) => (e.seq || 0) > progressState.logSeq);
+    const running = p.running && !p.cancelled && !p.finished && !progressState.finished;
+    const verb = p.current_action ? (ACTION_LABELS[p.current_action] || p.current_action) : '';
+    // 当前处理行置顶：状态=动作+"中"（如 复制中/转换中），说明空；任务收敛后隐藏。
+    let curRow = log.querySelector('.pp-log-current');
+    if (!curRow) {
+      curRow = document.createElement('li');
+      curRow.className = 'pp-log-item pp-log-current st-current';
+      curRow.innerHTML = '<span class="pp-log-name"></span><span class="pp-log-status"></span><span class="pp-log-note"></span>';
+      log.insertBefore(curRow, log.firstChild);
+    }
+    if (running && p.current_file) {
+      curRow.hidden = false;
+      const nameEl = curRow.querySelector('.pp-log-name');
+      const stEl = curRow.querySelector('.pp-log-status');
+      nameEl.textContent = p.current_file;
+      nameEl.title = p.current_file;
+      stEl.textContent = verb ? verb + '中' : '处理中';
+    } else {
+      curRow.hidden = true;
+    }
     if (fresh.length) {
-      // fresh 是新→旧，反向插入使列表始终「旧在上、新在下」（符合阅读习惯）。
+      // fresh 是新→旧，反向插入使历史行「旧在上、新在下」；当前处理行始终在最顶。
       for (let i = fresh.length - 1; i >= 0; i--) {
         const e = fresh[i];
         progressState.logSeq = Math.max(progressState.logSeq, e.seq || 0);
         const li = document.createElement('li');
         li.className = 'pp-log-item st-' + e.status;
-        const verb = ACTION_LABELS[e.action] || e.action;
         const st = STATUS_LABELS[e.status] || e.status;
-        li.innerHTML = `<span class="pp-log-verb">${esc(verb)}</span>` +
-          `<span class="pp-log-name" title="${esc(e.name)}">${esc(e.name)}</span>` +
-          `<span class="pp-log-status">${esc(st)}</span>`;
-        if (e.message) {
-          const m = document.createElement('span');
-          m.className = 'pp-log-msg';
-          m.textContent = '（' + e.message + '）';
-          li.appendChild(m);
-        }
-        log.insertBefore(li, log.firstChild);
+        const note = progressNote(e.message);
+        li.innerHTML = `<span class="pp-log-name" title="${esc(e.name)}">${esc(e.name)}</span>` +
+          `<span class="pp-log-status">${esc(st)}</span>` +
+          `<span class="pp-log-note" title="${esc(note)}">${esc(note)}</span>`;
+        log.insertBefore(li, curRow.nextSibling);
         // 只保留最近 60 条 DOM 节点，避免长时间导入堆积。
         while (log.children.length > 60) log.removeChild(log.lastChild);
       }
       log.scrollTop = log.scrollHeight;
     }
+  }
+
+  // 同轮 UI 打磨：日志区按「可见行」伸缩——N<10 显示 N 行、N≥10 封顶 10 行（矮窗口 5 行）。
+  // N=0 时连表头一起收起：整源跳过 / 无积压不再留一整块空白面板。当前处理行计入 N。
+  const table = $('pp-table');
+  const logEl = $('pp-log');
+  if (table && logEl) {
+    let rows = 0;
+    for (const child of logEl.children) if (!child.hidden) rows++;
+    const cap = window.innerHeight <= 620 ? 5 : 10;
+    const visible = Math.min(rows, cap);
+    const h = visible * 20;
+    table.hidden = visible === 0;
+    if (logEl.style.height !== h + 'px') logEl.style.height = h + 'px';
   }
 
   // 底部汇总计数；取消后切换为「已停止，保留已入库」。
@@ -836,6 +883,9 @@ function setProgressPillMode(mode) {
 function renderProgressPill(p) {
   const count = $('pill-count');
   if (count) count.textContent = p && p.total > 0 ? `${p.processed} / ${p.total}` : `${(p && p.processed) || 0}`;
+  // v0.24.2：胶囊补来源（与面板主进度行同构），CSS 限宽省略防撑破。
+  const src = $('pill-source');
+  if (src) src.textContent = (p && p.source) || '';
   if (p && p.cancelled) setProgressPillMode('stopped');
   showProgressPill();
 }
@@ -871,6 +921,7 @@ function collapseProgressPanel() {
   const panel = $('progress-panel');
   if (panel) panel.hidden = true;
   progressState.visible = false;
+  progressState.viewing = false; // v0.24.2：面板收起，清除查看标记
   renderProgressPill(progressState.lastSnapshot);
 }
 
@@ -880,6 +931,7 @@ function dismissProgressPanel() {
   if (panel) panel.hidden = true;
   progressState.visible = false;
   progressState.dismissed = true;
+  progressState.viewing = false; // v0.24.2
   clearAutoHideProgressPanel();
   hideProgressPill();
 }
@@ -899,8 +951,8 @@ function settleProgressDone() {
   const panel = $('progress-panel');
   const spin = panel && panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = true;
-  // 完成 / 停止后自动消失；空积压场景由 showProgressEmpty 的 schedule 覆盖为 3s。
-  if (!progressState.dismissed) scheduleAutoHideProgressPanel(2500);
+  // v0.24.2：完成 / 停止后延时消失（8s 基础，查看/交互会暂停，见 hold/release）。
+  if (!progressState.dismissed) scheduleAutoHideProgressPanel(AUTO_HIDE_BASE_MS);
 }
 
 /** 任务结束：停轮询、隐藏面板与胶囊（自动消失定时器用）。 */
@@ -908,6 +960,7 @@ function finishProgressPanel() {
   stopProgressPolling();
   progressState.taskActive = false;
   clearAutoHideProgressPanel();
+  progressState.viewing = false; // v0.24.2
   progressState.emptyMode = false;
   const panel = $('progress-panel');
   if (panel) panel.hidden = true;
@@ -964,6 +1017,7 @@ function expandProgressPanel() {
   if (panel) panel.hidden = false;
   progressState.visible = true;
   progressState.dismissed = false;
+  progressState.viewing = false; // v0.24.2：重新展开，清除查看标记
   clearAutoHideProgressPanel();
   setProgressPillMode(progressState.cancelled ? 'stopped'
     : (progressState.paused ? 'paused'
@@ -1022,6 +1076,14 @@ const ppStop = $('pp-stop');
 if (ppStop) ppStop.addEventListener('click', stopProgressTask);
 const progressPill = $('progress-pill');
 if (progressPill) progressPill.addEventListener('click', expandProgressPanel);
+// v0.24.2：完成态延时消失的交互感知——查看/操作面板时暂停，离开后重新计时。
+const progressPanelEl = $('progress-panel');
+if (progressPanelEl) {
+  progressPanelEl.addEventListener('pointerenter', holdProgressAutoHide);
+  progressPanelEl.addEventListener('pointerdown', holdProgressAutoHide);
+  progressPanelEl.addEventListener('wheel', holdProgressAutoHide, { passive: true });
+  progressPanelEl.addEventListener('pointerleave', releaseProgressAutoHide);
+}
 
 // 文件大小格式化（字节 → 易读单位）。
 function fmtSize(bytes) {
@@ -1579,6 +1641,15 @@ async function playAllFavorites() {
   await loadFavorites(false);
   if (!state.favoriteTracks.length) { setHint('还没有收藏的歌曲'); return; }
   startPlayback(state.favoriteTracks[0], 'favorites', { fullGroup: true });
+}
+
+// v0.23.18：双击「全部」Tab = 当前筛选列表整组全量播放。双击前的两次 click
+// 已切回 library；这里再 await 一次权威集合，避免从其它视图双击时用到过期列表。
+async function playAllLibrary() {
+  if (state.activeTab !== 'library') switchTab('library');
+  await loadTracks($('search').value);
+  if (!state.tracks.length) { setHint('当前列表没有可播放的歌曲'); return; }
+  startPlayback(state.tracks[0], 'library', { fullGroup: true });
 }
 
 (function initFavoritesEntry() {
@@ -4379,7 +4450,8 @@ $('btn-rescan').addEventListener('click', async () => {
   if (scanOk) {
     try {
       await loadSources();
-      const enabled = (state.sources || []).filter((s) => s.enabled);
+      // v0.24.3：与「全部更新」同口径——拖入收纳不计入可更新曲源。
+      const enabled = (state.sources || []).filter((s) => s.enabled && !isDropSource(s.id));
       if (enabled.length) {
         await updateAllEnabledSources();
         const ss = state.sourceSummary || {};
@@ -4705,11 +4777,13 @@ $('ncm-organize-go').addEventListener('click', async () => {
     return;
   }
   $('ncm-organize-modal').hidden = true;
-  const parts = [`入库 ${data.imported}`];
-  if (data.pending) parts.push(`暂存 ${data.pending}（无工具，待配置后自动转换）`);
+  // v0.24.2：只显示非零项，长说明移出主提示（与拖入提示口径一致）。
+  const parts = [];
+  if (data.imported) parts.push(`入库 ${data.imported}`);
+  if (data.pending) parts.push(`暂存 ${data.pending}（待插件）`);
   if (data.skipped) parts.push(`跳过 ${data.skipped}`);
   if (data.failed) parts.push(`失败 ${data.failed}`);
-  setHintOk(`散落 .ncm 处理完成：${parts.join('，')}`);
+  setHintOk(parts.length ? `ncm 整理完成：${parts.join('、')}` : 'ncm 整理完成：无可处理文件');
   await refreshStatus();
   loadTracks($('search').value);
 });
@@ -4935,10 +5009,17 @@ $('tab-playlists').addEventListener('click', () => navigateTab('playlists'));
 $('tab-albums').addEventListener('click', () => navigateTab('albums'));
 $('tab-artists').addEventListener('click', () => navigateTab('artists'));
 $('btn-favorites').addEventListener('click', () => navigateTab('favorites'));
-$('btn-favorites').addEventListener('dblclick', () => { playAllFavorites(); });
 // v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
 // switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
 $('tab-sources').addEventListener('click', () => navigateTab('sources'));
+// v0.23.18：6 个一级 Tab 双击整组播放；单击导航行为一字不改。
+// playTabAll 声明在下方（函数声明提升），此处直接引用。
+[['tab-library', 'library'], ['btn-favorites', 'favorites'],
+ ['tab-playlists', 'playlists'], ['tab-albums', 'albums'],
+ ['tab-artists', 'artists'], ['tab-sources', 'sources']].forEach(([id, tab]) => {
+  const el = $(id);
+  if (el) el.addEventListener('dblclick', () => playTabAll(tab));
+});
 
 // v0.23.0：前进后退按钮交互（单击导航 / 长按 450ms 或右键出历史下拉）。
 (function initNavHistoryButtons() {
@@ -6248,6 +6329,9 @@ state.srcCreating = false; // v0.21.24：设置页内嵌新增曲源态（收敛
 // unspecified_id 一致。它只存在于前端列表（绝不写 [[sources]] 配置），因此天然不参与
 // 曲源 CRUD 与「更新全部曲源」；曲库文件夹内由扫描登记的歌曲归到这个分组。
 const LOCAL_LIBRARY_ID = 'local_scan';
+/** v0.24.0：拖入专用曲源（固定 id、不可删、可改名；无曲目时主界面隐藏）。 */
+const DROP_SOURCE_ID = 'drop_inbox';
+function isDropSource(id) { return id === DROP_SOURCE_ID; }
 
 /** 打开设置并落到「曲源总览」子页；四块常显内容一次性刷新，无新增定时器。 */
 async function openSourcesPage() {
@@ -6481,7 +6565,8 @@ async function loadSources() {
 function syncRescanButtonTitle() {
   const btn = $('btn-rescan');
   if (!btn) return;
-  const hasEnabled = (state.sources || []).some((s) => s.enabled);
+  // v0.24.3：拖入收纳不参与曲源更新，不计入「有启用曲源」判定。
+  const hasEnabled = (state.sources || []).some((s) => s.enabled && !isDropSource(s.id));
   const label = hasEnabled ? '更新曲库和曲源' : '更新曲库';
   btn.title = label;
   btn.setAttribute('aria-label', label);
@@ -6489,6 +6574,8 @@ function syncRescanButtonTitle() {
 
 /** v0.22.16：右侧标题小字只保留失败 / 停用；运行中不再提示（用户拍板）。 */
 function sourceStatusInfo(s) {
+  // v0.24.3：拖入收纳不参与任何曲源更新，永不显示导入状态（含历史残留 error）。
+  if (isDropSource(s.id)) return null;
   if (s.enabled === false) return { key: 'disabled', text: t('sources.status_disabled', { _fallback: '已停用' }) };
   // v0.22.16：运行中不再单独提示（用户拍板），避免导入期间文案闪烁。
   if ((state.sourceStatus[s.id] || 'idle') === 'error') return { key: 'error', text: t('sources.status_error', { _fallback: '导入失败' }) };
@@ -6558,7 +6645,8 @@ function renderSourcesList() {
   const src = state.sources || [];
   const cSrc = $('ov-stat-sources'), cOn = $('ov-stat-enabled');
   if (cSrc) cSrc.textContent = String(src.length);
-  if (cOn) cOn.textContent = String(src.filter((s) => s.enabled).length);
+  // v0.24.3：拖入收纳不计入「启用曲源数」（它不参与任何曲源更新）。
+  if (cOn) cOn.textContent = String(src.filter((s) => s.enabled && !isDropSource(s.id)).length);
 }
 
 // ==========================================================================
@@ -6630,7 +6718,8 @@ function renderSourceSummary(settle) {
 /** 更新全部曲源：严格按列表顺序串行 await（全局只有一份 import_progress，并发会互相覆盖）。 */
 async function updateAllEnabledSources() {
   if (state.sourceUpdatingAll) return;
-  const enabled = (state.sources || []).filter((s) => s.enabled);
+  // v0.24.3：拖入收纳没有上游目录，不参与「全部更新」（后端端点本就会拒绝，前端不再发无效请求）。
+  const enabled = (state.sources || []).filter((s) => s.enabled && !isDropSource(s.id));
   state.sourceUpdatingAll = true;
   state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0, filtered: 0, intra: 0, upgraded: 0, low: 0 };
   renderSourceSummary();
@@ -6673,9 +6762,12 @@ async function loadSourceGroups() {
 }
 
 function renderSourceGroups() {
-  const items = (state.sourceGroups || []).map((g) => ({
-    id: g.id, name: sourceGroupName(g), track_count: g.count || 0,
-  }));
+  const items = (state.sourceGroups || [])
+    // v0.24.0：拖入收纳无曲目时不在主界面曲源分组显示（设置页仍可见可改名）。
+    .filter((g) => !(g.id === DROP_SOURCE_ID && !(g.count || 0)))
+    .map((g) => ({
+      id: g.id, name: sourceGroupName(g), track_count: g.count || 0,
+    }));
   renderGroupList('sv-list', items, '暂无曲源', 'id', state.currentSource && state.currentSource.id);
 }
 
@@ -6695,15 +6787,16 @@ async function loadSourceTracks(id) {
 }
 
 
-/** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把右栏动作整体隐藏）。 */
-function setSourceFormReadonly(ro) {
+/** 内置「本地曲库」只读态：禁用字段 + 禁用按钮（CSS 按 .is-builtin 另把右栏动作整体隐藏）。
+ *  v0.24.0：keepName=true 时（拖入专用曲源）保留名称可编辑，其余字段仍禁用。 */
+function setSourceFormReadonly(ro, keepName) {
   $('src-form').classList.toggle('is-builtin', ro);
   const block = $('src-info-block');
   if (block) block.classList.toggle('is-builtin', ro);
   ['src-name', 'src-path', 'src-browse',
     'src-import'].forEach((id) => {
     const el = $(id);
-    if (el) el.disabled = ro;
+    if (el) el.disabled = ro && !(keepName && id === 'src-name');
   });
   // v0.22.11：导入方式与曲源状态均为 .seg，禁用整组按钮；各档可用态由各自 sync*UI 细调。
   const modeSeg = sourceModeSeg('src');
@@ -6736,12 +6829,21 @@ function renderSourceForm() {
     if (info && info.key === 'error') detailStatus.title = '可点击「更新曲源」重试';
     else detailStatus.removeAttribute('title');
   }
+  const isDrop = !builtin && s && isDropSource(s.id);
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
   $('src-path').value = builtin ? (state.library_dir || '') : (s.path || '');
-  setSourceEnabled(builtin ? 'on' : (s.enabled === false ? 'off' : 'on'));
-  setSourceMode('src', builtin ? 'copy' : (s.is_netease ? 'netease' : (s.mode || 'copy')));
+  setSourceEnabled(builtin || isDrop ? 'on' : (s.enabled === false ? 'off' : 'on'));
+  setSourceMode('src', builtin || isDrop ? 'copy' : (s.is_netease ? 'netease' : (s.mode || 'copy')));
   $('src-probe').textContent = '';
   if (builtin) { setSourceFormReadonly(true); syncSrcBlockLayout(); srcSavedSig = ''; return; }
+  // v0.24.0：拖入专用曲源只开放名称编辑，路径 / 导入方式 / 状态只读。
+  if (isDrop) {
+    setSourceFormReadonly(true, true);
+    if (detailStatus) detailStatus.hidden = true;
+    syncSrcBlockLayout();
+    srcSavedSig = sourceFormSignature(); // drop 签名只含 name，与 queueSourceSave 一致
+    return;
+  }
   syncSourceModeUI('src');
   syncSourceEnabledUI();
   syncSrcBlockLayout();
@@ -6917,6 +7019,8 @@ function sourceFormSnapshot() {
   if (state.srcCreating || !state.sourcesCurrentId || state.sourcesCurrentId === LOCAL_LIBRARY_ID) return null;
   const n = $('src-name'), p = $('src-path');
   if (!n || !p) return null;
+  // v0.24.0：拖入专用曲源只允许改名，签名只含 name（与 saveSource 的 PUT 载荷一致）。
+  if (isDropSource(state.sourcesCurrentId)) return { name: n.value.trim() };
   const selected = sourceModeValue('src');
   const is_netease = selected === 'netease';
   return { name: n.value.trim(), path: p.value.trim(), is_netease,
@@ -7004,6 +7108,8 @@ async function importSource(id, opts) {
   const sid = id || state.sourcesCurrentId;
   // 内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
   if (sid === LOCAL_LIBRARY_ID) return { ok: false };
+  // v0.24.3：拖入收纳只能经拖放入口导入，不参与按曲源更新（含「全部更新」串行调用）。
+  if (isDropSource(sid)) return { ok: false };
   const s = state.sources.find((x) => x.id === sid);
   if (!s) return { ok: false };
   if (!s.enabled) {
@@ -8287,16 +8393,47 @@ function setupVolume() {
 }
 // 双击二级列表项 → 播放该列表整组全量（T1）。单击委托会先跑两次 selectXxx，
 // 这里显式 await 最后一次，并发守卫只认最后一次请求，保证曲目加载完成后才有队列。
-async function playGroupFromList(view, li) {
-  const keyField = view === 'playlists' ? 'id' : 'name';
-  const key = li.dataset[keyField];
-  if (key === undefined || key === '') return;
+// v0.23.18：抽出 playGroupByKey 供一级 Tab 双击选组复用；二级项双击行为不变。
+async function playGroupByKey(view, key) {
+  if (key === undefined || key === null || key === '') return;
   if (view === 'playlists') await selectPlaylist(Number(key));
   else if (view === 'albums') await selectAlbum(key);
   else if (view === 'artists') await selectArtist(key);
+  else if (view === 'sources') await loadSourceTracks(key);
   const first = sourceTracks(view).find((x) => Number(x.local_id) > 0);
   if (!first) { setHint('该列表暂无可播放的歌曲'); return; }
   startPlayback(first, view, { fullGroup: true });
+}
+async function playGroupFromList(view, li) {
+  const keyField = view === 'playlists' ? 'id' : 'name';
+  await playGroupByKey(view, li.dataset[keyField]);
+}
+
+// v0.23.18：一级 Tab 双击整组播放。只有 shuffle 才随机选组，其余三种模式
+// （顺序 / 列表循环 / 单曲循环）都取界面顺序第一组；候选限非空组，全空只提示。
+// 曲源的顺序第一组是内置「本地曲库」（v0.22.16 置首），按拍板口径不跳过。
+async function playTabAll(tab) {
+  if (tab === 'library') return playAllLibrary();
+  if (tab === 'favorites') return playAllFavorites();
+  // 真实双击前已有两次 click 完成导航；这里兜底保证合成双击 / 无障碍触发也切到来源视图。
+  if (state.activeTab !== tab) switchTab(tab);
+  const cfg = {
+    playlists: { load: loadPlaylists, list: () => state.playlists, key: 'id' },
+    albums: { load: loadAlbums, list: () => state.albums, key: 'name' },
+    artists: { load: loadArtists, list: () => state.artists, key: 'name' },
+    sources: { load: loadSourceGroups, list: () => state.sourceGroups, key: 'id' },
+  }[tab];
+  if (!cfg) return;
+  await cfg.load();
+  const groups = (cfg.list() || []).filter((g) => {
+    const n = g.track_count == null ? g.count : g.track_count;
+    return Number(n) > 0;
+  });
+  if (!groups.length) { setHint('当前没有可播放的分组'); return; }
+  const g = state.playback.mode === 'shuffle'
+    ? groups[Math.floor(Math.random() * groups.length)]
+    : groups[0];
+  await playGroupByKey(tab, g[cfg.key]);
 }
 function bindGroupDoubleClick(listId, view) {
   const ul = $(listId);
@@ -8669,6 +8806,189 @@ function startUpdateCheckOnce() {
 // Phase A（2026-11-08，换界面友好化改造）：原「初始化区」整体包进 window.KQK.boot()，
 // 不再在脚本加载时自动执行；改由薄壳 app.js 在 DOM 就绪后触发，使 core 逻辑与 skin 装配解耦。
 window.KQK = window.KQK || {};
+// ==========================================================================
+// v0.24.0：拖动外部歌曲文件进主界面歌曲列表（专用曲源 drop_inbox）
+// 全窗口接收 Tauri 原生文件拖放；仅在歌曲列表区显示高亮引导。
+// 落点整批 POST /api/import-files，按逐条 outcome 联动播放 / NCM 弱提示。
+// （DROP_SOURCE_ID 常量在文件上方 LOCAL_LIBRARY_ID 旁定义）
+// ==========================================================================
+let dropDepth = 0;
+
+function dropZoneEl() {
+  return $('library-pane') || $('library-scroll') || null;
+}
+
+/** 解析 drive-drop 事件里的绝对路径；兼容 payload.paths 与 payload.path 两种形状。 */
+function dragPathsFromPayload(payload) {
+  if (!payload) return [];
+  if (Array.isArray(payload.paths)) return payload.paths.filter((p) => typeof p === 'string');
+  if (typeof payload.path === 'string') return [payload.path];
+  return [];
+}
+
+function setDropHighlight(on) {
+  const el = dropZoneEl();
+  if (el) el.classList.toggle('is-drop-target', !!on);
+}
+
+/** 刷新曲库列表后，按 local_id 找到曲目并播放（拖入即播放）。返回被播放曲名（供提示用）。 */
+async function playDroppedTrack(localId) {
+  if (localId == null) return null;
+  let t = (state.tracks || []).find((x) => String(x.local_id) === String(localId));
+  if (!t) {
+    const { ok, data } = await api('/api/track/' + localId);
+    if (ok && data && data.track) t = data.track;
+  }
+  if (!t) return null;
+  try { playTrack(t, 'library'); return t.name || ''; } catch (e) { return null; }
+}
+
+/** 从拖入路径里取显示名（最后一段）；文件与文件夹都用 basename，符合 Tauri payload 语义。 */
+function dropEntryName(p) {
+  const s = String(p || '').replace(/\\/g, '/');
+  return s.split('/').filter(Boolean).pop() || s;
+}
+
+/** 「正在导入…」提示：单文件显示文件名、单文件夹显示文件夹名、多项显示数量 + 前两项名。 */
+function importingMessage(list) {
+  if (list.length === 1) {
+    const name = dropEntryName(list[0]);
+    const ext = (String(list[0]).split('.').pop() || '').toLowerCase();
+    const isFile = ['flac', 'mp3', 'wav', 'wma', 'aac', 'm4a', 'ogg', 'oga', 'opus', 'ape', 'alac', 'aiff', 'aif', 'wv', 'lrc', 'ncm'].includes(ext);
+    return isFile
+      ? t('drop.importing', { name, _fallback: `正在导入「${name}」…` })
+      : t('drop.importing_folder', { name, _fallback: `正在导入文件夹「${name}」…` });
+  }
+  const names = list.slice(0, 2).map(dropEntryName).join('、');
+  return t('drop.importing_many', { n: list.length, names, _fallback: `正在导入 ${list.length} 项：${names}…` });
+}
+
+/** 拖入导入完成：刷新列表 / 曲源分组，按 outcome 联动播放与弱提示。 */
+async function applyDropResult(data) {
+  // v0.24.2：并行刷新列表与曲源分组（原串行两次全库请求），分组仅在曲源页可见时刷。
+  const refreshJobs = [loadTracks()];
+  if (state.activeTab === 'sources' && typeof loadSourceGroups === 'function') {
+    refreshJobs.push(loadSourceGroups());
+  }
+  await Promise.all(refreshJobs);
+  // v0.24.2：计数统一从 outcomes 派生（不再混用 data.*，避免口径不一致）。
+  const outcomes = (data && data.outcomes) || [];
+  // 播放优先级：imported/upgraded/restored → skipped/lower/intra（库内对应曲目）。
+  const playable = outcomes.find((o) =>
+    ['imported', 'upgraded', 'restored'].includes(o.status) && o.local_id != null);
+  const fallback = outcomes.find((o) =>
+    ['skipped', 'lower', 'intra'].includes(o.status) && o.local_id != null);
+  const target = playable || fallback;
+  const playedName = target ? (await playDroppedTrack(target.local_id)) : null;
+
+  // v0.24.2：计数统一从 outcomes 派生；单曲合并成一句话（歌名只出现一次），多曲精简汇总。
+  const byStatus = {};
+  outcomes.forEach((o) => { byStatus[o.status] = (byStatus[o.status] || 0) + 1; });
+  const ncmSkipped = byStatus.ncm_skipped || 0;
+  const importedN = byStatus.imported || 0;
+  const upgradedN = (byStatus.upgraded || 0) + (byStatus.restored || 0);
+  const skipTotal = (byStatus.skipped || 0) + (byStatus.lower || 0) + (byStatus.intra || 0);
+  const heldN = byStatus.held || 0;
+  const failedN = byStatus.failed || 0;
+  const filteredN = byStatus.filtered || 0;
+  const hasDisposition = !!(importedN || upgradedN || skipTotal || heldN || failedN || filteredN);
+
+  // 单曲 + 已播放：合并为一句，歌名只出现一次。
+  if (outcomes.length === 1 && playedName && hasDisposition) {
+    const status = outcomes[0].status;
+    let one;
+    if (['imported', 'restored'].includes(status)) {
+      one = t('drop.single_new', { _fallback: `已入库《${playedName}》，正在播放`, name: playedName });
+    } else if (status === 'upgraded') {
+      one = t('drop.single_upgraded', { _fallback: `已升级《${playedName}》，正在播放`, name: playedName });
+    } else {
+      one = t('drop.single_existing', { _fallback: `库内已有《${playedName}》，播放库内版本`, name: playedName });
+    }
+    setHintOk(t('drop.done', { _fallback: `拖入完成：${one}`, detail: one }));
+    return;
+  }
+
+  const parts = [];
+  if (importedN) parts.push(t('drop.imported', { _fallback: `入库 ${importedN} 首`, n: importedN }));
+  if (upgradedN) parts.push(t('drop.upgraded', { _fallback: `升级 ${upgradedN} 首`, n: upgradedN }));
+  if (skipTotal) parts.push(t('drop.skipped', { _fallback: `跳过 ${skipTotal} 首`, n: skipTotal }));
+  if (heldN) parts.push(t('drop.held', { _fallback: `挂起 ${heldN} 首待决策`, n: heldN }));
+  if (failedN) parts.push(t('drop.failed_count', { _fallback: `失败 ${failedN} 首`, n: failedN }));
+  if (filteredN) parts.push(t('drop.filtered', { _fallback: `过滤 ${filteredN} 首`, n: filteredN }));
+  if (ncmSkipped) {
+    parts.push(data.ncm_ready
+      ? t('drop.ncm_skip', { _fallback: `跳过 ${ncmSkipped} 个加密文件`, n: ncmSkipped })
+      : t('drop.ncm_no_plugin', { _fallback: `未安装转换插件，跳过 ${ncmSkipped} 个 .ncm（原文件保留）`, n: ncmSkipped }));
+  }
+  const detailItems = outcomes
+    .filter((o) => ['failed', 'filtered'].includes(o.status) && o.reason)
+    .slice(0, 3)
+    .map((o) => `${o.fname || ''}：${o.reason}`);
+  if (detailItems.length) {
+    parts.push(t('drop.detail', { _fallback: `明细：${detailItems.join('；')}`, items: detailItems.join('；') }));
+  }
+  if (playedName) parts.push(t('drop.playing_any', { _fallback: '正在播放本次曲目' }));
+
+  if (hasDisposition) {
+    setHintOk(t('drop.done', { _fallback: `拖入完成：${parts.join('｜')}`, detail: parts.join('｜') }));
+    return;
+  }
+  let reason;
+  if (ncmSkipped && !data.ncm_ready) {
+    reason = t('drop.none_ncm_plugin', { _fallback: `${ncmSkipped} 个 .ncm 需转换插件（未安装），原文件保留`, n: ncmSkipped });
+  } else if (ncmSkipped) {
+    reason = t('drop.ncm_skip', { _fallback: `跳过 ${ncmSkipped} 个加密文件`, n: ncmSkipped });
+  } else if (filteredN) {
+    reason = t('drop.none_filtered', { _fallback: `${filteredN} 首未通过大小/时长筛选`, n: filteredN });
+  } else if (failedN) {
+    reason = t('drop.none_allfailed', { _fallback: `${failedN} 个文件导入失败`, n: failedN });
+  } else {
+    reason = t('drop.none_noaudio', { _fallback: '所拖文件均非支持的音频/歌词格式' });
+  }
+  setHintOk(t('drop.none', { _fallback: `未导入可播放歌曲：${reason}`, reason: reason }));
+}
+
+/** 处理一次落点：收集路径 → POST → 联动。 */
+async function handleFileDrop(paths) {
+  setDropHighlight(false);
+  const list = (paths || []).filter((p) => typeof p === 'string' && p);
+  if (!list.length) return;
+  setHint(importingMessage(list), { autoHideMs: 0 });
+  const { ok, data } = await api('/api/import-files', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths: list, source_id: DROP_SOURCE_ID }),
+  });
+  if (!ok || !data || !data.ok) {
+    const reason = (data && data.error) || '服务未响应';
+    setHint(t('drop.failed', { _fallback: `拖入导入失败：${reason}`, reason }));
+    return;
+  }
+  await applyDropResult(data);
+}
+
+/** 注册 Tauri v2 原生文件拖放事件；非 GUI（CLI serve / 浏览器预览）静默跳过。 */
+function initFileDrop() {
+  let listen = null;
+  try {
+    if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === 'function') {
+      listen = window.__TAURI__.event.listen.bind(window.__TAURI__.event);
+    }
+  } catch (e) { /* 非 GUI 环境忽略 */ }
+  if (!listen) return;
+  const safeListen = (evt, cb) => { try { return listen(evt, cb); } catch (e) { return null; } };
+  safeListen('tauri://drag-enter', () => { dropDepth++; setDropHighlight(true); });
+  safeListen('tauri://drag-over', () => { setDropHighlight(true); });
+  safeListen('tauri://drag-leave', () => {
+    dropDepth = Math.max(0, dropDepth - 1);
+    if (dropDepth === 0) setDropHighlight(false);
+  });
+  safeListen('tauri://drag-drop', (e) => {
+    dropDepth = 0;
+    handleFileDrop(dragPathsFromPayload(e && e.payload));
+  });
+}
+
 window.KQK.boot = function boot() {
   // v0.20.3 埋点：首帧 → 列表可选中的端到端耗时（console.debug，仅诊断用）。
   bootT0 = performance.now();
@@ -8680,6 +9000,7 @@ window.KQK.boot = function boot() {
   // 防御式调用：旧 dist/frontend 缺少 lang/ 脚本时优雅降级为中文原文，不阻断启动。
   if (typeof window.KQK.applyI18n === 'function') window.KQK.applyI18n();
   initAppearanceEvents();
+  initFileDrop(); // v0.24.0：外部歌曲文件拖入（Tauri 原生文件拖放）
   setupMediaSession();
   applyAppearance();
   // v0.20.15：首帧通知从「等数据渲染完」提前到这里——外观令牌已落定、

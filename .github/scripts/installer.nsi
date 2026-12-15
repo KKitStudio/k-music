@@ -58,7 +58,8 @@ Section "Install" SecInstall
 
   ; Install everything EXCEPT runtime-generated user config (preserve on upgrade).
   SetOverwrite on
-  File /r /x "kqk-app.toml" /x "library.db" /x ".guest" /x "kqk-instance.port" /x "kqk-window.state" /x "app.log" "${DIST_DIR}\*"
+  ; mt-cli.exe is no longer shipped; exclude defensively even if a stale copy exists.
+  File /r /x "kqk-app.toml" /x "library.db" /x ".guest" /x "kqk-instance.port" /x "kqk-window.state" /x "app.log" /x "mt-cli.exe" "${DIST_DIR}\*"
 
   ; Start menu + desktop shortcuts.
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"

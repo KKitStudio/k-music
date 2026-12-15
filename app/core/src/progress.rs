@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 导入进度上报：把「正在处理哪一首、做什么动作」实时暴露给前端。
 //!
 //! ## 背景

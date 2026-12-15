@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 本地 HTTP 服务（axum）：提供 REST 接口、静态前端、以及播放所需的 Range 音频流。
 //! 设计要点（见 docs/02 §2.9、docs/01 FR-11）：
 //! - 播放用原生 HTML5 <audio>，需要服务端支持 Range/206 断点续传（手写音频流实现）。
@@ -124,7 +125,8 @@ fn spawn_boot_scan(
         let auto_sources: Vec<config::SourceEntry> = if cfg.import.auto_update_sources_on_start {
             cfg.sources
                 .iter()
-                .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE)
+                // v0.24.3：拖入收纳没有上游目录，不参与启动自动更新（与前端「全部更新」同口径）。
+                .filter(|s| s.enabled && s.id != db::UNSPECIFIED_SOURCE && s.id != db::DROP_SOURCE_ID)
                 .cloned()
                 .collect()
         } else {
@@ -493,6 +495,9 @@ fn build_router(
     library_configured: bool,
     config_status: crate::config::ConfigStatus,
 ) -> Router {
+    // v0.24.0：拖入专用曲源固定 id，缺则补一条并就地落盘（不随内置 local_scan 走）。
+    let mut cfg = cfg;
+    ensure_drop_source(&mut cfg, &config_path);
     let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
     let import_progress = crate::progress::ProgressTracker::new();
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
@@ -596,6 +601,7 @@ fn build_router(
         .route("/api/network-prefs", get(network_prefs_get_handler).post(network_prefs_post_handler))
         .route("/api/window-prefs", get(window_prefs_get_handler).post(window_prefs_post_handler))
         .route("/api/import", post(import_handler))
+        .route("/api/import-files", post(import_files_handler))
         .route("/api/import-netease", post(import_netease_handler))
         .route("/api/import-progress", get(import_progress_handler))
         .route("/api/import-cancel", post(import_cancel_handler))
@@ -724,6 +730,22 @@ mod boot_appearance_tests {
         let s = r##"{"theme":"dark","accent":"#7e57c2","saved":true}"##;
         assert_eq!(escape_for_inline_script(s), s);
     }
+
+    #[test]
+    fn eq_ids_from_outcomes_only_new_or_upgraded() {
+        use crate::import::FileOutcome;
+        let mk = |status: &str, id: Option<i64>| FileOutcome {
+            fname: "x".into(), status: status.into(), local_id: id, reason: String::new(),
+        };
+        // 全跳过（拖入库内已有歌曲）→ 零 EQ 排队，不扫全库。
+        assert!(super::eq_ids_from_outcomes(&[mk("skipped", Some(1)), mk("lower", Some(2))]).is_empty());
+        // 只取新入库 / 升级 / 恢复的 local_id；挂起 / 失败 / 无 id 一律不算。
+        let ids = super::eq_ids_from_outcomes(&[
+            mk("imported", Some(10)), mk("upgraded", Some(11)), mk("restored", Some(12)),
+            mk("skipped", Some(13)), mk("failed", Some(14)), mk("imported", None),
+        ]);
+        assert_eq!(ids, vec![10, 11, 12]);
+    }
 }
 
 /// 单实例：第二个 GUI 进程请求「已有实例」把主窗口带回前台。
@@ -803,6 +825,61 @@ fn build_eq_jobs(st: &AppState, only_identity: Option<&str>) -> (Vec<crate::eq_f
         });
     }
     (jobs, skipped)
+}
+
+/// v0.24.2：从逐条结果中提取「需要排 EQ」的 local_id——只有新入库 / 升级 / 恢复算，
+/// 跳过 / 低质 / 同源 / 挂起 / 失败 / 加密跳过一律不算。纯函数，便于单测。
+fn eq_ids_from_outcomes(outcomes: &[crate::import::FileOutcome]) -> Vec<i64> {
+    outcomes
+        .iter()
+        .filter(|o| matches!(o.status.as_str(), "imported" | "upgraded" | "restored"))
+        .filter_map(|o| o.local_id)
+        .collect()
+}
+
+/// v0.24.2：只为本次导入新入库 / 升级的曲目排 EQ，不做全库扫描。
+/// 拖入等场景常是「全部跳过」，此时零 EQ 排队；从 outcome 的 local_id 直接查单曲构造 job。
+fn enqueue_eq_for_import(st: &AppState, outcomes: &[crate::import::FileOutcome]) {
+    if !*st.library_configured.lock().unwrap() {
+        return;
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !eq_analysis_enabled(&cfg) {
+        return;
+    }
+    let root = cfg.paths.download_root.clone();
+    let ids = eq_ids_from_outcomes(outcomes);
+    if ids.is_empty() {
+        return;
+    }
+    let mut jobs = Vec::new();
+    {
+        let conn = st.read_conn.lock().unwrap();
+        for id in ids {
+            let Ok(Some(t)) = db::get_track_by_local_id(&conn, id) else { continue };
+            let path = std::path::PathBuf::from(&t.file_path);
+            if !path.is_file() {
+                continue;
+            }
+            let artist = t.artist.as_deref().unwrap_or("");
+            let identity = crate::eq_features::identity_hash(artist, &t.name, t.duration_ms);
+            if crate::eq_features::feature_path(&root, &identity).exists()
+                || crate::eq_features::failure_path(&root, &identity).exists()
+            {
+                continue;
+            }
+            jobs.push(crate::eq_features::EqAnalysisJob {
+                identity,
+                file_path: path,
+                duration_secs: t.duration_ms.map(|ms| (ms.max(0) / 1000) as u64),
+                display: format!("{} - {}", artist, t.name),
+                format_hint: t.format.clone(),
+            });
+        }
+    }
+    if !jobs.is_empty() {
+        st.eq_analysis.enqueue(jobs, false);
+    }
 }
 
 fn enqueue_missing_eq_features(st: &AppState, priority_identity: Option<&str>) {
@@ -2387,15 +2464,27 @@ async fn ncm_organize_handler(
             ) {
                 Ok(import::ImportOutcome::Imported) => {
                     r.imported += 1;
+                    // v0.24.2：回读新入库 local_id 供 EQ 精准排队（不扫全库）。
+                    let local_id = db::get_track_by_path(&c, &pb.to_string_lossy())
+                        .ok().flatten().map(|v| v.local_id);
+                    r.outcomes.push(import::FileOutcome {
+                        fname: fname.clone(), status: "imported".into(), local_id, reason: String::new(),
+                    });
                     t.end_file(crate::progress::EntryStatus::Imported);
                 }
                 Ok(import::ImportOutcome::Skipped) => {
                     r.skipped += 1;
+                    r.outcomes.push(import::FileOutcome {
+                        fname: fname.clone(), status: "skipped".into(), local_id: None, reason: String::new(),
+                    });
                     t.end_file(crate::progress::EntryStatus::Skipped);
                 }
                 Ok(import::ImportOutcome::Held) => {
                     // 重复已挂起：落盘等 GUI 批量对比，不就地默认保留第一个（W7–W13）。
                     r.held += 1;
+                    r.outcomes.push(import::FileOutcome {
+                        fname: fname.clone(), status: "held".into(), local_id: None, reason: String::new(),
+                    });
                     t.end_file(crate::progress::EntryStatus::Held);
                 }
                 Err(e) => {
@@ -2417,13 +2506,15 @@ async fn ncm_organize_handler(
     tracker.finish();
     // 清空共享散件列表：已处理的自然消失；失败/用户遗留的由下次扫描重新发现。
     st.last_ncm_found.lock().unwrap().clear();
+    enqueue_eq_for_import(&st, &res.outcomes); // v0.24.2：只排本次入库曲目，不扫全库
     axum::Json(serde_json::json!({
         "ok": true,
         "imported": res.imported,
         "skipped": res.skipped,
         "ncm_skipped": res.ncm_skipped,
         "failed": res.failed,
-        "held": res.held
+        "held": res.held,
+        "outcomes": res.outcomes
     }))
     .into_response()
 }
@@ -3471,6 +3562,30 @@ fn sources_error(msg: String) -> Response {
     axum::Json(serde_json::json!({ "ok": false, "error": msg })).into_response()
 }
 
+/// v0.24.0：确保「拖入收纳」专用曲源存在（固定 id、不可删、可改名）。
+/// 缺则在曲库配置里追加一条（path 为空、不参与目录扫描 / 自动更新），就地写盘并同步内存。
+/// 失败仅告警，不阻断服务启动（下次启动会重试）。
+fn ensure_drop_source(cfg: &mut Config, config_path: &Path) {
+    if cfg.sources.iter().any(|s| s.id == db::DROP_SOURCE_ID) {
+        return;
+    }
+    cfg.sources.push(config::SourceEntry {
+        id: db::DROP_SOURCE_ID.to_string(),
+        name: "拖入收纳".to_string(),
+        path: String::new(),
+        is_netease: false,
+        mode: "copy".to_string(),
+        enabled: true,
+        watch: false,
+    });
+    let normalized = normalized_sources(&cfg.sources);
+    if let Err(e) = config::save_sources_in_place(config_path, &normalized) {
+        eprintln!("[v0.24.0] 写入拖入专用曲源失败（下次启动重试）：{e}");
+    }
+    // save_sources_in_place 内部会 normalize；内存同步用 normalize 后的值。
+    cfg.sources = normalized;
+}
+
 /// `GET /api/sources`：来源列表 + 角标所需的重复组数 / NCM 工具状态。
 async fn sources_get_handler(State(st): State<AppState>) -> Response {
     let (sources, ncm_ready, pending_duplicates) = {
@@ -3609,6 +3724,23 @@ async fn sources_update_handler(
     let Some(mut entry) = current.iter().find(|s| s.id == id).cloned() else {
         return err_json("来源不存在");
     };
+    // v0.24.0：拖入收纳专用曲源只允许改名，忽略 path / mode / is_netease / enabled / watch 变更。
+    if id == db::DROP_SOURCE_ID {
+        if let Some(n) = body.get("name").and_then(|v| v.as_str()) {
+            entry.name = n.trim().chars().take(120).collect();
+            if entry.name.is_empty() {
+                entry.name = "拖入收纳".to_string();
+            }
+        }
+        let next: Vec<config::SourceEntry> = current.into_iter().map(|s| if s.id == id { entry.clone() } else { s }).collect();
+        return match persist_sources(&st, &next) {
+            Ok(list) => axum::Json(serde_json::json!({
+                "ok": true,
+                "sources": list.iter().map(source_json).collect::<Vec<_>>()
+            })).into_response(),
+            Err(e) => sources_error(e),
+        };
+    }
     let mut path_changed = false;
     if let Some(p) = body.get("path").and_then(|v| v.as_str()) {
         let p = p.trim().to_string();
@@ -3667,6 +3799,10 @@ async fn sources_delete_handler(
     if id == db::UNSPECIFIED_SOURCE {
         return err_json("本地曲库是内置曲源，不能删除");
     }
+    // v0.24.0：拖入收纳为固定专用曲源，不可删除。
+    if id == db::DROP_SOURCE_ID {
+        return err_json("拖入收纳是专用曲源，不能删除");
+    }
     let current = st.cfg.lock().unwrap().sources.clone();
     if !current.iter().any(|s| s.id == id) {
         return err_json("来源不存在");
@@ -3692,6 +3828,10 @@ async fn sources_import_handler(
     // v0.12.12：内置「本地曲库」不是上游目录，不能按曲源导入（避免曲库复制到自身）。
     if id == db::UNSPECIFIED_SOURCE {
         return err_json("本地曲库是内置曲源，不能按曲源导入");
+    }
+    // v0.24.0：拖入收纳没有上游目录，只能经拖放入口导入。
+    if id == db::DROP_SOURCE_ID {
+        return err_json("拖入收纳不能按曲源导入，请直接把文件拖进歌曲列表");
     }
     let (cfg, source) = {
         let g = st.cfg.lock().unwrap();
@@ -3913,7 +4053,7 @@ async fn import_handler(
     tracker.finish();
     match res {
         Ok(r) => {
-            enqueue_missing_eq_features(&st, None);
+            enqueue_eq_for_import(&st, &r.outcomes); // v0.24.2：只排本次新入库曲目，不扫全库
             axum::Json(serde_json::json!({
                 "ok": true, "imported": r.imported, "skipped": r.skipped,
                 "failed": r.failed, "held": r.held,
@@ -3922,6 +4062,73 @@ async fn import_handler(
             }))
         }
         .into_response(),
+        Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
+            .into_response(),
+    }
+}
+
+/// v0.24.0：`POST /api/import-files` —— 拖外部文件进主界面歌曲列表的导入端点。
+/// body: `{ paths: string[], source_id?: string }`（缺省 source_id=drop_inbox，固定复制）。
+/// 复用 import_paths → import_batch 的判重 / 转换 / 归位 / 歌词随行链路；
+/// 返回逐条 outcomes（含 local_id）供前端「拖入即播放」与 NCM 弱提示联动。
+async fn import_files_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let paths: Vec<String> = body
+        .get("paths")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return axum::Json(serde_json::json!({ "ok": false, "error": "文件列表为空" })).into_response();
+    }
+    let source_id = body
+        .get("source_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(db::DROP_SOURCE_ID)
+        .to_string();
+    // 专用曲源固定复制；仅当未提供 source_id 时强制 drop_inbox，显式传其它 id 时按配置 mode 取。
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.conn.clone();
+    let tracker = st.import_progress.clone();
+    let sid_for_import = source_id.clone();
+    let ncm_ready = cfg.ncm.tool_ready();
+    let label = format!("拖入 {} 个文件", paths.len());
+    tracker.start(&label);
+    let t = tracker.clone();
+    let paths_for_task = paths.clone();
+    let res = blocking(move || {
+        let c = conn.lock().unwrap();
+        import::import_paths(
+            &cfg,
+            &c,
+            &paths_for_task,
+            ImportMode::Copy,
+            Origin::Manual,
+            Some(&sid_for_import),
+            &t,
+        )
+    })
+    .await;
+    tracker.finish();
+    match res {
+        Ok(r) => {
+            enqueue_eq_for_import(&st, &r.outcomes); // v0.24.2：只排本次新入库曲目，不扫全库
+            axum::Json(serde_json::json!({
+                "ok": true,
+                "imported": r.imported, "skipped": r.skipped,
+                "failed": r.failed, "held": r.held,
+                "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
+                "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored,
+                "ncm_skipped": r.ncm_skipped, "restored": r.restored,
+                "ncm_ready": ncm_ready,
+                "outcomes": r.outcomes,
+                "source_id": source_id
+            }))
+            .into_response()
+        }
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
             .into_response(),
     }

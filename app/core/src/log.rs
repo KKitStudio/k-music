@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 极简运行日志：追加写入 `<曲库>/.mt/app.log`（路径由 cfg.log_path() 推导）。
 //! 用途：GUI 模式下 stdout 不可见，真机验证时把关键事件/错误落盘到 `.mt/app.log` 便于诊断。
 //! 设计：仅用标准库，零依赖、零风险；写入失败静默忽略，不影响主流程。

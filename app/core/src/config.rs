@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 配置加载（TOML）。**双配置文件**（2026-11-04 拆分，docs/03 §3）。
 //!
 //! - **app 级** → `<exe 目录>/kqk-app.toml`：应用自身设置（NCM 工具、本地网易云导入源、扫描/导入策略、

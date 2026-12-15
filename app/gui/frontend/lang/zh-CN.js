@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // 空谷 · K music 简体中文资源字典（当前唯一 locale：zh-CN）。
 // 语义 key 采用点分命名空间；值里的 {name} 是插值占位（中文无复数，英文需要复数规则时另行扩展）。
 // 本轮只收录示范模块「窗口与托盘」的静态文案与一处动态文案，
@@ -71,7 +72,32 @@
     'progress.stopped': '已停止',
     'progress.done': '已完成',
     'progress.conn_error': '连接异常，进度刷新暂不可用',
-    'progress.stopped_keep': '已停止，保留已入库'
+    'progress.stopped_keep': '已停止，保留已入库',
+    // v0.24.0：拖动外部歌曲文件进主界面歌曲列表（弱提示信息量增强，同轮收尾）。
+    'drop.importing': '正在导入「{name}」…',
+    'drop.importing_folder': '正在导入文件夹「{name}」…',
+    'drop.importing_many': '正在导入 {n} 项：{names}…',
+    'drop.done': '拖入完成：{detail}',
+    'drop.none': '未导入可播放歌曲：{reason}',
+    'drop.imported': '入库 {n} 首',
+    'drop.upgraded': '升级 {n} 首',
+    'drop.skipped': '跳过 {n} 首',
+    'drop.held': '挂起 {n} 首待决策',
+    'drop.failed_count': '失败 {n} 首',
+    'drop.filtered': '过滤 {n} 首',
+    'drop.ncm_skip': '跳过 {n} 个加密文件',
+    'drop.ncm_no_plugin': '未安装转换插件，跳过 {n} 个 .ncm（原文件保留）',
+    'drop.detail': '明细：{items}',
+    // v0.24.2：单曲一句话合并（歌名只出现一次），多曲播放声明不点名避免重复。
+    'drop.single_existing': '库内已有《{name}》，播放库内版本',
+    'drop.single_new': '已入库《{name}》，正在播放',
+    'drop.single_upgraded': '已升级《{name}》，正在播放',
+    'drop.playing_any': '正在播放本次曲目',
+    'drop.none_ncm_plugin': '{n} 个 .ncm 需转换插件（未安装），原文件保留',
+    'drop.none_filtered': '{n} 首未通过大小/时长筛选',
+    'drop.none_noaudio': '所拖文件均非支持的音频/歌词格式',
+    'drop.none_allfailed': '{n} 个文件导入失败',
+    'drop.failed': '拖入导入失败：{reason}'
   };
   var K = root.KQK = root.KQK || {};
   K.LANG = K.LANG || {};

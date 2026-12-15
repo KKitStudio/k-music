@@ -194,20 +194,24 @@
               aria-label="关闭进度面板">×</button>
     </div>
     <div class="pp-bar"><div class="pp-bar-fill" id="pp-bar-fill"></div></div>
-    <!-- v0.17.4：两行分类计数（已转换待入库 / 已入库），流式逐首入库下全程实时增长 -->
-    <div class="pp-split" id="pp-split">
-      <span class="pp-split-item" title="阶段①已解码成功、等待归位入库的 .ncm 数">已转换待入库 <b id="pp-converted">0</b> 首</span>
-      <span class="pp-split-item" title="本次已归位入库的曲目数">已入库 <b id="pp-imported">0</b> 首</span>
-    </div>
-    <div class="pp-current" id="pp-current"></div>
     <div class="pp-time" id="pp-time"></div>
-    <ul class="pp-log" id="pp-log"></ul>
+    <!-- v0.24.2：动作日志改三列表（歌名 / 状态 / 说明），一首一行、不删旧行；表头随日志空态隐藏 -->
+    <div class="pp-table" id="pp-table">
+      <div class="pp-log-head" id="pp-log-head" aria-hidden="true"><span>歌名</span><span>状态</span><span>说明</span></div>
+      <ul class="pp-log" id="pp-log"></ul>
+    </div>
+    <!-- v0.24.2：底部两行统计——上次行结果分布（次），下主行状态点 + N/M（主），与胶囊同构 -->
     <div class="pp-summary" id="pp-summary"></div>
+    <div class="pp-primary" id="pp-primary">
+      <span class="pp-dot" id="pp-dot" aria-hidden="true"></span>
+      <span class="pp-count" id="pp-count">0 / 0</span>
+    </div>
   </div>
 
-  <!-- 收起 / 暂停 / 停止后的右下角胶囊：显示 N/M 与状态点，点击整枚展开并恢复轮询 -->
+  <!-- 收起 / 暂停 / 停止后的右下角胶囊：状态点 + 来源 + N/M + 状态，点击整枚展开并恢复轮询 -->
   <button id="progress-pill" class="progress-pill" type="button" hidden aria-live="polite">
     <span class="pill-dot" id="pill-dot" aria-hidden="true"></span>
+    <span class="pill-source" id="pill-source"></span>
     <span class="pill-count" id="pill-count">0 / 0</span>
     <span class="pill-status" id="pill-status" data-i18n="progress.updating">导入中</span>
   </button>
@@ -215,18 +219,19 @@
   <main class="layout">
     <nav class="sidebar" id="sidebar">
       <span class="tab-indicator" aria-hidden="true"></span>
-      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪"><span>全部</span></button>
+      <!-- v0.23.18：6 个一级 Tab 悬浮提示统一「双击播放」；aria-label 保持与可见文字一致。 -->
+      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪" title="双击播放"><span>全部</span></button>
       <!-- v0.21.0：喜爱紧随「全部曲库」，高频入口优先；无二级栏，双击整组播放。 -->
       <button class="tab-btn" id="btn-favorites" type="button" data-icon="♥"
-              title="喜爱（双击整组播放）" aria-label="喜爱">
+              title="双击播放" aria-label="喜爱">
         <span>喜爱</span><span class="fav-entry-count" id="fav-count">0</span>
       </button>
-      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰"><span>播放列表</span></button>
-      <button class="tab-btn" id="tab-albums" type="button" data-icon="◉"><span>专辑</span></button>
-      <button class="tab-btn" id="tab-artists" type="button" data-icon="♫"><span>歌手</span></button>
+      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰" title="双击播放"><span>播放列表</span></button>
+      <button class="tab-btn" id="tab-albums" type="button" data-icon="◉" title="双击播放"><span>专辑</span></button>
+      <button class="tab-btn" id="tab-artists" type="button" data-icon="♫" title="双击播放"><span>歌手</span></button>
       <!-- v0.12.7：一级 Tab「曲源」，与专辑/歌手同构的二级列表 + 三级歌曲表 -->
       <button class="tab-btn" id="tab-sources" type="button" data-icon="⇥"
-              title="曲源" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
+              title="双击播放" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
       <button class="pane-handle" id="handle-sidebar" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单">‹</button>
       <div class="pane-resizer" data-resize="sidebar" title="拖动调整一级菜单宽度"></div>
     </nav>

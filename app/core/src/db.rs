@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SQLite 存储（rusqlite，bundled）。对应 docs/03 §2 的表结构草案。
 use crate::audio_meta::quality_tier_from_parts;
 use crate::config::Config;
@@ -446,6 +447,9 @@ pub fn backfill_quality_tiers(conn: &Connection) -> Result<usize> {
 /// 复用既有 `source_kind` 列（该列原本就硬编码为此值），避免 `ALTER TABLE` 与
 /// `track_from_row()` 固定列序改动。
 pub const UNSPECIFIED_SOURCE: &str = "local_scan";
+
+/// v0.24.0：拖入歌曲专用曲源固定 id（不可删、可改名；无曲目时主界面隐藏）。
+pub const DROP_SOURCE_ID: &str = "drop_inbox";
 
 pub fn upsert_local_record(
     conn: &Connection,

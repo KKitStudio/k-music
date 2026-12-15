@@ -112,7 +112,8 @@ def check_versions():
     text = (ROOT / "VERSION.md").read_text(encoding="utf-8")
     m = re.search(r"\|\s*当前版本\s*\|\s*\*\*v?([0-9.]+)\*\*", text)
     doc = m.group(1) if m else ""
-    rc, out = run([str(ROOT / "dist/mt-cli.exe"), "--version"])
+    # CLI 不再随 dist 发布，但仍在 target/release 构建供 demo / 版本探针使用。
+    rc, out = run([str(ROOT / "target/release/mt-cli.exe"), "--version"])
     cli = ""
     m = re.search(r"v?(\d+\.\d+\.\d+)", out)
     if m:
@@ -193,7 +194,6 @@ def check_md5():
                 pairs.append((f, target, str(rel).replace("\\", "/")))
     pairs += [
         (ROOT / "target/release/mt-gui.exe", ROOT / "dist/k_music.exe", "mt-gui.exe->k_music.exe"),
-        (ROOT / "target/release/mt-cli.exe", ROOT / "dist/mt-cli.exe", "mt-cli.exe"),
         (ROOT / "tools/dist_readme.md", ROOT / "dist/README.md", "dist_readme.md->README.md"),
     ]
     bad = []
@@ -234,7 +234,7 @@ def main():
     print("=" * 62)
     print("K music release verification   (all checks local, no publish)")
     print("=" * 62)
-    # v0.18.7：先重建产物再校验版本，避免改号后首跑读到旧 dist/mt-cli.exe 假 FAIL。
+    # v0.18.7：先重建产物再校验版本，避免改号后首跑读到旧 target/release/mt-cli.exe 假 FAIL。
     check_build(args.skip_build)
     check_versions()
     check_cargo_test()

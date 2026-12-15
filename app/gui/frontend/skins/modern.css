@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* ============================================================
    现代皮肤（modern）—— v0.15.0 起为唯一布局皮肤
    ------------------------------------------------------------
@@ -208,7 +209,7 @@ html.skin-modern .status-text.has-dups:hover { text-decoration: underline; }
 html.skin-modern .actions {
   position: fixed; left: 12px; bottom: 12px;
   width: calc(var(--rail-w) - 24px); z-index: 31;
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
   padding-top: 10px; border-top: 0.5px solid var(--rail-line);
 }
 /* v0.12.3：左下「K music」与顶部 brand 重复，已移除（不再声明 ::before）。 */

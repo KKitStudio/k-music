@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! musicMT 命令行入口。子命令：scan / import / serve / ncm-organize / import-netease。
 //! 说明：GUI 与 CLI 共享同一核心；CLI 主要用于 headless / 调试 / 定时任务。
 //! 网易云服务端登录/下载已于 2026-10-29 移除；本地导入源仅 `import-netease`（从本地网易云曲库目录增量合并）。

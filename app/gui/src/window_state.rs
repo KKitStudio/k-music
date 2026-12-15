@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 主窗口几何状态（位置 / 尺寸 / 最大化）的持久化。
 //!
 //! 独立于 `kqk-app.toml`：窗口几何由 GUI 进程独占写，而 `[ui]` 段由前端

@@ -411,6 +411,9 @@ const progressState = {
   emptyMode: false,
   // 自动消失定时器（空积压 + 正常完成场景共用）。
   autoHideTimer: null,
+  // v0.24.2：完成态延时消失——当前档位时长（断言可读）+ 用户是否正在查看面板（hover/交互时为 true，暂停消失）。
+  autoHideMs: 0,
+  viewing: false,
   // v0.14.5：任务是否已结算完成（决定完成态收口：标题/按钮/spinner/自动消失）。
   finished: false,
   // v0.14.5：用户是否已点「×」彻底关闭（此类不再自动弹面板/胶囊，但后台任务继续）。
@@ -499,6 +502,7 @@ function showProgressPanel(title, kind) {
   progressState.failStreak = 0;
   progressState.taskActive = true;
   progressState.lastSnapshot = null;
+  progressState.viewing = false; // v0.24.2：新一轮任务重置查看标记
   // v0.17.1：新一轮任务重置导入明细游标与缓冲。
   progressState.importSeq = 0;
   progressState.pendingImports = [];
@@ -546,11 +550,22 @@ function showProgressEmpty(line) {
   if (sum) { sum.hidden = false; sum.textContent = line; }
 }
 
-// 几秒后自动收起进度面板（空积压场景用）；重复调用不会叠加定时器。
+// v0.24.2：完成态两段式延时消失。
+// - 基础延时 AUTO_HIDE_BASE_MS：任务完成后先给足查看时间（旧值 2.5s 太短）；
+// - 大延时 AUTO_HIDE_IDLE_MS：用户查看/操作过面板后，离开再给一段更长时间；
+// - 用户正在查看（viewing=true）时暂停消失，直到 pointerleave 才重新启动。
+const AUTO_HIDE_BASE_MS = 8000;
+const AUTO_HIDE_IDLE_MS = 20000;
+
+// 安排自动消失；重复调用不叠加。autoHideMs 记录档位供断言读取。
 function scheduleAutoHideProgressPanel(ms) {
   clearAutoHideProgressPanel();
+  progressState.autoHideMs = ms;
   progressState.autoHideTimer = setTimeout(() => {
     progressState.autoHideTimer = null;
+    progressState.autoHideMs = 0;
+    // 到点仍在查看（如鼠标未离开）→ 顺延一个大延时，不强行消失。
+    if (progressState.viewing) { scheduleAutoHideProgressPanel(AUTO_HIDE_IDLE_MS); return; }
     progressState.emptyMode = false;
     finishProgressPanel();
   }, ms);
@@ -560,6 +575,23 @@ function clearAutoHideProgressPanel() {
   if (progressState.autoHideTimer) {
     clearTimeout(progressState.autoHideTimer);
     progressState.autoHideTimer = null;
+  }
+  progressState.autoHideMs = 0;
+}
+
+/** v0.24.2：用户 hover / 点击 / 滚动面板 → 暂停自动消失（查看期间不消失）。 */
+function holdProgressAutoHide() {
+  if (!progressState.finished) return; // 仅完成态需要防消失；进行中本无定时器
+  progressState.viewing = true;
+  clearAutoHideProgressPanel();
+}
+
+/** v0.24.2：鼠标离开面板 → 若此前在查看，重新启动大延时；期间再交互会再次 hold。 */
+function releaseProgressAutoHide() {
+  if (!progressState.viewing) return;
+  progressState.viewing = false;
+  if (progressState.finished && !progressState.dismissed) {
+    scheduleAutoHideProgressPanel(AUTO_HIDE_IDLE_MS);
   }
 }
 
@@ -874,6 +906,7 @@ function collapseProgressPanel() {
   const panel = $('progress-panel');
   if (panel) panel.hidden = true;
   progressState.visible = false;
+  progressState.viewing = false; // v0.24.2：面板收起，清除查看标记
   renderProgressPill(progressState.lastSnapshot);
 }
 
@@ -883,6 +916,7 @@ function dismissProgressPanel() {
   if (panel) panel.hidden = true;
   progressState.visible = false;
   progressState.dismissed = true;
+  progressState.viewing = false; // v0.24.2
   clearAutoHideProgressPanel();
   hideProgressPill();
 }
@@ -902,8 +936,8 @@ function settleProgressDone() {
   const panel = $('progress-panel');
   const spin = panel && panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = true;
-  // 完成 / 停止后自动消失；空积压场景由 showProgressEmpty 的 schedule 覆盖为 3s。
-  if (!progressState.dismissed) scheduleAutoHideProgressPanel(2500);
+  // v0.24.2：完成 / 停止后延时消失（8s 基础，查看/交互会暂停，见 hold/release）。
+  if (!progressState.dismissed) scheduleAutoHideProgressPanel(AUTO_HIDE_BASE_MS);
 }
 
 /** 任务结束：停轮询、隐藏面板与胶囊（自动消失定时器用）。 */
@@ -911,6 +945,7 @@ function finishProgressPanel() {
   stopProgressPolling();
   progressState.taskActive = false;
   clearAutoHideProgressPanel();
+  progressState.viewing = false; // v0.24.2
   progressState.emptyMode = false;
   const panel = $('progress-panel');
   if (panel) panel.hidden = true;
@@ -967,6 +1002,7 @@ function expandProgressPanel() {
   if (panel) panel.hidden = false;
   progressState.visible = true;
   progressState.dismissed = false;
+  progressState.viewing = false; // v0.24.2：重新展开，清除查看标记
   clearAutoHideProgressPanel();
   setProgressPillMode(progressState.cancelled ? 'stopped'
     : (progressState.paused ? 'paused'
@@ -1025,6 +1061,14 @@ const ppStop = $('pp-stop');
 if (ppStop) ppStop.addEventListener('click', stopProgressTask);
 const progressPill = $('progress-pill');
 if (progressPill) progressPill.addEventListener('click', expandProgressPanel);
+// v0.24.2：完成态延时消失的交互感知——查看/操作面板时暂停，离开后重新计时。
+const progressPanelEl = $('progress-panel');
+if (progressPanelEl) {
+  progressPanelEl.addEventListener('pointerenter', holdProgressAutoHide);
+  progressPanelEl.addEventListener('pointerdown', holdProgressAutoHide);
+  progressPanelEl.addEventListener('wheel', holdProgressAutoHide, { passive: true });
+  progressPanelEl.addEventListener('pointerleave', releaseProgressAutoHide);
+}
 
 // 文件大小格式化（字节 → 易读单位）。
 function fmtSize(bytes) {

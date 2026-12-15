@@ -95,7 +95,7 @@ pub struct NeteaseConfig {
     pub library_dir: PathBuf,
 }
 
-/// 曲库来源（歌曲更新源）的一条记录，持久化于 app 级配置的 `[[sources]]` 数组。
+/// 曲库来源（歌曲更新源）的一条记录，持久化于曲库级配置的 `[[sources]]` 数组（随库切换，存 <库>/.mt/config.toml）。
 ///
 /// `is_netease` 由选定目录后的只读探测自动得出，允许用户在界面上覆盖误判；
 /// 命中网易云曲库时导入强制走 `Copy`（只加不删），`mode` 仅作为该来源的展示回退值。
@@ -187,32 +187,10 @@ impl NcmConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScannerConfig {
-    #[serde(default = "default_audio_meta")]
-    pub audio_meta: String,
-    #[serde(default = "default_match_strategy")]
-    pub match_strategy: String,
-}
-
-impl Default for ScannerConfig {
-    fn default() -> Self {
-        Self {
-            audio_meta: default_audio_meta(),
-            match_strategy: default_match_strategy(),
-        }
-    }
-}
-
-/// 音频元信息抽取器默认值。
-fn default_audio_meta() -> String {
-    "lofty".to_string()
-}
-
-/// 扫描匹配策略默认值。
-fn default_match_strategy() -> String {
-    "clean_name_db".to_string()
-}
+/// 扫描配置：旧配置中的 `audio_meta` / `match_strategy` 已无读取者（实际抽取固定走 lofty），
+/// 字段已删除；保留空段仅为兼容旧配置读取（未知键由 serde 忽略）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ScannerConfig {}
 
 // ---- 歌曲筛选设置（app 级 [import]）：0 表示该维度不启用 ----
 pub const MIN_IMPORT_SIZE_KB_DEFAULT: u32 = 500;
@@ -382,22 +360,10 @@ fn default_server_host() -> String {
 }
 
 /// 日志配置（app 级）。日志文件路径由曲库位置推导（`<曲库>/.mt/app.log`），故不持久化。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoggingConfig {
-    #[serde(default = "default_log_level")]
-    pub level: String,
-}
-
-impl Default for LoggingConfig {
-    fn default() -> Self {
-        Self { level: default_log_level() }
-    }
-}
-
-/// 日志级别默认值。
-fn default_log_level() -> String {
-    "info".to_string()
-}
+/// 旧配置中的 `level` 已无读取者（log.rs 仅按 tag 追加写），字段已删除；
+/// 保留空段仅为兼容旧配置读取（未知键由 serde 忽略）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LoggingConfig {}
 
 // ---- FR-24：侧栏宽度 / 收缩 / 音量（app 级 [ui]，不随曲库切换）----
 pub const SIDEBAR_WIDTH_MIN: u32 = 96;
@@ -420,7 +386,7 @@ pub const SKIN_BLUR_MAX: u32 = 40;
 pub const SKIN_BLUR_DEFAULT: u32 = 18;
 
 // ---- v0.20.8：主题风格 / 背景通透度（app 级 [ui]）----
-/// 主题风格枚举（sanitize 只认这三种，非法值回退 solid）。
+/// 主题风格枚举（sanitize 只认这三种，非法值回退 scifi（VISUAL_THEME_DEFAULT））。
 /// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 在 sanitize 里映射为 liquid。
 pub const VISUAL_THEMES: [&str; 3] = ["solid", "liquid", "scifi"];
 pub const VISUAL_THEME_DEFAULT: &str = "scifi";
@@ -569,7 +535,7 @@ where
     impl<'de> Visitor<'de> for CountVisitor {
         type Value = u32;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("1..=200 的整数（也接受数字字符串）")
+            f.write_str("1..=999 的整数（也接受数字字符串）")
         }
         fn visit_i64<E: Error>(self, v: i64) -> std::result::Result<u32, E> {
             Ok(clamp_auto_playlist_count(v as f64))
@@ -715,7 +681,7 @@ pub struct UiConfig {
     #[serde(default = "default_skin_blur", deserialize_with = "de_ui_u32")]
     pub skin_blur: u32,
     // ---- v0.20.8：主题风格系统（风格 × 明暗正交；背景通透度全局滑块）----
-    /// 主题风格：solid(实心) / liquid(液态，透出桌面 + 系统 Acrylic + 玻璃光泽) / scifi(伪 3D 渐变)。默认 solid。
+    /// 主题风格：solid(实心) / liquid(液态，透出桌面 + 系统 Acrylic + 玻璃光泽) / scifi(伪 3D 渐变)。默认/非法回退 scifi（VISUAL_THEME_DEFAULT）。
     /// v0.20.16：旧值 glass 读时映射为 liquid。
     #[serde(default = "default_visual_theme")]
     pub visual_theme: String,
@@ -918,7 +884,7 @@ impl UiConfig {
         if self.layout_skin != "modern" {
             self.layout_skin = default_layout_skin();
         }
-        // v0.20.16 主题风格：旧值 glass → liquid（无感迁移）；只认 solid / liquid / scifi，非法值回退 solid。
+        // v0.20.16 主题风格：旧值 glass → liquid（无感迁移）；只认 solid / liquid / scifi，非法值回退 scifi（VISUAL_THEME_DEFAULT）。
         if self.visual_theme == "glass" {
             self.visual_theme = "liquid".to_string();
         }
@@ -969,6 +935,7 @@ pub struct EqConfig {
     #[serde(default)]
     pub auto_by_genre: bool,
     /// v0.19.0 b 级：允许后台低优先级分析音频特征以适配自动均衡器；老配置默认开启。
+    /// v0.21.32 起不参与判定，保留仅为兼容旧配置/旧前端读写。
     #[serde(default = "default_auto_analyze_features")]
     pub auto_analyze_features: bool,
     #[serde(default = "default_eq_preset")]
@@ -1468,10 +1435,7 @@ pub fn default_app_settings() -> AppSettings {
             tool_path: PathBuf::new(), // 未安装（安装后写入 <exe目录>/plugin/ 下工具路径）
             command_template: r#"{tool} "{input}""#.into(),
         },
-        scanner: ScannerConfig {
-            audio_meta: "lofty".into(),
-            match_strategy: "clean_name_db".into(),
-        },
+        scanner: ScannerConfig::default(),
         import: ImportConfig {
             default_mode: "copy".into(),
             min_size_kb: default_min_size_kb(),
@@ -1483,9 +1447,7 @@ pub fn default_app_settings() -> AppSettings {
             host: "127.0.0.1".into(),
             port: 0,
         },
-        logging: LoggingConfig {
-            level: "info".into(),
-        },
+        logging: LoggingConfig::default(),
         ui: UiConfig::default(),
         playback: Some(PlaybackConfig::default()),
         network: Some(NetworkConfig::default()),
@@ -3344,6 +3306,8 @@ library_dir = "D:/x"
         let txt = r#"
 [netease]
 library_dir = "D:/NetEase/music"
+[logging]
+level = "info"
 "#;
         let parsed: AppSettings = toml::from_str(txt).expect("残缺配置应能容错解析");
         assert_eq!(parsed.netease.library_dir, PathBuf::from("D:/NetEase/music"));
@@ -3351,7 +3315,7 @@ library_dir = "D:/NetEase/music"
         assert_eq!(parsed.ncm.command_template, default_command_template());
         assert_eq!(parsed.import.default_mode, "copy");
         assert_eq!(parsed.server.host, "127.0.0.1");
-        assert_eq!(parsed.logging.level, "info");
+        // 旧 [logging] level 仍能容错解析（level 字段已删除，未知键由 serde 忽略）
         assert_eq!(parsed.ui.track_columns, default_track_columns());
     }
 

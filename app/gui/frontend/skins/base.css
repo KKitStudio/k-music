@@ -327,7 +327,6 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 .pp-log-note { color: var(--text-soft); }
 /* 状态着色：失败红、挂起橙、跳过灰、入库绿、待入库/转换中主色 */
 .pp-log-item.st-failed .pp-log-status { color: #DC2626; }
-.pp-log-item.st-pending .pp-log-status { color: var(--warn-text); }
 .pp-log-item.st-held .pp-log-status { color: var(--warn-text); }
 .pp-log-item.st-skipped .pp-log-status { color: var(--text-soft); }
 .pp-log-item.st-imported .pp-log-status { color: var(--success); }
@@ -2013,6 +2012,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .about-version-btn:hover { color: var(--primary-dark); text-decoration: underline; text-underline-offset: 2px; }
 .about-version-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .about-version-btn.is-checking { color: var(--text-soft); text-decoration: none; cursor: progress; }
+.net-check-hint { margin-left: 8px; font-size: 12px; color: var(--text-soft); }
+.net-check-hint[hidden] { display: none; }
 /* v0.21.35：项目主页外链同口径——默认主色无下划线，hover 加下划线 */
 #about-homepage { color: var(--primary); text-decoration: none; }
 #about-homepage:hover { text-decoration: underline; text-underline-offset: 2px; }

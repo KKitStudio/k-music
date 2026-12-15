@@ -38,7 +38,7 @@
     if (!isFinite(blur) || blur < 0 || blur > 40) blur = 18;
     root.style.setProperty('--skin-blur', Math.round(blur) + 'px');
     // v0.20.8：主题风格 + 背景通透度（40% 安全下限，防闪烁链路与 core.js 同源）。
-    var visual = ['solid', 'liquid', 'glass', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : 'scifi';
+    var visual = ['solid', 'liquid', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : (src.visual_theme === 'glass' ? 'liquid' : 'scifi');
     root.setAttribute('data-visual-theme', visual);
     var alpha = Number(src.bg_alpha === undefined || src.bg_alpha === null
       ? (local && local.bgAlpha) : src.bg_alpha);
@@ -183,7 +183,6 @@
     <div class="pp-head">
       <span class="pp-spinner" aria-hidden="true"></span>
       <span class="pp-title" id="pp-title">正在导入…</span>
-      <span class="pp-count" id="pp-count"></span>
       <button class="pp-btn" id="pp-pause" type="button" data-i18n="progress.pause"
               aria-label="暂停导入">暂停</button>
       <button class="pp-btn pp-btn-danger" id="pp-stop" type="button" data-i18n="progress.stop"
@@ -204,7 +203,7 @@
     <div class="pp-summary" id="pp-summary"></div>
     <div class="pp-primary" id="pp-primary">
       <span class="pp-dot" id="pp-dot" aria-hidden="true"></span>
-      <span class="pp-count" id="pp-count">0 / 0</span>
+      <span class="pp-count" id="pp-count"></span>
     </div>
   </div>
 
@@ -488,7 +487,7 @@
   <div class="modal-mask" id="init-wizard" hidden>
     <div class="modal init-wizard">
       <h3>欢迎使用 空谷 · K music — 初始化曲库</h3>
-      <p class="modal-hint">指定曲库目录与文件组织方式即可开始；来源目录可选填。</p>
+      <p class="modal-hint">指定曲库目录与文件组织方式即可开始；曲源目录可选填。</p>
 
       <div class="wizard-body">
       <div class="wizard-step" data-step="1">
@@ -515,12 +514,12 @@
         </div>
       </div>
 
-      <!-- 通用来源目录（可选）：不再是专门「导入网易云曲库」的界面，选完由后端自动检测类型 -->
+      <!-- 通用曲源目录（可选）：不再是专门「导入网易云曲库」的界面，选完由后端自动检测类型 -->
       <div class="wizard-step" data-step="3" hidden>
-        <h4>来源目录（可选）</h4>
+        <h4>曲源目录（可选）</h4>
         <p class="modal-hint">可选填本地歌曲目录作导入源，自动检测类型；留空则只建曲库。</p>
         <div class="directory-picker">
-          <input id="wiz-netease-input" type="text" autocomplete="off" placeholder="来源目录（可选）" />
+          <input id="wiz-netease-input" type="text" autocomplete="off" placeholder="曲源目录（可选）" />
           <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
         </div>
         <div id="wiz-netease-status" class="ncm-status" aria-live="polite"></div>
@@ -891,13 +890,13 @@
                     </div>
                   </div>
                   <div id="src-probe" class="ncm-status"></div>
-                  <!-- v0.22.11：启用 / 禁用 / 删除三态 seg；删除是动作（二次确认），确认后不留选中态。 -->
+                  <!-- v0.22.11：启用 / 停用 / 删除三态 seg；删除是动作（二次确认），确认后不留选中态。 -->
                   <div class="src-state-wrap">
                     <span class="src-label">曲源状态</span>
                     <div class="seg src-state-seg" id="src-enabled-seg" role="group" aria-label="曲源状态">
                       <span class="seg-indicator" aria-hidden="true"></span>
                       <button class="seg-btn active" type="button" data-enabled="on" aria-pressed="true" title="参与曲库同步与更新">启用</button>
-                      <button class="seg-btn" type="button" data-enabled="off" aria-pressed="false" title="保留曲源但不参与更新">禁用</button>
+                      <button class="seg-btn" type="button" data-enabled="off" aria-pressed="false" title="保留曲源但不参与更新">停用</button>
                       <button class="seg-btn" type="button" data-enabled="delete" aria-pressed="false" title="移除曲源记录，不删除文件或歌曲">删除</button>
                     </div>
                   </div>
@@ -972,7 +971,7 @@
         <h4>关于</h4>
         <dl class="about-list">
           <div class="about-row"><dt>应用名称</dt><dd id="about-name">—</dd></div>
-          <div class="about-row"><dt>版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" title="点击检查更新（后台每天自动检测一次）">—</button></dd></div>
+          <div class="about-row"><dt>版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" title="点击检查更新（后台每天自动检测一次）">—</button><span id="net-check-hint" class="net-check-hint" aria-live="polite" hidden></span></dd></div>
           <div class="about-row"><dt>作者</dt><dd id="about-author">—</dd></div>
           <div class="about-row"><dt>项目主页</dt><dd><a id="about-homepage" href="https://github.com/KKitStudio/k-music" target="_blank" rel="noopener">—</a></dd></div>
           <div class="about-row"><dt>开源许可证</dt><dd id="about-license">—</dd></div>

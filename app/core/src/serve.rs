@@ -411,7 +411,7 @@ pub fn run_server_blocking(
             .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
         let listener = tokio::net::TcpListener::bind((ip, cfg.server.port)).await?;
         let local = listener.local_addr()?;
-        println!("musicMT 服务已启动：http://{}/", local);
+        println!("{} 服务已启动：http://{}/", crate::app::APP_NAME, local);
         crate::log::event(&cfg, "serve", &format!("started http://{}/", local));
         let app = build_router(cfg, conn, read_conn, frontend_dir, config_path, app_config_path, library_configured, config_status);
         axum::serve::serve(listener, app)
@@ -608,7 +608,7 @@ fn build_router(
         .route("/api/import-pause", post(import_pause_handler))
         .route("/api/import-resume", post(import_resume_handler))
         .route("/api/netease/library-dir", post(netease_library_dir_handler))
-        // 曲源管理（app 级 [[sources]]）：全部静态段必须先于动态段 /:id 注册，
+        // 曲源管理（曲库级 [[sources]]（随库切换，存 <库>/.mt/config.toml））：全部静态段必须先于动态段 /:id 注册，
         // 否则 /check /groups /tracks 会被吞成 :id（axum 路由冲突）。
         .route("/api/sources", get(sources_get_handler).post(sources_create_handler))
         .route("/api/sources/probe", post(sources_probe_handler))
@@ -2965,7 +2965,7 @@ async fn ui_prefs_post_handler(
         // 收到外观请求即视为「已显式保存过」，用于旧配置的一次性迁移判定。
         ui.appearance_saved = true;
     }
-    // 自动播放列表上限 n：数字或数字字符串都接受，坏值回退默认 20、越界钳制到 [1, 200]。
+    // 自动播放列表上限 n：数字或数字字符串都接受，坏值回退默认 20、越界钳制到 [1, 999]。
     // 这是应用设置，与曲库无关，走同一处 [ui] 段就地更新。
     if let Some(v) = body.get("auto_playlist_count") {
         let n = match v {
@@ -3031,7 +3031,9 @@ async fn ui_prefs_post_handler(
     ui.sanitize();
 
     // v0.16.18 兼容：老端点若带了拆分出去的键，同步写到新段，避免重启后新段优先把改动吞掉。
-    let playback = config::PlaybackConfig::from_ui(&ui);
+    let mut playback = config::PlaybackConfig::from_ui(&ui);
+    playback.eq = g.playback.eq.clone();
+    playback.auto_play_on_start = g.playback.auto_play_on_start;
     let network = config::NetworkConfig::from_ui(&ui);
     let window = config::WindowConfig::from_ui(&ui);
     if let Err(e) = config::save_playback_in_place(&app_cp, &playback)
@@ -4068,7 +4070,7 @@ async fn import_handler(
 }
 
 /// v0.24.0：`POST /api/import-files` —— 拖外部文件进主界面歌曲列表的导入端点。
-/// body: `{ paths: string[], source_id?: string }`（缺省 source_id=drop_inbox，固定复制）。
+/// body: `{ paths: string[], source_id?: string }`（source_id 缺省 drop_inbox；显式传入也固定复制，仅作归属标记）。
 /// 复用 import_paths → import_batch 的判重 / 转换 / 归位 / 歌词随行链路；
 /// 返回逐条 outcomes（含 local_id）供前端「拖入即播放」与 NCM 弱提示联动。
 async fn import_files_handler(
@@ -4089,7 +4091,7 @@ async fn import_files_handler(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(db::DROP_SOURCE_ID)
         .to_string();
-    // 专用曲源固定复制；仅当未提供 source_id 时强制 drop_inbox，显式传其它 id 时按配置 mode 取。
+    // 本端点所有路径固定 Copy；source_id 只作归属标记，不参与模式选择。
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
     let tracker = st.import_progress.clone();

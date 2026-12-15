@@ -3,9 +3,9 @@ resolver = "2"
 members = ["app/core", "app/cli", "app/gui"]
 
 [workspace.package]
-version = "0.24.3"
+version = "0.24.4"
 edition = "2021"
-license = "LicenseRef-KKitStudio"
+license = "GPL-3.0-or-later"
 homepage = "https://github.com/KKitStudio/k-music"
 authors = ["KKitStudio"]
 

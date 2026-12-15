@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SQLite 存储（rusqlite，bundled）。对应 docs/03 §2 的表结构草案。
 use crate::audio_meta::quality_tier_from_parts;
 use crate::config::Config;

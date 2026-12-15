@@ -69,6 +69,6 @@
 
 ## 许可证与作者
 
-- 许可证：KKitStudio 非商业许可（个人 / 非商业免费，商用需书面授权，详见仓库 `LICENSE`）
+- 许可证：GPL-3.0-or-later（自由软件，可自由使用 / 修改 / 分发，详见仓库 `LICENSE`）
 - 作者：KKitStudio
 - 项目主页：https://github.com/KKitStudio/k-music

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! v0.19.0 b 级：音频特征驱动的自动均衡器。
 //!
 //! 设计要点：

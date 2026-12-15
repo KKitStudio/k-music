@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 空谷 · K music GUI（Tauri 壳）。
 //! 启动流程：加载配置 → 打开 SQLite → 启动 Rust localhost HTTP 服务（REST + 前端 + Range 音频流）
 //! → 接收服务实际端口 → 打开 WebView 窗口加载该地址（同源，前端用相对路径调用 /api）。

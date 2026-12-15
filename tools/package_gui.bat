@@ -7,7 +7,7 @@ REM
 REM  WHAT IT DOES
 REM    [1/3] cargo build --release -p mt-gui -p mt-cli (CLI kept as internal test harness, not shipped)
 REM    [1.5/3] prune stale cargo target artifacts older than 30 days (cargo sweep)
-REM    [2/3] copy target\release\mt-gui.exe -> dist\k_music.exe (GUI entry) + README
+REM    [2/3] copy target\release\mt-gui.exe -> dist\k_music.exe (GUI entry) + README + LICENSE
 REM    [3/3] mirror app\gui\frontend -> dist\frontend via robocopy /MIR (incremental-build fallback)
 REM          create dist\plugin (empty + README); user-placed plugin tools are preserved
 REM
@@ -76,6 +76,7 @@ if errorlevel 1 (
 if exist dist\mt-gui.exe del /f /q dist\mt-gui.exe >nul 2>&1
 if exist dist\mt-cli.exe del /f /q dist\mt-cli.exe >nul 2>&1
 if exist tools\dist_readme.md copy /Y tools\dist_readme.md dist\README.md >nul
+if exist LICENSE copy /Y LICENSE dist\LICENSE >nul
 
 echo [3/3] Mirroring frontend into dist\frontend (robocopy /MIR; fallback when incremental build skips build.rs) ...
 if not exist dist\frontend mkdir dist\frontend

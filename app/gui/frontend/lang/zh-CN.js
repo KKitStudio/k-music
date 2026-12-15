@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // 空谷 · K music 简体中文资源字典（当前唯一 locale：zh-CN）。
 // 语义 key 采用点分命名空间；值里的 {name} 是插值占位（中文无复数，英文需要复数规则时另行扩展）。
 // 本轮只收录示范模块「窗口与托盘」的静态文案与一处动态文案，

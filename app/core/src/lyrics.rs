@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 歌词获取：同名 `.lrc` 文件（主路径）+ 音频文件内嵌歌词。
 //!
 //! - **同名 .lrc**：与歌曲同目录、同名（stem 相同、扩展名为 `.lrc`，大小写不敏感）。

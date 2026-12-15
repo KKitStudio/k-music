@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 播放状态持久化（FR-18）：`<曲库根>/.mt/playstate.json`。
 //!
 //! - 普通 JSON 文件，**非 TOML、非关系表**；换曲库即换文件，队列不跨曲库串味。

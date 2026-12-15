@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // 空谷 · K music 皮肤装配层（薄壳）。
 // 本文件只负责「装配」：在 DOM 解析完成后触发 core.js 暴露的 window.KQK.boot()。
 // 所有真实业务逻辑、API 调用、渲染、事件绑定都位于 core.js（逻辑内核，与 DOM 结构解耦）。

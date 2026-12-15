@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 fn main() {
     // 注册前端内联 capabilities（含 shell:allow-open，外链打开所需）；
     // 权限随 app/gui/tauri.conf.json 的 app.capabilities 在编译期被 tauri_build 处理。

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! mt-core：musicMT 的纯 Rust 核心库（UI 无关）。
 //! 涵盖配置、SQLite 存储、音频元数据、曲库扫描、导入、NCM 转换、播放文件服务。
 //! 网易云服务端登录/下载已于 2026-10-29 移除；未来若恢复同步将基于官方开发者 API 另起模块。

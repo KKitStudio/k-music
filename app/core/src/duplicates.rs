@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! FR-22：重复文件挂起与批量对比决策。
 //!
 //! 设计（见 `docs/01-需求分析.md` FR-22）：

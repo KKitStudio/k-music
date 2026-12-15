@@ -38,7 +38,7 @@ jobs:
       # 复用本地打包脚本：
       #   [1] cargo build --release -p mt-gui -p mt-cli
       #   [2] build.rs 在编译期把 app/gui/frontend 同步到 dist/frontend
-      #   [3] 把 mt-gui.exe → dist/k_music.exe、mt-cli.exe → dist/、删除旧 mt-gui.exe
+      #   [3] 把 mt-gui.exe → dist/k_music.exe、删除旧 mt-gui.exe；CLI 不进 dist（仅内部构建供测试）
       # （dist_readme.md 不在发布子集内，README 拷贝步会静默跳过；CI 产物不含中文说明，见下方说明）
       - name: Build & package into dist/
         shell: cmd

@@ -301,7 +301,8 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .pp-time:empty { display: none; }
 
-/* v0.24.2：动作日志三列表（歌名 / 状态 / 说明）。固定 10 行 × 20px，超出滚动。 */
+/* v0.24.2：动作日志三列表（歌名 / 状态 / 说明）。最多 10 行 × 20px，超出滚动；
+   实际高度由 renderProgress 按可见行数设置（N<10 按 N 行），矮窗口封顶 5 行。 */
 .pp-table[hidden] { display: none; }
 .pp-log-head, .pp-log-item {
   display: grid; grid-template-columns: minmax(0, 1fr) 60px minmax(0, 92px);
@@ -313,7 +314,7 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .pp-log {
   list-style: none; margin: 0; padding: 0;
-  height: 200px; overflow-y: auto; /* 10 行 × 20px；行高 12px×1.5 + padding 1px×2 */
+  max-height: 200px; overflow-y: auto; /* 10 行 × 20px；行高 12px×1.5 + padding 1px×2 */
   font-size: 12px; line-height: 1.5;
   scrollbar-width: thin;
 }
@@ -1759,7 +1760,7 @@ html.has-accent {
   #settings-modal .settings-tab small { display: none; }
 }
 @media (max-height: 620px) {
-  .progress-panel .pp-log { height: 100px; } /* v0.24.2 矮窗口压到 5 行 */
+  .progress-panel .pp-log { max-height: 100px; } /* 矮窗口压到 5 行，行数由 JS 动态设置 */
 }
 
 /* ============================================================

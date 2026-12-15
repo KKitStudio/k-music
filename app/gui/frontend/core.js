@@ -825,6 +825,20 @@ function renderProgress(p) {
     }
   }
 
+  // 同轮 UI 打磨：日志区按「可见行」伸缩——N<10 显示 N 行、N≥10 封顶 10 行（矮窗口 5 行）。
+  // N=0 时连表头一起收起：整源跳过 / 无积压不再留一整块空白面板。当前处理行计入 N。
+  const table = $('pp-table');
+  const logEl = $('pp-log');
+  if (table && logEl) {
+    let rows = 0;
+    for (const child of logEl.children) if (!child.hidden) rows++;
+    const cap = window.innerHeight <= 620 ? 5 : 10;
+    const visible = Math.min(rows, cap);
+    const h = visible * 20;
+    table.hidden = visible === 0;
+    if (logEl.style.height !== h + 'px') logEl.style.height = h + 'px';
+  }
+
   // 底部汇总计数；取消后切换为「已停止，保留已入库」。
   // v0.14.5：补「重复挂起」精确计数，使 imported+skipped+pending+held+failed == processed。
   const sum = $('pp-summary');

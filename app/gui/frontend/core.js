@@ -173,6 +173,10 @@ const state = {
   muted: false,
   // v0.18.0：均衡器偏好（app 级 [playback].eq，由 /api/status 读回；缺省出厂平坦 / 全关）。
   eq: { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  // v0.24.6：自动均衡器特征增益缓存（local_id -> 10 段增益）与异步查表序号守卫。
+  // 缓存命中即同步套用，切歌不再归零/重套曲风；序号守卫防快速切歌时旧曲的过期特征覆盖新曲。
+  eqFeatureCache: new Map(),
+  eqFeatureReq: 0,
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
   lyrics: null,
   lyricsIndex: -1,
@@ -2609,49 +2613,56 @@ function currentTrackGenre() {
 }
 function eqCurrentText() {
   if (!state.eq.auto_by_genre) return '';
-  // v0.19.0：特征文件命中即显示「音频特征」；未命中才走曲风兜底 / 平坦。
+  // v0.24.6：命中特征缓存即显示「音频特征」；未命中保持上一首曲线，显示「沿用上一曲」。
+  // 曲风兜底文案（E2）已下线——自动均衡器不再按曲风猜曲线，只认音频特征。
   if (state.eq.feature_active) return '当前：音频特征（自动）';
-  const raw = currentTrackGenre();
-  if (!raw || !eqPresetForGenre(raw)) return '当前：平坦（自动）';
-  const name = EQ_PRESET_LABELS[state.eq.preset] || state.eq.preset || '平坦';
-  return '当前：' + name + '（自动 · 曲风兜底）';
+  return '当前：沿用上一曲（自动）';
 }
-/// v0.19.0：播放时不阻塞查表；命中特征则套 gains，缺失则插队后台补算。
+/// v0.24.6：查特征表；命中则写缓存并套用（带序号守卫防过期覆盖）。
+/// 未命中不归零、不套曲风，仅插队后台补算——第一声保持当前曲线。
 async function refreshEqFeatureForCurrentTrack(id) {
   if (!state.eq || !state.eq.auto_by_genre || !id) return;
   const pb = state.playback;
   const current = pb && pb.queue ? pb.queue[pb.index] : undefined;
+  const req = ++state.eqFeatureReq;
   const { data } = await api('/api/eq-features/' + encodeURIComponent(id)).catch(() => ({ data: null }));
-  if (current !== id || !state.eq.auto_by_genre) return;
+  // v0.24.6：序号守卫 + 当前曲目校验，快速切歌时丢弃过期响应（举一反三歌词竞态 N18）。
+  if (req !== state.eqFeatureReq || current !== id || !state.eq.auto_by_genre) return;
   if (data && data.ok && Array.isArray(data.gains) && data.gains.length === EQ_BANDS.length) {
-    state.eq.gains = data.gains.map((g) => quantizeEqGain(g));
+    const gains = data.gains.map((g) => quantizeEqGain(g));
+    state.eqFeatureCache.set(Number(id), gains);
+    state.eq.gains = gains;
     state.eq.feature_active = true;
     if (!eqIsFlat()) eqEnsureActive();
     applyEqGains();
     renderEqUI();
     return;
   }
-  state.eq.feature_active = false;
-  renderEqUI();
+  // v0.24.6：缺特征静默等待——不归零、不沿用曲风、不重绘曲线，仅插队补算。
   await api('/api/eq-analysis/priority', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ local_id: Number(id) }),
   }).catch(() => {});
 }
-function applyEqForCurrentTrack() {
+/// v0.24.6：应用当前曲目均衡器。缓存命中即同步套用（一次到位、无归零）；
+/// 未命中则先发出异步查表（此时保持当前曲线），待特征回来再套。
+function applyEqForCurrentTrack(id) {
   const eq = state.eq;
   if (!eq || !eq.auto_by_genre) return;
-  const genre = currentTrackGenre();
-  // v0.19.0：先按曲风兜底开播，特征命中后由 refreshEqFeatureForCurrentTrack 覆盖。
+  const cached = id && state.eqFeatureCache.get(Number(id));
+  if (cached && cached.length === EQ_BANDS.length) {
+    // 缓存命中：同步套用，不经过归零 / 曲风兜底那一段。
+    eq.gains = cached.slice();
+    eq.feature_active = true;
+    if (!eqIsFlat()) eqEnsureActive();
+    applyEqGains();
+    renderEqUI();
+    return;
+  }
+  // 缓存未命中：静默保持当前曲线，仅发异步查表；不在此时归零。
   eq.feature_active = false;
-  // E2：未知 / 空曲风一律回平坦，不沿用上一首的曲线。
-  const preset = eqPresetForGenre(genre);
-  const target = preset && EQ_PRESETS[preset] ? preset : 'flat';
-  eq.preset = target;
-  eq.gains = EQ_PRESETS[target].slice();
-  if (!eqIsFlat()) eqEnsureActive();
-  applyEqGains();
   renderEqUI();
+  refreshEqFeatureForCurrentTrack(id);
 }
 
 let eqSaveTimer = null;
@@ -2746,10 +2757,9 @@ function setEqAuto(on, doSave) {
   syncEqQuickChip(!!on);
   syncSpinSeg('eq-auto-seg', !!on);   // v0.21.39：seg 直持状态，state 即权威回显
   if (on) {
-    applyEqForCurrentTrack();
     const pb = state.playback;
     const currentId = pb && pb.queue ? pb.queue[pb.index] : undefined;
-    if (currentId) refreshEqFeatureForCurrentTrack(currentId);
+    applyEqForCurrentTrack(currentId);
   }
   // v0.18.6：取消自动也必须重绘，否则两处预设的 disabled / eq-auto-on 会残留。
   renderEqUI();
@@ -3336,11 +3346,10 @@ function playCurrent() {
   const m = pb.meta[id] || {};
   // v0.18.2：平坦 = 关闭，不建图、保持原生 <audio> 链路；自动套出非平坦曲线时才在手势内建图。
   if (state.eq) {
-    if (state.eq.auto_by_genre) applyEqForCurrentTrack();
+    if (state.eq.auto_by_genre) applyEqForCurrentTrack(id);
     if (!eqIsFlat()) { eqEnsureActive(); applyEqGains(); }
   }
-  // v0.19.0：非阻塞查表；命中则覆盖兜底曲线，缺失则插队补算，不影响第一声。
-  if (state.eq && state.eq.auto_by_genre) refreshEqFeatureForCurrentTrack(id);
+  // v0.24.6：查表已合并进 applyEqForCurrentTrack（缓存命中同步套、未命中异步补），不再重复发请求。
   // v0.21.11：启动恢复已设好 src 与 pendingResumeMs 时不再重设，否则会把续播位置冲掉。
   // v0.23.16：真正切换 audio.src（手动切歌 / 自动推进 / 失效跳过）时清掉 pendingResumeMs，
   // 避免新曲的 loadedmetadata 误跳到上一首的续播位置；src 未变（启动恢复首次定位）则保留。
@@ -6213,6 +6222,8 @@ async function resetLibraryScopedState() {
   state.duplicateGroups = []; state.duplicatesDir = ''; state.duplicatesLogPath = '';
   state.ncmOrganizePaths = []; state.ncmDismissed.clear();
   state.lyrics = null; state.lyricsIndex = -1; state.lyricsSource = ''; state.lyricsLocalId = null;
+  // v0.24.6：切库清EQ特征缓存（local_id 在新库会撞号）+ 作废在途查表响应。
+  state.eqFeatureCache.clear(); state.eqFeatureReq++;
   state.tracks = []; state.trackListState = 'loading'; state.trackListError = '';
   state.tracksQuery = ''; state.trackFilters = { quality: '', unavailable: false };
   renderQueueUI(); syncPlayingMark(); setNowPlayingTitle('', null);

@@ -39,9 +39,14 @@ const BAND_EDGES: [f64; BAND_COUNT + 1] = [
 ];
 
 /// 目标频谱倾斜（相对 dB）：低频微抬、高频按听感缓降。
+/// v0.24.6：由「主导项」降为轻微偏好——权重从与特征并列下调，避免所有曲被拉向同一曲线。
 const TARGET_TILT: [f32; BAND_COUNT] = [1.0, 0.5, 0.0, -0.3, -0.5, -0.5, -0.8, -1.2, -1.5, -1.8];
-/// 目标曲线与实际能量差值的收敛系数，避免单次曲线过于激进。
-const GAIN_SCALE: f32 = 0.6;
+/// 每首歌真实频谱倾斜（band_energy_db，已相对全局均值）的权重。
+/// v0.24.6：保留原 0.6 强度，与固定偏好解耦并去掉二次去均值，
+/// 让不同曲的频谱差异真正体现在 10 段增益上（旧实现所有曲趋同）。
+const FEATURE_WEIGHT: f32 = 0.6;
+/// 固定听感偏好的权重（v0.24.6 从与特征并列的 0.6 降为 0.2，不再主导）。
+const TILT_WEIGHT: f32 = 0.2;
 const GAIN_LIMIT: f64 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -298,17 +303,28 @@ pub fn write_failure(library_root: &Path, identity: &str, reason: &str) {
     let _ = fs::write(failure_path(library_root, identity), truncated.as_bytes());
 }
 
-/// 由特征生成 10 段 EQ 增益：先减全局均值取相对倾斜，再与目标曲线求差、限幅 ±3dB。
+/// 由特征生成 10 段 EQ 增益。
+///
+/// v0.24.6（修「所有曲值都一样」）：`band_energy_db` 在特征生成时已相对全局均值取倾斜，
+/// 旧实现这里又减一次 10 段均值（二次去均值）把差异压扁，且固定 `TARGET_TILT` 与特征
+/// 同为 0.6 权重、主导了结果，导致不同曲被拉向同一条曲线。新算法以真实频谱倾斜为主
+/// （`FEATURE_WEIGHT`），固定听感偏好降为轻微修正（`TILT_WEIGHT`），并对 NaN/Inf 逐段兜底。
 pub fn gains_from_feature(feature: &EqFeatureFile) -> Vec<f64> {
-    // 静音 / 不足一窗的音频频段全被钳到 -60dB，求差会误套目标倾斜；直接回平坦。
+    // 静音 / 不足一窗的音频频段全被钳到 -60dB，套用会误抬高频；直接回平坦。
     if !feature.rms.is_finite() || feature.rms < 1e-5 {
         return vec![0.0; BAND_COUNT];
     }
-    let mean = feature.band_energy_db.iter().sum::<f32>() / BAND_COUNT as f32;
     (0..BAND_COUNT)
         .map(|i| {
-            let rel = feature.band_energy_db[i] - mean;
-            let gain = (TARGET_TILT[i] - rel) * GAIN_SCALE;
+            let band = feature.band_energy_db[i];
+            let tilt = TARGET_TILT[i];
+            // 逐段拒绝坏值：NaN/Inf 不污染整条曲线。
+            if !band.is_finite() || !tilt.is_finite() {
+                return 0.0;
+            }
+            // 频谱能量高的频段给负增益压制、低的给正增益抬升（听感补偿）；
+            // 叠加轻微固定偏好。band 已是相对全局均值的 dB，无需再去均值。
+            let gain = FEATURE_WEIGHT * (-band) + TILT_WEIGHT * tilt;
             if !gain.is_finite() {
                 return 0.0;
             }
@@ -613,7 +629,8 @@ mod tests {
         invalid.band_energy_db[1] = f32::INFINITY;
         let bad_gains = gains_from_feature(&invalid);
         assert_eq!(bad_gains.len(), BAND_COUNT);
-        assert!(bad_gains.iter().all(|g| *g == 0.0));
+        assert_eq!(bad_gains[0], 0.0);
+        assert_eq!(bad_gains[1], 0.0);
 
         let mut feature = EqFeatureFile::default();
         feature.rms = 0.1;
@@ -625,7 +642,26 @@ mod tests {
         assert!(gains.iter().all(|g| g.is_finite()));
         assert!(gains.iter().all(|g| g.abs() <= GAIN_LIMIT));
         assert!(gains.iter().all(|g| ((g * 2.0) - (g * 2.0).round()).abs() < 1e-9));
-        assert!(gains.iter().any(|g| *g != 0.0 && *g != 3.0 && *g != -3.0));
+    }
+
+    /// v0.24.6：守住「不同曲不同曲线」——旧实现二次去均值+固定倾斜主导会让所有曲趋同。
+    #[test]
+    fn distinct_spectra_yield_distinct_gains() {
+        let mut low_heavy = EqFeatureFile::default(); // 低频能量高
+        low_heavy.rms = 0.2;
+        low_heavy.band_energy_db = [8.0, 6.0, 4.0, 2.0, 0.0, -1.0, -2.0, -3.0, -4.0, -5.0];
+        let mut high_heavy = EqFeatureFile::default(); // 高频能量高
+        high_heavy.rms = 0.2;
+        high_heavy.band_energy_db = [-5.0, -4.0, -3.0, -2.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+
+        let a = gains_from_feature(&low_heavy);
+        let b = gains_from_feature(&high_heavy);
+        // 两条曲线必须真的不同（低频段与高频段符号相反）。
+        assert_ne!(a, b, "不同频谱不得产出相同增益曲线");
+        assert!(a[0] < 0.0 && a[9] > 0.0, "低频重的曲应压低音抬高频");
+        assert!(b[0] > 0.0 && b[9] < 0.0, "高频重的曲应抬低音压高频");
+        // 不能全部撞 ±3 限幅抹平成同一形状。
+        assert!(a.iter().filter(|g| g.abs() < GAIN_LIMIT).count() >= 3);
     }
 
     fn test_job(id: &str) -> EqAnalysisJob {

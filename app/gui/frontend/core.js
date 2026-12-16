@@ -3648,6 +3648,10 @@ async function restorePlaystate(opts = {}) {
     const wantSrc = '/api/audio/' + id;
     if (audio.src !== new URL(wantSrc, location.href).href) audio.src = wantSrc;
   }
+  // v0.24.9：新启动恢复态——播放栏已显示上次曲目，即使尚未点播放，智能EQ 也必须立即套用
+  // 该曲曲线（缓存命中同步套、缺特征异步查表+退避重试），而不是停在「沿用上一曲 + 0 增益」
+  // 等用户点播放才套用。与 playCurrent / 原生 play 事件共用 eqFeatureLookupId dedup 不双查表。
+  if (id != null && state.eq && state.eq.auto_by_genre) applyEqForCurrentTrack(id);
   const m = pb.meta[id] || {};
   // v0.14.10：恢复态第二行由「已暂停提示」改为当前歌词行（标题用统一渲染，保留歌词节点）。
   // v0.19.8：恢复态与播放态同口径补上歌手名，超宽时由 setNowPlayingTitle 自动挂跑马灯。

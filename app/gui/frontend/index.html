@@ -444,11 +444,13 @@
   </div>
 
   <!-- v0.18.2：均衡器快捷面板；与歌词抽屉互斥，共用 --lyrics-alpha 半透明规则 -->
+  <!-- v0.24.7：精致化——标题+状态徽标并入头部行（不增高），10 段区叠加 SVG 曲线背景 -->
   <div class="eq-drawer" id="eq-quick" hidden>
       <div class="eq-quick-body">
         <div class="eq-switches">
           <div class="eq-quick-left">
-            <button class="filter-chip" id="eq-quick-auto" type="button" aria-pressed="false" title="按曲风自动套用：开启后按当前歌曲曲风自动选 EQ 预设">自动套用</button>
+            <span class="eq-quick-title">智能均衡器</span>
+            <button class="filter-chip" id="eq-quick-auto" type="button" aria-pressed="false" title="按当前歌曲音频特征智能适配">智能EQ</button>
             <div class="eq-preset-row" id="eq-quick-preset-row">
               <label for="eq-quick-preset">预设</label>
               <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
@@ -456,7 +458,9 @@
             <div id="eq-quick-current-genre" class="eq-current" hidden></div>
           </div>
         </div>
-        <div class="eq-bands" id="eq-quick-bands"></div>
+        <div class="eq-bands" id="eq-quick-bands">
+          <svg class="eq-curve" id="eq-quick-curve" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="" /></svg>
+        </div>
       </div>
   </div>
 
@@ -706,12 +710,12 @@
       <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）；
            十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
            预设选「平坦」即重置，单曲重建走右键「重建歌曲特征」。 -->
-      <!-- v0.21.35：h4「均衡器」删除（「自动均衡器」行标签已表意）；自动开关改 seg 开/关切换。 -->
+      <!-- v0.21.35：h4「均衡器」删除（「智能均衡器」行标签已表意）；自动开关改 seg 开/关切换。 -->
       <div class="settings-section" id="eq-section">
         <!-- v0.21.34：EQ 两列行式；自动开启时「预设」行整行灰显（标签+下拉）。 -->
         <div class="appearance-block">
-          <div class="ap-label">自动均衡器</div>
-          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="自动均衡器" title="自动分析歌曲特征并适用">
+          <div class="ap-label">智能均衡器</div>
+          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="智能均衡器" title="自动分析歌曲特征并适用">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
             <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>

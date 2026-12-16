@@ -934,7 +934,7 @@ impl UiConfig {
 pub struct EqConfig {
     #[serde(default)]
     pub auto_by_genre: bool,
-    /// v0.19.0 b 级：允许后台低优先级分析音频特征以适配自动均衡器；老配置默认开启。
+    /// v0.19.0 b 级：允许后台低优先级分析音频特征以适配智能均衡器；老配置默认开启。
     /// v0.21.32 起不参与判定，保留仅为兼容旧配置/旧前端读写。
     #[serde(default = "default_auto_analyze_features")]
     pub auto_analyze_features: bool,

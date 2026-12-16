@@ -173,10 +173,11 @@ const state = {
   muted: false,
   // v0.18.0：均衡器偏好（app 级 [playback].eq，由 /api/status 读回；缺省出厂平坦 / 全关）。
   eq: { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-  // v0.24.6：自动均衡器特征增益缓存（local_id -> 10 段增益）与异步查表序号守卫。
+  // v0.24.6：智能均衡器特征增益缓存（local_id -> 10 段增益）与异步查表序号守卫。
   // 缓存命中即同步套用，切歌不再归零/重套曲风；序号守卫防快速切歌时旧曲的过期特征覆盖新曲。
   eqFeatureCache: new Map(),
   eqFeatureReq: 0,
+  eqRetryTimers: new Set(),  // v0.24.7：缺特征退避重试定时器，切库/关自动时清除
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
   lyrics: null,
   lyricsIndex: -1,
@@ -2614,19 +2615,22 @@ function currentTrackGenre() {
 function eqCurrentText() {
   if (!state.eq.auto_by_genre) return '';
   // v0.24.6：命中特征缓存即显示「音频特征」；未命中保持上一首曲线，显示「沿用上一曲」。
-  // 曲风兜底文案（E2）已下线——自动均衡器不再按曲风猜曲线，只认音频特征。
-  if (state.eq.feature_active) return '当前：音频特征（自动）';
-  return '当前：沿用上一曲（自动）';
+  // 曲风兜底文案（E2）已下线——智能均衡器不再按曲风猜曲线，只认音频特征。
+  if (state.eq.feature_active) return '当前：音频特征（智能EQ）';
+  return '当前：沿用上一曲（智能EQ）';
 }
-/// v0.24.6：查特征表；命中则写缓存并套用（带序号守卫防过期覆盖）。
-/// 未命中不归零、不套曲风，仅插队后台补算——第一声保持当前曲线。
-async function refreshEqFeatureForCurrentTrack(id) {
+/// v0.24.7：查特征表；命中则写缓存并套用（带序号守卫防过期覆盖）。
+/// 未命中不归零、不套曲风——第一声保持当前曲线；POST priority 插队补算后有限退避重试，
+/// 后台算完即自动套用（修「开启后一直沿用上一曲、永不更新」）。
+/// attempt=0 首次查表并插队；attempt>0 为重试，不再重复插队。
+async function refreshEqFeatureForCurrentTrack(id, attempt) {
   if (!state.eq || !state.eq.auto_by_genre || !id) return;
+  const n = Number(attempt) || 0;
   const pb = state.playback;
   const current = pb && pb.queue ? pb.queue[pb.index] : undefined;
   const req = ++state.eqFeatureReq;
   const { data } = await api('/api/eq-features/' + encodeURIComponent(id)).catch(() => ({ data: null }));
-  // v0.24.6：序号守卫 + 当前曲目校验，快速切歌时丢弃过期响应（举一反三歌词竞态 N18）。
+  // 序号守卫 + 当前曲目校验，快速切歌时丢弃过期响应（举一反三歌词竞态 N18）。
   if (req !== state.eqFeatureReq || current !== id || !state.eq.auto_by_genre) return;
   if (data && data.ok && Array.isArray(data.gains) && data.gains.length === EQ_BANDS.length) {
     const gains = data.gains.map((g) => quantizeEqGain(g));
@@ -2638,11 +2642,24 @@ async function refreshEqFeatureForCurrentTrack(id) {
     renderEqUI();
     return;
   }
-  // v0.24.6：缺特征静默等待——不归零、不沿用曲风、不重绘曲线，仅插队补算。
-  await api('/api/eq-analysis/priority', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ local_id: Number(id) }),
-  }).catch(() => {});
+  // 缺特征静默等待——不归零、不沿用曲风、不重绘曲线，仅插队补算。
+  if (n === 0) {
+    await api('/api/eq-analysis/priority', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ local_id: Number(id) }),
+    }).catch(() => {});
+  }
+  // v0.24.7：有限退避重试（1s / 2s / 4s），后台算完即自动套用；受同一序号守卫保护，
+  // 切歌/关自动/切库会作废在途重试。
+  // demo 可用 window.__EQ_RETRY_DELAYS__ 缩短等待以便端到端断言（真机保持 1/2/4s）。
+  const delays = (typeof window !== 'undefined' && window.__EQ_RETRY_DELAYS__) || [1000, 2000, 4000];
+  if (n < delays.length && req === state.eqFeatureReq) {
+    const timer = setTimeout(() => {
+      state.eqRetryTimers.delete(timer);
+      if (req === state.eqFeatureReq) refreshEqFeatureForCurrentTrack(id, n + 1);
+    }, delays[n]);
+    state.eqRetryTimers.add(timer);
+  }
 }
 /// v0.24.6：应用当前曲目均衡器。缓存命中即同步套用（一次到位、无归零）；
 /// 未命中则先发出异步查表（此时保持当前曲线），待特征回来再套。
@@ -2697,7 +2714,11 @@ function renderEqValues() {
       const v = quantizeEqGain((state.eq.gains || [])[i]);
       s.value = String(v);
       const t = $(pair[1] + i + '-text');
-      if (t) t.textContent = formatEqGain(v);
+      if (t) {
+        t.textContent = formatEqGain(v);
+        // v0.24.7：非 0 增益主色高亮，平坦保持次色，浮窗一眼看出曲线形状。
+        t.classList.toggle('eq-gain-on', v !== 0);
+      }
     });
   });
   const pre = $('eq-preamp');
@@ -2733,7 +2754,7 @@ function renderEqValues() {
   const btnEqMode = $('btn-eq');
   if (btnEqMode) {
     btnEqMode.classList.toggle('eq-auto-on', autoOn);
-    const label = autoOn ? '均衡器（自动套用中）' : '均衡器';
+    const label = autoOn ? '智能EQ（已开启）' : '智能均衡器';
     btnEqMode.title = label;
     btnEqMode.setAttribute('aria-label', label);
   }
@@ -2754,6 +2775,11 @@ function syncEqQuickChip(on) {
 
 function setEqAuto(on, doSave) {
   state.eq.auto_by_genre = !!on;
+  // v0.24.7：关闭智能EQ 时作废在途查表/退避重试，避免关掉后仍被后台结果改写曲线。
+  if (!on) {
+    state.eqRetryTimers.forEach(clearTimeout); state.eqRetryTimers.clear();
+    state.eqFeatureReq++;
+  }
   syncEqQuickChip(!!on);
   syncSpinSeg('eq-auto-seg', !!on);   // v0.21.39：seg 直持状态，state 即权威回显
   if (on) {
@@ -2814,16 +2840,33 @@ function closeFloatingPanels(exceptId) {
 function renderEqUI() {
   [['eq-bands', 'eq-'], ['eq-quick-bands', 'eq-quick-']].forEach((pair) => {
     const box = $(pair[0]);
-    if (box && !box.children.length) {
-      box.innerHTML = EQ_BANDS.map((_, i) => eqBandHtml(pair[1], i)).join('');
+    // v0.24.7：浮窗 eq-quick-bands 内含 SVG 曲线节点，改判「是否已有滑块」而非「是否空」。
+    if (box && !box.querySelector('.eq-band')) {
+      box.insertAdjacentHTML('beforeend', EQ_BANDS.map((_, i) => eqBandHtml(pair[1], i)).join(''));
       EQ_BANDS.forEach((_, i) => {
         const s = $(pair[1] + 'band-' + i);
         if (s) s.addEventListener('input', () => setEqBand(i, s.value));
       });
     }
   });
+  // v0.24.7：SVG 曲线随当前 gains 重绘（仅浮窗有曲线节点）。
+  renderEqCurve();
   // v0.18.13：设置页是全局偏好，不展示随单曲变化的自动套用回显；浮窗回显由 renderEqValues 投射。
   renderEqValues();
+}
+/// v0.24.7：10 段增益 → SVG 折线（viewBox 100×40，0dB 在中线 y=20，±12dB 触顶）。
+function renderEqCurve() {
+  const curve = $('eq-quick-curve');
+  if (!curve) return;
+  const line = curve.querySelector('polyline');
+  if (!line) return;
+  const gains = (state.eq && state.eq.gains) || EQ_PRESETS.flat;
+  const pts = gains.slice(0, EQ_BANDS.length).map((g, i) => {
+    const x = EQ_BANDS.length === 1 ? 0 : (i / (EQ_BANDS.length - 1)) * 100;
+    const y = 20 - (Number(g) || 0) * (20 / 12);
+    return x.toFixed(1) + ',' + Math.max(1, Math.min(39, y)).toFixed(1);
+  });
+  line.setAttribute('points', pts.join(' '));
 }
 function setupEq() {
   const options = Object.keys(EQ_PRESETS).map((k) =>
@@ -6222,7 +6265,8 @@ async function resetLibraryScopedState() {
   state.duplicateGroups = []; state.duplicatesDir = ''; state.duplicatesLogPath = '';
   state.ncmOrganizePaths = []; state.ncmDismissed.clear();
   state.lyrics = null; state.lyricsIndex = -1; state.lyricsSource = ''; state.lyricsLocalId = null;
-  // v0.24.6：切库清EQ特征缓存（local_id 在新库会撞号）+ 作废在途查表响应。
+  // v0.24.6/24.7：切库清EQ特征缓存（local_id 在新库会撞号）+ 作废在途查表与退避重试。
+  state.eqRetryTimers.forEach(clearTimeout); state.eqRetryTimers.clear();
   state.eqFeatureCache.clear(); state.eqFeatureReq++;
   state.tracks = []; state.trackListState = 'loading'; state.trackListError = '';
   state.tracksQuery = ''; state.trackFilters = { quality: '', unavailable: false };

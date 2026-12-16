@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! v0.19.0 b 级：音频特征驱动的自动均衡器。
+//! v0.19.0 b 级：音频特征驱动的智能均衡器。
 //!
 //! 设计要点：
 //! - 特征文件是 `.mt/eq-features/` 下的旁路缓存，不进 DB、不改 schema，缺失或损坏不影响播放。

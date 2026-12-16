@@ -2851,7 +2851,6 @@ function closeFloatingPanels(exceptId) {
 function renderEqUI() {
   [['eq-bands', 'eq-'], ['eq-quick-bands', 'eq-quick-']].forEach((pair) => {
     const box = $(pair[0]);
-    // v0.24.7：浮窗 eq-quick-bands 内含 SVG 曲线节点，改判「是否已有滑块」而非「是否空」。
     if (box && !box.querySelector('.eq-band')) {
       box.insertAdjacentHTML('beforeend', EQ_BANDS.map((_, i) => eqBandHtml(pair[1], i)).join(''));
       EQ_BANDS.forEach((_, i) => {
@@ -2860,24 +2859,8 @@ function renderEqUI() {
       });
     }
   });
-  // v0.24.7：SVG 曲线随当前 gains 重绘（仅浮窗有曲线节点）。
-  renderEqCurve();
   // v0.18.13：设置页是全局偏好，不展示随单曲变化的自动套用回显；浮窗回显由 renderEqValues 投射。
   renderEqValues();
-}
-/// v0.24.7：10 段增益 → SVG 折线（viewBox 100×40，0dB 在中线 y=20，±12dB 触顶）。
-function renderEqCurve() {
-  const curve = $('eq-quick-curve');
-  if (!curve) return;
-  const line = curve.querySelector('polyline');
-  if (!line) return;
-  const gains = (state.eq && state.eq.gains) || EQ_PRESETS.flat;
-  const pts = gains.slice(0, EQ_BANDS.length).map((g, i) => {
-    const x = EQ_BANDS.length === 1 ? 0 : (i / (EQ_BANDS.length - 1)) * 100;
-    const y = 20 - (Number(g) || 0) * (20 / 12);
-    return x.toFixed(1) + ',' + Math.max(1, Math.min(39, y)).toFixed(1);
-  });
-  line.setAttribute('points', pts.join(' '));
 }
 function setupEq() {
   const options = Object.keys(EQ_PRESETS).map((k) =>

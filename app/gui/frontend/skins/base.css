@@ -1402,16 +1402,11 @@ input[type="radio"], input[type="checkbox"] {
 .eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; position: relative; }
 .eq-quick-body .eq-band input[type="range"] { height: 80px; }
 .eq-quick-body .eq-preset-row[hidden] { display: none; }
-/* v0.24.7：0dB 基准线 + SVG 频谱曲线背景层——绝对定位，不占布局高度、不加宽。 */
+/* v0.24.7：0dB 基准线——绝对定位，不占布局高度、不加宽；v0.24.10：移除 SVG 曲线背景层，仅留基准线。 */
 .eq-quick-body .eq-bands::before {
   content: ''; position: absolute; left: 4px; right: 4px; top: 50%;
   border-top: 1px dashed var(--divider); pointer-events: none; z-index: 0;
 }
-.eq-curve {
-  position: absolute; inset: 6px 4px; width: calc(100% - 8px); height: calc(100% - 12px);
-  pointer-events: none; z-index: 0; overflow: visible;
-}
-.eq-curve polyline { fill: none; stroke: var(--primary); stroke-width: 1.2; opacity: .5; vector-effect: non-scaling-stroke; }
 .eq-quick-body .eq-band { position: relative; z-index: 1; }
 /* v0.24.7：非 0 增益读数主色，平坦次色。 */
 .eq-gain.eq-gain-on { color: var(--primary); font-weight: 600; }

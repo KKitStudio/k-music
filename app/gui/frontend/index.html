@@ -444,7 +444,7 @@
   </div>
 
   <!-- v0.18.2：均衡器快捷面板；与歌词抽屉互斥，共用 --lyrics-alpha 半透明规则 -->
-  <!-- v0.24.7：精致化——标题+状态徽标并入头部行（不增高），10 段区叠加 SVG 曲线背景 -->
+  <!-- v0.24.7：精致化——标题+状态徽标并入头部行（不增高）；v0.24.10：移除浮窗 SVG 曲线背景层 -->
   <div class="eq-drawer" id="eq-quick" hidden>
       <div class="eq-quick-body">
         <div class="eq-switches">
@@ -458,9 +458,7 @@
             <div id="eq-quick-current-genre" class="eq-current" hidden></div>
           </div>
         </div>
-        <div class="eq-bands" id="eq-quick-bands">
-          <svg class="eq-curve" id="eq-quick-curve" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="" /></svg>
-        </div>
+        <div class="eq-bands" id="eq-quick-bands"></div>
       </div>
   </div>
 

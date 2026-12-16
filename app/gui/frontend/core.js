@@ -178,6 +178,7 @@ const state = {
   eqFeatureCache: new Map(),
   eqFeatureReq: 0,
   eqRetryTimers: new Set(),  // v0.24.7：缺特征退避重试定时器，切库/关自动时清除
+  eqFeatureLookupId: null,   // v0.24.8：在途查表的 local_id，避免 playCurrent + 原生 play 事件对同曲双查表
   // 歌词：{ timed, lines: [{t, text}], plain }；lyricsIndex = 当前高亮行序号。
   lyrics: null,
   lyricsIndex: -1,
@@ -2629,14 +2630,17 @@ async function refreshEqFeatureForCurrentTrack(id, attempt) {
   const pb = state.playback;
   const current = pb && pb.queue ? pb.queue[pb.index] : undefined;
   const req = ++state.eqFeatureReq;
+  if (n === 0) state.eqFeatureLookupId = Number(id);  // v0.24.8：标记本曲查表在途，供 dedup
   const { data } = await api('/api/eq-features/' + encodeURIComponent(id)).catch(() => ({ data: null }));
   // 序号守卫 + 当前曲目校验，快速切歌时丢弃过期响应（举一反三歌词竞态 N18）。
+  // 过期响应不碰 eqFeatureLookupId——仍由最新那次的在途/完成分支负责清理。
   if (req !== state.eqFeatureReq || current !== id || !state.eq.auto_by_genre) return;
   if (data && data.ok && Array.isArray(data.gains) && data.gains.length === EQ_BANDS.length) {
     const gains = data.gains.map((g) => quantizeEqGain(g));
     state.eqFeatureCache.set(Number(id), gains);
     state.eq.gains = gains;
     state.eq.feature_active = true;
+    state.eqFeatureLookupId = null;
     if (!eqIsFlat()) eqEnsureActive();
     applyEqGains();
     renderEqUI();
@@ -2659,6 +2663,9 @@ async function refreshEqFeatureForCurrentTrack(id, attempt) {
       if (req === state.eqFeatureReq) refreshEqFeatureForCurrentTrack(id, n + 1);
     }, delays[n]);
     state.eqRetryTimers.add(timer);
+  } else if (req === state.eqFeatureReq) {
+    // v0.24.8：重试耗尽仍缺特征，清掉在途标记，允许下次播放该曲时再查一次。
+    state.eqFeatureLookupId = null;
   }
 }
 /// v0.24.6：应用当前曲目均衡器。缓存命中即同步套用（一次到位、无归零）；
@@ -2679,6 +2686,9 @@ function applyEqForCurrentTrack(id) {
   // 缓存未命中：静默保持当前曲线，仅发异步查表；不在此时归零。
   eq.feature_active = false;
   renderEqUI();
+  // v0.24.8：dedup——playCurrent 与原生 play 事件都会为同曲调用本函数，
+  // 已有在途查表则不重复 GET/POST，避免双查表。
+  if (state.eqFeatureLookupId === Number(id)) return;
   refreshEqFeatureForCurrentTrack(id);
 }
 
@@ -2779,6 +2789,7 @@ function setEqAuto(on, doSave) {
   if (!on) {
     state.eqRetryTimers.forEach(clearTimeout); state.eqRetryTimers.clear();
     state.eqFeatureReq++;
+    state.eqFeatureLookupId = null;
   }
   syncEqQuickChip(!!on);
   syncSpinSeg('eq-auto-seg', !!on);   // v0.21.39：seg 直持状态，state 即权威回显
@@ -4304,7 +4315,17 @@ audio.addEventListener('playing', () => {
   const id = currentPlayingId();
   if (id != null) loadLyrics(id);
 });
-audio.addEventListener('play', () => { $('btn-play').textContent = '⏸'; });
+// v0.24.8：所有 audio.play() 入口统一在此触发当前曲目的 EQ 查表/套用——覆盖
+// btn-play 恢复播放 / 托盘或媒体键 toggle-play / 拖进度续播等不经过 playCurrent 的路径，
+// 根治「开启智能EQ后直接点播放一直沿用上一曲且 0 增益不动」。playCurrent 已同步查表，
+// applyEqForCurrentTrack 的 eqFeatureLookupId dedup 保证同曲不会双查表。
+audio.addEventListener('play', () => {
+  $('btn-play').textContent = '⏸';
+  if (!state.eq || !state.eq.auto_by_genre) return;
+  const pb = state.playback;
+  const id = pb && pb.queue ? pb.queue[pb.index] : undefined;
+  if (id != null) applyEqForCurrentTrack(id);
+});
 audio.addEventListener('pause', () => { $('btn-play').textContent = '▶'; });
 // v0.21.10：底部空白事件监听已随 #seek 删除；顶部细线接管进度显示与跳转。
 // 按悬停位置时间找对应歌词行，与 syncLyrics() 同一口径（line.t <= t 取最后一行）。
@@ -6265,9 +6286,9 @@ async function resetLibraryScopedState() {
   state.duplicateGroups = []; state.duplicatesDir = ''; state.duplicatesLogPath = '';
   state.ncmOrganizePaths = []; state.ncmDismissed.clear();
   state.lyrics = null; state.lyricsIndex = -1; state.lyricsSource = ''; state.lyricsLocalId = null;
-  // v0.24.6/24.7：切库清EQ特征缓存（local_id 在新库会撞号）+ 作废在途查表与退避重试。
+  // v0.24.6/24.7/24.8：切库清EQ特征缓存（local_id 在新库会撞号）+ 作废在途查表/退避重试/查表标记。
   state.eqRetryTimers.forEach(clearTimeout); state.eqRetryTimers.clear();
-  state.eqFeatureCache.clear(); state.eqFeatureReq++;
+  state.eqFeatureCache.clear(); state.eqFeatureReq++; state.eqFeatureLookupId = null;
   state.tracks = []; state.trackListState = 'loading'; state.trackListError = '';
   state.tracksQuery = ''; state.trackFilters = { quality: '', unavailable: false };
   renderQueueUI(); syncPlayingMark(); setNowPlayingTitle('', null);

@@ -560,6 +560,16 @@ fn build_router(
             &format!("boot eq enqueue done: {} ms", t.elapsed().as_millis()),
         );
     });
+    // v0.25.0：回收站 30 天自动清理——延时 60s 在后台静默执行，避开启动自动播放高峰。
+    // 开关默认开启；只清理、不弹 toast（toast 由前端打开回收站时按结果决定）。
+    let trash_boot_cfg = state.cfg.lock().unwrap().clone();
+    let trash_boot_auto = state.cfg.lock().unwrap().ui.trash_auto_clean;
+    if trash_boot_auto {
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let _ = tokio::task::spawn_blocking(move || crate::trash::auto_clean(&trash_boot_cfg)).await;
+        });
+    }
     Router::new()
         .route("/api/tracks", get(tracks_handler))
         .route("/api/favorites", get(favorites_handler))
@@ -569,6 +579,11 @@ fn build_router(
         .route("/api/tracks/:id/refresh", post(track_refresh_handler))
         .route("/api/tracks/delete", post(track_delete_handler))
         .route("/api/tracks/reveal", post(track_reveal_handler))
+        // v0.25.0 歌曲回收站
+        .route("/api/trash", get(trash_list_handler))
+        .route("/api/trash/restore", post(trash_restore_handler))
+        .route("/api/trash/delete-forever", post(trash_delete_forever_handler))
+        .route("/api/trash/empty", post(trash_empty_handler))
         .route("/api/track/:id", get(track_handler))
         .route("/api/lyrics/:id", get(lyrics_handler))
         .route("/api/audio/:id", get(audio_handler))
@@ -1622,6 +1637,82 @@ async fn track_delete_handler(
             "playlists_affected": o.playlists_affected,
         }))
         .into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+// ========== v0.25.0 歌曲回收站端点 ==========
+
+/// 列出回收站条目。若自动清理开关开启，先清理超过 30 天的条目（返回 cleaned 数供前端按结果弹 toast）。
+async fn trash_list_handler(State(st): State<AppState>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let auto = st.cfg.lock().unwrap().ui.trash_auto_clean;
+    let cleaned = if auto {
+        match blocking(move || crate::trash::auto_clean(&cfg)).await {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("[trash] 自动清理失败：{}", e);
+                0
+            }
+        }
+    } else {
+        0
+    };
+    let entries = crate::trash::list(&st.cfg.lock().unwrap());
+    let items: Vec<serde_json::Value> = entries
+        .iter()
+        .filter_map(|e| serde_json::to_value(e).ok())
+        .collect();
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "entries": items,
+        "cleaned": cleaned,
+    }))
+    .into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct TrashIdReq {
+    id: String,
+}
+
+/// 恢复一条手动删除的曲目（还原文件 + 索引 + 曲源 + 播放列表引用）。
+async fn trash_restore_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<TrashIdReq>,
+) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.conn.clone();
+    let res = blocking(move || {
+        let c = conn.lock().unwrap();
+        crate::trash::restore(&cfg, &c, &body.id)
+    })
+    .await;
+    match res {
+        Ok(local_id) => axum::Json(serde_json::json!({ "ok": true, "local_id": local_id })).into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+/// 彻底删除一条回收站条目（不可恢复）。返回实际删除的文件数。
+async fn trash_delete_forever_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<TrashIdReq>,
+) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let res = blocking(move || crate::trash::delete_forever(&cfg, &body.id)).await;
+    match res {
+        Ok(n) => axum::Json(serde_json::json!({ "ok": true, "removed": n })).into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+/// 清空回收站（不可恢复）。返回实际删除的文件数。
+async fn trash_empty_handler(State(st): State<AppState>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let res = blocking(move || crate::trash::empty(&cfg)).await;
+    match res {
+        Ok(n) => axum::Json(serde_json::json!({ "ok": true, "removed": n })).into_response(),
         Err(e) => err_json(&e.to_string()),
     }
 }
@@ -2862,6 +2953,8 @@ async fn ui_prefs_get_handler(State(st): State<AppState>) -> Response {
         // 交互增强 b 级：托盘最小化 / 关闭行为开关。
         "close_to_tray": ui.close_to_tray,
         "minimize_to_tray": ui.minimize_to_tray,
+        // v0.25.0：回收站 30 天自动清理开关（默认 true）。
+        "trash_auto_clean": ui.trash_auto_clean,
     }))
     .into_response()
 }
@@ -3016,6 +3109,10 @@ async fn ui_prefs_post_handler(
     if let Some(v) = body.get("minimize_to_tray").and_then(|v| v.as_bool()) {
         ui.minimize_to_tray = v;
     }
+    // v0.25.0：回收站自动清理开关（部分更新语义，缺失保持原值）。
+    if let Some(v) = body.get("trash_auto_clean").and_then(|v| v.as_bool()) {
+        ui.trash_auto_clean = v;
+    }
     // 布局：classic / modern（部分更新语义，非法值由 sanitize() 回退默认）。
     if let Some(v) = body.get("layout_skin").and_then(|v| v.as_str()) {
         if matches!(v, "classic" | "modern") {
@@ -3076,6 +3173,8 @@ async fn ui_prefs_post_handler(
         // 交互增强 b 级：托盘最小化 / 关闭行为开关。
         "close_to_tray": ui.close_to_tray,
         "minimize_to_tray": ui.minimize_to_tray,
+        // v0.25.0：回收站 30 天自动清理开关（默认 true）。
+        "trash_auto_clean": ui.trash_auto_clean,
     }))
     .into_response()
 }

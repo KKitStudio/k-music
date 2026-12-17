@@ -1581,7 +1581,23 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
     }
     // 被替换的旧文件 + 它的 .lrc 一起进回收站（不做不可逆删除）。
     if target.exists() && target != src {
-        move_to_trash(cfg, &target)?;
+        // v0.25.0：登记为「自动替换」条目（只可彻底删除）。旧版本元数据取库内 existing。
+        let old_meta = group.existing.as_ref();
+        let old_name = old_meta.map(|e| e.name.clone()).unwrap_or_default();
+        let old_artist = old_meta.and_then(|e| e.artist.clone());
+        let old_dur = old_meta.and_then(|e| e.duration_ms);
+        if let Some(dest) = move_to_trash(cfg, &target)? {
+            let old_stored = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let _ = crate::trash::register_auto(
+                cfg,
+                &target,
+                old_stored,
+                old_name,
+                old_artist,
+                old_dur,
+                db::UNSPECIFIED_SOURCE.to_string(),
+            );
+        }
         let old_lrc = target.with_extension("lrc");
         if old_lrc.is_file() {
             move_to_trash(cfg, &old_lrc)?;
@@ -1660,16 +1676,17 @@ fn discard_candidate(cfg: &Config, c: &Candidate) -> Result<()> {
     Ok(())
 }
 
-fn move_to_trash(cfg: &Config, path: &Path) -> Result<()> {
+/// 把文件移入回收站，返回实际落地的目标路径（同名会加 _1/_2 后缀）。
+fn move_to_trash(cfg: &Config, path: &Path) -> Result<Option<PathBuf>> {
     if !path.exists() {
-        return Ok(());
+        return Ok(None);
     }
     let dir = cfg.paths.app_data.join("trash");
     std::fs::create_dir_all(&dir)?;
     let dest = unique_destination(&dir, path.file_name().unwrap_or_default());
     std::fs::rename(path, &dest)
         .with_context(|| format!("无法移入回收站：{}", path.display()))?;
-    Ok(())
+    Ok(Some(dest))
 }
 
 /// 试听寻址：只按 candidate id 从挂起组里取路径，不接受请求方传入任意路径。

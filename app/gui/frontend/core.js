@@ -175,6 +175,7 @@ const state = {
   eq: { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   // v0.24.6：智能均衡器特征增益缓存（local_id -> 10 段增益）与异步查表序号守卫。
   // 缓存命中即同步套用，切歌不再归零/重套曲风；序号守卫防快速切歌时旧曲的过期特征覆盖新曲。
+  trashAutoClean: true,   // v0.25.0：回收站 30 天自动清理开关（默认开，boot 由 ui-prefs 回显）
   eqFeatureCache: new Map(),
   eqFeatureReq: 0,
   eqRetryTimers: new Set(),  // v0.24.7：缺特征退避重试定时器，切库/关自动时清除
@@ -1263,6 +1264,10 @@ async function refreshStatus(prefetchedTracks) {
     // 交互增强 b 级：托盘最小化 / 关闭行为开关（app 级 [ui]）。
     state.closeToTray = typeof data.close_to_tray === 'boolean' ? data.close_to_tray : false;
     state.minimizeToTray = typeof data.minimize_to_tray === 'boolean' ? data.minimize_to_tray : false;
+    // v0.25.0：回收站自动清理开关回显（默认开）+ 刷新角标。
+    state.trashAutoClean = typeof data.trash_auto_clean === 'boolean' ? data.trash_auto_clean : true;
+    syncTrashAuto(state.trashAutoClean);
+    refreshTrashBadge();
     applyPaneLayout();
     applyVolume();
     // 启动自动扫描 / 上次扫描发现的散落 .ncm：提示处理（用户已明确忽略的不重复弹）。
@@ -3705,7 +3710,13 @@ function showDialog(opts) {
     dialogResolve = resolve;
     dialogCancelValue = Object.prototype.hasOwnProperty.call(opts, 'cancelValue') ? opts.cancelValue : null;
     $('pl-dialog-title').textContent = opts.title || '';
-    $('pl-dialog-text').textContent = opts.text || '';
+    $('pl-dialog-title').classList.toggle('dialog-title-accent', !!opts.titleAccent);
+    // v0.25.0：删除确认等需要富文本排版时用 html（调用方负责转义）；否则维持纯文本。
+    if (Object.prototype.hasOwnProperty.call(opts, 'html')) {
+      $('pl-dialog-text').innerHTML = opts.html;
+    } else {
+      $('pl-dialog-text').textContent = opts.text || '';
+    }
     const inp = $('pl-dialog-input');
     inp.hidden = !opts.input;
     inp.value = opts.value || '';
@@ -3905,12 +3916,18 @@ async function confirmDeleteTrack(id, t, view) {
   const detail = await api('/api/track/' + id);
   const trx = (detail.data && detail.data.track) || t;
   const path = trx.file_path || '';
+  const songName = t.name || '未命名';
+  // v0.25.0：A 版重排——标题即歌名，正文分区弱化；所有动态值经 esc 转义。
+  const html = '<div class="del-confirm">' +
+    '<div class="del-lead">即将删除歌曲文件</div>' +
+    (path ? '<div class="del-path-box" title="' + esc(path) + '">' + esc(path) + '</div>' : '') +
+    '<div class="del-note">文件将移入曲库回收站</div>' +
+    '<div class="del-note">同步删除播放列表引用</div>' +
+    '</div>';
   const ok = await showDialog({
-    title: '删除歌曲',
-    text: `「${t.name || '未命名'}」将从曲库中删除。\n` +
-      (path ? `文件：${path}\n` : '') +
-      '\n文件移入曲库回收站 .mt/trash/（可手动取回），' +
-      '索引与播放列表引用一并清除，不进入系统回收站。',
+    title: '删除歌曲：' + songName,
+    titleAccent: true,
+    html,
     okText: '移入回收站',
   });
   if (!ok) return;
@@ -3921,10 +3938,174 @@ async function confirmDeleteTrack(id, t, view) {
   }
   dropFromPlaybackQueue(id);
   await refreshAfterTrackDelete(id, view);
+  refreshTrashBadge();
   setHintOk(`已删除「${t.name || '未命名'}」` +
     (res.data.playlists_affected ? `，并从 ${res.data.playlists_affected} 个列表移除` : '') +
-    (res.data.trashed ? '；文件在 .mt/trash/ 可恢复' : ''));
+    (res.data.trashed ? '；已移入回收站' : ''));
 }
+
+// ========== v0.25.0 歌曲回收站 ==========
+function trashReasonLabel(r) { return r === 'auto_replace' ? '自动替换' : '主动删除'; }
+function trashSourceLabel(s) {
+  if (s === 'local_scan') return '本地曲库';
+  if (s === 'drop_inbox') return '拖入';
+  return s || '未指定来源';
+}
+function trashTimeLabel(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+    ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function trashToast(msg) { if (msg) setHintOk(msg); }
+
+function renderTrashHead() {
+  const head = $('trash-head');
+  if (!head) return;
+  head.innerHTML = '<th class="trash-check-col"><input type="checkbox" id="trash-check-all" aria-label="全选" /></th>' +
+    '<th>歌名</th><th>艺人</th><th>曲源</th><th>删除原因</th><th>删除时间</th><th class="trash-op-col">操作</th>';
+}
+
+function renderTrash(entries) {
+  const body = $('trash-body');
+  if (!body) return;
+  const empty = $('trash-empty-state');
+  const count = $('trash-count');
+  if (count) count.textContent = '共 ' + entries.length + ' 首';
+  if (empty) empty.hidden = entries.length > 0;
+  if (!entries.length) { body.innerHTML = ''; return; }
+  const restoreSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+  const delSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6"/></svg>';
+  body.innerHTML = entries.map((e) => {
+    const manual = e.reason !== 'auto_replace';
+    const restoreBtn = manual
+      ? '<button class="md-btn icon-btn" type="button" data-trash-act="restore" data-id="' + esc(e.id) + '" title="恢复" aria-label="恢复">' + restoreSvg + '</button>'
+      : '';
+    return '<tr data-id="' + esc(e.id) + '">' +
+      '<td class="trash-check-col"><input type="checkbox" class="trash-row-check" aria-label="选择" /></td>' +
+      '<td class="trash-name" title="' + esc(e.name) + '">' + esc(e.name) + '</td>' +
+      '<td>' + esc(e.artist || '') + '</td>' +
+      '<td>' + esc(trashSourceLabel(e.source_kind)) + '</td>' +
+      '<td><span class="trash-reason ' + (manual ? 'manual' : 'auto') + '">' + trashReasonLabel(e.reason) + '</span></td>' +
+      '<td>' + esc(trashTimeLabel(e.deleted_at)) + '</td>' +
+      '<td class="trash-op-col">' + restoreBtn +
+      '<button class="md-btn icon-btn danger" type="button" data-trash-act="forever" data-id="' + esc(e.id) + '" title="彻底删除（不可恢复）" aria-label="彻底删除">' + delSvg + '</button>' +
+      '</td></tr>';
+  }).join('');
+}
+
+async function loadTrash() {
+  const r = await api('/api/trash').catch(() => ({ data: null }));
+  const d = r.data || {};
+  if (d.cleaned > 0) trashToast('已自动清理 ' + d.cleaned + ' 首超过 30 天的歌曲');
+  renderTrash(d.entries || []);
+  refreshTrashBadge();
+}
+
+async function refreshTrashBadge() {
+  const r = await api('/api/trash').catch(() => ({ data: null }));
+  const n = (r.data && r.data.entries) ? r.data.entries.length : 0;
+  const badge = $('trash-badge');
+  if (badge) { badge.textContent = String(n); badge.hidden = n === 0; }
+}
+
+async function trashRestore(id) {
+  const r = await ctxPost('/api/trash/restore', { id });
+  if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '恢复失败'); return; }
+  setHintOk('已恢复到曲库');
+  await loadTrash();
+  loadTracks($('search').value);
+}
+
+async function trashDeleteForever(id) {
+  const ok = await showDialog({
+    title: '彻底删除',
+    text: '彻底删除后无法恢复，确定继续吗？',
+    okText: '彻底删除',
+  });
+  if (!ok) return;
+  const r = await ctxPost('/api/trash/delete-forever', { id });
+  if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '删除失败'); return; }
+  if (r.data.removed > 0) setHintOk('已彻底删除 ' + r.data.removed + ' 首');
+  await loadTrash();
+}
+
+async function trashEmpty() {
+  const ok = await showDialog({
+    title: '清空回收站',
+    text: '清空后回收站内的歌曲将被彻底删除、无法恢复，确定继续吗？',
+    okText: '清空',
+  });
+  if (!ok) return;
+  const r = await ctxPost('/api/trash/empty', {});
+  if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '清空失败'); return; }
+  if (r.data.removed > 0) setHintOk('已清空 ' + r.data.removed + ' 首');
+  await loadTrash();
+}
+
+async function trashRestoreAll() {
+  const rows = Array.from(document.querySelectorAll('#trash-body tr[data-id]'));
+  const ids = rows.map((tr) => tr.dataset.id).filter(Boolean);
+  let restored = 0;
+  for (const id of ids) {
+    const r = await ctxPost('/api/trash/restore', { id });
+    if (r.data && r.data.ok) restored++;
+  }
+  if (restored > 0) { setHintOk('已恢复 ' + restored + ' 首'); loadTracks($('search').value); }
+  await loadTrash();
+}
+
+// 行内操作事件委托（恢复 / 彻底删除）+ 全选勾选。
+$('trash-body').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-trash-act]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  if (btn.dataset.trashAct === 'restore') trashRestore(id);
+  else if (btn.dataset.trashAct === 'forever') trashDeleteForever(id);
+});
+$('trash-head').addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'trash-check-all') {
+    const on = !!e.target.checked;
+    document.querySelectorAll('.trash-row-check').forEach((c) => { c.checked = on; });
+  }
+});
+$('trash-restore-all').addEventListener('click', () => trashRestoreAll());
+$('trash-empty').addEventListener('click', () => trashEmpty());
+
+// 开关回显：设置页 spin-seg 与回收站胶囊同源（state 为唯一真相）。
+function syncTrashAuto(on) {
+  syncSpinSeg('set-trash-auto-seg', !!on);
+  const chip = $('trash-auto-chip');
+  if (chip) {
+    chip.classList.toggle('active', !!on);
+    chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  const tip = $('trash-tip');
+  if (tip) tip.textContent = on
+    ? '回收站歌曲保留 30 天，到期自动彻底删除（不可恢复）。'
+    : '自动清理已关闭，回收站歌曲将一直保留。';
+}
+
+async function setTrashAuto(on) {
+  syncTrashAuto(on);
+  const r = await api('/api/ui-prefs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trash_auto_clean: !!on }),
+  }).catch(() => ({ data: null }));
+  if (!r.data || !r.data.ok) {
+    // 保存失败回滚到 state 里的权威值。
+    syncTrashAuto(state.trashAutoClean);
+    setHint('保存自动清理设置失败');
+  }
+}
+
+// 两处开关绑定：设置页 seg + 回收站胶囊，均走 setTrashAuto。
+bindSpinSeg('set-trash-auto-seg', (on) => setTrashAuto(on));
+$('trash-auto-chip').addEventListener('click', () => {
+  const turningOn = !($('trash-auto-chip').classList.contains('active'));
+  setTrashAuto(turningOn);
+});
 
 // 删除曲目后从正在播放的队列里摘掉该 id；若删的正是当前曲则顺延到下一首。
 function dropFromPlaybackQueue(id) {
@@ -5064,7 +5245,7 @@ function switchTab(tab) {
   if (toolbar) {
     toolbar.dataset.title = ({
       library: '全部', playlists: '列表', albums: '专辑', artists: '歌手',
-      favorites: '喜爱', sources: '曲源'
+      favorites: '喜爱', sources: '曲源', trash: '回收站'
     })[tab] || '全部';
   }
   ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources'].forEach((v) => {
@@ -5077,6 +5258,7 @@ function switchTab(tab) {
   $('albums-pane').hidden = (tab !== 'albums');
   $('artists-pane').hidden = (tab !== 'artists');
   $('sources-view-pane').hidden = (tab !== 'sources');
+  $('trash-pane').hidden = (tab !== 'trash');
   const fb = $('track-filter-bar');
   if (fb) fb.hidden = (tab === 'favorites');
   const bar = $('favorites-bar');
@@ -5086,7 +5268,8 @@ function switchTab(tab) {
     : !$('playlists-pane').hidden ? $('playlists-pane')
     : !$('albums-pane').hidden ? $('albums-pane')
     : !$('artists-pane').hidden ? $('artists-pane')
-    : !$('sources-view-pane').hidden ? $('sources-view-pane') : null;
+    : !$('sources-view-pane').hidden ? $('sources-view-pane')
+    : !$('trash-pane').hidden ? $('trash-pane') : null;
   if (shownPane) {
     shownPane.classList.remove('tab-pane-enter'); void shownPane.offsetWidth; shownPane.classList.add('tab-pane-enter');
   }
@@ -5102,6 +5285,8 @@ function switchTab(tab) {
   if (tab === 'artists') state.groupLoads.artists = loadArtists();
   // v0.12.7：曲源页复用「二级分组 + 三级曲目」骨架，进入时按归属重新分组。
   if (tab === 'sources') loadSourceGroups();
+  // v0.25.0：进入回收站加载列表（打开时按开关顺带 30 天自动清理，后端按结果返回 cleaned）。
+  if (tab === 'trash') loadTrash();
   // #33：进入收藏视图先同步按当前缓存重绘，再异步取权威集合。不能只等 loadFavorites()，
   // 否则后端稍慢 / 不可用时表格会残留「全部曲库」的行（用户报告「点进去是全部音乐」）。
   if (tab === 'favorites') {
@@ -5124,6 +5309,8 @@ $('btn-favorites').addEventListener('click', () => navigateTab('favorites'));
 // v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
 // switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
 $('tab-sources').addEventListener('click', () => navigateTab('sources'));
+// v0.25.0：回收站入口（rail 底部图标）。
+$('btn-trash').addEventListener('click', () => navigateTab('trash'));
 // v0.23.18：6 个一级 Tab 双击整组播放；单击导航行为一字不改。
 // playTabAll 声明在下方（函数声明提升），此处直接引用。
 [['tab-library', 'library'], ['btn-favorites', 'favorites'],

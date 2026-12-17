@@ -151,6 +151,11 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
       </button>
       <button id="btn-theme" class="md-btn icon-btn" type="button" title="切换明暗主题" aria-label="切换主题"></button>
+      <!-- v0.25.0：回收站入口（带数量角标） -->
+      <button id="btn-trash" class="md-btn icon-btn has-badge" type="button" title="歌曲回收站" aria-label="歌曲回收站">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg>
+        <i id="trash-badge" class="trash-badge" hidden>0</i>
+      </button>
       <!-- FR-30：设置按钮红点为「持久已读」未读标记，点一次消失，仅检测到更高版本才重新亮。 -->
       <button id="btn-settings" class="md-btn icon-btn has-dot" type="button" title="设置" aria-label="设置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -366,6 +371,29 @@
         <div id="sv-content" class="pl-content">
           <div class="placeholder">请从左侧选择一个曲源查看歌曲</div>
         </div>
+      </div>
+    </div>
+
+    <!-- v0.25.0：歌曲回收站视图（与曲库/专辑等平级的一级 pane，由 rail 回收站图标进入） -->
+    <div class="trash-pane" id="trash-pane" hidden>
+      <div class="trash-toolbar">
+        <div class="trash-toolbar-head">
+          <h3>歌曲回收站</h3>
+          <span class="trash-count" id="trash-count">共 0 首</span>
+        </div>
+        <div class="trash-toolbar-actions">
+          <span class="trash-tip" id="trash-tip"></span>
+          <button class="filter-chip" id="trash-auto-chip" type="button" aria-pressed="true" title="回收站内的歌曲超过 30 天将自动彻底删除（不可恢复）；关闭则一直保留">30天自动清理</button>
+          <button class="md-btn icon-btn" id="trash-restore-all" type="button" title="全部恢复" aria-label="全部恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+          <button class="md-btn icon-btn danger" id="trash-empty" type="button" title="清空回收站（不可恢复）" aria-label="清空回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
+        </div>
+      </div>
+      <div class="trash-scroll" id="trash-scroll">
+        <table class="track-table trash-table" id="trash-table">
+          <thead><tr id="trash-head"></tr></thead>
+          <tbody id="trash-body"></tbody>
+        </table>
+        <div class="trash-empty" id="trash-empty-state" hidden>回收站是空的</div>
       </div>
     </div>
 
@@ -782,6 +810,17 @@
           <div class="lib-info-main"><span class="lib-info-label">同步曲库文件改动</span></div>
           <div class="lib-info-actions">
             <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
+          </div>
+        </div>
+      <!-- v0.25.0：回收站 30 天自动清理开关（app 级，与回收站界面胶囊同源） -->
+        <div class="lib-info-row">
+          <div class="lib-info-main"><span class="lib-info-label">自动清理已删除歌曲</span></div>
+          <div class="lib-info-actions">
+            <div class="seg spin-seg" id="set-trash-auto-seg" role="group" aria-label="自动清理已删除歌曲">
+              <span class="seg-indicator" aria-hidden="true"></span>
+              <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开(30天后)</button>
+              <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+            </div>
           </div>
         </div>
       </div>

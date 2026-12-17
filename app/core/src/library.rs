@@ -124,6 +124,8 @@ pub struct TrashOutcome {
     pub trashed_path: Option<String>,
     /// 被一并清掉的播放列表引用条数。
     pub playlists_affected: u32,
+    /// v0.25.0：回收站登记条目的 id（仅文件成功移入时有）。
+    pub trash_id: Option<String>,
 }
 
 /// 把一首曲目移入曲库回收站 `<曲库>/.mt/trash/`，并从索引与所有播放列表移除。
@@ -151,6 +153,7 @@ pub fn trash_track(cfg: &Config, conn: &Connection, local_id: i64) -> Result<Tra
             name,
             trashed_path: None,
             playlists_affected: affected,
+            trash_id: None,
         });
     };
 
@@ -159,12 +162,25 @@ pub fn trash_track(cfg: &Config, conn: &Connection, local_id: i64) -> Result<Tra
     std::fs::create_dir_all(&trash_dir)?;
 
     let mut moved: Option<PathBuf> = None;
+    let mut trash_id: Option<String> = None;
     if src.exists() {
         let dest = unique_destination(&trash_dir, src.file_name().unwrap_or_else(|| OsStr::new("track")));
         std::fs::rename(&src, &dest).map_err(|e| {
             anyhow!("无法把文件移入回收站：{e}（文件可能被播放器占用，曲目索引保持不变）")
         })?;
-        moved = Some(dest);
+        // v0.25.0：在删索引之前登记 manifest（此时 DB 记录还在，可无损读曲源/元数据/列表引用）。
+        // 登记失败 → 文件移回原位，保证「文件在回收站 ⟺ manifest 有条目」不失衡。
+        let stored = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
+        match crate::trash::register_manual(cfg, conn, local_id, &src, stored, name.clone()) {
+            Ok(id) => {
+                trash_id = Some(id);
+                moved = Some(dest);
+            }
+            Err(e) => {
+                let _ = std::fs::rename(&dest, &src);
+                return Err(e.context("登记回收站失败，已取消删除"));
+            }
+        }
     }
 
     match db::delete_track(conn, local_id) {
@@ -172,11 +188,15 @@ pub fn trash_track(cfg: &Config, conn: &Connection, local_id: i64) -> Result<Tra
             name,
             trashed_path: moved.map(|p| p.to_string_lossy().to_string()),
             playlists_affected: affected,
+            trash_id,
         }),
         Err(e) => {
-            // 索引没删掉 → 把文件放回原位，避免「磁盘上没了但曲库还列着」。
+            // 索引没删掉 → 把文件放回原位并撤销 manifest 条目。
             if let Some(dest) = &moved {
                 let _ = std::fs::rename(dest, &src);
+            }
+            if let Some(id) = &trash_id {
+                let _ = crate::trash::delete_forever(cfg, id);
             }
             Err(e)
         }

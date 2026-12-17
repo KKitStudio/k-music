@@ -417,6 +417,8 @@ fn default_visual_theme() -> String { VISUAL_THEME_DEFAULT.to_string() }
 fn default_bg_alpha() -> u32 { BG_ALPHA_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
 fn default_update_interval() -> String { UPDATE_INTERVAL_DEFAULT.to_string() }
+/// v0.25.0：回收站 30 天自动清理开关，默认开启（老配置缺键回退 true）。
+fn default_trash_auto_clean() -> bool { true }
 /// 布局皮肤：v0.15.0 起唯一 modern。字段保留仅为兼容旧配置（classic 等值读时自动回退 modern）。
 /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「界面布局皮肤」，后者换「背景图」。
 fn default_layout_skin() -> String { "modern".to_string() }
@@ -703,6 +705,10 @@ pub struct UiConfig {
     /// 检查频率 `daily`(24h) / `weekly`(7d) / `monthly`(30d)：启动触发 + 间隔节流，无后台定时器。
     #[serde(default = "default_update_interval", deserialize_with = "de_ui_enum_string")]
     pub update_check_interval: String,
+    // ---- v0.25.0：回收站自动清理（app 级 [ui]，默认 true）----
+    /// 回收站超过 30 天的条目自动彻底删除，默认开启。
+    #[serde(default = "default_trash_auto_clean")]
+    pub trash_auto_clean: bool,
     // ---- 交互增强（b 级）：托盘最小化 / 关闭行为（app 级 [ui]，默认 false = 不进托盘）----
     /// 关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。默认 false。
     #[serde(default)]
@@ -750,6 +756,7 @@ impl Default for UiConfig {
             update_check_interval: default_update_interval(),
             close_to_tray: false,
             minimize_to_tray: false,
+            trash_auto_clean: true,
         }
     }
 }
@@ -1785,7 +1792,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 35] = [
+pub const UI_FIELD_ORDER: [&str; 36] = [
     "track_columns",
     "track_columns_saved",
     "width_name",
@@ -1827,6 +1834,8 @@ pub const UI_FIELD_ORDER: [&str; 35] = [
     // v0.20.8：主题风格 / 背景通透度（追加到段尾，保持上方既有键序不变）。
     "visual_theme",
     "bg_alpha",
+    // v0.25.0：回收站自动清理开关（追加到段尾，保持既有键序不变）。
+    "trash_auto_clean",
 ];
 
 /// 仅读取 `[ui]` 段中的托盘开关（供关闭 / 最小化时实时决策）。
@@ -3477,8 +3486,9 @@ track_columns = ["name", "artist"]
             doc["ui"].clone().try_into().unwrap()
         };
         assert_eq!(back.auto_playlist_count, 33);
-        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项，索引顺延。
-        assert_eq!(UI_FIELD_ORDER.len(), 35);
+        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36。
+        assert_eq!(UI_FIELD_ORDER.len(), 36);
+        assert_eq!(UI_FIELD_ORDER[35], "trash_auto_clean");
         assert_eq!(UI_FIELD_ORDER[16], "auto_playlist_count");
         assert_eq!(UI_FIELD_ORDER[22], "muted");
         assert_eq!(UI_FIELD_ORDER[23], "lyrics_opacity");

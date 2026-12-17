@@ -2799,7 +2799,7 @@ function syncEqQuickChip(on) {
   b.setAttribute('aria-pressed', String(!!on));
 }
 
-function setEqAuto(on, doSave) {
+function setEqAuto(on, doSave, focusPreset) {
   state.eq.auto_by_genre = !!on;
   // v0.24.7：关闭智能EQ 时作废在途查表/退避重试，避免关掉后仍被后台结果改写曲线。
   if (!on) {
@@ -2816,6 +2816,13 @@ function setEqAuto(on, doSave) {
   }
   // v0.18.6：取消自动也必须重绘，否则两处预设的 disabled / eq-auto-on 会残留。
   renderEqUI();
+  // v0.24.14：仅「点浮窗智能EQ 胶囊主动关闭」时把焦点移到预设下拉条（蓝边 focus 态，方便直接选预设）；
+  // 拖滑块 / 选预设 / 重置等被动退出不传此参数，避免抢走正在操作的焦点。
+  if (focusPreset && !on) {
+    const preset = $('eq-quick-preset');
+    // 延迟到 click 默认行为之后，避免按钮点击的焦点处理把焦点抢回。
+    if (preset) setTimeout(() => preset.focus(), 0);
+  }
   if (doSave !== false) saveEqPrefs();
 }
 function setEqBand(i, value) {
@@ -2889,7 +2896,12 @@ function setupEq() {
   // v0.22.15：设置页 seg 与浮窗胶囊共用 setEqAuto（state 为唯一真相）。
   bindSpinSeg('eq-auto-seg', (on) => setEqAuto(on));
   const eqQuickAutoBox = $('eq-quick-auto');
-  if (eqQuickAutoBox) eqQuickAutoBox.addEventListener('click', () => setEqAuto(!state.eq.auto_by_genre));
+  // v0.24.14：点胶囊关闭智能EQ 时把焦点移到预设下拉条；开启时不需要（下拉会被禁用）。
+  // 注意 focusPreset 传「本次是否关闭」=点击前的开启态，不能用 !auto（那是目标态，关闭时为 false）。
+  if (eqQuickAutoBox) eqQuickAutoBox.addEventListener('click', () => {
+    const turningOff = !!state.eq.auto_by_genre;
+    setEqAuto(!turningOff, true, turningOff);
+  });
   ['eq-preset', 'eq-quick-preset'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('change', () => setEqPreset(el.value));

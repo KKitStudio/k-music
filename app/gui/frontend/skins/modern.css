@@ -834,7 +834,7 @@ html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list,
 html.skin-modern #settings-modal .scheme-options{max-width:620px}
 /* v0.22.15：EQ 胶囊开关选中态沿用筛选胶囊的淡底描边，不引入实心重块。 */
-html.skin-modern #eq-quick-auto.filter-chip.active{background:color-mix(in srgb,var(--primary) 12%,var(--surface));color:var(--primary);border-color:color-mix(in srgb,var(--primary) 45%,var(--divider));box-shadow:none}
+html.skin-modern .switch-chip.active{background:color-mix(in srgb,var(--primary) 12%,var(--surface));color:var(--primary);border-color:color-mix(in srgb,var(--primary) 45%,var(--divider));box-shadow:none}
 html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list{border:none;border-radius:0;margin:0 0 14px}
 /* v0.22.5：歌曲列表显示项 8 条改两列网格铺满右栏（4 行 × 2 列），消除右侧大块留白；

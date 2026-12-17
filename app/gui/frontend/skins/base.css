@@ -1400,13 +1400,15 @@ input[type="radio"], input[type="checkbox"] {
 .eq-quick-body .eq-preset-row { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
 .eq-quick-body .eq-preset-row label { color: var(--text-soft); }
 .eq-quick-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-/* v0.22.15：EQ 浮窗自动套用改小胶囊开关（filter-chip 视觉），26px 高不撑重顶部。 */
-#eq-quick-auto.filter-chip {
+/* v0.22.15：胶囊式布尔开关（filter-chip 视觉），26px 高不撑重顶部。
+   v0.25.0：从 #eq-quick-auto 专属提升为共享 .switch-chip 类——智能EQ 胶囊 / 回收站 30天自动清理
+   两处同源，新增同类开关挂 .filter-chip.switch-chip 即可，避免样式漂移。 */
+.switch-chip {
   height: 26px; padding: 0 9px; border: 0.5px solid var(--divider); border-radius: 13px;
   background: var(--chip-bg); color: var(--text-soft); font-size: 12px; cursor: pointer;
 }
-#eq-quick-auto.filter-chip:hover { border-color: var(--primary); color: var(--text); }
-#eq-quick-auto.filter-chip.active {
+.switch-chip:hover { border-color: var(--primary); color: var(--text); }
+.switch-chip.active {
   background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600;
 }
 /* v0.24.7：浮窗精致化——状态徽标并入头部行（零额外高度）；v0.24.11：移除 .eq-quick-title（标题已删）。

@@ -4481,6 +4481,9 @@ function setupMediaSession() {
     previoustrack: () => window.kqkCommand('prev'),
     nexttrack: () => window.kqkCommand('next'),
     stop: () => { audio.pause(); },
+    // v0.24.15：补齐快进/快退多媒体键，复用既有 seek（±10s，明确的媒体语义，与视图前进后退无关）。
+    seekbackward: () => { if (audio.src && isFinite(audio.duration)) audio.currentTime = Math.max(0, (audio.currentTime || 0) - 10); },
+    seekforward: () => { if (audio.src && isFinite(audio.duration)) audio.currentTime = Math.min(audio.duration, (audio.currentTime || 0) + 10); },
   };
   Object.keys(map).forEach((action) => {
     try { navigator.mediaSession.setActionHandler(action, map[action]); } catch (e) { /* 不支持的动作忽略 */ }
@@ -5133,6 +5136,31 @@ $('tab-sources').addEventListener('click', () => navigateTab('sources'));
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     e.preventDefault();
     goNav(e.key === 'ArrowLeft' ? -1 : 1);
+  });
+  // v0.24.15：多媒体键补齐视图前进后退——语义键（键盘前进/后退键、或鼠标工具映射出的
+  // BrowserBack/BrowserForward，含旧 keyCode 166/167 兜底）为主，物理侧键（XButton1/2 →
+  // mousedown button 3/4）兜底。两类都不检查输入框焦点（用户拍板：侧键始终导航），统一走
+  // goNav；preventDefault 阻止 WebView 把它当浏览器历史导航吞掉。lastMediaNav 去重防同一次
+  // 按键被语义+物理双派发走两级（120ms 窗口，人手连按远大于此）。纯 DOM 层，不引入底层钩子。
+  let lastMediaNav = 0;
+  const fireMediaNav = (delta) => {
+    const now = Date.now();
+    if (now - lastMediaNav < 120) return;
+    lastMediaNav = now;
+    goNav(delta);
+  };
+  document.addEventListener('keydown', (e) => {
+    let delta = 0;
+    if (e.key === 'BrowserBack' || e.keyCode === 166) delta = -1;
+    else if (e.key === 'BrowserForward' || e.keyCode === 167) delta = 1;
+    if (!delta) return;
+    e.preventDefault();
+    fireMediaNav(delta);
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    fireMediaNav(e.button === 3 ? -1 : 1);
   });
   // 点击空白处关闭历史下拉。
   document.addEventListener('click', (e) => {

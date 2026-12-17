@@ -2765,14 +2765,17 @@ function renderEqValues() {
     const box = $(id);
     if (box) box.classList.toggle('eq-auto-on', autoOn);
   });
-  // v0.18.13：浮窗互斥两态 —— 自动开显示回显、藏预设；自动关恢复预设、清回显。
+  // v0.18.13：浮窗互斥两态 —— 自动开显示回显、藏预设；自动关恢复预设。
+  // v0.24.12：手动态胶囊不再清空隐藏（那是露空壳的 bug），改为显示当前自选预设名作提醒，
+  // 与智能态「当前：音频特征（智能EQ）」对称且同高；下拉保留、缩至 26px 消除切换抖动。
   const quickPreset = $('eq-quick-preset-row');
   const quickCurrent = $('eq-quick-current-genre');
   if (quickPreset) quickPreset.hidden = autoOn;
   if (quickCurrent) {
-    quickCurrent.hidden = !autoOn;
-    if (autoOn) quickCurrent.textContent = eqCurrentText();
-    else quickCurrent.textContent = '';
+    quickCurrent.hidden = false;
+    quickCurrent.textContent = autoOn
+      ? eqCurrentText()
+      : '当前：' + (EQ_PRESET_LABELS[state.eq.preset] || '自选');
   }
   // v0.21.12：播放栏 EQ 按钮投射功能态——主色 = 自动套用开启；抽屉态另由下划线表达。
   const btnEqMode = $('btn-eq');

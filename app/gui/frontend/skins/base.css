@@ -1390,14 +1390,17 @@ input[type="radio"], input[type="checkbox"] {
 #eq-quick-auto.filter-chip.active {
   background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600;
 }
-/* v0.24.7：浮窗精致化——状态徽标并入头部行（零额外高度）；v0.24.11：移除 .eq-quick-title（标题已删）。 */
-.eq-quick-left .eq-current {
+/* v0.24.7：浮窗精致化——状态徽标并入头部行（零额外高度）；v0.24.11：移除 .eq-quick-title（标题已删）。
+   v0.24.12：显式 :not([hidden]) 守卫——否则本规则与 .eq-current[hidden]{display:none} 特异性相同且后置，
+   会把隐藏的空胶囊强制显示为淡色椭圆（用户报的残留 bug）。 */
+.eq-quick-left .eq-current:not([hidden]) {
   /* 状态由纯文本升为淡底胶囊徽标，与「智能EQ」胶囊同高（26px），不撑高头部行。 */
   display: inline-flex; align-items: center; height: 26px; padding: 0 9px;
   border: 0.5px solid var(--divider); border-radius: 13px; background: var(--chip-bg);
-  font-size: 12px; max-width: 190px;
+  font-size: 12px; max-width: 190px; margin-left: 0;
 }
-.eq-quick-left .eq-current:not([hidden]) { margin-left: 0; }
+/* v0.24.12：浮窗预设下拉与「智能EQ」胶囊同高（26px），消除手动/自动切换时头部行 30↔26px 抖动；设置页下拉不动。 */
+.eq-quick-body .eq-select { height: 26px; }
 .eq-quick-body .eq-bands { margin-top: 8px; padding: 6px 4px; gap: 4px; position: relative; }
 .eq-quick-body .eq-band input[type="range"] { height: 80px; }
 .eq-quick-body .eq-preset-row[hidden] { display: none; }

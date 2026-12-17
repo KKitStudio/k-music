@@ -316,7 +316,8 @@ html.skin-modern .layout { padding: 0; gap: 0; }
 html.skin-modern .playlists-pane { gap: 0; }
 html.skin-modern .list-pane,
 html.skin-modern .pl-sidebar,
-html.skin-modern .pl-main {
+html.skin-modern .pl-main,
+html.skin-modern .trash-pane {
   border-radius: 0; box-shadow: none;
   /* v0.20.9：消费 --panel-bg（随 --bg-alpha 透出桌面），三主题统一生效 */
   background: var(--panel-bg);
@@ -449,7 +450,8 @@ html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: 0
    禁止改 --surface 自身（v0.20.8 自引用 bug：主界面恒实心、设置页独透）。
    ============================================================ */
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
-html.skin-modern[data-visual-theme="scifi"] .pl-main {
+html.skin-modern[data-visual-theme="scifi"] .pl-main,
+html.skin-modern[data-visual-theme="scifi"] .trash-pane {
   /* v0.20.16：科幻渐变加强——斜向 28% + 网格 16%，一眼可辨 */
   background-image:
     linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, transparent) 0%, transparent 62%),
@@ -464,6 +466,7 @@ html.skin-modern[data-visual-theme="scifi"] .player {
     color-mix(in srgb, var(--primary) 26%, transparent) 100%);
 }
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
+html.skin-modern[data-visual-theme="scifi"] .trash-pane,
 html.skin-modern[data-visual-theme="scifi"] .player {
   border-color: color-mix(in srgb, var(--primary) 55%, var(--divider));
   box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--primary) 60%, transparent);
@@ -476,6 +479,7 @@ html.skin-modern[data-visual-theme="scifi"] #ap-bg-alpha-block { opacity: .45; p
 /* v0.20.16：液态玻璃高光——面板内顶部 1px 白色反光 + 极淡斜向光泽（静态，无 transform）。 */
 html.skin-modern[data-visual-theme="liquid"] .list-pane,
 html.skin-modern[data-visual-theme="liquid"] .pl-main,
+html.skin-modern[data-visual-theme="liquid"] .trash-pane,
 html.skin-modern[data-visual-theme="liquid"] .player {
   background-image: linear-gradient(135deg,
     rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, .02) 42%, transparent 60%);
@@ -484,6 +488,7 @@ html.skin-modern[data-visual-theme="liquid"] .player {
 }
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .list-pane,
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .pl-main,
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .trash-pane,
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .player {
   background-image: linear-gradient(135deg,
     rgba(255, 255, 255, .08) 0%, rgba(255, 255, 255, .01) 42%, transparent 60%);

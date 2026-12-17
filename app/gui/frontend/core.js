@@ -2877,6 +2877,19 @@ function closeFloatingPanels(exceptId) {
     if (flag) state[flag] = false;
   });
 }
+// v0.24.17：浮层互斥扩大到切界面自动关闭——界面身份 sig 变化即收起四个浮层。
+// sig = 一级 tab + 详情 key（navKey）+ 专辑墙 picked 二级态；不含滚动位置（仅滚动视为同界面）。
+// 同一详情页刷新（同 id/name 重载）sig 不变 → 不关；回放期间各挂点跳过，由 goNavTo 的 finally 统一收口。
+function viewSig() {
+  return state.activeTab + '|' + navKey() + '|' + (navPicked() ? 'p' : '');
+}
+let lastViewSig = viewSig();
+function closeFloatingOnViewChange() {
+  const sig = viewSig();
+  if (sig === lastViewSig) return;
+  lastViewSig = sig;
+  closeFloatingPanels();
+}
 function renderEqUI() {
   [['eq-bands', 'eq-'], ['eq-quick-bands', 'eq-quick-']].forEach((pair) => {
     const box = $(pair[0]);
@@ -4992,6 +5005,9 @@ async function goNavTo(idx) {
     navRestoreScroll(target.scroll);
   } finally {
     state.navReplaying = false;
+    // v0.24.17：回放统一收口——回放期间各 selectXxx/switchTab 跳过判定，避免中间态污染基准；
+    // 回放结束后按最终身份判一次（详情↔墙、切详情关浮层；仅滚动位置变化 sig 不变则不关）。
+    closeFloatingOnViewChange();
     navSyncButtons();
     closeNavMenu();
   }
@@ -5097,6 +5113,8 @@ function switchTab(tab) {
   // 删除「刷新」按钮后，切回曲库即重载列表（与切 playlists/albums 等异步 load 同构），
   // 保证列表数据始终为权威；先 renderTracks 防空表闪烁，再 loadTracks 拉取最新。
   if (tab === 'library') loadTracks($('search').value);
+  // v0.24.17：切一级 Tab 收浮层；回放期间跳过，由 goNavTo 的 finally 统一收口。
+  if (!state.navReplaying) closeFloatingOnViewChange();
 }
 $('tab-library').addEventListener('click', () => navigateTab('library'));
 $('tab-playlists').addEventListener('click', () => navigateTab('playlists'));
@@ -5408,6 +5426,8 @@ async function selectPlaylist(id) {
   // 切换播放列表 → 旧列表内的曲级选中不再适用。
   state.viewSelection.playlists = null;
   await loadPlaylistTracks(id);
+  // v0.24.17：非回放下按身份判定（换详情关、同 id 刷新 sig 不变不关）；回放由 goNavTo finally 收口。
+  if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
 }
 
@@ -5710,6 +5730,8 @@ function syncAlbumWall() {
     const pane = $('albums-pane');
     if (pane && pane.classList.contains('album-picked')) {
       pane.classList.remove('album-picked');
+      // v0.24.17：专辑详情 ESC 回墙，picked 态变化 → 关浮层（回放不经过此 handler）。
+      closeFloatingOnViewChange();
       e.stopPropagation();
     }
   });
@@ -5738,6 +5760,8 @@ async function selectAlbum(name) {
   // 切换专辑 → 清空该页曲级选中（旧的曲目选中属于上一个专辑）。
   state.viewSelection.albums = null;
   await loadAlbumTracks(name);
+  // v0.24.17：换专辑（含封面墙点卡片进详情）关浮层；回放跳过由 goNavTo finally 收口。
+  if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
 }
 
@@ -5781,6 +5805,8 @@ async function selectArtist(name) {
   // 切换歌手 → 清空该页曲级选中（旧的曲目选中属于上一个歌手）。
   state.viewSelection.artists = null;
   await loadArtistTracks(name);
+  // v0.24.17：换歌手关浮层；回放跳过由 goNavTo finally 收口。
+  if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
 }
 
@@ -6887,6 +6913,8 @@ async function loadSourceTracks(id) {
   renderSourceGroups();
   renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
   state.viewSelection.sources = null;
+  // v0.24.17：换曲源分组关浮层；回放跳过由 goNavTo finally 收口。
+  if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
 }
 

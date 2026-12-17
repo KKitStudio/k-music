@@ -423,6 +423,8 @@ const progressState = {
   viewing: false,
   // v0.14.5：任务是否已结算完成（决定完成态收口：标题/按钮/spinner/自动消失）。
   finished: false,
+  // v0.24.11：完成态起始时间戳，用于 viewing 顺延的「最大存活」兜底（防鼠标久停面板永不消失）。
+  finishedAt: 0,
   // v0.14.5：用户是否已点「×」彻底关闭（此类不再自动弹面板/胶囊，但后台任务继续）。
   dismissed: false,
   // v0.12.18：暂停=POST 后端真实挂起导入线程；停止是协作式取消，不回滚已入库。
@@ -563,6 +565,9 @@ function showProgressEmpty(line) {
 // - 用户正在查看（viewing=true）时暂停消失，直到 pointerleave 才重新启动。
 const AUTO_HIDE_BASE_MS = 8000;
 const AUTO_HIDE_IDLE_MS = 20000;
+// v0.24.11：完成态最大存活时间——鼠标停在面板上（viewing）时每次到点顺延 20s，
+// 若无上限会永远不消失。超过本上限则强制收口，保证「已完成」面板必定自动消失。
+const AUTO_HIDE_MAX_ALIVE_MS = 60000;
 
 // 安排自动消失；重复调用不叠加。autoHideMs 记录档位供断言读取。
 function scheduleAutoHideProgressPanel(ms) {
@@ -571,8 +576,10 @@ function scheduleAutoHideProgressPanel(ms) {
   progressState.autoHideTimer = setTimeout(() => {
     progressState.autoHideTimer = null;
     progressState.autoHideMs = 0;
-    // 到点仍在查看（如鼠标未离开）→ 顺延一个大延时，不强行消失。
-    if (progressState.viewing) { scheduleAutoHideProgressPanel(AUTO_HIDE_IDLE_MS); return; }
+    // 到点仍在查看（如鼠标未离开）→ 顺延一个大延时；但完成态存活已超上限则强制消失。
+    if (progressState.viewing && Date.now() - progressState.finishedAt < AUTO_HIDE_MAX_ALIVE_MS) {
+      scheduleAutoHideProgressPanel(AUTO_HIDE_IDLE_MS); return;
+    }
     progressState.emptyMode = false;
     finishProgressPanel();
   }, ms);
@@ -943,8 +950,9 @@ function dismissProgressPanel() {
 /** 完成态收口（v0.14.5）：渲染最终帧、标题「已完成」、按钮禁用、停 spinner、胶囊 done，
  *  并安排约 2.5s 后自动消失。幂等：重复调用不再叠加定时器。 */
 function settleProgressDone() {
-  if (progressState.finished) return;
   progressState.finished = true;
+  // v0.24.11：每次收口（含串行多曲源的重复收口）都刷新完成时刻，作为 viewing 顺延的最大存活基准。
+  progressState.finishedAt = Date.now();
   progressState.paused = false;
   const final = progressState.lastSnapshot;
   // 面板可见且非空积压：用最终快照刷新（标题走「已完成」、计数补上重复挂起）。
@@ -955,8 +963,12 @@ function settleProgressDone() {
   const panel = $('progress-panel');
   const spin = panel && panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = true;
-  // v0.24.2：完成 / 停止后延时消失（8s 基础，查看/交互会暂停，见 hold/release）。
-  if (!progressState.dismissed) scheduleAutoHideProgressPanel(AUTO_HIDE_BASE_MS);
+  // v0.24.11 竞态修复：旧逻辑 `if (finished) return` 会让串行多曲源里「前一轮已置 finished=true、
+  // 但定时器被中途 showProgressPanel() 清掉」时不再补排，面板永久卡在「已完成」。
+  // 现在无论是否首次收口，只要没有在途定时器且未手动关闭，就补排消失定时器。
+  if (!progressState.dismissed && !progressState.autoHideTimer) {
+    scheduleAutoHideProgressPanel(AUTO_HIDE_BASE_MS);
+  }
 }
 
 /** 任务结束：停轮询、隐藏面板与胶囊（自动消失定时器用）。 */
@@ -978,7 +990,9 @@ function finishProgressTask() {
   stopProgressPolling();
   progressState.taskActive = false;
   progressState.failStreak = 0;
-  api('/api/import-progress', { timeoutMs: 3000 }).then(({ ok, data }) => {
+  // v0.24.11：返回 Promise，供串行多曲源导入（importSource）await 到收口完成再进入下一曲源，
+  // 避免下一轮的 showProgressPanel() 清掉本轮刚排的消失定时器。
+  return api('/api/import-progress', { timeoutMs: 3000 }).then(({ ok, data }) => {
     if (ok && data) {
       progressState.lastSnapshot = data;
       progressState.cancelled = !!data.cancelled;
@@ -7176,7 +7190,9 @@ async function importSource(id, opts) {
   showProgressPanel(`曲源：${s.name || s.path}`);
   startProgressPolling();
   const { data } = await api(`/api/sources/${encodeURIComponent(s.id)}/import`, { method: 'POST' });
-  finishProgressTask();
+  // v0.24.11：await 收口完成再返回，供 updateAllEnabledSources 串行导入时避免下一曲源
+  // 的 showProgressPanel() 清掉本轮刚排的完成态消失定时器（首页「刷新」多曲源竞态修复）。
+  await finishProgressTask();
   state.sourceStatus[s.id] = (data && data.ok) ? 'done' : 'error';
   renderSourcesList(); renderSourceForm();
   if (!data || !data.ok) {

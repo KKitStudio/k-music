@@ -444,12 +444,11 @@
   </div>
 
   <!-- v0.18.2：均衡器快捷面板；与歌词抽屉互斥，共用 --lyrics-alpha 半透明规则 -->
-  <!-- v0.24.7：精致化——标题+状态徽标并入头部行（不增高）；v0.24.10：移除浮窗 SVG 曲线背景层 -->
+  <!-- v0.24.7：精致化——状态徽标并入头部行（不增高）；v0.24.10：移除 SVG 曲线；v0.24.11：移除重复的「智能均衡器」标题，仅留「智能EQ」胶囊 -->
   <div class="eq-drawer" id="eq-quick" hidden>
       <div class="eq-quick-body">
         <div class="eq-switches">
           <div class="eq-quick-left">
-            <span class="eq-quick-title">智能均衡器</span>
             <button class="filter-chip" id="eq-quick-auto" type="button" aria-pressed="false" title="按当前歌曲音频特征智能适配">智能EQ</button>
             <div class="eq-preset-row" id="eq-quick-preset-row">
               <label for="eq-quick-preset">预设</label>

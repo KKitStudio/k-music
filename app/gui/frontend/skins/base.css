@@ -479,9 +479,14 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 /* 列表内已移除 ▶ 播放按钮列（用户要求），故不再保留 th:nth-child(2) 的 46px 规则：
    表格现在只有 # 序号列 + 业务列（+ 播放列表页的移除列），若留着该规则会把曲名列压成 46px。 */
 /* 移除列是固定宽度列（不参与列宽比例调整）：th 也要给宽度，
-   否则 table-layout:fixed 下首行（thead）宽度不定，列宽分配会失准。 */
-.pl-table th.pl-remove-col, .pl-table td.pl-remove { width: 72px; text-align: center; padding-left: 4px; padding-right: 4px; }
-.pl-table td.pl-remove .md-btn { height: var(--btn-h-sm); padding: 0 8px; font-size: 12px; }
+   否则 table-layout:fixed 下首行（thead）宽度不定，列宽分配会失准。
+   v0.24.16：三枚图标按钮各 24px + 2px 间隔，列宽 72→84px，避免文字图标被挤成「…」。 */
+.pl-table th.pl-remove-col, .pl-table td.pl-remove { width: 84px; text-align: center; padding-left: 4px; padding-right: 4px; }
+.pl-table td.pl-remove .md-btn {
+  width: 24px; height: var(--btn-h-xs); padding: 0; font-size: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.pl-table td.pl-remove .md-btn + .md-btn { margin-left: 2px; }
 
 /* ---------- v0.16.2：曲库列表加载状态条（加载中 / 空结果 / 失败+重试） ----------
    位于筛选条与歌曲表格之间，只占一行；[hidden] 时不占位，不动表格 8 列结构。 */
@@ -492,9 +497,23 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 }
 .track-load-status[hidden] { display: none; }
 .track-load-status .md-btn { margin-left: auto; }
-/* 播放列表「加入选中歌曲」旁的常驻提示：与按钮同步显隐，弱化次级信息 */
-.pl-add-hint { font-size: 12px; color: var(--text-soft); align-self: center; }
-.pl-add-hint[hidden] { display: none; }
+/* v0.24.16：播放列表行内操作（重命名 / 导出 / 删除）——选中行常显，其余 hover / 键盘聚焦显形。
+   图标一律内联 SVG + currentColor（见 .md-btn svg），不写字符；删除走 danger 色与淡红 hover。 */
+.pl-list .pl-row-actions {
+  display: flex; align-items: center; gap: 2px; flex: none;
+  opacity: 0; transition: opacity .15s ease-out;
+}
+.pl-list li:hover .pl-row-actions,
+.pl-list li:focus-within .pl-row-actions,
+.pl-list li.selected .pl-row-actions { opacity: 1; }
+.pl-list .pl-row-actions .md-btn {
+  width: 24px; height: var(--btn-h-xs); padding: 0; font-size: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.pl-list .pl-row-actions .pl-act-delete { color: var(--danger, #d33a3a); }
+.pl-list .pl-row-actions .pl-act-delete:hover {
+  background: color-mix(in srgb, var(--danger, #d33a3a) 10%, transparent);
+}
 
 /* ---------- 歌曲表格 ---------- */
 .track-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; table-layout: fixed; }

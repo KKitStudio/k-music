@@ -191,6 +191,12 @@ const state = {
 
 // 曲名单元格内的「正在播放」音符（SVG 结构，切歌增量同步共用）。
 const PLAY_MARK_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><ellipse cx="4.1" cy="8.9" rx="2.7" ry="2.2" transform="rotate(-22 4.1 8.9)"/><rect x="6.1" y="1.4" width="1.35" height="7.7" rx=".6"/></svg>';
+// v0.24.16：播放列表按钮统一内联 SVG（沿用 .md-btn svg 的 currentColor 口径，不写字符）。
+const ICON_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const ICON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
+const ICON_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>';
+const ICON_EXPORT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+const ICON_DELETE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 const PLAY_MARK_HTML = `<span class="play-mark" title="正在播放" aria-label="正在播放">${PLAY_MARK_SVG}</span>`;
 // v0.17.7：文件不可访问标记（与正在播放 ♪ 同一位置、互斥；失效优先覆盖 ♪）。
 const UNAVAILABLE_MARK_HTML = `<span class="unavailable-mark" title="文件不可访问（双击尝试恢复）" aria-label="文件不可访问">⚠</span>`;
@@ -5214,7 +5220,7 @@ async function loadPlaylists() {
 // 三页的二级列表结构完全同构：<li><span class="pl-name">名称</span><span class="pl-count">曲目数</span></li>
 // 仅「唯一键」不同（播放列表用数字 id，专辑/歌手用名称字符串），故用 keyField 参数化。
 // 空态统一渲染为「暂无X」提示项（列表本身为空，而非控件无数据）。
-function renderGroupList(listId, items, emptyText, keyField, selectedKey) {
+function renderGroupList(listId, items, emptyText, keyField, selectedKey, rowActions) {
   const ul = $(listId);
   if (!ul) return;
   ul.innerHTML = '';
@@ -5230,7 +5236,8 @@ function renderGroupList(listId, items, emptyText, keyField, selectedKey) {
     const count = detailValue(it.track_count);
     li.innerHTML =
       (name !== null ? `<span class="pl-name">${esc(name)}</span>` : '') +
-      (count !== null ? `<span class="pl-count">${esc(count)}</span>` : '');
+      (count !== null ? `<span class="pl-count">${esc(count)}</span>` : '') +
+      (rowActions ? `<span class="pl-row-actions">${rowActions(it).join('')}</span>` : '');
     if (selectedKey !== null && selectedKey !== undefined && it[keyField] === selectedKey) {
       li.classList.add('selected');
     }
@@ -5326,6 +5333,16 @@ function renderGroupCards(listId, items, emptyText, selectedKey) {
   });
 }
 
+// v0.24.16：仅播放列表行追加三个图标动作，专辑 / 歌手共用渲染器不受影响。
+function playlistRowActions(pl) {
+  const n = esc(pl.name);
+  return [
+    `<button class="md-btn" type="button" data-act="rename" title="重命名「${n}」" aria-label="重命名「${n}」">${ICON_EDIT}</button>`,
+    `<button class="md-btn" type="button" data-act="export" title="导出「${n}」" aria-label="导出「${n}」">${ICON_EXPORT}</button>`,
+    `<button class="md-btn pl-act-delete" type="button" data-act="delete" title="删除「${n}」" aria-label="删除「${n}」">${ICON_DELETE}</button>`,
+  ];
+}
+
 function renderPlaylists() {
   renderGroupList(
     'pl-list',
@@ -5333,6 +5350,7 @@ function renderPlaylists() {
     '暂无播放列表',
     'id',
     state.currentPlaylist ? state.currentPlaylist.id : null,
+    playlistRowActions,
   );
 }
 
@@ -5358,8 +5376,20 @@ $('pl-new').addEventListener('click', async () => {
   setHintOk('已创建播放列表：' + name);
 });
 
-// 点击左侧列表项 → 选中对应播放列表。
+// 点击左侧列表项 → 选中对应播放列表；行内图标动作先拦下，不触发选中。
 $('pl-list').addEventListener('click', (e) => {
+  const actBtn = e.target.closest('.pl-row-actions [data-act]');
+  if (actBtn) {
+    e.stopPropagation();
+    const row = actBtn.closest('li[data-id]');
+    const id = row ? Number(row.dataset.id) : NaN;
+    if (!Number.isFinite(id)) return;
+    const act = actBtn.dataset.act;
+    if (act === 'rename') renamePlaylist(id);
+    else if (act === 'export') exportPlaylist(id);
+    else if (act === 'delete') deletePlaylist(id);
+    return;
+  }
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
   const id = Number(li.dataset.id);
@@ -5375,10 +5405,6 @@ async function selectPlaylist(id) {
   if (li) li.classList.add('selected');
   $('pl-title').textContent = pl ? pl.name : '播放列表内容';
   $('pl-add-current').hidden = !pl;
-  $('pl-add-hint').hidden = !pl;
-  $('pl-rename').hidden = !pl;
-  $('pl-export').hidden = !pl;
-  $('pl-delete').hidden = !pl;
   // 切换播放列表 → 旧列表内的曲级选中不再适用。
   state.viewSelection.playlists = null;
   await loadPlaylistTracks(id);
@@ -5404,7 +5430,7 @@ function renderPlaylistTracks() {
   }
   if (!state.playlistTracks.length) {
     box.innerHTML =
-      '<div class="placeholder">该播放列表暂无歌曲。在「全部」选中歌曲后点上方「＋ 加入选中歌曲」，或右键歌曲直接加入。</div>';
+      '<div class="placeholder">该播放列表暂无歌曲。播放一首歌后点上方「加入当前列表」即可加入，或右键歌曲直接加入。</div>';
     return;
   }
   const cols = visibleTrackCols();
@@ -5418,9 +5444,9 @@ function renderPlaylistTracks() {
       idxCellHtml(t, i) +
       trackCellsHtml(t, cols) +
       `<td class="pl-remove">` +
-        `<button class="md-btn sm" type="button" data-act="up" title="上移">↑</button>` +
-        `<button class="md-btn sm" type="button" data-act="down" title="下移">↓</button>` +
-        `<button class="md-btn sm" type="button" data-act="remove">移除</button>` +
+        `<button class="md-btn sm" type="button" data-act="up" title="上移" aria-label="上移">${ICON_UP}</button>` +
+        `<button class="md-btn sm" type="button" data-act="down" title="下移" aria-label="下移">${ICON_DOWN}</button>` +
+        `<button class="md-btn sm" type="button" data-act="remove" title="从本播放列表移除" aria-label="从本播放列表移除">${ICON_DELETE}</button>` +
       `</td>` +
       `</tr>`;
   });
@@ -5465,36 +5491,41 @@ async function moveInPlaylist(localId, delta) {
   setHint(data.moved ? '顺序已调整' : '已在列表边界');
 }
 
-// 重命名（统一弹框，替代原生 prompt 以免抢焦点）。
-$('pl-rename').addEventListener('click', async () => {
-  if (!state.currentPlaylist) return;
+// v0.24.16：重命名 / 导出改由左侧行内图标触发，按该行 id 取对象，不再依赖「当前选中列表」。
+// 统一弹框，替代原生 prompt 以免抢焦点。
+async function renamePlaylist(id) {
+  const pl = (state.playlists || []).find((p) => Number(p.id) === Number(id));
+  if (!pl) return;
   const raw = await showDialog({
     title: '重命名播放列表',
     text: '名称不能为空、不超过 60 个字符，且不与其它列表重名。',
-    input: true, value: state.currentPlaylist.name, okText: '保存',
+    input: true, value: pl.name, okText: '保存',
   });
   if (raw === null) return;
   const name = String(raw).trim();
   if (!name) return;
-  const { data } = await api('/api/playlists/' + state.currentPlaylist.id + '/rename', {
+  const { data } = await api('/api/playlists/' + pl.id + '/rename', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: name }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '重命名失败'); return; }
   await loadPlaylists();
-  await selectPlaylist(state.currentPlaylist.id);
+  if (state.currentPlaylist && Number(state.currentPlaylist.id) === Number(pl.id)) {
+    await selectPlaylist(pl.id);
+  }
   setHintOk('播放列表已重命名：' + name);
-});
+}
 
-// ---------- 导入导出（FR-20）----------
+// ---------- 导出（FR-20；导入入口 v0.24.16 下线）----------
 // 导出的是「单个有名列表全量」，绝不导出当前播放队列（否则 n 的截断结果会写进文件）。
-$('pl-export').addEventListener('click', async () => {
-  if (!state.currentPlaylist) return;
+async function exportPlaylist(id) {
+  const pl = (state.playlists || []).find((p) => Number(p.id) === Number(id));
+  if (!pl) return;
   const pick = await api('/api/pick-folder', { method: 'POST' });
   if (!pick.data || !pick.data.ok || pick.data.canceled || !pick.data.path) return;
   setHint('导出中…');
-  const { data } = await api('/api/playlists/' + state.currentPlaylist.id + '/export', {
+  const { data } = await api('/api/playlists/' + pl.id + '/export', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dir: pick.data.path }),
@@ -5507,86 +5538,48 @@ $('pl-export').addEventListener('click', async () => {
   lines.push('JSON 为无损备份（可回读），M3U8 为通用交换格式（单向投影）。');
   await showDialog({ title: '导出完成', report: lines, okText: '好' });
   setHintOk('播放列表已导出');
-});
+}
 
-// 导入：文件对话框选外部播放列表 → 后端匹配 + 去重 → 新建列表 → 展示完整报告。
-$('pl-import').addEventListener('click', async () => {
-  const pick = await api('/api/pick-playlist-file', { method: 'POST' });
-  if (!pick.data || !pick.data.ok || pick.data.canceled || !pick.data.path) return;
-  setHint('导入中…');
-  const { data } = await api('/api/playlist-import', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file: pick.data.path }),
-  });
-  if (!data || !data.ok) { setHint((data && data.error) || '导入失败'); return; }
-  const r = data.report || {};
-  const lines = [
-    '新建列表「' + data.name + '」：外部 ' + data.total + ' 条，写入 ' + data.matched + ' 首。',
-  ];
-  const groups = [
-    ['未匹配（已跳过）', r.unmatched],
-    ['重复曲目（保留首次位置）', r.duplicate_ids],
-    ['内容级去重（可能误合并不同录音版本）', r.content_duplicates],
-    ['匹配歧义（多副本取第一个）', r.ambiguous],
-  ];
-  groups.forEach(([label, list]) => {
-    if (list && list.length) {
-      lines.push('— ' + label + '：' + list.length + ' 条');
-      list.forEach((x) => lines.push('  ' + x));
-    }
-  });
-  if (lines.length === 1) lines.push('全部条目匹配成功，无重复与未匹配。');
-  await showDialog({ title: '导入报告', report: lines, okText: '好' });
-  await loadPlaylists();
-  await selectPlaylist(data.playlist_id);
-  setHintOk('已导入播放列表：' + data.name);
-});
-
-// 将「全部曲库」页当前选中的曲目加入当前播放列表。
+// v0.24.16：把「播放器当前曲目」加入当前打开的列表；来源不再是「全部曲库」页选中曲。
 $('pl-add-current').addEventListener('click', async () => {
   if (!state.currentPlaylist) { setHint('请先选择一个播放列表'); return; }
-  // 明确取「全部曲库」页的选中曲（与提示语一致，不受其它页面选中态残留影响）。
-  const libSel = state.viewSelection.library;
-  if (!libSel || !libSel.track) { setHint('请先在「全部」中选一首歌'); return; }
-  const libTrack = libSel.track;
+  const cur = state.current;
+  if (!cur || !(Number(cur.local_id) > 0)) { setHint('当前没有正在播放的歌曲'); return; }
   setHint('加入播放列表中…');
   const { data } = await api('/api/playlists/' + state.currentPlaylist.id + '/add', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ local_id: libTrack.local_id }),
+    body: JSON.stringify({ local_id: cur.local_id }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '加入失败'); return; }
-  setHintOk(`已加入「${state.currentPlaylist.name}」：${libTrack.name}`);
+  setHintOk(`已加入「${state.currentPlaylist.name}」：${cur.name || '当前歌曲'}`);
   await loadPlaylists();                      // 刷新左侧曲目计数
   await selectPlaylist(state.currentPlaylist.id); // 重新载入内容并保留高亮
 });
 
-// 删除当前播放列表（级联删除条目）。
-$('pl-delete').addEventListener('click', async () => {
-  if (!state.currentPlaylist) return;
+// 删除当前播放列表（级联删除条目）；由左侧对应行的图标触发，目标取该行而非选中态。
+async function deletePlaylist(id) {
+  const pl = (state.playlists || []).find((p) => Number(p.id) === Number(id));
+  if (!pl) return;
   const yes = await showDialog({
     title: '删除播放列表',
-    text: '确定删除播放列表「' + state.currentPlaylist.name + '」？该操作不可撤销。',
+    text: '确定删除播放列表「' + pl.name + '」？该操作不可撤销。',
     okText: '删除',
   });
   if (!yes) return;
-  const id = state.currentPlaylist.id;
-  const { data } = await api('/api/playlists/' + id, { method: 'DELETE' });
+  const { data } = await api('/api/playlists/' + pl.id, { method: 'DELETE' });
   if (!data || !data.ok) { setHint((data && data.error) || '删除失败'); return; }
-  state.currentPlaylist = null;
-  state.viewSelection.playlists = null;
-  $('pl-title').textContent = '播放列表内容';
-  $('pl-add-current').hidden = true;
-  $('pl-add-hint').hidden = true;
-  $('pl-rename').hidden = true;
-  $('pl-export').hidden = true;
-  $('pl-delete').hidden = true;
+  if (state.currentPlaylist && Number(state.currentPlaylist.id) === Number(pl.id)) {
+    state.currentPlaylist = null;
+    state.viewSelection.playlists = null;
+    $('pl-title').textContent = '播放列表内容';
+    $('pl-add-current').hidden = true;
+    $('pl-content').innerHTML =
+      '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
+  }
   await loadPlaylists();
-  $('pl-content').innerHTML =
-    '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
   setHintOk('已删除播放列表');
-});
+}
 
 // 从播放列表移除曲目。
 async function removeFromPlaylist(local_id) {
@@ -8552,6 +8545,7 @@ function bindGroupDoubleClick(listId, view) {
   const ul = $(listId);
   if (!ul) return;
   ul.addEventListener('dblclick', (e) => {
+    if (e.target.closest && e.target.closest('.pl-row-actions')) return;
     const li = e.target.closest('li[data-id], li[data-name]');
     if (!li || li.classList.contains('pl-empty')) return;
     e.preventDefault();

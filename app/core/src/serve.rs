@@ -20,9 +20,35 @@ use axum::Router;
 use rusqlite::Connection;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::Semaphore;
+use std::time::Instant;
+use tokio::sync::{Mutex as TokioMutex, Notify, Semaphore};
+
+/// v1.0.0：在途长任务 RAII 计数——drop 时递减并通知，切库前 drain 等待归零。
+struct TaskGuard {
+    count: Arc<AtomicUsize>,
+    done: Arc<Notify>,
+}
+impl TaskGuard {
+    fn new(st: &AppState) -> Self {
+        st.inflight_tasks.fetch_add(1, Ordering::Release);
+        Self { count: st.inflight_tasks.clone(), done: st.task_done.clone() }
+    }
+}
+impl Drop for TaskGuard {
+    fn drop(&mut self) {
+        self.count.fetch_sub(1, Ordering::Release);
+        self.done.notify_waiters();
+    }
+}
+
+/// v1.0.0：曲源候选检查缓存——键含库代次与源配置，避免切库后返回旧库计数。
+enum CheckCacheState {
+    Pending,
+    Ready { expires_at: Instant, value: Arc<serde_json::Value> },
+}
 
 #[derive(Clone)]
 struct AppState {
@@ -53,6 +79,14 @@ struct AppState {
     /// v0.19.9：库代次。切库替换连接后递增；写请求取到锁后代次不符则拒绝写入，
     /// 防止「切库前排队、切库后才执行」的请求写进已被弃用的旧库 DB。
     library_epoch: Arc<AtomicU64>,
+    /// v1.0.0：配置写异步闸——所有配置写 handler 与切库共用，串行化读-改-写。
+    config_write: Arc<TokioMutex<()>>,
+    /// v1.0.0：在途长任务计数（导入/重组/NCM/扫描/EQ/回收站/playstate 写）。
+    inflight_tasks: Arc<AtomicUsize>,
+    /// 任务退出通知（配合 inflight_tasks 做切库前的 drain）。
+    task_done: Arc<Notify>,
+    /// v1.0.0：曲源候选检查缓存（TTL + 在途去重）。
+    source_check_cache: Arc<TokioMutex<HashMap<String, CheckCacheState>>>,
 }
 
 #[derive(Deserialize)]
@@ -508,6 +542,10 @@ fn build_router(
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
     let scan_cancel = Arc::new(AtomicBool::new(false));
     let library_epoch = Arc::new(AtomicU64::new(0));
+    let config_write = Arc::new(TokioMutex::new(()));
+    let inflight_tasks = Arc::new(AtomicUsize::new(0));
+    let task_done = Arc::new(Notify::new());
+    let source_check_cache = Arc::new(TokioMutex::new(HashMap::new()));
     // v0.20.5：延后 show 兜底。前端首帧就绪会 POST {action:"show"} 置 WINDOW_SHOWN；
     // 若 3s 内未上报（JS 崩溃 / 初始化向导态 / 无前端的 CLI serve），自动 show 一次，
     // 避免窗口永久隐藏。CLI serve 未注册 sink 时调用空转，无副作用。
@@ -545,6 +583,10 @@ fn build_router(
         eq_analysis: eq_analysis.clone(),
         scan_cancel,
         library_epoch,
+        config_write,
+        inflight_tasks,
+        task_done,
+        source_check_cache,
     };
     // v0.20.3：启动 EQ 缺特征入队从 build_router 同步路径挪到后台。
     // 原路径在 build_eq_jobs() 内对每首歌做 path.exists() + feature/failure 存在性检查
@@ -953,10 +995,17 @@ fn spawn_eq_analysis_worker(st: AppState) {
                     job.duration_secs,
                     job.format_hint.as_deref(),
                 ) {
-                    Ok(feature) => match crate::eq_features::write_feature(&root, &job.identity, &feature) {
-                        Ok(()) => EqAnalysisWorkerOutcome::Done,
-                        Err(e) => EqAnalysisWorkerOutcome::Failed(e.to_string()),
-                    },
+                    Ok(feature) => {
+                        // v1.0.0：写文件前复核代次——切库/reset 发生在分析途中时丢弃结果，
+                        // 不把旧库的 EQ 特征写进磁盘（旧检查只在进入 blocking 时做了一次）。
+                        if !write_queue.is_current(generation) {
+                            return EqAnalysisWorkerOutcome::Stale;
+                        }
+                        match crate::eq_features::write_feature(&root, &job.identity, &feature) {
+                            Ok(()) => EqAnalysisWorkerOutcome::Done,
+                            Err(e) => EqAnalysisWorkerOutcome::Failed(e.to_string()),
+                        }
+                    }
                     Err(e) => {
                         if write_queue.is_current(generation) {
                             crate::eq_features::write_failure(&root, &job.identity, &e.to_string());
@@ -1263,7 +1312,12 @@ async fn playstate_post_handler(
 ) -> Response {
     if body.get("clear").and_then(|v| v.as_bool()) == Some(true) {
         let cfg = st.cfg.lock().unwrap().clone();
-        let res = blocking(move || crate::playstate::clear(&cfg)).await;
+        let epoch_arc = st.library_epoch.clone();
+        let expected_epoch = epoch_arc.load(Ordering::Acquire);
+        let res = blocking(move || {
+            guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不写播放态
+            crate::playstate::clear(&cfg)
+        }).await;
         return match res {
             Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
             Err(e) => err_json(&format!("清空播放状态失败：{e}")),
@@ -1273,7 +1327,12 @@ async fn playstate_post_handler(
     // 点随机 / 循环触发的 savePlaystate 不再持 cfg 等导入的写库锁。
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.read_conn.clone();
-    let res = blocking(move || crate::playstate::save(&cfg, &conn.lock().unwrap(), &body)).await;
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不写播放态
+        crate::playstate::save(&cfg, &conn.lock().unwrap(), &body)
+    }).await;
     match res {
         Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => err_json(&format!("保存播放状态失败：{e}")),
@@ -1703,8 +1762,11 @@ async fn trash_restore_handler(
 ) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不写回收站
         crate::trash::restore(&cfg, &c, &body.id)
     })
     .await;
@@ -1720,7 +1782,12 @@ async fn trash_delete_forever_handler(
     axum::Json(body): axum::Json<TrashIdReq>,
 ) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
-    let res = blocking(move || crate::trash::delete_forever(&cfg, &body.id)).await;
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
+        crate::trash::delete_forever(&cfg, &body.id)
+    }).await;
     match res {
         Ok(n) => axum::Json(serde_json::json!({ "ok": true, "removed": n })).into_response(),
         Err(e) => err_json(&e.to_string()),
@@ -1730,7 +1797,12 @@ async fn trash_delete_forever_handler(
 /// 清空回收站（不可恢复）。返回实际删除的文件数。
 async fn trash_empty_handler(State(st): State<AppState>) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
-    let res = blocking(move || crate::trash::empty(&cfg)).await;
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
+        crate::trash::empty(&cfg)
+    }).await;
     match res {
         Ok(n) => axum::Json(serde_json::json!({ "ok": true, "removed": n })).into_response(),
         Err(e) => err_json(&e.to_string()),
@@ -2046,8 +2118,11 @@ async fn duplicates_decide_handler(
     let conn = st.conn.clone();
     let decisions = body.decisions;
     let cfg2 = cfg.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不写重复决策
         duplicates::apply_decisions(&cfg, &c, &decisions)
     })
     .await;
@@ -2096,6 +2171,8 @@ async fn library_directory_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<LibraryDirectoryRequest>,
 ) -> Response {
+    // v1.0.0：与所有配置写共用异步闸——切库不会被配置写插队，反之亦然。
+    let _config_permit = st.config_write.lock().await;
     let path = body.path.trim().to_string();
     if path.is_empty() {
         return err_json("曲库目录不能为空");
@@ -2115,6 +2192,13 @@ async fn library_directory_handler(
     st.eq_analysis.reset(Vec::new());
     st.scan_cancel.store(true, Ordering::Relaxed);
     st.last_ncm_found.lock().unwrap().clear();
+    // v1.0.0：协作取消后等待在途长任务退出（最多 30s），避免旧任务写进新库。
+    // 用轮询而非 Notify::notified 注册，规避「通知先于注册」的竞态。
+    let drain_deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while st.inflight_tasks.load(Ordering::Acquire) > 0 && Instant::now() < drain_deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    st.source_check_cache.lock().await.clear(); // 切库后候选缓存键失效
 
     let cfg_arc = st.cfg.clone();
     let conn_arc = st.conn.clone();
@@ -2339,6 +2423,7 @@ fn plugin_version_from_path(tool: &Path) -> String {
 /// （只改路径、不碰 enabled，避免把用户手动关闭的插件重新打开），使「重新检测」闭环。
 /// installed = 工具文件存在且位于 plugin 目录；enabled = 用户开关；ready = 两者皆真。
 async fn plugins_list_handler(State(st): State<AppState>) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let mut cfg = st.cfg.lock().unwrap().clone();
     let dir = crate::config::plugin_dir();
     if let Some(ref found) = crate::config::detect_ncm_tool() {
@@ -2411,6 +2496,7 @@ async fn plugin_toggle_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<PluginToggleRequest>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     if find_plugin(&body.id).is_none() {
         return err_json("未知插件");
     }
@@ -2437,6 +2523,7 @@ async fn plugin_remove_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<PluginRemoveRequest>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     if find_plugin(&body.id).is_none() {
         return err_json("未知插件");
     }
@@ -2475,6 +2562,7 @@ async fn plugin_install_handler(
     State(st): State<AppState>,
     body: Option<axum::Json<PluginInstallRequest>>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
     let id = body.map(|axum::Json(b)| b.id).unwrap_or_else(default_plugin_id);
     let Some(spec) = find_plugin(&id) else {
@@ -2553,6 +2641,7 @@ async fn ncm_organize_handler(
     if !tracker.try_start("散落 .ncm 整理", "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
+    let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
@@ -2666,6 +2755,7 @@ async fn reorganize_handler(
     if !tracker.try_start("曲库重组（扫描中）", "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
+    let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
 
     match blocking(move || -> Result<serde_json::Value> {
@@ -3489,6 +3579,7 @@ async fn library_name_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let name = body
         .get("name")
         .and_then(|v| v.as_str())
@@ -3520,6 +3611,7 @@ async fn netease_library_dir_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let dir = body
         .get("path")
         .and_then(|v| v.as_str())
@@ -3560,6 +3652,7 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
     if !tracker.try_start("本地网易云曲库", "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
+    let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
@@ -3765,6 +3858,7 @@ async fn sources_create_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let path = body
         .get("path")
         .and_then(|v| v.as_str())
@@ -3828,6 +3922,7 @@ async fn sources_create_handler(
     config::normalize_source(&mut entry);
     let mut next = current;
     next.push(entry.clone());
+    st.source_check_cache.lock().await.clear(); // v1.0.0：曲源配置变更后候选缓存失效
     match persist_sources(&st, &next) {
         Ok(list) => axum::Json(serde_json::json!({
             "ok": true,
@@ -3847,6 +3942,7 @@ async fn sources_update_handler(
     AxumPath(id): AxumPath<String>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     // v0.12.12：内置「本地曲库」不是配置里的 [[sources]]，禁止被伪造的 PUT 写入。
     if id == db::UNSPECIFIED_SOURCE {
         return err_json("本地曲库是内置曲源，不能修改");
@@ -3907,6 +4003,7 @@ async fn sources_update_handler(
         .iter()
         .map(|s| if s.id == id { entry.clone() } else { s.clone() })
         .collect();
+    st.source_check_cache.lock().await.clear(); // v1.0.0：曲源配置变更后候选缓存失效
     match persist_sources(&st, &next) {
         Ok(list) => {
             let saved = list.iter().find(|s| s.id == id).unwrap_or(&entry);
@@ -3926,6 +4023,7 @@ async fn sources_delete_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     // v0.12.12：内置「本地曲库」不可删除（前端已隐藏删除入口，这里再加一道 API 防线）。
     if id == db::UNSPECIFIED_SOURCE {
         return err_json("本地曲库是内置曲源，不能删除");
@@ -3939,6 +4037,7 @@ async fn sources_delete_handler(
         return err_json("来源不存在");
     }
     let next: Vec<config::SourceEntry> = current.into_iter().filter(|s| s.id != id).collect();
+    st.source_check_cache.lock().await.clear(); // v1.0.0：曲源配置变更后候选缓存失效
     match persist_sources(&st, &next) {
         Ok(list) => axum::Json(serde_json::json!({
             "ok": true,
@@ -3984,6 +4083,7 @@ async fn sources_import_handler(
     if !tracker.try_start(&format!("来源 {}", s.name), "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
+    let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
     let path = PathBuf::from(&s.path);
     let is_netease = s.is_netease;
@@ -4025,6 +4125,8 @@ async fn sources_import_handler(
 /// 属保守估计：真实去重由导入时的 `finalize_with_hook` 判定。
 /// `.ncm` 另以 `ncm_pending_tool` 单列返回，永不并入 found / added / total。
 async fn sources_check_handler(State(st): State<AppState>) -> Response {
+    // v1.0.0：TTL + 在途去重——键含库代次与 watched 源配置，切库/导入/扫描后失效。
+    let epoch = st.library_epoch.load(Ordering::Acquire);
     let watched: Vec<config::SourceEntry> = st
         .cfg
         .lock()
@@ -4034,6 +4136,38 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
         .filter(|s| s.watch && s.enabled)
         .cloned()
         .collect();
+    let key = format!(
+        "{}|{}",
+        epoch,
+        watched.iter().map(|s| format!("{}:{}:{}:{}", s.id, s.path, s.watch, s.enabled)).collect::<Vec<_>>().join(";")
+    );
+    let cache = st.source_check_cache.clone();
+    {
+        let mut c = cache.lock().await;
+        if let Some(CheckCacheState::Ready { expires_at, value }) = c.get(&key) {
+            if *expires_at > Instant::now() {
+                return axum::Json((**value).clone()).into_response();
+            }
+        }
+        if matches!(c.get(&key), Some(CheckCacheState::Pending)) {
+            drop(c);
+            // 已有同 key 在途扫描：最多等 3s，期间变 Ready 就复用，避免重复遍历所有目录。
+            for _ in 0..60 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                let c2 = cache.lock().await;
+                if let Some(CheckCacheState::Ready { expires_at, value }) = c2.get(&key) {
+                    if *expires_at > Instant::now() {
+                        return axum::Json((**value).clone()).into_response();
+                    }
+                }
+                if !matches!(c2.get(&key), Some(CheckCacheState::Pending)) { break; }
+            }
+            let mut c3 = cache.lock().await;
+            c3.insert(key.clone(), CheckCacheState::Pending); // 超时未就绪：接管重算
+        } else {
+            c.insert(key.clone(), CheckCacheState::Pending);
+        }
+    }
     let conn = st.read_conn.clone();
     let (results, total) = blocking(move || {
         let c = conn.lock().unwrap();
@@ -4062,8 +4196,15 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
         (out, total)
     })
     .await;
-    axum::Json(serde_json::json!({ "ok": true, "results": results, "total": total }))
-        .into_response()
+    let value = Arc::new(serde_json::json!({ "ok": true, "results": results, "total": total }));
+    {
+        let mut c = cache.lock().await;
+        c.insert(key, CheckCacheState::Ready {
+            expires_at: Instant::now() + std::time::Duration::from_secs(30),
+            value: value.clone(),
+        });
+    }
+    axum::Json((*value).clone()).into_response()
 }
 
 /// `GET /api/sources/groups`：曲源分组（按 `source_kind`，含内置「本地曲库」）。
@@ -4172,6 +4313,7 @@ async fn import_handler(
     if !tracker.try_start(&label, "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
+    let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
@@ -4234,6 +4376,7 @@ async fn import_files_handler(
     if !tracker.try_start(&label, "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
+    let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
     let paths_for_task = paths.clone();
     let res = blocking(move || {

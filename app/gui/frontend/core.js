@@ -1999,6 +1999,17 @@ async function openGroupFromTrack(tab, name) {
   else await selectArtist(name);
 }
 
+// v0.25.4：目标分组是否就是当前已展示的分组。用于「该不该刷页面」的场景判定：
+// 已是当前分组时数据早已就绪，单击/双击都无需再 load+render（零刷新）。
+// key 口径与各 selectXxx / loadSourceTracks 写入的 currentXxx 一一对应。
+function isCurrentGroup(view, key) {
+  if (view === 'playlists') return !!state.currentPlaylist && String(state.currentPlaylist.id) === String(key);
+  if (view === 'albums') return !!state.currentAlbum && state.currentAlbum.name === key;
+  if (view === 'artists') return !!state.currentArtist && state.currentArtist.name === key;
+  if (view === 'sources') return !!state.currentSource && String(state.currentSource.id) === String(key);
+  return false;
+}
+
 // v0.22.8：双击播放栏曲名 / 封面，在当前显示的列表里定位并高亮正在播放的歌曲；找不到则静默。
 function locateCurrentTrack() {
   const pb = state.playback || {};
@@ -5603,11 +5614,12 @@ $('pl-list').addEventListener('click', (e) => {
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
   const id = Number(li.dataset.id);
-  state.lastGroupSelect = { view: 'playlists', key: String(id), promise: selectPlaylist(id) };
+  // v0.25.4：已是当前分组 → 传 skipLoad 跳过曲目 GET+render；selectXxx 的选中/标题副作用照常。
+  state.lastGroupSelect = { view: 'playlists', key: String(id), promise: selectPlaylist(id, isCurrentGroup('playlists', id)) };
 });
 
 // 选中播放列表：高亮、更新标题、显示操作按钮、载入其曲目。
-async function selectPlaylist(id) {
+async function selectPlaylist(id, skipLoad) {
   const pl = state.playlists.find((p) => p.id === id);
   state.currentPlaylist = pl || null;
   $('pl-list').querySelectorAll('li').forEach((x) => x.classList.remove('selected'));
@@ -5617,7 +5629,8 @@ async function selectPlaylist(id) {
   $('pl-add-current').hidden = !pl;
   // 切换播放列表 → 旧列表内的曲级选中不再适用。
   state.viewSelection.playlists = null;
-  await loadPlaylistTracks(id);
+  // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但上面的选中/标题/清选中副作用照常执行。
+  if (!skipLoad) await loadPlaylistTracks(id);
   // v0.24.17：非回放下按身份判定（换详情关、同 id 刷新 sig 不变不关）；回放由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
@@ -5934,10 +5947,12 @@ $('al-list').addEventListener('click', (e) => {
   if (e.detail > 1) return;
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
-  state.lastGroupSelect = { view: 'albums', key: li.dataset.name, promise: selectAlbum(li.dataset.name) };
+  const name = li.dataset.name;
+  // v0.25.4：已是当前分组 → 传 skipLoad 跳过曲目 GET+render；selectXxx 的选中/album-picked 副作用照常。
+  state.lastGroupSelect = { view: 'albums', key: name, promise: selectAlbum(name, isCurrentGroup('albums', name)) };
 });
 
-async function selectAlbum(name) {
+async function selectAlbum(name, skipLoad) {
   const a = state.albums.find((x) => x.name === name);
   state.currentAlbum = a || null;
   const lis = $('al-list').querySelectorAll('li');
@@ -5953,7 +5968,8 @@ async function selectAlbum(name) {
   }
   // 切换专辑 → 清空该页曲级选中（旧的曲目选中属于上一个专辑）。
   state.viewSelection.albums = null;
-  await loadAlbumTracks(name);
+  // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但上面的选中/album-picked/标题副作用照常执行。
+  if (!skipLoad) await loadAlbumTracks(name);
   // v0.24.17：换专辑（含封面墙点卡片进详情）关浮层；回放跳过由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
@@ -5986,10 +6002,12 @@ $('ar-list').addEventListener('click', (e) => {
   if (e.detail > 1) return;
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
-  state.lastGroupSelect = { view: 'artists', key: li.dataset.name, promise: selectArtist(li.dataset.name) };
+  const name = li.dataset.name;
+  // v0.25.4：已是当前分组 → 传 skipLoad 跳过曲目 GET+render；selectXxx 的选中/标题副作用照常。
+  state.lastGroupSelect = { view: 'artists', key: name, promise: selectArtist(name, isCurrentGroup('artists', name)) };
 });
 
-async function selectArtist(name) {
+async function selectArtist(name, skipLoad) {
   const a = state.artists.find((x) => x.name === name);
   state.currentArtist = a || null;
   const lis = $('ar-list').querySelectorAll('li');
@@ -6000,7 +6018,8 @@ async function selectArtist(name) {
   $('ar-title').textContent = a ? a.name : '歌手内容';
   // 切换歌手 → 清空该页曲级选中（旧的曲目选中属于上一个歌手）。
   state.viewSelection.artists = null;
-  await loadArtistTracks(name);
+  // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但上面的选中/标题副作用照常执行。
+  if (!skipLoad) await loadArtistTracks(name);
   // v0.24.17：换歌手关浮层；回放跳过由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
@@ -7097,17 +7116,20 @@ function renderSourceGroups() {
   renderGroupList('sv-list', items, '暂无曲源', 'id', state.currentSource && state.currentSource.id);
 }
 
-async function loadSourceTracks(id) {
-  const { data } = await api('/api/sources/tracks?id=' + encodeURIComponent(id));
+async function loadSourceTracks(id, skipLoad) {
+  if (!skipLoad) {
+    const { data } = await api('/api/sources/tracks?id=' + encodeURIComponent(id));
+    state.sourceTracks = (data && data.tracks) || [];
+  }
   state.currentSource = (state.sourceGroups || []).find((g) => g.id === id)
     || { id: id, name: id, count: 0 };
-  state.sourceTracks = (data && data.tracks) || [];
   const title = $('sv-title');
   if (title) title.textContent = sourceGroupName(state.currentSource);
   const cnt = $('sv-count');
   if (cnt) cnt.textContent = state.sourceTracks.length + ' 首';
   renderSourceGroups();
-  renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
+  // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但左侧高亮/标题/浮层/nav 副作用照常执行。
+  if (!skipLoad) renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
   state.viewSelection.sources = null;
   // v0.24.17：换曲源分组关浮层；回放跳过由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
@@ -7567,7 +7589,8 @@ $('sv-list').addEventListener('click', async (e) => {
   if (e.detail > 1) return;
   const li = e.target.closest('li[data-id]');
   if (!li || li.classList.contains('pl-empty')) return;
-  const p = loadSourceTracks(li.dataset.id);
+  // v0.25.4：已是当前分组 → 传 skipLoad 跳过曲目 GET+render；loadSourceTracks 的高亮/标题副作用照常。
+  const p = loadSourceTracks(li.dataset.id, isCurrentGroup('sources', li.dataset.id));
   state.lastGroupSelect = { view: 'sources', key: String(li.dataset.id), promise: p };
   await p;
 });
@@ -8737,14 +8760,23 @@ async function playGroupByKey(view, key, allowReuse) {
     && String(state.lastGroupSelect.key) === String(key)
     ? state.lastGroupSelect.promise : null;
   if (cached) {
+    // 非当前分组：click(1) 的在途 load，await 拿就绪数据（本次双击不重复 load）。
     await cached;
-  } else if (view === 'playlists') await selectPlaylist(Number(key));
-  else if (view === 'albums') await selectAlbum(key);
-  else if (view === 'artists') await selectArtist(key);
-  else if (view === 'sources') await loadSourceTracks(key);
+  } else {
+    // v0.25.4：无在途（Tab 双击 / 合成双击兜底）时按场景判定——目标已是当前分组则
+    // 传 skipLoad 跳过曲目 GET+render（零刷新），但 selectXxx 的选中/标题副作用照常；
+    // 非当前分组才正常 load 一次。
+    const cur = isCurrentGroup(view, key);
+    if (view === 'playlists') await selectPlaylist(Number(key), cur);
+    else if (view === 'albums') await selectAlbum(key, cur);
+    else if (view === 'artists') await selectArtist(key, cur);
+    else if (view === 'sources') await loadSourceTracks(key, cur);
+  }
   const first = sourceTracks(view).find((x) => Number(x.local_id) > 0);
   if (!first) { setHint('该列表暂无可播放的歌曲'); return; }
   startPlayback(first, view, { fullGroup: true });
+  // v0.25.4：分组双击播放后滚动列表高亮定位到当前播放曲目（仅此路径；单曲双击/下一曲/队列点击不定位）。
+  locateCurrentTrack();
 }
 async function playGroupFromList(view, li) {
   const keyField = (view === 'playlists' || view === 'sources') ? 'id' : 'name';

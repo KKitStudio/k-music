@@ -1294,17 +1294,31 @@ function updateChrome() {
   const box = $('status');
   const st = $('status-text');
   if (!st || !box) return;
-  // v0.23.0：状态栏文字提示待处理重复（替代原曲源图标红点）；点击直达设置→曲源。
+  // v0.25.5：状态文字统一出口，优先级 加载中 > 加载失败 > 待处理重复 > 曲库就绪。
+  // loading/error 走这里（左下角固定一行，不占布局高度），不再用表格上方的状态条顶动表格。
+  const lst = state.trackListState;
   const dup = Number(state.pendingDuplicates) || 0;
-  st.textContent = dup > 0
-    ? (state.library_configured ? dup + ' 组待处理重复' : '未指定曲库 · ' + dup + ' 组待处理重复')
-    : (state.library_configured ? '曲库就绪' : '未指定曲库');
-  const clickable = dup > 0;
-  st.classList.toggle('has-dups', clickable);
+  let text, action;
+  if (lst === 'loading') {
+    text = '正在加载曲库…'; action = null;
+  } else if (lst === 'error') {
+    text = state.trackListError || '曲库加载失败'; action = 'retry';
+  } else if (dup > 0) {
+    text = state.library_configured ? dup + ' 组待处理重复' : '未指定曲库 · ' + dup + ' 组待处理重复';
+    action = 'dups';
+  } else {
+    text = state.library_configured ? '曲库就绪' : '未指定曲库'; action = null;
+  }
+  st.textContent = text;
+  state.statusAction = action;
+  const clickable = !!action;
+  // has-dups 保留重复态语义；is-action 作为「可点击」通用样式（错误态重试也用）。
+  st.classList.toggle('has-dups', action === 'dups');
+  st.classList.toggle('is-action', clickable);
   if (clickable) {
     st.setAttribute('role', 'button');
     st.setAttribute('tabindex', '0');
-    st.setAttribute('aria-label', dup + ' 组待处理重复，点击前往曲源处理');
+    st.setAttribute('aria-label', text + (action === 'retry' ? '，点击重试' : '，点击前往曲源处理'));
   } else {
     st.removeAttribute('role'); st.removeAttribute('tabindex'); st.removeAttribute('aria-label');
   }
@@ -1496,20 +1510,20 @@ function setTrackListStatus(st, err) {
   state.trackListState = st;
   state.trackListError = err || '';
   const box = $('track-load-status');
-  if (!box) return;
-  // 只在「全部曲库」视图展示；收藏视图复用同一表格，不归曲库加载状态管。
-  if (state.activeTab !== 'library') { box.hidden = true; return; }
-  if (st === 'ready') { box.hidden = true; box.textContent = ''; return; }
-  box.hidden = false;
-  if (st === 'loading') {
-    box.innerHTML = '<span>正在加载曲库…</span>';
-  } else if (st === 'empty') {
-    const filtered = !!(state.tracksQuery || state.trackFilters.quality || state.trackFilters.unavailable);
-    box.innerHTML = '<span>' + (filtered ? '没有匹配歌曲' : '曲库暂无歌曲') + '</span>';
-  } else if (st === 'error') {
-    box.innerHTML = '<span>' + esc(state.trackListError) + '</span>' +
-      '<button type="button" class="md-btn sm" id="track-load-retry">重试</button>';
+  if (box) {
+    // v0.25.5：loading/error 改投左下角 status-text（零位移，根治表格闪）；
+    // empty 仍用原位状态条——搜索/筛选本就重渲染列表，状态条显隐被列表刷新淹没，不算额外闪动。
+    // 收藏视图复用同一表格，任何状态都不显示状态条。
+    if (state.activeTab !== 'library' || st !== 'empty') {
+      box.hidden = true; box.textContent = '';
+    } else {
+      const filtered = !!(state.tracksQuery || state.trackFilters.quality || state.trackFilters.unavailable);
+      box.innerHTML = '<span>' + (filtered ? '没有匹配歌曲' : '曲库暂无歌曲') + '</span>';
+      box.hidden = false;
+    }
   }
+  // 左下角状态文字随 trackListState 同步（loading/error 时显示，其余恢复常规）。
+  updateChrome();
 }
 
 // v0.20.3 B：首屏 /api/status 与 /api/tracks 并行。boot() 一进入就发列表请求，
@@ -5095,14 +5109,6 @@ $('search').addEventListener('input', (e) => {
   if (searchDebounce) clearTimeout(searchDebounce);
   searchDebounce = setTimeout(() => { searchDebounce = null; loadTracks(q); }, 180);
 });
-// 失败态重试：直接重发当前 query 与筛选，不清空旧列表。
-document.addEventListener('click', (e) => {
-  const btn = e.target && e.target.closest ? e.target.closest('#track-load-retry') : null;
-  if (!btn) return;
-  e.stopPropagation();
-  loadTracks(state.tracksQuery);
-});
-
 // ============ v0.23.0：视图切换历史（前进 / 后退） ============
 // 历史栈只记录「用户主动导航」产生的落点，回放时不写栈（navReplaying 守卫）。
 const NAV_SCROLL_IDS = ['library-scroll', 'pl-content', 'al-content', 'ar-content', 'sv-content'];
@@ -5402,11 +5408,16 @@ $('btn-trash').addEventListener('click', () => navigateTab('trash'));
   navSyncButtons();
 })();
 
-// v0.23.0：状态栏待处理重复文字点击 → 打开设置→曲源处理。
-(function initStatusDupClick() {
+// v0.23.0：状态栏文字点击 → 待处理重复打开曲源页；v0.25.5：错误态点击重试曲库加载。
+(function initStatusClick() {
   const st = $('status-text');
   if (!st) return;
-  const go = () => { if (state.pendingDuplicates > 0 && typeof openSourcesPage === 'function') openSourcesPage(); };
+  const go = () => {
+    // 错误态重试优先（左下角 status-text 此时显示错误文字）；其余按待处理重复处理。
+    // dups 分支直接读 pendingDuplicates（与 v0.23.0 旧行为一致，外部改该值无需先 updateChrome）。
+    if (state.statusAction === 'retry') { loadTracks(state.tracksQuery); return; }
+    if (state.pendingDuplicates > 0 && typeof openSourcesPage === 'function') openSourcesPage();
+  };
   st.addEventListener('click', go);
   st.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
 })();

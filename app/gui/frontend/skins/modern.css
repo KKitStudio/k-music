@@ -202,10 +202,12 @@ html.skin-modern .status-lib-row .lib-btn {
 }
 html.skin-modern .status-lib-row .lib-btn svg { width: 15px; height: 15px; display: block; }
 html.skin-modern .status-text { display: block; font-size: 10px; color: var(--rail-muted); }
-html.skin-modern .status-text.has-dups {
+html.skin-modern .status-text.has-dups,
+html.skin-modern .status-text.is-action {
   color: var(--primary); cursor: pointer; font-weight: 600;
 }
-html.skin-modern .status-text.has-dups:hover { text-decoration: underline; }
+html.skin-modern .status-text.has-dups:hover,
+html.skin-modern .status-text.is-action:hover { text-decoration: underline; }
 html.skin-modern .actions {
   position: fixed; left: 12px; bottom: 12px;
   width: calc(var(--rail-w) - 24px); z-index: 31;

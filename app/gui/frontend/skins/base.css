@@ -558,6 +558,18 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .track-table tbody tr:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
 .track-table tbody tr.selected { background: color-mix(in srgb, var(--primary) 18%, transparent); }
 .track-table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+/* v1.0.2：定位当前曲时的一次性行闪烁——不改 .selected 静态底色，动画结束由 JS 收口。 */
+.track-table tbody tr.track-locate-flash { animation: track-locate-flash 900ms ease-out; }
+.track-table tbody tr.track-locate-flash td:first-child { animation: track-locate-flash-bar 900ms ease-out; }
+@keyframes track-locate-flash {
+  0%, 100% { background: transparent; }
+  18% { background: color-mix(in srgb, var(--primary) 34%, transparent); }
+  60% { background: color-mix(in srgb, var(--primary) 20%, transparent); }
+}
+@keyframes track-locate-flash-bar {
+  0%, 100% { box-shadow: inset 3px 0 0 transparent; }
+  18%, 60% { box-shadow: inset 3px 0 0 var(--primary); }
+}
 
 /* 序号列内嵌的收藏心形按钮（四表共用，不占独立列，不参与业务列宽分配）。 */
 .fav-btn {

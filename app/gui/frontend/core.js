@@ -1292,7 +1292,9 @@ async function refreshStatus(prefetchedTracks) {
   } else {
     $('init-wizard').hidden = true;
     // v0.20.3 B：传首屏预取的 tracks promise（仅 boot 路径携带；其它刷新路径为 undefined）。
-    loadTracks($('search').value, prefetchedTracks);
+    // v1.0.2：仅 boot 预取路径等曲目表渲染完成，让随后 restorePlaystate 的启动定位有目标行。
+    if (prefetchedTracks) await loadTracks($('search').value, prefetchedTracks);
+    else loadTracks($('search').value);
   }
 }
 
@@ -2007,7 +2009,7 @@ function initDragScroll(container, opts) {
     const tr = findRow(e.target);
     if (!tr) return;
     const t = findTrack(tr);
-    if (t) { selectTrack(t, tr); playTrackToggleIfCurrent(t); }
+    if (t) { selectTrack(t, tr); playTrackToggleIfCurrent(t, state.activeTab, { noLocate: true }); }
   });
   body.addEventListener('contextmenu', (e) => {
     const tr = findRow(e.target);
@@ -2058,7 +2060,17 @@ function isCurrentGroup(view, key) {
 // v0.22.8：双击播放栏曲名 / 封面，在当前显示的列表里定位并高亮正在播放的歌曲；找不到则静默。
 // v1.0.1：scrollOnly=true 时只滚动不写选中态——供「切换视图/分组后定位」用，避免抢走
 // 用户在各视图自己的曲级选中（C6/C8/C10 语义）；切歌（playCurrent）走默认完整语义。
-function locateCurrentTrack(scrollOnly) {
+// v1.0.2：定位后给目标行一次性闪烁（不改 selected 静态态）；noScroll=true 只选中/闪烁不滚动；不做自绘滚动动画。
+let locateFlashRow = null;
+let locateFlashTimer = 0;
+let locateFlashHandler = null;
+function clearLocateFlash() {
+  if (locateFlashRow && locateFlashHandler) locateFlashRow.removeEventListener('animationend', locateFlashHandler);
+  if (locateFlashRow) locateFlashRow.classList.remove('track-locate-flash');
+  if (locateFlashTimer) clearTimeout(locateFlashTimer);
+  locateFlashRow = null; locateFlashTimer = 0; locateFlashHandler = null;
+}
+function locateCurrentTrack(scrollOnly, noScroll) {
   const pb = state.playback || {};
   const id = Number((pb.queue || [])[pb.index]) || Number(state.current && state.current.local_id);
   if (!id) return;
@@ -2070,21 +2082,31 @@ function locateCurrentTrack(scrollOnly) {
     const t = sourceTracks(state.activeTab).find((x) => Number(x.local_id) === id);
     if (t) selectTrack(t, tr);
   }
-  let sc = tr.parentElement;
-  while (sc && sc !== document.body && sc !== document.documentElement) {
-    const ov = window.getComputedStyle(sc).overflowY;
-    if (ov === 'auto' || ov === 'scroll') break;
-    sc = sc.parentElement;
-  }
   const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  if (sc && sc.clientHeight > 0) {
-    const delta = tr.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-    const top = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
-    if (sc.scrollTo) sc.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
-    else sc.scrollTop = top;
-  } else if (tr.scrollIntoView) {
-    tr.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  if (!noScroll) {
+    let sc = tr.parentElement;
+    while (sc && sc !== document.body && sc !== document.documentElement) {
+      const ov = window.getComputedStyle(sc).overflowY;
+      if (ov === 'auto' || ov === 'scroll') break;
+      sc = sc.parentElement;
+    }
+    if (sc && sc.clientHeight > 0) {
+      const delta = tr.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+      const top = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
+      if (sc.scrollTo) sc.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+      else sc.scrollTop = top;
+    } else if (tr.scrollIntoView) {
+      tr.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+    }
   }
+  clearLocateFlash();
+  if (reduced) return;
+  void tr.offsetWidth; // 同一行连续定位时强制重排，让 CSS 动画重新播放
+  tr.classList.add('track-locate-flash');
+  locateFlashRow = tr;
+  locateFlashHandler = (e) => { if (e && e.animationName === 'track-locate-flash') clearLocateFlash(); };
+  tr.addEventListener('animationend', locateFlashHandler);
+  locateFlashTimer = setTimeout(clearLocateFlash, 1000);
 }
 
 // ---------- v0.21.1 歌曲信息浮窗（鼠标悬停 / 键盘焦点共用同一张卡） ----------
@@ -3222,18 +3244,20 @@ function startPlayback(t, view, opts) {
     }
   }
   renderQueueUI();
-  playCurrent();
+  // v1.0.2：noLocate 由双击歌曲行传入，避免切歌定位造成额外滚动/抖动。
+  playCurrent(opts);
 }
 
 // 兼容既有调用点：双击歌曲行 / 右键菜单「播放」都使用指定视图（或当前活动视图）作为队列来源。
 // 列表内不再渲染 ▶ 按钮（用户要求）；播放入口统一为双击与右键菜单。
-function playTrack(t, view) {
-  startPlayback(t, view || state.activeTab);
+function playTrack(t, view, opts) {
+  startPlayback(t, view || state.activeTab, opts);
 }
 
 // 双击列表歌曲：若双击的正是当前曲目（♪ 标记同源），则切换暂停/继续而非从头重播。
 // v0.17.7：不可访问（⚠）曲目双击先做单点复核，恢复则清标并播放；失败保持标记 + 提示。
-async function playTrackToggleIfCurrent(t, view) {
+// v1.0.2：opts.noLocate 透传，双击播放不滚动定位。
+async function playTrackToggleIfCurrent(t, view, opts) {
   if (t && t.unavailable) {
     const id = Number(t.local_id);
     const { ok, data } = await api('/api/tracks/' + id + '/verify', { method: 'POST' });
@@ -3258,7 +3282,7 @@ async function playTrackToggleIfCurrent(t, view) {
     setHint('文件已恢复访问');
   }
   if (isPlayingTrack(t)) { window.kqkCommand('toggle-play'); return; }
-  playTrack(t, view);
+  playTrack(t, view, opts);
 }
 
 // v0.14.10：播放栏左列统一渲染——第一行曲名（播放时含艺人），第二行当前歌词行。
@@ -3508,7 +3532,7 @@ async function maybeRefreshTrackOnPlay(id) {
   finally { if (inFlightRefreshId === id) inFlightRefreshId = null; }
 }
 
-function playCurrent() {
+function playCurrent(opts = {}) {
   const pb = state.playback;
   const id = pb.queue[pb.index];
   if (!id) { setHint('播放列表已空'); return; }
@@ -3531,7 +3555,8 @@ function playCurrent() {
     // v1.0.1：真正切歌（手动 / 自动播完 / 队列点击 / 删曲补播）后，把当前播放曲
     // 滚动定位到当前视图列表并高亮；当前列表不含该曲时 locateCurrentTrack 静默跳过。
     // src 未变（启动恢复首帧 / 暂停继续 / 同曲重播）不触发；回放期由 goNavTo 的滚动快照接管。
-    if (!state.navReplaying) locateCurrentTrack();
+    // v1.0.2：用户双击歌曲行传 noLocate，避免切歌定位带来的额外滚动/抖动。
+    if (!state.navReplaying && !opts.noLocate) locateCurrentTrack();
   }
   // v1.0.0：统一入链——捕获 src + 代次，执行前校验，避免过期 play 误播新曲。
   enqueuePlay();
@@ -3806,6 +3831,9 @@ async function restorePlaystate(opts = {}) {
   if (id) loadLyrics(id);
   renderQueueUI();
   syncPlayingMark();
+  // v1.0.2：启动 / 切库恢复也定位当前曲（boot 路径已等曲目表渲染完成），
+  // scrollOnly 不抢各视图选中态；回放期仍由 navRestoreScroll 快照接管。
+  if (id && !state.navReplaying) locateCurrentTrack(true);
   // v0.18.10：开启「启动后自动播放」时，恢复完队列即从当前曲开头播。
   // v0.19.6：切库恢复队列不算启动，传 noAutoPlay 避免切库后突然出声。
   // playCurrent() 内部 audio.play().catch(() => {}) 静默降级，不打扰用户。
@@ -5843,7 +5871,7 @@ function renderPlaylistTracks() {
       if (e.target.closest('button')) return;
       selectTrack(t, tr);
     });
-    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t); });
+    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t, state.activeTab, { noLocate: true }); });
     tr.addEventListener('contextmenu', (e) => openTrackContextMenu(e, t, 'playlists', tr));
     tr.querySelector('[data-act="remove"]').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -6016,7 +6044,7 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
       if (e.target.closest('button')) return;
       selectTrack(t, tr);
     });
-    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t); });
+    tr.addEventListener('dblclick', () => { selectTrack(t, tr); playTrackToggleIfCurrent(t, state.activeTab, { noLocate: true }); });
     tr.addEventListener('contextmenu', (e) => openTrackContextMenu(e, t, ctxView, tr));
   });
 }
@@ -8962,9 +8990,10 @@ async function playGroupByKey(view, key, allowReuse) {
   if (seq !== playReqSeq) return; // v0.25.6：await 期间来了更新的播放请求 → 本次作废
   const first = sourceTracks(view).find((x) => Number(x.local_id) > 0);
   if (!first) { setHint('该列表暂无可播放的歌曲'); return; }
-  startPlayback(first, view, { fullGroup: true });
-  // v0.25.4：分组双击播放后滚动列表高亮定位到当前播放曲目（仅此路径；单曲双击/下一曲/队列点击不定位）。
-  locateCurrentTrack();
+  // v1.0.2：分组双击不滚动，只选中/闪烁当前曲目；切分组单选/切 Tab 的滚动定位仍由
+  // selectXxx / switchTab 在加载后负责。
+  startPlayback(first, view, { fullGroup: true, noLocate: true });
+  locateCurrentTrack(false, true);
 }
 async function playGroupFromList(view, li) {
   const keyField = (view === 'playlists' || view === 'sources') ? 'id' : 'name';

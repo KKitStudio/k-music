@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 // ============================================================
@@ -589,8 +590,13 @@ pub struct LogEntry {
     pub candidate_sizes: Vec<i64>,
 }
 
+// v1.0.0：JSONL append/clear 串行化——清历史不得插在 append 的 open 与 write 之间。
+static SYNC_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+fn sync_log_lock() -> &'static Mutex<()> { SYNC_LOG_LOCK.get_or_init(|| Mutex::new(())) }
+
 /// append-only JSONL。日志不是业务判定依据（除决策预选），写失败不阻断主流程。
 pub fn append_log(cfg: &Config, entry: LogEntry) {
+    let _guard = sync_log_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path = sync_log_file(cfg);
     let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
         return;
@@ -615,6 +621,7 @@ pub fn append_log_batch(cfg: &Config, entries: &[LogEntry]) {
     if entries.is_empty() {
         return;
     }
+    let _guard = sync_log_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path = sync_log_file(cfg);
     let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
         return;
@@ -726,6 +733,7 @@ fn decision_hint(cfg: &Config, group: &DuplicateGroup) -> (Option<String>, Optio
 
 /// 设置面板「清除同步/导入历史」：清空整份独立日志（决策预选随之失效）。
 pub fn clear_history(cfg: &Config) -> Result<()> {
+    let _guard = sync_log_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path = sync_log_file(cfg);
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;

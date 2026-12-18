@@ -15,6 +15,7 @@ use crate::config::Config;
 use crate::db;
 use crate::eq_features;
 use crate::Result;
+use std::sync::{Mutex, OnceLock};
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -82,6 +83,11 @@ fn now_ms() -> i64 {
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
+
+// v1.0.0：manifest 级互斥——所有 read-modify-write 在业务函数内短持锁；
+// read_manifest/write_manifest 本身不取锁（避免业务函数组合调用时嵌套死锁）。
+static MANIFEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+fn manifest_lock() -> &'static Mutex<()> { MANIFEST_LOCK.get_or_init(|| Mutex::new(())) }
 
 fn read_manifest(cfg: &Config) -> Manifest {
     let p = manifest_path(cfg);
@@ -197,6 +203,7 @@ pub fn register_manual(
     stored_name: String,
     name: String,
 ) -> Result<String> {
+    let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
     let id = next_id(&m);
     let entry = entry_from_row(
@@ -219,6 +226,7 @@ pub fn register_auto(
     duration_ms: Option<i64>,
     source_kind: String,
 ) -> Result<()> {
+    let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
     let eq_identity = eq_features::identity_hash(artist.as_deref().unwrap_or(""), &name, duration_ms);
     let entry = TrashEntry {
@@ -259,6 +267,7 @@ pub fn list(cfg: &Config) -> Vec<TrashEntry> {
 /// 彻底删除单条：删回收站文件 + manifest 条目 + 条件清理 EQ 特征。
 /// 返回被物理删除的文件数（0/1），供「按结果弹 toast」使用。
 pub fn delete_forever(cfg: &Config, id: &str) -> Result<usize> {
+    let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
     let Some(pos) = m.entries.iter().position(|e| e.id == id) else {
         return Ok(0);
@@ -273,6 +282,7 @@ pub fn delete_forever(cfg: &Config, id: &str) -> Result<usize> {
 
 /// 清空回收站：删除全部文件 + EQ 条件清理。返回物理删除的文件数。
 pub fn empty(cfg: &Config) -> Result<usize> {
+    let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
     let mut removed = 0usize;
     for entry in &m.entries {
@@ -290,6 +300,7 @@ pub fn empty(cfg: &Config) -> Result<usize> {
 /// 彻底清理超过 30 天的条目（启动延时 / 打开回收站时调用，开关由调用方判断）。
 /// 返回物理删除的文件数（0 则不弹 toast）。
 pub fn auto_clean(cfg: &Config) -> Result<usize> {
+    let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
     if m.entries.is_empty() {
         return Ok(0);
@@ -318,6 +329,7 @@ pub fn auto_clean(cfg: &Config) -> Result<usize> {
 /// 恢复一条手动删除的曲目：文件移回原路径 + 还原索引行 + 播放列表引用。
 /// auto_replace 条目不可恢复。返回恢复后的 local_id。
 pub fn restore(cfg: &Config, conn: &Connection, id: &str) -> Result<i64> {
+    let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
     let Some(pos) = m.entries.iter().position(|e| e.id == id) else {
         return Err(anyhow::anyhow!("回收站条目不存在"));

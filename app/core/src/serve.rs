@@ -22,6 +22,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::Semaphore;
 
 #[derive(Clone)]
 struct AppState {
@@ -133,8 +134,9 @@ fn spawn_boot_scan(
             Vec::new()
         };
         let auto_mode = !auto_sources.is_empty() && !tracker.snapshot().running;
-        if auto_mode {
-            tracker.start_with_mode("启动自动更新曲源", "pill");
+        // v1.0.0：原子占用——启动自动更新与手动任务并发时只让一方拿到进度面板。
+        if auto_mode && !tracker.try_start("启动自动更新曲源", "pill") {
+            // 已有任务占用，跳过本次自动更新，不干扰在途任务。
         }
         let scan_cfg = cfg.clone();
         let scan_cancel_block = scan_cancel.clone();
@@ -230,6 +232,9 @@ pub fn set_titlebar_color_sink(f: fn(u32, bool)) {
 /// 由 GUI 壳把主窗口带回前台并恢复焦点。无捕获 `fn` 指针保证跨线程安全；
 /// CLI `serve` 模式未注册则空转。
 static POST_DIALOG_FOCUS_SINK: OnceLock<fn()> = OnceLock::new();
+// v1.0.0：原生对话框全局闸（permits=1）——rfd 弹窗与焦点恢复全程独占，RAII 释放。
+static DIALOG_GATE: OnceLock<Semaphore> = OnceLock::new();
+fn dialog_gate() -> &'static Semaphore { DIALOG_GATE.get_or_init(|| Semaphore::new(1)) }
 
 /// 由 GUI 壳在窗口创建后注册；重复注册忽略（OnceLock 语义）。
 pub fn set_post_dialog_focus_sink(f: fn()) {
@@ -567,7 +572,14 @@ fn build_router(
     if trash_boot_auto {
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let _ = tokio::task::spawn_blocking(move || crate::trash::auto_clean(&trash_boot_cfg)).await;
+            let cfg = trash_boot_cfg.clone();
+            let _ = tokio::task::spawn_blocking(move || crate::trash::auto_clean(&cfg)).await;
+            // v1.0.0：GET 不再触发清理后，长驻进程需每日兜底。
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
+                let cfg = trash_boot_cfg.clone();
+                let _ = tokio::task::spawn_blocking(move || crate::trash::auto_clean(&cfg)).await;
+            }
         });
     }
     Router::new()
@@ -581,6 +593,7 @@ fn build_router(
         .route("/api/tracks/reveal", post(track_reveal_handler))
         // v0.25.0 歌曲回收站
         .route("/api/trash", get(trash_list_handler))
+        .route("/api/trash/auto-clean", post(trash_auto_clean_handler))
         .route("/api/trash/restore", post(trash_restore_handler))
         .route("/api/trash/delete-forever", post(trash_delete_forever_handler))
         .route("/api/trash/empty", post(trash_empty_handler))
@@ -1098,7 +1111,8 @@ async fn eq_analysis_reanalyze_track_handler(
     if jobs.is_empty() {
         return axum::Json(serde_json::json!({ "ok": false, "reason": "no_job" })).into_response();
     }
-    st.eq_analysis.enqueue(jobs, true);
+    // v1.0.0：强制重建——目标曲正在分析时也入队重跑（普通补算仍保留 current 跳过）。
+    st.eq_analysis.enqueue_force(jobs);
     crate::log::event(&cfg, "eq-feature", &format!("reanalyze track {} requested", body.local_id));
     axum::Json(serde_json::json!({ "ok": true, "status": st.eq_analysis.status() })).into_response()
 }
@@ -1374,6 +1388,7 @@ async fn playlist_import_handler(
 
 /// 原生文件对话框选择导入源（rfd）；关闭后恢复主窗口焦点，避免历史「对话框抢焦点」问题。
 async fn pick_playlist_file_handler(State(st): State<AppState>) -> Response {
+    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
     let init_dir = st.cfg.lock().unwrap().paths.download_root.clone();
     let resp = match blocking(move || {
         rfd::FileDialog::new()
@@ -1645,19 +1660,8 @@ async fn track_delete_handler(
 
 /// 列出回收站条目。若自动清理开关开启，先清理超过 30 天的条目（返回 cleaned 数供前端按结果弹 toast）。
 async fn trash_list_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.lock().unwrap().clone();
-    let auto = st.cfg.lock().unwrap().ui.trash_auto_clean;
-    let cleaned = if auto {
-        match blocking(move || crate::trash::auto_clean(&cfg)).await {
-            Ok(n) => n,
-            Err(e) => {
-                eprintln!("[trash] 自动清理失败：{}", e);
-                0
-            }
-        }
-    } else {
-        0
-    };
+    // v1.0.0：GET 改为纯读——清理迁到 POST /api/trash/auto-clean + 启动/每日定时。
+    // cleaned 字段保留恒 0，兼容旧前端读取；新前端从 POST 拿结果弹 toast。
     let entries = crate::trash::list(&st.cfg.lock().unwrap());
     let items: Vec<serde_json::Value> = entries
         .iter()
@@ -1666,9 +1670,25 @@ async fn trash_list_handler(State(st): State<AppState>) -> Response {
     axum::Json(serde_json::json!({
         "ok": true,
         "entries": items,
-        "cleaned": cleaned,
+        "cleaned": 0,
     }))
     .into_response()
+}
+
+/// v1.0.0：显式触发 30 天自动清理（GET 纯读后唯一的前端触发点）。
+async fn trash_auto_clean_handler(State(st): State<AppState>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    if !cfg.ui.trash_auto_clean {
+        return axum::Json(serde_json::json!({ "ok": true, "cleaned": 0 })).into_response();
+    }
+    let cleaned = match blocking(move || crate::trash::auto_clean(&cfg)).await {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("[trash] 自动清理失败：{}", e);
+            0
+        }
+    };
+    axum::Json(serde_json::json!({ "ok": true, "cleaned": cleaned })).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -2212,6 +2232,7 @@ async fn ncm_tool_handler(
 
 /// 原生文件选择：选 NCM 工具（.exe），返回绝对路径供前端再决定是否复制。
 async fn pick_ncm_tool_handler(State(st): State<AppState>) -> Response {
+    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
     let init_dir: PathBuf = st
         .config_path
         .lock()
@@ -2454,6 +2475,7 @@ async fn plugin_install_handler(
     State(st): State<AppState>,
     body: Option<axum::Json<PluginInstallRequest>>,
 ) -> Response {
+    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
     let id = body.map(|axum::Json(b)| b.id).unwrap_or_else(default_plugin_id);
     let Some(spec) = find_plugin(&id) else {
         return err_json("未知插件");
@@ -2528,7 +2550,9 @@ async fn ncm_organize_handler(
     let conn = st.conn.clone();
     let paths = body.paths.clone();
     let tracker = st.import_progress.clone();
-    tracker.start("散落 .ncm 整理");
+    if !tracker.try_start("散落 .ncm 整理", "panel") {
+        return err_json("已有导入或整理任务在进行中");
+    }
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
@@ -2639,7 +2663,9 @@ async fn reorganize_handler(
     let cp_arc = st.config_path.clone();
     let scheme_inner = scheme.clone();
     let tracker = st.import_progress.clone();
-    tracker.start("曲库重组（扫描中）");
+    if !tracker.try_start("曲库重组（扫描中）", "panel") {
+        return err_json("已有导入或整理任务在进行中");
+    }
     let t = tracker.clone();
 
     match blocking(move || -> Result<serde_json::Value> {
@@ -2825,6 +2851,7 @@ fn rollback_reorg(conn: &Connection, mapping: &[ReorgMove]) -> usize {
 }
 
 async fn pick_library_directory_handler(State(st): State<AppState>) -> Response {
+    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
     let current_dir = st.cfg.lock().unwrap().paths.download_root.clone();
     let resp = match blocking(move || {
         rfd::FileDialog::new()
@@ -3375,6 +3402,7 @@ async fn window_prefs_post_handler(
 
 /// 通用文件夹选择：弹出原生目录选择对话框，返回绝对路径（导入源/曲库目录等复用）。
 async fn pick_folder_handler(State(st): State<AppState>) -> Response {
+    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
     let current_dir = st.cfg.lock().unwrap().paths.download_root.clone();
     let resp = match blocking(move || {
         rfd::FileDialog::new()
@@ -3529,7 +3557,9 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
     let tracker = st.import_progress.clone();
-    tracker.start("本地网易云曲库");
+    if !tracker.try_start("本地网易云曲库", "panel") {
+        return err_json("已有导入或整理任务在进行中");
+    }
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
@@ -3951,7 +3981,9 @@ async fn sources_import_handler(
     };
     let conn = st.conn.clone();
     let tracker = st.import_progress.clone();
-    tracker.start(&format!("来源 {}", s.name));
+    if !tracker.try_start(&format!("来源 {}", s.name), "panel") {
+        return err_json("已有导入或整理任务在进行中");
+    }
     let t = tracker.clone();
     let path = PathBuf::from(&s.path);
     let is_netease = s.is_netease;
@@ -4137,7 +4169,9 @@ async fn import_handler(
     }
     let tracker = st.import_progress.clone();
     let label = format!("文件夹 {}", fname_of_path(&src));
-    tracker.start(&label);
+    if !tracker.try_start(&label, "panel") {
+        return err_json("已有导入或整理任务在进行中");
+    }
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
@@ -4197,7 +4231,9 @@ async fn import_files_handler(
     let sid_for_import = source_id.clone();
     let ncm_ready = cfg.ncm.tool_ready();
     let label = format!("拖入 {} 个文件", paths.len());
-    tracker.start(&label);
+    if !tracker.try_start(&label, "panel") {
+        return err_json("已有导入或整理任务在进行中");
+    }
     let t = tracker.clone();
     let paths_for_task = paths.clone();
     let res = blocking(move || {

@@ -10,9 +10,10 @@ const audio = $('audio');
 window.kqkCommand = function (cmd) {
   switch (cmd) {
     case 'toggle-play':
+      // v1.0.0：play 入链（捕获代次+src）；pause 不入链、同步生效并作废旧 play。
       if (!audio.src) { if (state.playback.queue.length) playCurrent(); }
-      else if (audio.paused) { audio.play().catch(() => {}); $('btn-play').textContent = '⏸'; }
-      else { audio.pause(); $('btn-play').textContent = '▶'; }
+      else if (audio.paused) { enqueuePlay(); $('btn-play').textContent = '⏸'; }
+      else { cancelPendingPlay(); $('btn-play').textContent = '▶'; }
       break;
     case 'prev': stepQueue(-1, false); break;
     case 'next': stepQueue(1, false); break;
@@ -1153,8 +1154,12 @@ function setHintOk(msg, ms = 5000) { setHint(msg, { autoHideMs: ms }); }
 $('hint-close').addEventListener('click', hideHint);
 
 // ---------- 状态与界面 ----------
+// v1.0.0：配置快照整盘丢弃——旧响应不得回滚用户刚改的列宽/音量/开关/阈值。
+let statusReq = 0;
 async function refreshStatus(prefetchedTracks) {
+  const seq = ++statusReq;
   const { data } = await api('/api/status');
+  if (seq !== statusReq) return;
   if (bootPerf && !bootPerf.statusMs) bootPerf.statusMs = performance.now() - bootT0;
   if (data) {
     state.library_configured = !!data.library_configured;
@@ -1168,6 +1173,7 @@ async function refreshStatus(prefetchedTracks) {
     state.ncm_tool = data.ncm_tool || '';
     state.pendingDuplicates = Number(data.pending_duplicates) || 0;
     state.duplicatesDir = data.pending_duplicates_dir || '';
+    dupBadgeReq += 1; // v1.0.0：让在途的轻量角标刷新作废，避免旧值回写
     updateDupBadge(state.pendingDuplicates);
     // 配置文件版本状态（生成版本 / 最低兼容版本 / 兼容判定 / 冲突原因）。
     state.config_version = data.config_version || '';
@@ -1656,8 +1662,12 @@ function setUnavailableFilter(on) {
 // ---------- #31/#32：「喜爱」独立智能列表（第 5 个一级视图）----------
 // 实时从 /api/favorites 推导收藏集合（绝不写 playlists 表）。boot / 切到本视图时取权威值，
 // 之后由 toggleFavorite() 增量维护；播放队列是 local_id[] 快照、生成后不读 DOM。
+// v1.0.0：收藏权威集合守卫——失败分支同样产副作用，故守卫紧贴 await 一并覆盖。
+let favoritesReq = 0;
 async function loadFavorites(render) {
+  const seq = ++favoritesReq;
   const { ok, data } = await api('/api/favorites');
+  if (seq !== favoritesReq) return false;
   // 后端暂不可用时保留上一次缓存，避免侧栏计数 / 整组播放被误清零；
   // 但仍按当前缓存重绘，绝不把「全部曲库」的行残留在收藏视图里。
   if (!ok || !data || !Array.isArray(data.tracks)) {
@@ -1669,6 +1679,7 @@ async function loadFavorites(render) {
   state.favoriteCount = state.favoriteTracks.length;
   syncFavoriteCount();
   if (render) renderTracks();
+  return true;
 }
 
 function syncFavoriteCount() {
@@ -3468,17 +3479,29 @@ async function applyTrackRefresh(id, t) {
     if (state.nowViewOpen) syncNowViewMeta();
     updateMediaSessionMetadata();
   }
-  // ⑤ 若正在歌手/专辑分组页，重新拉分组，避免老分组名残留 / 归属过期。
-  if (state.activeTab === 'albums') loadAlbums();
-  else if (state.activeTab === 'artists') loadArtists();
+  // ⑤ v1.0.0：只有被刷新的曲仍是当前曲才重拉分组，避免 A 的过期刷新触发 B 的分组请求。
+  if (state.playback && state.playback.queue[state.playback.index] === nid) {
+    if (state.activeTab === 'albums') loadAlbums();
+    else if (state.activeTab === 'artists') loadArtists();
+  }
 }
 
+// v1.0.0：按 id 在途去重——同曲不重复 POST；切歌后新 id 覆盖旧在途标记，切回同曲可再刷。
+let refreshTrackReq = 0;
+let inFlightRefreshId = null;
 async function maybeRefreshTrackOnPlay(id) {
   if (!Number(id)) return;
+  const seq = ++refreshTrackReq;
+  if (inFlightRefreshId === id) return;
+  inFlightRefreshId = id;
   try {
     const { ok, data } = await api('/api/tracks/' + Number(id) + '/refresh', { method: 'POST' });
-    if (ok && data && data.changed && data.track) await applyTrackRefresh(id, data.track);
+    // 响应归属校验：只接受返回的确实是本次 id；字段更新按 nid 幂等，分组重拉另判当前曲。
+    if (ok && data && data.changed && data.track && Number(data.track.local_id) === Number(id)) {
+      await applyTrackRefresh(id, data.track);
+    }
   } catch (_) { /* 离线 / 后端忙：静默，不影响播放 */ }
+  finally { if (inFlightRefreshId === id) inFlightRefreshId = null; }
 }
 
 function playCurrent() {
@@ -3502,12 +3525,8 @@ function playCurrent() {
     audio.src = wantSrc;
     pendingResumeMs = 0;
   }
-  // v0.25.6：play 请求串行化——快速混合点击会让多次 playCurrent 重叠，后一次 play()
-  // 打断前一次抛 AbortError（被吞）导致「显示播放但无声」。挂到串行链，等上一个落定再播。
-  playPromise = (playPromise || Promise.resolve())
-    .catch(() => {})
-    .then(() => audio.play())
-    .catch(() => {});
+  // v1.0.0：统一入链——捕获 src + 代次，执行前校验，避免过期 play 误播新曲。
+  enqueuePlay();
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''), id);
   // v0.17.7：按钮 ⏸/▶ 由 audio 的 play/pause/error 事件驱动（真实状态），
   // 歌词延迟到 playing 事件才拉（失效文件不发无效歌词请求）。
@@ -3525,8 +3544,8 @@ function stepQueue(delta, auto) {
   if (!pb.queue.length) { setHint('当前没有播放列表'); return; }
   // v0.18.8：单曲循环只在自动播完时重播当前曲，手动切歌仍正常推进。
   if (auto && pb.mode === 'loop-one') {
-    audio.currentTime = 0;
-    audio.play().catch(() => {});
+    // v1.0.0：设位置与播放在链内对同一 src 原子生效，过期 ended 不误播新曲。
+    enqueuePlayAction(() => { audio.currentTime = 0; return audio.play(); });
     return;
   }
   let next = pb.index + delta;
@@ -3627,7 +3646,7 @@ function enqueueNext(id, view) {
 
 function clearQueue() {
   const mode = state.playback.mode;
-  audio.pause();
+  cancelPendingPlay();
   audio.removeAttribute('src');
   audio.load();
   state.playback = freshPlayback();
@@ -3688,6 +3707,25 @@ let playstateTimer = null;
 let pendingResumeMs = 0;
 // v0.25.6：audio.play() 串行链，防止快速切歌时多次 play 重叠抛 AbortError。
 let playPromise = null;
+// v1.0.0：播放请求代次 + src 归属校验。所有 play 入口统一入链：
+// 入链时捕获 gen 与 src，链内执行前校验，避免排队中的 play 在 src 已切换后误播新曲或从旧位置起播。
+// pause 不入链（audio.pause() 本身同步），只递增 gen 作废旧 play，消除「点暂停却先响一声」。
+let playGen = 0;
+// v1.0.0：库代次——boot 的 playstate 恢复与切库竞态时，旧库快照不得覆盖新库播放态。
+let playstateEpoch = 0;
+function enqueuePlayAction(action) {
+  const gen = ++playGen;
+  const wantSrc = audio.src;
+  playPromise = (playPromise || Promise.resolve())
+    .catch(() => {})
+    .then(() => {
+      if (gen !== playGen || audio.src !== wantSrc) return;
+      return action();
+    })
+    .catch(() => {});
+}
+function enqueuePlay() { enqueuePlayAction(() => audio.play()); }
+function cancelPendingPlay() { playGen += 1; audio.pause(); }
 // v0.21.12：顶部细线拖动中，timeupdate 暂停写进度，避免覆盖预览位置。
 let progressDragging = false;
 function savePlaystate() {
@@ -3720,7 +3758,9 @@ function savePlaystate() {
 // 启动恢复：队列与位置读回，但**不自动开始播放**（避免重启即出声）。
 // 失效 id 由后端校验并丢弃整份队列（返回 state:null）。
 async function restorePlaystate(opts = {}) {
+  const epoch = playstateEpoch;
   const { data } = await api('/api/playstate');
+  if (epoch !== playstateEpoch) return; // v1.0.0：切库后旧库的慢响应整份作废
   const s = data && data.state;
   if (!s || !Array.isArray(s.queue) || !s.queue.length) return;
   const pb = freshPlayback();
@@ -3769,6 +3809,13 @@ let dialogResolve = null;
 let dialogCancelValue = null;
 function showDialog(opts) {
   return new Promise((resolve) => {
+    // v1.0.0：覆盖式语义不变，但先把旧 Promise 按取消 settle，避免其 await 永久悬挂。
+    if (dialogResolve) {
+      const old = dialogResolve;
+      const cancelVal = dialogCancelValue;
+      dialogResolve = null;
+      old(cancelVal);
+    }
     dialogResolve = resolve;
     dialogCancelValue = Object.prototype.hasOwnProperty.call(opts, 'cancelValue') ? opts.cancelValue : null;
     $('pl-dialog-title').textContent = opts.title || '';
@@ -4057,16 +4104,27 @@ function renderTrash(entries) {
   }).join('');
 }
 
+// v1.0.0：回收站列表/角标各自守卫，旧响应不覆盖新删除结果。
+let trashReq = 0;
+let trashBadgeReq = 0;
 async function loadTrash() {
+  const seq = ++trashReq;
+  // v1.0.0：30 天清理改显式 POST（GET 纯读）；toast 只认 POST 的 cleaned。
+  const clean = await api('/api/trash/auto-clean', { method: 'POST' }).catch(() => ({ data: null }));
   const r = await api('/api/trash').catch(() => ({ data: null }));
+  if (seq !== trashReq) return;
   const d = r.data || {};
-  if (d.cleaned > 0) trashToast('已自动清理 ' + d.cleaned + ' 首超过 30 天的歌曲');
+  if (clean && clean.data && clean.data.cleaned > 0) {
+    trashToast('已自动清理 ' + clean.data.cleaned + ' 首超过 30 天的歌曲');
+  }
   renderTrash(d.entries || []);
   refreshTrashBadge();
 }
 
 async function refreshTrashBadge() {
+  const seq = ++trashBadgeReq;
   const r = await api('/api/trash').catch(() => ({ data: null }));
+  if (seq !== trashBadgeReq) return;
   const n = (r.data && r.data.entries) ? r.data.entries.length : 0;
   const badge = $('trash-badge');
   if (badge) { badge.textContent = String(n); badge.hidden = n === 0; }
@@ -4184,7 +4242,7 @@ function dropFromPlaybackQueue(id) {
   if (curId !== pb.queue[pb.index]) {
     if (wasPlaying) playCurrent();
     else {
-      audio.pause(); audio.removeAttribute('src');
+      cancelPendingPlay(); audio.removeAttribute('src');
       $('btn-play').textContent = '▶';
       renderQueueUI(); savePlaystate();
     }
@@ -4507,12 +4565,12 @@ $('btn-play').addEventListener('click', () => {
     if (state.playback.queue.length) { playCurrent(); return; }
     return;
   }
-  // v0.25.6：toggle 也挂到 play 串行链，保证「暂停」排在可能排队的 play 之后执行，不被反转。
+  // v1.0.0：play 入链；pause 不入链——同步生效并作废旧 play，避免「点暂停却先响一声」。
   if (audio.paused) {
-    playPromise = (playPromise || Promise.resolve()).catch(() => {}).then(() => audio.play()).catch(() => {});
+    enqueuePlay();
     $('btn-play').textContent = '⏸';
   } else {
-    playPromise = (playPromise || Promise.resolve()).catch(() => {}).then(() => audio.pause());
+    cancelPendingPlay();
     $('btn-play').textContent = '▶';
   }
 });
@@ -4551,18 +4609,23 @@ audio.addEventListener('ended', () => { stepQueue(1, true); });
 audio.addEventListener('pause', () => { savePlaystate(); });
 // 文件失效 / 无法解码：标记不可访问 + 从队列剔除 + 跳过该 id（FR-18 / v0.17.7）。
 let errorSkips = 0;
+let errorSeq = 0;
 audio.addEventListener('error', async () => {
   // 无头断言环境里 /api/audio 不可达，禁用自动跳过以免队列被连续推进（仅供测试置位）。
   if (window.__KQK_DISABLE_AUDIO_ERROR_SKIP__) return;
   const pb = state.playback;
   if (!audio.src || !pb.queue.length) return;
   const failedId = pb.queue[pb.index];
+  // v1.0.0：错误事件不带 src 身份——快照 src + 序号，await 期间换曲则整段作废。
+  const errorSrc = audio.src;
+  const seq = ++errorSeq;
   errorSkips += 1;
 
   // v0.17.7：后端单点复核并打标（口径：metadata 成功且非空）；随后从队列剔除，
   // 避免前后切歌又撞上同一个失效 id。verify 失败（网络抖动）也照常剔除，不影响播放。
   if (failedId != null) {
     try { await api('/api/tracks/' + failedId + '/verify', { method: 'POST' }); } catch (_) {}
+    if (seq !== errorSeq || audio.src !== errorSrc || pb.queue[pb.index] !== failedId) return;
     const pos = pb.queue.indexOf(Number(failedId));
     if (pos >= 0) {
       pb.queue.splice(pos, 1);
@@ -4687,8 +4750,12 @@ if (playerEl) {
     }
     const r = playerEl.getBoundingClientRect();
     if (audio.duration) {
-      audio.currentTime = ratioAt(e, r) * audio.duration;
-      audio.play().catch(() => {});
+      // v1.0.0：设位置与播放对同一 src 原子生效（切歌/清队列期间不误播、不跳错位置）。
+      const ratio = ratioAt(e, r);
+      enqueuePlayAction(() => {
+        if (Number.isFinite(audio.duration) && audio.duration > 0) audio.currentTime = ratio * audio.duration;
+        return audio.play();
+      });
     }
     if (progressTip) progressTip.hidden = true;
   };
@@ -4748,7 +4815,7 @@ function setupMediaSession() {
     pause: () => window.kqkCommand('toggle-play'),
     previoustrack: () => window.kqkCommand('prev'),
     nexttrack: () => window.kqkCommand('next'),
-    stop: () => { audio.pause(); },
+    stop: () => { cancelPendingPlay(); },
     // v0.24.15：补齐快进/快退多媒体键，复用既有 seek（±10s，明确的媒体语义，与视图前进后退无关）。
     seekbackward: () => { if (audio.src && isFinite(audio.duration)) audio.currentTime = Math.max(0, (audio.currentTime || 0) - 10); },
     seekforward: () => { if (audio.src && isFinite(audio.duration)) audio.currentTime = Math.min(audio.duration, (audio.currentTime || 0) + 10); },
@@ -4857,8 +4924,12 @@ function updateDupBadge(n) {
 
 /** 轻量刷新：只读 /api/status 的角标字段，不重置外观 / 列表 / 选中态。
  *  boot scan 在后台跑，启动瞬间的 status 可能还没登记完，故定时补拉。 */
+// v1.0.0：与 refreshStatus 共用角标代次；过期时只丢弃角标数据，状态文字仍照常刷新。
+let dupBadgeReq = 0;
 async function refreshDuplicateBadge() {
+  const seq = ++dupBadgeReq;
   const { data } = await api('/api/status');
+  if (seq !== dupBadgeReq) { updateChrome(); return; }
   if (data) {
     state.duplicatesDir = data.pending_duplicates_dir || state.duplicatesDir;
     updateDupBadge(data.pending_duplicates);
@@ -4934,9 +5005,12 @@ function renderDuplicateGroups(list, box = $('dup-groups')) {
 }
 
 let dupPreviewBtn = null;
+// v1.0.0：试听序号——A→B 快速切换时，A 被 abort 的 catch 不得清掉 B 的按钮跟踪。
+let dupPreviewSeq = 0;
 function previewDuplicate(url, btn) {
   const a = $('dup-preview-audio');
   if (!a) return;
+  const seq = ++dupPreviewSeq;
   if (dupPreviewBtn && dupPreviewBtn !== btn) dupPreviewBtn.textContent = '▶ 试听';
   if (!a.paused && a.dataset.url === url) {
     a.pause();
@@ -4950,12 +5024,17 @@ function previewDuplicate(url, btn) {
   btn.textContent = '⏸ 停止试听';
   const played = a.play();
   if (played && typeof played.catch === 'function') {
-    played.catch(() => { btn.textContent = '▶ 试听'; dupPreviewBtn = null; });
+    played.catch(() => {
+      if (seq !== dupPreviewSeq || a.dataset.url !== url) return;
+      btn.textContent = '▶ 试听';
+      dupPreviewBtn = null;
+    });
   }
 }
 
 function stopDuplicatePreview() {
   const a = $('dup-preview-audio');
+  dupPreviewSeq += 1;
   if (a) { a.pause(); a.removeAttribute('src'); a.load(); delete a.dataset.url; }
   if (dupPreviewBtn) dupPreviewBtn.textContent = '▶ 试听';
   dupPreviewBtn = null;
@@ -5063,6 +5142,7 @@ function bindDuplicateGroups(box) {
 bindDuplicateGroups($('dup-groups'));
 bindDuplicateGroups($('src-dup-groups'));
 $('dup-preview-audio').addEventListener('ended', () => {
+  dupPreviewSeq += 1; // v1.0.0：作废旧试听的 abort catch，避免误复位新按钮。
   if (dupPreviewBtn) dupPreviewBtn.textContent = '▶ 试听';
   dupPreviewBtn = null;
 });
@@ -5224,8 +5304,11 @@ function navigateTab(tab) {
   commitNav();
 }
 // 回放历史条目：不写栈，恢复 tab + 二级选中 + 滚动。
+// v1.0.0：回放代次——只作废过期的「最终视图修正」，同步导航副作用与 finally 收口照常。
+let navReqSeq = 0;
 async function goNavTo(idx) {
   if (idx < 0 || idx >= state.navHistory.length || idx === state.navIndex) return;
+  const seq = ++navReqSeq;
   const target = state.navHistory[idx];
   state.navIndex = idx;
   state.navReplaying = true;
@@ -5239,6 +5322,7 @@ async function goNavTo(idx) {
       else if (target.tab === 'playlists' && /^\d+$/.test(target.key)) await selectPlaylist(Number(target.key));
       else if (target.tab === 'sources') await loadSourceTracks(target.key);
     }
+    if (seq !== navReqSeq) return; // v1.0.0：过期回放不写最终视图修正（finally 仍统一收口）
     // v0.23.4：selectAlbum 回放会强制进入详情，须按快照纠正墙/详情态；
     // 离开专辑 Tab 时一并清掉，避免下次切回仍停在详情。
     const albPane = $('albums-pane');
@@ -5921,8 +6005,11 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
 }
 
 // ---------- 专辑 ----------
+let albumsReq = 0;
 async function loadAlbums() {
+  const seq = ++albumsReq;
   const { data } = await api('/api/albums');
+  if (seq !== albumsReq) return;
   state.albums = (data && data.albums) || [];
   renderAlbums();
 }
@@ -6042,8 +6129,11 @@ async function loadAlbumTracks(name) {
 }
 
 // ---------- 歌手 ----------
+let artistsReq = 0;
 async function loadArtists() {
+  const seq = ++artistsReq;
   const { data } = await api('/api/artists');
+  if (seq !== artistsReq) return;
   state.artists = (data && data.artists) || [];
   renderArtists();
 }
@@ -6604,7 +6694,8 @@ async function browseLibraryDirectory() {
  */
 async function resetLibraryScopedState() {
   // 停旧库音频，队列与选中态归零，避免 local_id 撞号时显示成新库的另一首歌。
-  audio.pause();
+  playstateEpoch += 1; // v1.0.0：作废旧库在途的 playstate 恢复
+  cancelPendingPlay();
   audio.removeAttribute('src');
   state.playback = freshPlayback();
   state.current = null;
@@ -7151,15 +7242,22 @@ async function updateAllEnabledSources() {
 // ==========================================================================
 // v0.12.7 rail 曲源页：二级按 source.id 分组，三级复用 renderBrowseTracks()
 // ==========================================================================
+// v1.0.0：曲源分组序号（与 plReq/albumReq/artistReq 同构），嵌套 await 后二次校验。
+let sourceGroupsReq = 0;
 async function loadSourceGroups() {
+  const seq = ++sourceGroupsReq;
   const { data } = await api('/api/sources/groups');
+  if (seq !== sourceGroupsReq) return;
   if (!data || !data.ok) return;
   state.sourceGroups = data.groups || [];
   state.unspecifiedSourceId = data.unspecified_id || 'local_scan';
   const cur = state.currentSource && state.currentSource.id;
   if (cur && !state.sourceGroups.some((g) => g.id === cur)) state.currentSource = null;
   renderSourceGroups();
-  if (state.currentSource) await loadSourceTracks(state.currentSource.id);
+  if (state.currentSource) {
+    await loadSourceTracks(state.currentSource.id);
+    if (seq !== sourceGroupsReq) return; // 嵌套 await 期间又来新分组快照，旧的不再收口
+  }
 }
 
 function renderSourceGroups() {
@@ -7172,9 +7270,14 @@ function renderSourceGroups() {
   renderGroupList('sv-list', items, '暂无曲源', 'id', state.currentSource && state.currentSource.id);
 }
 
+// v1.0.0：只 guarding 真正发 GET 的分支——skipLoad 不参与序号竞争，否则会作废在途 load
+// 却不加载曲目，让 state.sourceTracks 停在旧分组。
+let sourceTracksReq = 0;
 async function loadSourceTracks(id, skipLoad) {
   if (!skipLoad) {
+    const seq = ++sourceTracksReq;
     const { data } = await api('/api/sources/tracks?id=' + encodeURIComponent(id));
+    if (seq !== sourceTracksReq) return;
     state.sourceTracks = (data && data.tracks) || [];
   }
   state.currentSource = (state.sourceGroups || []).find((g) => g.id === id)
@@ -7957,9 +8060,13 @@ function renderPluginsPage(opts) {
 }
 
 /** 重取插件列表。v0.21.30：先显示「检测中…」，有结果后再落到真实列表 / 空状态。 */
+// v1.0.0：loading 是意图标记，每次都显示；只 guarding 数据写入，过期仍返回稳定值。
+let pluginReq = 0;
 async function refreshPluginsPage() {
   renderPluginsPage({ loading: true });
+  const seq = ++pluginReq;
   const { data } = await api('/api/plugins');
+  if (seq !== pluginReq) return Array.isArray(state.plugins) && state.plugins.length > 0;
   if (!data || !data.ok) { renderPluginsPage(); return false; }
   state.plugins = data.plugins || [];
   renderPluginsPage();

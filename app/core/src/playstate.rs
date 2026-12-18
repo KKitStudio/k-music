@@ -11,9 +11,16 @@ use crate::config::Config;
 use anyhow::bail;
 use rusqlite::{Connection, params};
 use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 const FILE_NAME: &str = "playstate.json";
+// v1.0.0：播放态写串行化 + 唯一 tmp——快速切歌/暂停时多个 POST 不得争用同一 .tmp 互踩。
+static WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+fn write_lock() -> &'static Mutex<()> { WRITE_LOCK.get_or_init(|| Mutex::new(())) }
 /// 队列最大长度（v0.21.31 起 auto_playlist_count 上限 999，仍被 5000 覆盖；有名列表全量可能更长）。
 const MAX_QUEUE_LEN: usize = 5000;
 
@@ -59,16 +66,26 @@ fn save_to(path: &Path, conn: &Connection, state: &Value) -> Result<()> {
     if !validate(conn, state) {
         bail!("播放状态无效（队列为空、id 失效或 index 越界）");
     }
+    let _guard = write_lock().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(state)?)?;
-    std::fs::rename(&tmp, path)?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), seq));
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(serde_json::to_string_pretty(state)?.as_bytes())?;
+        f.sync_all()?;
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
 fn load_from(path: &Path, conn: &Connection) -> Option<Value> {
+    let _guard = write_lock().lock().unwrap_or_else(|e| e.into_inner());
     let text = std::fs::read_to_string(path).ok()?;
     let state: Value = serde_json::from_str(&text).ok()?;
     if !validate(conn, &state) {
@@ -89,6 +106,7 @@ pub fn load(cfg: &Config, conn: &Connection) -> Option<Value> {
 
 /// 清空播放状态（用户点「清空队列」或队列被丢弃时）。
 pub fn clear(cfg: &Config) -> Result<()> {
+    let _guard = write_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path = state_path(cfg);
     if path.exists() {
         std::fs::remove_file(path)?;

@@ -196,14 +196,18 @@ impl ProgressTracker {
         }
     }
 
-    /// 开始一次导入：重置计数并置 `running=true`，同时清掉上一次的停止/暂停请求。
-    /// 手动入口默认展开面板（`panel`）。
-    pub fn start(&self, source: &str) {
-        self.start_with_mode(source, "panel");
+    /// v1.0.0：原子占用——先在 inner 锁内判 running，抢不到则**不碰** cancel/pause/inner/seq，
+    /// 避免被拒的第二个请求清掉在途任务的取消状态与序号游标。返回是否抢到。
+    pub fn try_start(&self, source: &str, ui_mode: &str) -> bool {
+        {
+            let g = self.inner.lock().unwrap();
+            if g.running { return false; }
+        }
+        self.force_start(source, ui_mode);
+        true
     }
 
-    /// v0.18.11：与 `start` 相同，但显式指定 UI 模式。启动自动更新传 `pill`。
-    pub fn start_with_mode(&self, source: &str, ui_mode: &str) {
+    fn force_start(&self, source: &str, ui_mode: &str) {
         self.cancel.store(false, Ordering::Relaxed);
         self.pause.store(false, Ordering::Relaxed);
         {
@@ -217,6 +221,17 @@ impl ProgressTracker {
         }
         *self.seq.lock().unwrap() = 0;
         self.emit();
+    }
+
+    /// 开始一次导入：重置计数并置 `running=true`，同时清掉上一次的停止/暂停请求。
+    /// 手动入口默认展开面板（`panel`）。CLI/测试用；GUI 入口一律 try_start 并处理拒绝。
+    pub fn start(&self, source: &str) {
+        self.force_start(source, "panel");
+    }
+
+    /// v0.18.11：与 `start` 相同，但显式指定 UI 模式。启动自动更新传 `pill`。
+    pub fn start_with_mode(&self, source: &str, ui_mode: &str) {
+        self.force_start(source, ui_mode);
     }
 
     /// 更新任务来源文案：重组等长任务用它切换「扫描 / 移动 / 清理 / 回滚」阶段显示。

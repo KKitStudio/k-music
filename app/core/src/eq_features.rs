@@ -129,11 +129,21 @@ pub struct EqAnalysisQueue {
 impl EqAnalysisQueue {
     /// 入队：普通枚举只追加；priority 把已排队的同身份移到队首，正在分析的跳过。
     pub fn enqueue(&self, jobs: Vec<EqAnalysisJob>, priority: bool) {
+        self.enqueue_inner(jobs, priority, false);
+    }
+
+    /// v1.0.0：强制重建专用——允许与 current_identity 相同的 job 入队并置队首。
+    /// 普通补算仍走 enqueue 保留「跳过正在分析的同身份」语义，避免重复分析当前曲。
+    pub fn enqueue_force(&self, jobs: Vec<EqAnalysisJob>) {
+        self.enqueue_inner(jobs, true, true);
+    }
+
+    fn enqueue_inner(&self, jobs: Vec<EqAnalysisJob>, priority: bool, force: bool) {
         let mut inner = self.inner.lock().unwrap();
         let mut jobs = jobs;
         if priority { jobs.reverse(); }
         for job in jobs {
-            if job.identity == inner.current_identity {
+            if !force && job.identity == inner.current_identity {
                 continue;
             }
             if let Some(pos) = inner.jobs.iter().position(|j| j.identity == job.identity) {

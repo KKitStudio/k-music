@@ -2056,7 +2056,9 @@ function isCurrentGroup(view, key) {
 }
 
 // v0.22.8：双击播放栏曲名 / 封面，在当前显示的列表里定位并高亮正在播放的歌曲；找不到则静默。
-function locateCurrentTrack() {
+// v1.0.1：scrollOnly=true 时只滚动不写选中态——供「切换视图/分组后定位」用，避免抢走
+// 用户在各视图自己的曲级选中（C6/C8/C10 语义）；切歌（playCurrent）走默认完整语义。
+function locateCurrentTrack(scrollOnly) {
   const pb = state.playback || {};
   const id = Number((pb.queue || [])[pb.index]) || Number(state.current && state.current.local_id);
   if (!id) return;
@@ -2064,8 +2066,10 @@ function locateCurrentTrack() {
   if (!box) return;
   const tr = box.querySelector('tr[data-id="' + id + '"]');
   if (!tr) return;
-  const t = sourceTracks(state.activeTab).find((x) => Number(x.local_id) === id);
-  if (t) selectTrack(t, tr);
+  if (!scrollOnly) {
+    const t = sourceTracks(state.activeTab).find((x) => Number(x.local_id) === id);
+    if (t) selectTrack(t, tr);
+  }
   let sc = tr.parentElement;
   while (sc && sc !== document.body && sc !== document.documentElement) {
     const ov = window.getComputedStyle(sc).overflowY;
@@ -3524,6 +3528,10 @@ function playCurrent() {
   if (audio.src !== new URL(wantSrc, location.href).href) {
     audio.src = wantSrc;
     pendingResumeMs = 0;
+    // v1.0.1：真正切歌（手动 / 自动播完 / 队列点击 / 删曲补播）后，把当前播放曲
+    // 滚动定位到当前视图列表并高亮；当前列表不含该曲时 locateCurrentTrack 静默跳过。
+    // src 未变（启动恢复首帧 / 暂停继续 / 同曲重播）不触发；回放期由 goNavTo 的滚动快照接管。
+    if (!state.navReplaying) locateCurrentTrack();
   }
   // v1.0.0：统一入链——捕获 src + 代次，执行前校验，避免过期 play 误播新曲。
   enqueuePlay();
@@ -5425,28 +5433,35 @@ function switchTab(tab) {
   // v0.25.7：同 Tab 重复单击跳过数据 GET + render（v0.25.8 起连 pane 入场动画也跳过）；
   // 跨 Tab 仍按原口径取权威列表。搜索/筛选/扫描/导入/错误重试都走各自的显式 loadTracks，不经过这里。
   // 切到对应面板时载入列表。
+  // v1.0.1：收集本视图的加载 Promise，就绪后把当前播放曲滚动定位到该列表（不在列表内静默跳过）。
+  const locateTasks = [];
   if (!sameTab && tab === 'playlists') {
-    loadPlaylists();
-    if (state.currentPlaylist) loadPlaylistTracks(state.currentPlaylist.id);
+    locateTasks.push(loadPlaylists());
+    if (state.currentPlaylist) locateTasks.push(loadPlaylistTracks(state.currentPlaylist.id));
   }
-  if (!sameTab && tab === 'albums') state.groupLoads.albums = loadAlbums();
-  if (!sameTab && tab === 'artists') state.groupLoads.artists = loadArtists();
+  if (!sameTab && tab === 'albums') locateTasks.push(state.groupLoads.albums = loadAlbums());
+  if (!sameTab && tab === 'artists') locateTasks.push(state.groupLoads.artists = loadArtists());
   // v0.12.7：曲源页复用「二级分组 + 三级曲目」骨架，进入时按归属重新分组。
-  if (!sameTab && tab === 'sources') loadSourceGroups();
+  if (!sameTab && tab === 'sources') locateTasks.push(loadSourceGroups());
   // v0.25.0：进入回收站加载列表（打开时按开关顺带 30 天自动清理，后端按结果返回 cleaned）。
-  if (!sameTab && tab === 'trash') loadTrash();
+  if (!sameTab && tab === 'trash') locateTasks.push(loadTrash());
   // #33：进入收藏视图先同步按当前缓存重绘，再异步取权威集合。不能只等 loadFavorites()，
   // 否则后端稍慢 / 不可用时表格会残留「全部曲库」的行（用户报告「点进去是全部音乐」）。
   if (!sameTab && tab === 'favorites') {
     renderTracks();
-    loadFavorites(true);
+    locateTasks.push(loadFavorites(true));
   }
   // #32：从收藏切回曲库必须重绘表格，否则会停留在收藏集合（空收藏时表现为空白）。
   // 仅跨 Tab 时执行；同 Tab 单击「全部」绝不碰表格 DOM。
   if (!sameTab && tab === 'library') {
     if (prevTab === 'favorites') renderTracks();
-    loadTracks($('search').value);
+    locateTasks.push(loadTracks($('search').value));
   }
+  // v1.0.1：切换后定位当前播放曲——跨 Tab 等加载完成再定位；同 Tab（无加载）直接定位。
+  // 回放期跳过（滚动位置由 goNavTo 的 navRestoreScroll 快照负责）；不在当前列表则静默。
+  if (state.navReplaying) { /* 回放不定位 */ }
+  else if (locateTasks.length) Promise.all(locateTasks).then(() => locateCurrentTrack(true));
+  else locateCurrentTrack(true);
   // v0.24.17：切一级 Tab 收浮层；回放期间跳过，由 goNavTo 的 finally 统一收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
 }
@@ -5771,6 +5786,8 @@ async function selectPlaylist(id, skipLoad) {
   state.viewSelection.playlists = null;
   // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但上面的选中/标题/清选中副作用照常执行。
   if (!skipLoad) await loadPlaylistTracks(id);
+  // v1.0.1：切换分组后定位当前播放曲（不在本列表静默）；只滚动不抢选中态；回放期由滚动快照接管。
+  if (!state.navReplaying) locateCurrentTrack(true);
   // v0.24.17：非回放下按身份判定（换详情关、同 id 刷新 sig 不变不关）；回放由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
@@ -6113,6 +6130,8 @@ async function selectAlbum(name, skipLoad) {
   state.viewSelection.albums = null;
   // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但上面的选中/album-picked/标题副作用照常执行。
   if (!skipLoad) await loadAlbumTracks(name);
+  // v1.0.1：切换分组后定位当前播放曲（不在本列表静默）；只滚动不抢选中态；回放期由滚动快照接管。
+  if (!state.navReplaying) locateCurrentTrack(true);
   // v0.24.17：换专辑（含封面墙点卡片进详情）关浮层；回放跳过由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
@@ -6166,6 +6185,8 @@ async function selectArtist(name, skipLoad) {
   state.viewSelection.artists = null;
   // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但上面的选中/标题副作用照常执行。
   if (!skipLoad) await loadArtistTracks(name);
+  // v1.0.1：切换分组后定位当前播放曲（不在本列表静默）；只滚动不抢选中态；回放期由滚动快照接管。
+  if (!state.navReplaying) locateCurrentTrack(true);
   // v0.24.17：换歌手关浮层；回放跳过由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();
@@ -7290,6 +7311,8 @@ async function loadSourceTracks(id, skipLoad) {
   // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但左侧高亮/标题/浮层/nav 副作用照常执行。
   if (!skipLoad) renderBrowseTracks('sv-content', state.sourceTracks, '该曲源暂无歌曲');
   state.viewSelection.sources = null;
+  // v1.0.1：切换分组后定位当前播放曲（不在本列表静默）；只滚动不抢选中态；回放期由滚动快照接管。
+  if (!state.navReplaying) locateCurrentTrack(true);
   // v0.24.17：换曲源分组关浮层；回放跳过由 goNavTo finally 收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
   commitNav();

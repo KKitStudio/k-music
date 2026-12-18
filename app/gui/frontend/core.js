@@ -1695,12 +1695,23 @@ async function playAllFavorites() {
   startPlayback(state.favoriteTracks[0], 'favorites', { fullGroup: true });
 }
 
-// v0.23.18：双击「全部」Tab = 当前筛选列表整组全量播放。双击前的两次 click
-// 已切回 library；这里再 await 一次权威集合，避免从其它视图双击时用到过期列表。
+// v0.23.18：双击「全部」Tab = 当前筛选列表整组全量播放。
+// v0.25.7：已在 library 且查询与列表状态一致时复用现有 state.tracks，不再 loadTracks + renderTracks；
+// 跨 Tab / 查询变化 / 仍在加载或失败仍取权威集合，避免用过期或半写入列表起播。
 async function playAllLibrary() {
   const seq = ++playReqSeq;
-  if (state.activeTab !== 'library') switchTab('library');
-  await loadTracks($('search').value);
+  const q = $('search').value || '';
+  const canReuse = state.activeTab === 'library'
+    && state.tracksQuery === q
+    && (state.trackListState === 'ready' || state.trackListState === 'empty');
+  if (!canReuse) {
+    if (state.activeTab !== 'library') switchTab('library');
+    await loadTracks(q);
+  } else {
+    // 复用路径没有网络 await：同 tick 连击会全部同步走到这里，必须在微任务让出一次，
+    // 让后续双击先 ++seq，再由序号守卫只留最后一次真正播放（无定时器、不引入可感延迟）。
+    await Promise.resolve();
+  }
   if (seq !== playReqSeq) return; // v0.25.6：过期请求作废
   if (!state.tracks.length) { setHint('当前列表没有可播放的歌曲'); return; }
   startPlayback(state.tracks[0], 'library', { fullGroup: true });
@@ -3187,7 +3198,14 @@ function startPlayback(t, view, opts) {
   pb.title = queueTitle(v, named);
   pb.index = Math.max(0, pb.queue.indexOf(Number(t.local_id)));
   state.playback = pb;
-  if (pb.mode === 'shuffle') applyShuffle();
+  if (pb.mode === 'shuffle') {
+    applyShuffle(); // 保持当前曲位置：单曲双击 / 右键播放语义不变
+    // v0.25.7：整组播放每次重新随机起播曲。applyShuffle 只重排队列、不换当前曲，
+    // 所以仅 fullGroup 入口在洗牌后随机落点；下一曲自动推进仍走 reshuffleFromStart。
+    if (opts && opts.fullGroup && pb.queue.length > 1) {
+      pb.index = Math.floor(Math.random() * pb.queue.length);
+    }
+  }
   renderQueueUI();
   playCurrent();
 }
@@ -5318,28 +5336,32 @@ function switchTab(tab) {
   // v0.21.17：主导航指示竖条跟随 active tab 滑动。
   syncMainNavIndicator();
   syncSelectionHighlight(tab);
+  // v0.25.7：同 Tab 重复单击只保留导航/高亮/面板等副作用，跳过数据 GET + render；
+  // 跨 Tab 仍按原口径取权威列表。搜索/筛选/扫描/导入/错误重试都走各自的显式 loadTracks，不经过这里。
+  const sameTab = tab === prevTab;
   // 切到对应面板时载入列表。
-  if (tab === 'playlists') {
+  if (!sameTab && tab === 'playlists') {
     loadPlaylists();
     if (state.currentPlaylist) loadPlaylistTracks(state.currentPlaylist.id);
   }
-  if (tab === 'albums') state.groupLoads.albums = loadAlbums();
-  if (tab === 'artists') state.groupLoads.artists = loadArtists();
+  if (!sameTab && tab === 'albums') state.groupLoads.albums = loadAlbums();
+  if (!sameTab && tab === 'artists') state.groupLoads.artists = loadArtists();
   // v0.12.7：曲源页复用「二级分组 + 三级曲目」骨架，进入时按归属重新分组。
-  if (tab === 'sources') loadSourceGroups();
+  if (!sameTab && tab === 'sources') loadSourceGroups();
   // v0.25.0：进入回收站加载列表（打开时按开关顺带 30 天自动清理，后端按结果返回 cleaned）。
-  if (tab === 'trash') loadTrash();
+  if (!sameTab && tab === 'trash') loadTrash();
   // #33：进入收藏视图先同步按当前缓存重绘，再异步取权威集合。不能只等 loadFavorites()，
   // 否则后端稍慢 / 不可用时表格会残留「全部曲库」的行（用户报告「点进去是全部音乐」）。
-  if (tab === 'favorites') {
+  if (!sameTab && tab === 'favorites') {
     renderTracks();
     loadFavorites(true);
   }
   // #32：从收藏切回曲库必须重绘表格，否则会停留在收藏集合（空收藏时表现为空白）。
-  if (tab === 'library' && prevTab === 'favorites') renderTracks();
-  // 删除「刷新」按钮后，切回曲库即重载列表（与切 playlists/albums 等异步 load 同构），
-  // 保证列表数据始终为权威；先 renderTracks 防空表闪烁，再 loadTracks 拉取最新。
-  if (tab === 'library') loadTracks($('search').value);
+  // 仅跨 Tab 时执行；同 Tab 单击「全部」绝不碰表格 DOM。
+  if (!sameTab && tab === 'library') {
+    if (prevTab === 'favorites') renderTracks();
+    loadTracks($('search').value);
+  }
   // v0.24.17：切一级 Tab 收浮层；回放期间跳过，由 goNavTo 的 finally 统一收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
 }

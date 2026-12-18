@@ -5583,6 +5583,8 @@ $('pl-new').addEventListener('click', async () => {
 
 // 点击左侧列表项 → 选中对应播放列表；行内图标动作先拦下，不触发选中。
 $('pl-list').addEventListener('click', (e) => {
+  // v0.25.2：双击第二下由原生 dblclick 负责播放，这里不再重复 load+render（复用 detail 连击计数）。
+  if (e.detail > 1) return;
   const actBtn = e.target.closest('.pl-row-actions [data-act]');
   if (actBtn) {
     e.stopPropagation();
@@ -5925,6 +5927,8 @@ function syncAlbumWall() {
 })();
 
 $('al-list').addEventListener('click', (e) => {
+  // v0.25.2：双击第二下不再重复 load+render，由原生 dblclick 播放。
+  if (e.detail > 1) return;
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
   selectAlbum(li.dataset.name);
@@ -5975,6 +5979,8 @@ function renderArtists() {
 }
 
 $('ar-list').addEventListener('click', (e) => {
+  // v0.25.2：双击第二下不再重复 load+render，由原生 dblclick 播放。
+  if (e.detail > 1) return;
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
   selectArtist(li.dataset.name);
@@ -7554,6 +7560,8 @@ $('src-import').addEventListener('click', () => importSource());
 $('ov-update-all').addEventListener('click', updateAllEnabledSources);
 $('sv-refresh').addEventListener('click', loadSourceGroups);
 $('sv-list').addEventListener('click', async (e) => {
+  // v0.25.2：双击第二下不再重复 load+render，由原生 dblclick 播放。
+  if (e.detail > 1) return;
   const li = e.target.closest('li[data-id]');
   if (!li || li.classList.contains('pl-empty')) return;
   await loadSourceTracks(li.dataset.id);

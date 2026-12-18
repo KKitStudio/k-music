@@ -127,6 +127,9 @@ const state = {
   navIndex: -1,
   navReplaying: false,
   groupLoads: { albums: null, artists: null },
+  // v0.25.3：左侧分组双击防抖——记录 click(1) 已启动的在途 load（{view,key,promise}|null）；
+  // dblclick 播放时复用它，避免 selectXxx 再 load+render 一次造成界面抖动。
+  lastGroupSelect: null,
   // 播放列表（本地曲库内用户自建，local_id 体系）。
   playlists: [],
   currentPlaylist: null,
@@ -5600,7 +5603,7 @@ $('pl-list').addEventListener('click', (e) => {
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
   const id = Number(li.dataset.id);
-  selectPlaylist(id);
+  state.lastGroupSelect = { view: 'playlists', key: String(id), promise: selectPlaylist(id) };
 });
 
 // 选中播放列表：高亮、更新标题、显示操作按钮、载入其曲目。
@@ -5931,7 +5934,7 @@ $('al-list').addEventListener('click', (e) => {
   if (e.detail > 1) return;
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
-  selectAlbum(li.dataset.name);
+  state.lastGroupSelect = { view: 'albums', key: li.dataset.name, promise: selectAlbum(li.dataset.name) };
 });
 
 async function selectAlbum(name) {
@@ -5983,7 +5986,7 @@ $('ar-list').addEventListener('click', (e) => {
   if (e.detail > 1) return;
   const li = e.target.closest('li');
   if (!li || li.classList.contains('pl-empty')) return;
-  selectArtist(li.dataset.name);
+  state.lastGroupSelect = { view: 'artists', key: li.dataset.name, promise: selectArtist(li.dataset.name) };
 });
 
 async function selectArtist(name) {
@@ -7564,14 +7567,15 @@ $('sv-list').addEventListener('click', async (e) => {
   if (e.detail > 1) return;
   const li = e.target.closest('li[data-id]');
   if (!li || li.classList.contains('pl-empty')) return;
-  await loadSourceTracks(li.dataset.id);
+  const p = loadSourceTracks(li.dataset.id);
+  state.lastGroupSelect = { view: 'sources', key: String(li.dataset.id), promise: p };
+  await p;
 });
 $('sv-list').addEventListener('dblclick', (e) => {
   const li = e.target.closest('li[data-id]');
   if (!li || li.classList.contains('pl-empty')) return;
-  const first = (state.sourceTracks || []).find((x) => Number(x.local_id) > 0);
-  if (first) startPlayback(first, 'sources', { fullGroup: true });
-  else setHint('该曲源暂无可播放的歌曲');
+  e.preventDefault();
+  playGroupFromList('sources', li);
 });
 // ---------- 初始化向导（首次启动 / 曲库被移除）----------
 // v0.12.0：第 3 步是通用「来源目录（可选）」；第 4 步 NCM 工具改为条件步骤，
@@ -8723,9 +8727,18 @@ function setupVolume() {
 // 双击二级列表项 → 播放该列表整组全量（T1）。单击委托会先跑两次 selectXxx，
 // 这里显式 await 最后一次，并发守卫只认最后一次请求，保证曲目加载完成后才有队列。
 // v0.23.18：抽出 playGroupByKey 供一级 Tab 双击选组复用；二级项双击行为不变。
-async function playGroupByKey(view, key) {
+async function playGroupByKey(view, key, allowReuse) {
   if (key === undefined || key === null || key === '') return;
-  if (view === 'playlists') await selectPlaylist(Number(key));
+  // v0.25.3：分组列表双击时，click(1) 已启动该 key 的 load+render。若在途记录与本次
+  // 目标一致，直接 await 它拿就绪数据，跳过 selectXxx 的重复 load+render（消除第二下刷新）。
+  // 仅在 allowReuse（来自列表 dblclick）时复用；Tab 双击 / 合成双击无前置 click 走兜底。
+  const cached = allowReuse && state.lastGroupSelect
+    && state.lastGroupSelect.view === view
+    && String(state.lastGroupSelect.key) === String(key)
+    ? state.lastGroupSelect.promise : null;
+  if (cached) {
+    await cached;
+  } else if (view === 'playlists') await selectPlaylist(Number(key));
   else if (view === 'albums') await selectAlbum(key);
   else if (view === 'artists') await selectArtist(key);
   else if (view === 'sources') await loadSourceTracks(key);
@@ -8734,8 +8747,8 @@ async function playGroupByKey(view, key) {
   startPlayback(first, view, { fullGroup: true });
 }
 async function playGroupFromList(view, li) {
-  const keyField = view === 'playlists' ? 'id' : 'name';
-  await playGroupByKey(view, li.dataset[keyField]);
+  const keyField = (view === 'playlists' || view === 'sources') ? 'id' : 'name';
+  await playGroupByKey(view, li.dataset[keyField], true);
 }
 
 // v0.23.18：一级 Tab 双击整组播放。只有 shuffle 才随机选组，其余三种模式

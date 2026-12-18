@@ -5298,6 +5298,8 @@ function switchTab(tab) {
   closeTrackContextMenu();
   if (window.hideTrackHoverCard) window.hideTrackHoverCard();
   const prevTab = state.activeTab;
+  // v0.25.8：同 Tab 重复点击跳过 pane 入场动画与数据重载；导航/高亮等副作用照常。
+  const sameTab = tab === prevTab;
   state.activeTab = tab;
   // #30：modern 皮肤 stage 顶部标题由 CSS 伪元素读取属性；classic 完全不消费。
   document.body.dataset.tab = tab;
@@ -5330,15 +5332,14 @@ function switchTab(tab) {
     : !$('artists-pane').hidden ? $('artists-pane')
     : !$('sources-view-pane').hidden ? $('sources-view-pane')
     : !$('trash-pane').hidden ? $('trash-pane') : null;
-  if (shownPane) {
+  if (!sameTab && shownPane) {
     shownPane.classList.remove('tab-pane-enter'); void shownPane.offsetWidth; shownPane.classList.add('tab-pane-enter');
   }
   // v0.21.17：主导航指示竖条跟随 active tab 滑动。
   syncMainNavIndicator();
   syncSelectionHighlight(tab);
-  // v0.25.7：同 Tab 重复单击只保留导航/高亮/面板等副作用，跳过数据 GET + render；
+  // v0.25.7：同 Tab 重复单击跳过数据 GET + render（v0.25.8 起连 pane 入场动画也跳过）；
   // 跨 Tab 仍按原口径取权威列表。搜索/筛选/扫描/导入/错误重试都走各自的显式 loadTracks，不经过这里。
-  const sameTab = tab === prevTab;
   // 切到对应面板时载入列表。
   if (!sameTab && tab === 'playlists') {
     loadPlaylists();

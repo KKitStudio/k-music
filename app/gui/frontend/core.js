@@ -1680,10 +1680,17 @@ function syncFavoriteCount() {
 
 // 整组播放：双击侧栏入口或点「播放全部」；走既有 startPlayback(fullGroup)，
 // 队列来源 = sourceTracks('favorites')，buildQueue() 算法一行不改。
+// v0.25.6：整组播放入口的请求序号守卫——快速混合点击（含随机模式）会让多个 async
+// 播放入口并发 await，旧请求恢复后若仍 startPlayback 就造成多次重叠 audio.play()（后一次
+// 打断前一次抛 AbortError、被静默吞掉→UI 显示播放但无声）。取最新序号、过期请求直接作废，
+// 保证只有最后一次请求真正播放（不延迟、不丢最后一次）。
+let playReqSeq = 0;
 async function playAllFavorites() {
+  const seq = ++playReqSeq;
   if (state.activeTab !== 'favorites') switchTab('favorites');
   // 先取权威集合：boot 缓存可能尚未回来或已过期，直接用它生成 fullGroup 会漏播。
   await loadFavorites(false);
+  if (seq !== playReqSeq) return; // 过期请求作废
   if (!state.favoriteTracks.length) { setHint('还没有收藏的歌曲'); return; }
   startPlayback(state.favoriteTracks[0], 'favorites', { fullGroup: true });
 }
@@ -1691,8 +1698,10 @@ async function playAllFavorites() {
 // v0.23.18：双击「全部」Tab = 当前筛选列表整组全量播放。双击前的两次 click
 // 已切回 library；这里再 await 一次权威集合，避免从其它视图双击时用到过期列表。
 async function playAllLibrary() {
+  const seq = ++playReqSeq;
   if (state.activeTab !== 'library') switchTab('library');
   await loadTracks($('search').value);
+  if (seq !== playReqSeq) return; // v0.25.6：过期请求作废
   if (!state.tracks.length) { setHint('当前列表没有可播放的歌曲'); return; }
   startPlayback(state.tracks[0], 'library', { fullGroup: true });
 }
@@ -3475,7 +3484,12 @@ function playCurrent() {
     audio.src = wantSrc;
     pendingResumeMs = 0;
   }
-  audio.play().catch(() => {});
+  // v0.25.6：play 请求串行化——快速混合点击会让多次 playCurrent 重叠，后一次 play()
+  // 打断前一次抛 AbortError（被吞）导致「显示播放但无声」。挂到串行链，等上一个落定再播。
+  playPromise = (playPromise || Promise.resolve())
+    .catch(() => {})
+    .then(() => audio.play())
+    .catch(() => {});
   setNowPlayingTitle((m.name || ('#' + id)) + (m.artist ? ' — ' + m.artist : ''), id);
   // v0.17.7：按钮 ⏸/▶ 由 audio 的 play/pause/error 事件驱动（真实状态），
   // 歌词延迟到 playing 事件才拉（失效文件不发无效歌词请求）。
@@ -3654,6 +3668,8 @@ function renderQueueUI() {
 let playstateTimer = null;
 // v0.21.11：启动恢复的待续播位置（ms），由 loadedmetadata 统一消费。
 let pendingResumeMs = 0;
+// v0.25.6：audio.play() 串行链，防止快速切歌时多次 play 重叠抛 AbortError。
+let playPromise = null;
 // v0.21.12：顶部细线拖动中，timeupdate 暂停写进度，避免覆盖预览位置。
 let progressDragging = false;
 function savePlaystate() {
@@ -4473,8 +4489,14 @@ $('btn-play').addEventListener('click', () => {
     if (state.playback.queue.length) { playCurrent(); return; }
     return;
   }
-  if (audio.paused) { audio.play().catch(() => {}); $('btn-play').textContent = '⏸'; }
-  else { audio.pause(); $('btn-play').textContent = '▶'; }
+  // v0.25.6：toggle 也挂到 play 串行链，保证「暂停」排在可能排队的 play 之后执行，不被反转。
+  if (audio.paused) {
+    playPromise = (playPromise || Promise.resolve()).catch(() => {}).then(() => audio.play()).catch(() => {});
+    $('btn-play').textContent = '⏸';
+  } else {
+    playPromise = (playPromise || Promise.resolve()).catch(() => {}).then(() => audio.pause());
+    $('btn-play').textContent = '▶';
+  }
 });
 audio.addEventListener('timeupdate', () => {
   const player = document.querySelector('.player');
@@ -8763,6 +8785,7 @@ function setupVolume() {
 // v0.23.18：抽出 playGroupByKey 供一级 Tab 双击选组复用；二级项双击行为不变。
 async function playGroupByKey(view, key, allowReuse) {
   if (key === undefined || key === null || key === '') return;
+  const seq = ++playReqSeq; // v0.25.6：整组播放序号守卫，过期请求恢复后作废
   // v0.25.3：分组列表双击时，click(1) 已启动该 key 的 load+render。若在途记录与本次
   // 目标一致，直接 await 它拿就绪数据，跳过 selectXxx 的重复 load+render（消除第二下刷新）。
   // 仅在 allowReuse（来自列表 dblclick）时复用；Tab 双击 / 合成双击无前置 click 走兜底。
@@ -8783,6 +8806,7 @@ async function playGroupByKey(view, key, allowReuse) {
     else if (view === 'artists') await selectArtist(key, cur);
     else if (view === 'sources') await loadSourceTracks(key, cur);
   }
+  if (seq !== playReqSeq) return; // v0.25.6：await 期间来了更新的播放请求 → 本次作废
   const first = sourceTracks(view).find((x) => Number(x.local_id) > 0);
   if (!first) { setHint('该列表暂无可播放的歌曲'); return; }
   startPlayback(first, view, { fullGroup: true });

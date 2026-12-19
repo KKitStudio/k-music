@@ -7122,6 +7122,10 @@ function sourceStatusInfo(s) {
 function sourceCapsuleInfo(s) {
   return sourceStatusInfo(s) || { key: 'enabled', text: sourceLabels().stEnabled };
 }
+/** v1.0.8：列表状态用裸图标（不用圆底/状态点）；完整文案仍由 title / aria-label 承担。 */
+function sourceStateIcon(key) {
+  return key === 'error' ? '⚠' : key === 'disabled' ? '—' : '✓';
+}
 
 /** 曲源信息列表（v0.22.16）：内置「本地曲库」置首，全项带序号 + 状态胶囊。
  *  路径 / 类型 / 导入方式仍收进 title 悬停提示；
@@ -7148,8 +7152,10 @@ function renderSourcesList() {
     const info = sourceCapsuleInfo(s);
     btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal}，`
       + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}`;
+    const stateHtml = isDropSource(s.id) ? ''
+      : `<span class="src-state st-${esc(info.key)}" role="img" title="${esc(info.text)}" aria-label="${esc(info.text)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon(info.key)}</span></span>`;
     btn.innerHTML = `<span class="src-row"><span class="src-no">${i + 2}.</span><strong>${esc(name)}</strong>`
-      + `<span class="src-state st-${esc(info.key)}" title="${esc(info.text)}">${esc(info.text)}</span>`
+      + stateHtml
       + '</span>';
     btn.addEventListener('click', () => {
       // v0.14.9：点已展开的曲源再点一次 = 收起（chevron ▾→▸）；点别的 = 展开该项。
@@ -7170,7 +7176,7 @@ function renderSourcesList() {
   builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
     + `${L.typeLibrary}，${L.builtinMeta}`;
   builtin.innerHTML = `<span class="src-row"><span class="src-no">1.</span><strong>${esc(L.localLibrary)}</strong>`
-    + `<span class="src-state st-enabled" title="${esc(L.stEnabled)}">${esc(L.stEnabled)}</span></span>`;
+    + `<span class="src-state st-enabled" role="img" title="${esc(L.stEnabled)}" aria-label="${esc(L.stEnabled)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon('enabled')}</span></span></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = state.sourcesCurrentId === LOCAL_LIBRARY_ID ? '' : LOCAL_LIBRARY_ID;
     renderSourcesList();

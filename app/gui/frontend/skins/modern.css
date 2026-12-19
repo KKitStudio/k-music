@@ -1094,3 +1094,16 @@ html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-s
     width:100%;max-width:var(--set-form-col);margin-top:0}
   html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start}
 }
+
+
+/* v1.0.8 曲源列表紧凑化：modern 皮肤只覆写自身高特异性的标题行与插件 seg 口径。 */
+html.skin-modern #settings-modal .src-pane #src-info-block .src-head-row{
+  height:var(--src-head-row-h); min-height:var(--src-head-row-h); align-items:center; margin:0 0 4px;
+}
+html.skin-modern #settings-modal .src-pane #src-info-block .src-title-row{
+  height:var(--src-title-row-h); min-height:var(--src-title-row-h); align-items:center; margin:0 0 4px;
+}
+html.skin-modern #settings-modal .src-pane #src-info-block .src-head-row h4,
+html.skin-modern #settings-modal .src-pane #src-info-block #src-detail-title{margin:0; font-size:13px; line-height:1.2}
+html.skin-modern #settings-modal .plugin-block-actions .seg{width:auto; min-width:var(--set-action-col); max-width:100%; flex:0 1 auto}
+html.skin-modern #settings-modal .plugin-block-actions .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}

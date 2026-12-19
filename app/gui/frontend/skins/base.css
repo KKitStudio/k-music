@@ -1552,6 +1552,9 @@ html.has-accent {
   --set-btn-w: 100px;                          /* 功能按钮宽（守 100×38 规范） */
   --set-col-gap: 14px;                         /* 两栏列间距 */
   --set-ctrl-start: calc(var(--set-label-col) + var(--set-col-gap)); /* 统一右栏/控件列起点 */
+  --set-src-field-label-col: 56px; /* 曲源右栏表单标签列（与添加曲源弹窗同宽） */
+  --src-title-row-h: 24px;         /* 曲源详情标题 / 列表首行共用行高 */
+  --src-head-row-h: 34px;          /* 左栏曲源标题行：与右栏 38px 动作行对齐，使列表首行齐详情标题 */
 }
 #settings-modal .settings-modal {
   width: min(620px, calc(100vw - 32px));
@@ -2733,3 +2736,44 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   #settings-modal .src-pane #src-overview-block > .src-block-actions{align-self:center}
   #settings-modal .src-pane #src-info-block > .src-block-actions{width:100%;max-width:var(--set-form-col)}
 }
+
+
+/* ============================================================
+   v1.0.8 曲源列表紧凑化 + 右栏表单标签列（settings source list compact）
+   列表首行与详情标题同基线；序号/状态图标收紧；字段标签列 56px；
+   曲源状态 / 曲源设置 seg 与文字同行；插件 seg 与曲源状态 seg 同宽口径。
+   ============================================================ */
+#settings-modal .src-pane #src-info-block .src-head-row{
+  height: var(--src-head-row-h); min-height: var(--src-head-row-h);
+  align-items: center; margin: 0 0 4px;
+}
+#settings-modal .src-pane #src-info-block .src-title-row{
+  height: var(--src-title-row-h); min-height: var(--src-title-row-h);
+  align-items: center; margin: 0 0 4px;
+}
+#settings-modal .src-pane #src-info-block .src-head-row h4,
+#settings-modal .src-pane #src-info-block #src-detail-title{margin:0; font-size:13px; line-height:1.2}
+#settings-modal .src-pane .sources-list .src-item:first-child{padding-top:0; min-height:var(--src-title-row-h)}
+#settings-modal .src-pane .sources-list .src-item:first-child > .src-row{min-height:var(--src-title-row-h)}
+#settings-modal .src-pane .sources-list .src-item .src-no{width:14px}
+#settings-modal .src-pane .sources-list .src-item > .src-row{gap:6px}
+#settings-modal .src-pane .sources-list .src-item .src-state{
+  flex:none; width:16px; height:16px; margin:0; padding:0; border:0; border-radius:0;
+  display:inline-flex; align-items:center; justify-content:center;
+  background:transparent; font-size:13px; font-weight:600; line-height:1;
+}
+#settings-modal .src-pane .sources-list .src-item .src-state.st-enabled{color:var(--primary); background:transparent}
+#settings-modal .src-pane .sources-list .src-item .src-state.st-disabled{color:var(--text-soft); background:transparent}
+#settings-modal .src-pane .sources-list .src-item .src-state.st-error{color:var(--danger, #DC2626); background:transparent}
+#settings-modal .src-pane .src-field-row{grid-template-columns:var(--set-src-field-label-col) minmax(0, 1fr); column-gap:8px}
+#settings-modal .src-pane .src-state-wrap,
+#settings-modal .src-pane .src-mode-wrap{
+  display:grid; grid-template-columns:var(--set-src-field-label-col) minmax(0, 1fr);
+  column-gap:8px; align-items:center; margin:8px 0;
+}
+#settings-modal .src-pane .src-state-wrap > .src-label,
+#settings-modal .src-pane .src-mode-wrap > .src-label{margin:0; white-space:nowrap}
+#settings-modal .src-pane .src-state-wrap .seg,
+#settings-modal .src-pane .src-mode-wrap .seg{justify-self:start; max-width:100%}
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg{width:auto; min-width:var(--set-action-col); max-width:100%}
+#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}

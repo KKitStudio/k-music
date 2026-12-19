@@ -1886,7 +1886,7 @@ window.addEventListener('resize', () => {
 })();
 
 // v0.21.34：内容区空白处拖动滚动（手机式）——设置内容栏与四张歌曲表共用。
-// 移动 <4px 视为点击不拦截；拖动期间禁选中文本；v0.22.6 起松手即停（无惯性续滚）。
+// 移动 <4px 视为点击不拦截；拖动期间禁选中文本；松手按末速指数衰减惯性（v1.0.13 恢复，v0.22.6 曾短暂关闭）。
 // 滚动条区域由 dragOnScrollbar 在窗口拖动委托里先行排除，本函数不再处理。
 // v0.21.35 行模式（四张歌曲表容器）：行/单元格占满整行宽，按下必然落在行上——
 // 竖向位移主导时接管滚动、横向位移主导时放行给原生文字选择；已选文字不接管；
@@ -1899,8 +1899,14 @@ function initDragScroll(container, opts) {
   const INTERCEPT = 'button, input, select, textarea, a, label, [contenteditable], .fav-btn';
   let drag = null;
   let suppress = null;   // { x, y, until, used }：行拖拽后只拦「拖完那一下的收尾 click」一次
+  let inertiaRaf = 0;    // v1.0.13：在途惯性 rAF id；再次按下即取消，避免与新手势打架
+  const stopInertia = () => {
+    if (inertiaRaf) { cancelAnimationFrame(inertiaRaf); inertiaRaf = 0; }
+    container.classList.remove('is-drag-scrolling');
+  };
   container.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    stopInertia();       // v1.0.13：松手续滚期间再次按下立即停住
     const t = e.target;
     if (!(t instanceof Element)) return;
     // 一切交互控件放行（两模式一致）。
@@ -1944,14 +1950,17 @@ function initDragScroll(container, opts) {
       }
     }
     container.scrollTop = drag.top - dy;
+    drag.lastDy = dy - (drag.prevDy || 0);   // v1.0.13：末两帧位移差，松手续滚的初速来源
+    drag.prevDy = dy;
+    drag.lastT = performance.now();
   });
   const finish = (e) => {
     if (!drag || (e && e.pointerId !== drag.id)) return;
     const d = drag;
     drag = null;
     document.body.classList.remove('drag-scrolling');
-    container.classList.remove('is-drag-scrolling');
-    if (!d.moved) return;
+    // 容器的 is-drag-scrolling 留到惯性结束：scroll-behavior:auto!important 防 scrollTop 赋值被平滑滚动接管。
+    if (!d.moved) { container.classList.remove('is-drag-scrolling'); return; }
     // v0.21.36：行拖拽收尾只拦「本次拖拽对应的收尾 click」一次（且不放行 dblclick）——
     // 旧实现 350ms 捕获窗口会吞掉用户紧随的双击前置 click（手抖 4px+ 就建窗），双击播放因此失效。
     if (d.row) {
@@ -1969,7 +1978,26 @@ function initDragScroll(container, opts) {
       container.addEventListener('click', stopOnce, true);
       container.addEventListener('dblclick', stopOnce, true);
     }
-    // v0.22.6：关闭手机式惯性——离手即停，不做末速指数衰减续滚（拖动期滚动照常生效）。
+    // v1.0.13：恢复手机式惯性——按末两帧速度指数衰减续滚；停顿/极低速不触发。
+    // 末速上限 3px/ms 防合成事件或极端甩动飞出；衰减 0.985/ms 约 380ms 收尾。
+    const now = performance.now();
+    const lastT = d.lastT || now - 16;
+    if (now - lastT > 100) { container.classList.remove('is-drag-scrolling'); return; }
+    const dt = Math.max(1, now - lastT);
+    let v = -(d.lastDy || 0) / dt;   // px/ms，方向与拖动相反（松手继续滑）
+    if (!isFinite(v) || Math.abs(v) < 0.05) { container.classList.remove('is-drag-scrolling'); return; }
+    v = Math.max(-3, Math.min(3, v));
+    let last = now;
+    const decay = () => {
+      const t = performance.now();
+      const ms = Math.min(32, t - last);
+      last = t;
+      container.scrollTop += v * ms;
+      v *= Math.pow(0.985, ms);
+      if (Math.abs(v) > 0.01) inertiaRaf = requestAnimationFrame(decay);
+      else { inertiaRaf = 0; container.classList.remove('is-drag-scrolling'); }
+    };
+    inertiaRaf = requestAnimationFrame(decay);
   };
   container.addEventListener('pointerup', finish);
   container.addEventListener('pointercancel', finish);

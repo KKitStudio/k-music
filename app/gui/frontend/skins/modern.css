@@ -257,7 +257,7 @@ html.skin-modern .nav-group-caret {
   transform: translateY(-50%); pointer-events: none;
 }
 html.skin-modern .nav-group-caret-v {
-  transform-origin: 12px 12px; transition: transform 150ms ease-out, opacity 150ms ease-out;
+  transform-origin: 7px 12px; transition: transform 150ms ease-out, opacity 150ms ease-out;
 }
 html.skin-modern .nav-group-head[aria-expanded="true"] .nav-group-caret-v { transform: scaleY(0); opacity: 0; }
 html.skin-modern .nav-group-head[aria-expanded="false"] .nav-group-caret-v { transform: scaleY(1); opacity: 1; }

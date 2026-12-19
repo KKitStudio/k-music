@@ -1708,11 +1708,12 @@ async function playAllFavorites() {
   // v1.0.11：整组播放先停旧曲再等权威列表——六 Tab 统一「停→等→播」，
   // 避免 await 期间旧曲继续播（双击切 Tab 时上一列表的歌还响几秒）。
   cancelPendingPlay();
+  locateScrollHoldSrc = audio.src; // v1.0.12：等待期禁止定位滚动，见 locateCurrentTrack
   if (state.activeTab !== 'favorites') switchTab('favorites');
   // 先取权威集合：boot 缓存可能尚未回来或已过期，直接用它生成 fullGroup 会漏播。
   await loadFavorites(false);
-  if (seq !== playReqSeq) return; // 过期请求作废
-  if (!state.favoriteTracks.length) { setHint('还没有收藏的歌曲'); return; }
+  if (seq !== playReqSeq) return; // 过期请求作废（更新请求会重置 token，此处不清）
+  if (!state.favoriteTracks.length) { locateScrollHoldSrc = null; setHint('还没有收藏的歌曲'); return; }
   startPlayback(state.favoriteTracks[0], 'favorites', { fullGroup: true });
 }
 
@@ -1723,6 +1724,7 @@ async function playAllLibrary() {
   const seq = ++playReqSeq;
   // v1.0.11：与 playAllFavorites 同口径，await 前先停旧曲。
   cancelPendingPlay();
+  locateScrollHoldSrc = audio.src; // v1.0.12：等待期禁止定位滚动，见 locateCurrentTrack
   const q = $('search').value || '';
   const canReuse = state.activeTab === 'library'
     && state.tracksQuery === q
@@ -1735,8 +1737,8 @@ async function playAllLibrary() {
     // 让后续双击先 ++seq，再由序号守卫只留最后一次真正播放（无定时器、不引入可感延迟）。
     await Promise.resolve();
   }
-  if (seq !== playReqSeq) return; // v0.25.6：过期请求作废
-  if (!state.tracks.length) { setHint('当前列表没有可播放的歌曲'); return; }
+  if (seq !== playReqSeq) return; // v0.25.6：过期请求作废（更新请求会重置 token，此处不清）
+  if (!state.tracks.length) { locateScrollHoldSrc = null; setHint('当前列表没有可播放的歌曲'); return; }
   startPlayback(state.tracks[0], 'library', { fullGroup: true });
 }
 
@@ -2104,6 +2106,11 @@ function clearLocateFlash() {
   if (locateFlashTimer) clearTimeout(locateFlashTimer);
   locateFlashRow = null; locateFlashTimer = 0; locateFlashHandler = null;
 }
+// v1.0.12：整组播放停旧曲时挂「不滚标记」= 当前 audio.src。在这个 src 未变前，
+// 一切「定位当前曲」的滚动都跳过（选中/高亮照常），避免双击切 Tab 时先滚到旧曲 A、
+// 起播新曲 B 又滚一次。src 一换标记自动失效；不碰 state.playback / state.current，
+// 播放栏不会出现短暂空白。异常返回路径显式清空，防标记残留。
+let locateScrollHoldSrc = null;
 function locateCurrentTrack(scrollOnly, noScroll) {
   const pb = state.playback || {};
   const id = Number((pb.queue || [])[pb.index]) || Number(state.current && state.current.local_id);
@@ -2117,7 +2124,9 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     if (t) selectTrack(t, tr);
   }
   const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  if (!noScroll) {
+  // v1.0.12：停旧曲后的等待期，src 未变说明新曲还没起播——抑制滚动但保留选中/高亮。
+  const scrollHeld = !!(locateScrollHoldSrc && locateScrollHoldSrc === audio.src);
+  if (!noScroll && !scrollHeld) {
     let sc = tr.parentElement;
     while (sc && sc !== document.body && sc !== document.documentElement) {
       const ov = window.getComputedStyle(sc).overflowY;
@@ -3288,6 +3297,9 @@ function startPlayback(t, view, opts) {
     }
   }
   renderQueueUI();
+  // v1.0.12：新队列已提交，解除「不滚标记」——后续定位（含 playCurrent 换 src 后的
+  // 定位）正常滚动到新曲；同时兜底 src 未变（首曲恰为旧曲）时标记不会残留。
+  locateScrollHoldSrc = null;
   // v1.0.2：noLocate 由双击歌曲行传入，避免切歌定位造成额外滚动/抖动。
   playCurrent(opts);
 }
@@ -5389,8 +5401,10 @@ function commitNav() {
   navSyncButtons();
 }
 // Tab 点击入口：切换后提交历史。
-function navigateTab(tab) {
-  switchTab(tab);
+// v1.0.12：透传 e.detail，双击第二下（detail>1）的同 Tab 导航跳过同步定位，
+// 避免它先滚到旧曲 A——紧随的 dblclick 会起播新曲并定位一次。
+function navigateTab(tab, detail) {
+  switchTab(tab, detail);
   commitNav();
 }
 // 回放历史条目：不写栈，恢复 tab + 二级选中 + 滚动。
@@ -5468,12 +5482,15 @@ function closeNavMenu() { const m = $('nav-history-menu'); if (m) m.hidden = tru
 
 // ---------- 左侧 tab 选择栏（全部曲库 / 播放列表 / 专辑 / 歌手 / 喜爱）----------
 // #32：收藏与专辑/歌手同级，只是没有二级栏：直接复用 #library-pane 的单张歌曲表格。
-function switchTab(tab) {
+function switchTab(tab, detail) {
   closeTrackContextMenu();
   if (window.hideTrackHoverCard) window.hideTrackHoverCard();
   const prevTab = state.activeTab;
   // v0.25.8：同 Tab 重复点击跳过 pane 入场动画与数据重载；导航/高亮等副作用照常。
   const sameTab = tab === prevTab;
+  // v1.0.12：双击第二下（detail>1）的同 Tab 导航，跳过同步定位当前曲——
+  // 紧随的 dblclick 将起播新曲并定位一次，避免这里先滚到旧曲 A 造成「滚两次」。
+  const skipLocate = sameTab && Number(detail) > 1;
   state.activeTab = tab;
   // #30：modern 皮肤 stage 顶部标题由 CSS 伪元素读取属性；classic 完全不消费。
   document.body.dataset.tab = tab;
@@ -5541,20 +5558,22 @@ function switchTab(tab) {
   }
   // v1.0.1：切换后定位当前播放曲——跨 Tab 等加载完成再定位；同 Tab（无加载）直接定位。
   // 回放期跳过（滚动位置由 goNavTo 的 navRestoreScroll 快照负责）；不在当前列表则静默。
-  if (state.navReplaying) { /* 回放不定位 */ }
+  // v1.0.12：双击第二下的同 Tab 导航跳过定位（交给 dblclick 起播后统一定位新曲）。
+  if (state.navReplaying || skipLocate) { /* 回放 / 双击第二下：不定位 */ }
   else if (locateTasks.length) Promise.all(locateTasks).then(() => locateCurrentTrack(true));
   else locateCurrentTrack(true);
   // v0.24.17：切一级 Tab 收浮层；回放期间跳过，由 goNavTo 的 finally 统一收口。
   if (!state.navReplaying) closeFloatingOnViewChange();
 }
-$('tab-library').addEventListener('click', () => navigateTab('library'));
-$('tab-playlists').addEventListener('click', () => navigateTab('playlists'));
-$('tab-albums').addEventListener('click', () => navigateTab('albums'));
-$('tab-artists').addEventListener('click', () => navigateTab('artists'));
-$('btn-favorites').addEventListener('click', () => navigateTab('favorites'));
+// v1.0.12：透传 e.detail 供 switchTab 识别双击第二下（detail>1）跳过同步定位。
+$('tab-library').addEventListener('click', (e) => navigateTab('library', e.detail));
+$('tab-playlists').addEventListener('click', (e) => navigateTab('playlists', e.detail));
+$('tab-albums').addEventListener('click', (e) => navigateTab('albums', e.detail));
+$('tab-artists').addEventListener('click', (e) => navigateTab('artists', e.detail));
+$('btn-favorites').addEventListener('click', (e) => navigateTab('favorites', e.detail));
 // v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
 // switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
-$('tab-sources').addEventListener('click', () => navigateTab('sources'));
+$('tab-sources').addEventListener('click', (e) => navigateTab('sources', e.detail));
 // v0.25.0：回收站入口（rail 底部图标）。
 $('btn-trash').addEventListener('click', () => navigateTab('trash'));
 // v0.23.18：6 个一级 Tab 双击整组播放；单击导航行为一字不改。
@@ -9022,6 +9041,7 @@ async function playGroupByKey(view, key, allowReuse) {
   const seq = ++playReqSeq; // v0.25.6：整组播放序号守卫，过期请求恢复后作废
   // v1.0.11：二级双击整组播放同样先停旧曲再等曲目 GET；幂等，重复调用无害。
   cancelPendingPlay();
+  locateScrollHoldSrc = audio.src; // v1.0.12：等待期禁止定位滚动，见 locateCurrentTrack
   // v0.25.3：分组列表双击时，click(1) 已启动该 key 的 load+render。若在途记录与本次
   // 目标一致，直接 await 它拿就绪数据，跳过 selectXxx 的重复 load+render（消除第二下刷新）。
   // 仅在 allowReuse（来自列表 dblclick）时复用；Tab 双击 / 合成双击无前置 click 走兜底。
@@ -9042,9 +9062,9 @@ async function playGroupByKey(view, key, allowReuse) {
     else if (view === 'artists') await selectArtist(key, cur);
     else if (view === 'sources') await loadSourceTracks(key, cur);
   }
-  if (seq !== playReqSeq) return; // v0.25.6：await 期间来了更新的播放请求 → 本次作废
+  if (seq !== playReqSeq) return; // v0.25.6：await 期间来了更新的播放请求 → 本次作废（token 由新请求重置）
   const first = sourceTracks(view).find((x) => Number(x.local_id) > 0);
-  if (!first) { setHint('该列表暂无可播放的歌曲'); return; }
+  if (!first) { locateScrollHoldSrc = null; setHint('该列表暂无可播放的歌曲'); return; }
   // v1.0.2：分组双击不滚动，只选中/闪烁当前曲目；切分组单选/切 Tab 的滚动定位仍由
   // selectXxx / switchTab 在加载后负责。
   startPlayback(first, view, { fullGroup: true, noLocate: true });
@@ -9073,12 +9093,13 @@ async function playTabAll(tab) {
   // v1.0.11：四个分组 Tab 的第一段 await（cfg.load）前先停旧曲，与整表入口同口径；
   // 下游 playGroupByKey 还会再停一次（幂等）。
   cancelPendingPlay();
+  locateScrollHoldSrc = audio.src; // v1.0.12：等待期禁止定位滚动，见 locateCurrentTrack
   await cfg.load();
   const groups = (cfg.list() || []).filter((g) => {
     const n = g.track_count == null ? g.count : g.track_count;
     return Number(n) > 0;
   });
-  if (!groups.length) { setHint('当前没有可播放的分组'); return; }
+  if (!groups.length) { locateScrollHoldSrc = null; setHint('当前没有可播放的分组'); return; }
   const g = state.playback.mode === 'shuffle'
     ? groups[Math.floor(Math.random() * groups.length)]
     : groups[0];

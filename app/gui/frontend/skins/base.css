@@ -369,6 +369,17 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .tab-btn:hover { background: var(--chip-bg); }
 .tab-btn.active { background: var(--primary); color: var(--on-primary); font-weight: 600; box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 40%, transparent); }
+/* v1.1.2：分类浏览分组头——弱化小标题 + chevron，与一级 Tab 区分层级；非 .tab-btn 不参与 active 高亮。 */
+.nav-group-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 14px;
+  border: none; background: transparent; color: var(--text-soft); font-size: 12px;
+  font-weight: 600; cursor: pointer; text-align: left;
+}
+.nav-group-head:hover { color: var(--text); }
+.nav-group-caret { display: inline-block; font-size: 13px; line-height: 1; transition: transform 150ms ease-out; }
+.nav-group-head[aria-expanded="false"] .nav-group-caret { transform: rotate(-90deg); }
+/* 子项缩进，与分组头错开一个层级；hidden 折叠由 JS 切 aria + 子项 hidden 属性实现。 */
+.tab-btn.tab-sub { padding-left: 26px; }
 /* v0.21.17：主导航滑动指示竖条。--tab-y / --tab-h 由 switchTab 读 active 按钮 offsetTop/offsetHeight 写入。
    modern 皮肤下 .tab-btn.active 已是淡主色底，实主色竖条可见；base 实心底皮肤下竖条叠在左缘仍可见。
    aria-hidden 纯装饰；只动 transform，250ms ease-out 走三档，reduce 放行见末尾豁免块。 */
@@ -1984,6 +1995,7 @@ body.sidebar-collapsed .sidebar {
   width: 0; min-width: 0; padding: 0; border: 1px solid transparent; box-shadow: none; background: transparent;
 }
 body.sidebar-collapsed .sidebar .tab-btn,
+body.sidebar-collapsed .sidebar .nav-group-head,
 body.sidebar-collapsed .sidebar .pane-resizer,
 body.sidebar-collapsed .sidebar .pane-mini-icon { display: none; }
 body.group-collapsed .pl-sidebar {

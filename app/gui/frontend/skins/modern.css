@@ -245,6 +245,16 @@ html.skin-modern .tab-btn.active {
   color: var(--primary); font-weight: 600;
   box-shadow: none; border-radius: var(--radius);
 }
+/* v1.1.2：分类浏览分组头（modern）——弱化小标题 + chevron，与一级 Tab 区分层级。 */
+html.skin-modern .nav-group-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 12px;
+  border: none; background: transparent; color: var(--rail-muted); font-size: 12px;
+  font-weight: 600; cursor: pointer; text-align: left;
+}
+html.skin-modern .nav-group-head:hover { color: var(--rail-text); }
+html.skin-modern .nav-group-caret { display: inline-block; font-size: 13px; line-height: 1; transition: transform 150ms ease-out; }
+html.skin-modern .nav-group-head[aria-expanded="false"] .nav-group-caret { transform: rotate(-90deg); }
+html.skin-modern .tab-btn.tab-sub { padding-left: 24px; }
 
 /* ---------- v0.12.3：stage 顶栏整行隐藏，页名由 rail 高亮 Tab 承担 ---------- */
 /* 保留 DOM 与 flex-wrap:nowrap 声明（demo 断言读取计算值），只是不再渲染；

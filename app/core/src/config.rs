@@ -419,6 +419,8 @@ fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
 fn default_update_interval() -> String { UPDATE_INTERVAL_DEFAULT.to_string() }
 /// v0.25.0：回收站 30 天自动清理开关，默认开启（老配置缺键回退 true）。
 fn default_trash_auto_clean() -> bool { true }
+/// v1.1.2：左侧栏「分类浏览」分组展开态，默认展开（老配置缺键回退 true）。
+fn default_browse_group_expanded() -> bool { true }
 /// 布局皮肤：v0.15.0 起唯一 modern。字段保留仅为兼容旧配置（classic 等值读时自动回退 modern）。
 /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「界面布局皮肤」，后者换「背景图」。
 fn default_layout_skin() -> String { "modern".to_string() }
@@ -709,6 +711,10 @@ pub struct UiConfig {
     /// 回收站超过 30 天的条目自动彻底删除，默认开启。
     #[serde(default = "default_trash_auto_clean")]
     pub trash_auto_clean: bool,
+    // ---- v1.1.2：左侧栏分组展开态（app 级 [ui]，默认 true = 展开）----
+    /// 「分类浏览」分组（专辑/歌手/曲源）是否展开，默认展开。
+    #[serde(default = "default_browse_group_expanded")]
+    pub browse_group_expanded: bool,
     // ---- 交互增强（b 级）：托盘最小化 / 关闭行为（app 级 [ui]，默认 false = 不进托盘）----
     /// 关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。默认 false。
     #[serde(default)]
@@ -757,6 +763,7 @@ impl Default for UiConfig {
             close_to_tray: false,
             minimize_to_tray: false,
             trash_auto_clean: true,
+            browse_group_expanded: true,
         }
     }
 }
@@ -1792,7 +1799,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 36] = [
+pub const UI_FIELD_ORDER: [&str; 37] = [
     "track_columns",
     "track_columns_saved",
     "width_name",
@@ -1836,6 +1843,8 @@ pub const UI_FIELD_ORDER: [&str; 36] = [
     "bg_alpha",
     // v0.25.0：回收站自动清理开关（追加到段尾，保持既有键序不变）。
     "trash_auto_clean",
+    // v1.1.2：左侧栏「分类浏览」分组展开态（追加到段尾，保持既有键序不变）。
+    "browse_group_expanded",
 ];
 
 /// 仅读取 `[ui]` 段中的托盘开关（供关闭 / 最小化时实时决策）。
@@ -3486,9 +3495,10 @@ track_columns = ["name", "artist"]
             doc["ui"].clone().try_into().unwrap()
         };
         assert_eq!(back.auto_playlist_count, 33);
-        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36。
-        assert_eq!(UI_FIELD_ORDER.len(), 36);
+        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36；v1.1.2 加 browse_group_expanded → 37。
+        assert_eq!(UI_FIELD_ORDER.len(), 37);
         assert_eq!(UI_FIELD_ORDER[35], "trash_auto_clean");
+        assert_eq!(UI_FIELD_ORDER[36], "browse_group_expanded");
         assert_eq!(UI_FIELD_ORDER[16], "auto_playlist_count");
         assert_eq!(UI_FIELD_ORDER[22], "muted");
         assert_eq!(UI_FIELD_ORDER[23], "lyrics_opacity");
@@ -3560,18 +3570,20 @@ track_columns = ["name", "artist"]
         assert_eq!(ui.lyrics_opacity, LYRICS_OPACITY_DEFAULT);
         assert_eq!(ui.skin_blur, SKIN_BLUR_DEFAULT);
         assert!(!ui.sidebar_collapsed && !ui.group_collapsed && !ui.muted);
+        assert!(ui.browse_group_expanded, "v1.1.2 分组展开态默认 true");
 
         let mut changed = UiConfig::default();
         changed.sidebar_width = 200;
         changed.group_width = 320;
         changed.sidebar_collapsed = true;
         changed.group_collapsed = true;
+        changed.browse_group_expanded = false;
         changed.volume = 37;
         changed.muted = true;
         changed.lyrics_opacity = 55;
         changed.skin_blur = 30;
         let text = upsert_ui_section("[ui]\n", &changed);
-        for key in ["sidebar_width", "group_width", "sidebar_collapsed", "group_collapsed", "volume", "muted", "lyrics_opacity", "skin_blur"] {
+        for key in ["sidebar_width", "group_width", "sidebar_collapsed", "group_collapsed", "browse_group_expanded", "volume", "muted", "lyrics_opacity", "skin_blur"] {
             assert!(text.contains(key), "FR-24 字段 {key} 必须写入 [ui] 段：\n{text}");
         }
         let back: UiConfig = {
@@ -3581,6 +3593,7 @@ track_columns = ["name", "artist"]
         assert_eq!(back.sidebar_width, 200);
         assert_eq!(back.group_width, 320);
         assert!(back.sidebar_collapsed && back.group_collapsed && back.muted);
+        assert!(!back.browse_group_expanded, "v1.1.2 分组展开态 false 必须可持久化回读");
         assert_eq!(back.volume, 37);
         assert_eq!(back.lyrics_opacity, 55);
         assert_eq!(back.skin_blur, 30);

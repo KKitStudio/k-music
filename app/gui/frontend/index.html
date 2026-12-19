@@ -231,13 +231,18 @@
         <span>喜爱</span><span class="fav-entry-count" id="fav-count">0</span>
       </button>
       <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰" title="双击播放"><span>播放列表</span></button>
-      <button class="tab-btn" id="tab-albums" type="button" data-icon="◉" title="双击播放"><span>专辑</span></button>
-      <button class="tab-btn" id="tab-artists" type="button" data-icon="♫" title="双击播放"><span>歌手</span></button>
+      <!-- v1.1.2：分类浏览分组头——弱化标题 + chevron，非 .tab-btn（不进 A3 一级顺序断言、不可被 active 高亮）；
+           点击折叠/展开其下三个子项，展开态持久化到 [ui].browse_group_expanded。子项保留 .sidebar > .tab-btn 直接子关系。 -->
+      <button class="nav-group-head" id="nav-browse-head" type="button" aria-expanded="true" aria-controls="tab-albums tab-artists tab-sources"
+              title="展开 / 收起分类浏览"><span class="nav-group-caret" aria-hidden="true">⌄</span><span>分类浏览</span></button>
+      <button class="tab-btn tab-sub" id="tab-albums" type="button" data-icon="◉" title="双击播放"><span>专辑</span></button>
+      <button class="tab-btn tab-sub" id="tab-artists" type="button" data-icon="♫" title="双击播放"><span>歌手</span></button>
       <!-- v0.12.7：一级 Tab「曲源」，与专辑/歌手同构的二级列表 + 三级歌曲表 -->
-      <button class="tab-btn" id="tab-sources" type="button" data-icon="⇥"
+      <button class="tab-btn tab-sub" id="tab-sources" type="button" data-icon="⇥"
               title="双击播放" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
-      <!-- v1.1.0：第 7 个一级 Tab「搜索结果」——纯文字（与其余 6 个 tab 一致，data-icon 为历史死属性不渲染）；顶栏搜索框输入即切入，清空回来源 tab。 -->
-      <button class="tab-btn" id="tab-search" type="button" title="双击播放"><span>搜索</span></button>
+      <!-- v1.1.2：搜索结果 Tab——默认 hidden，仅当有查询词时显示（顶栏输入即切入、清空回来源 tab）。
+           纯文字（data-icon 为历史死属性不渲染）；固定末尾，显示/隐藏不影响上方 tab 与指示条。 -->
+      <button class="tab-btn" id="tab-search" type="button" title="双击播放" hidden><span>搜索结果</span></button>
       <button class="pane-handle" id="handle-sidebar" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单">‹</button>
       <div class="pane-resizer" data-resize="sidebar" title="拖动调整一级菜单宽度"></div>
     </nav>

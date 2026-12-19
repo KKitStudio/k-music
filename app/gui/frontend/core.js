@@ -109,6 +109,8 @@ const state = {
   // searchTabReturnTab 记录进入搜索前的来源 tab（清空搜索词时返回）。
   searchQuery: '',
   searchTabReturnTab: 'library',
+  // v1.1.2：「分类浏览」分组（专辑/歌手/曲源）展开态，持久化到 [ui].browse_group_expanded，默认 true。
+  browseGroupExpanded: true,
   // v0.16.2：曲库列表加载状态（idle/loading/ready/empty/error）与错误信息。
   // 失败时保留 state.tracks 旧数据，不清空表格；状态条显示在曲库表格上方。
   trackListState: 'idle',
@@ -1264,6 +1266,8 @@ async function refreshStatus(prefetchedTracks) {
     if (data.group_width !== undefined) state.groupWidth = clampPaneWidth(Number(data.group_width), 'group');
     if (typeof data.sidebar_collapsed === 'boolean') state.sidebarCollapsed = data.sidebar_collapsed;
     if (typeof data.group_collapsed === 'boolean') state.groupCollapsed = data.group_collapsed;
+    // v1.1.2：分类浏览分组展开态回显（默认 true = 展开），回显后立即应用子项显隐。
+    if (typeof data.browse_group_expanded === 'boolean') state.browseGroupExpanded = data.browse_group_expanded;
     if (data.volume !== undefined) state.volume = Math.min(100, Math.max(0, Number(data.volume) || 0));
     if (typeof data.muted === 'boolean') state.muted = data.muted;
     // v0.18.0：均衡器偏好回显（老配置 / mock 无 eq 时保持出厂平坦，不影响既有断言）。
@@ -1289,6 +1293,9 @@ async function refreshStatus(prefetchedTracks) {
     syncTrashAuto(state.trashAutoClean);
     refreshTrashBadge();
     applyPaneLayout();
+    // v1.1.2：应用分组展开态与搜索 tab 初始显隐（首帧无查询词 → 搜索 tab 保持隐藏）。
+    applyBrowseGroup();
+    syncSearchTab();
     applyVolume();
     // 启动自动扫描 / 上次扫描发现的散落 .ncm：提示处理（用户已明确忽略的不重复弹）。
     maybeShowNcmOrganize(data.loose_ncm || [], false);
@@ -1584,10 +1591,44 @@ function reloadCurrentTracks() {
   return loadTracks(state.activeTab === 'search' ? (state.searchQuery || '') : '');
 }
 
+// v1.1.2：搜索结果 Tab 显隐——仅当有查询词时显示，固定末尾。
+// 显示/隐藏前后重算主导航指示条：隐藏的 active 会读到 offsetTop=0 导致竖条跳顶，
+// 故调用方必须先解除 hidden 再 switchTab('search')；退出时先 switchTab(back) 再隐藏。
+function syncSearchTab() {
+  const t = $('tab-search');
+  if (t) t.hidden = !state.searchQuery;
+}
+
+// v1.1.2：「分类浏览」分组应用——切三个子 Tab 的 hidden + 分组头 aria/caret。
+// 用 hidden 而非 display:none，保留 .sidebar > .tab-btn 的 DOM 顺序（A3 断言只读 id）。
+function applyBrowseGroup() {
+  const head = $('nav-browse-head');
+  ['tab-albums', 'tab-artists', 'tab-sources'].forEach((id) => {
+    const el = $(id);
+    if (el) el.hidden = !state.browseGroupExpanded;
+  });
+  if (head) head.setAttribute('aria-expanded', state.browseGroupExpanded ? 'true' : 'false');
+}
+
+// v1.1.2：折叠/展开分组——若折叠时当前 active 在组内，先切回「全部」（切页会重算指示条），
+// 再改状态、应用显隐、重算指示条，最后持久化到 [ui].browse_group_expanded。
+function toggleBrowseGroup() {
+  const collapsing = state.browseGroupExpanded;
+  if (collapsing && ['albums', 'artists', 'sources'].includes(state.activeTab)) {
+    switchTab('library');
+  }
+  state.browseGroupExpanded = !collapsing;
+  applyBrowseGroup();
+  syncMainNavIndicator();
+  void postPrefs('/api/ui-prefs', { browse_group_expanded: state.browseGroupExpanded });
+}
+
 // v1.1.0：进入搜索结果页——记录来源 tab，切页后由 switchTab 加载搜索结果。
 // v1.1.1：提交导航落点——顶栏输入是主入口，必须入历史（此前只有手点 tab 才入栈）。
+// v1.1.2：进入前先解除搜索 Tab 的 hidden，保证 switchTab 读 offsetTop 时它是可见的。
 function enterSearch(q) {
   state.searchQuery = q || '';
+  syncSearchTab();
   if (state.activeTab !== 'search') {
     state.searchTabReturnTab = state.activeTab;
     switchTab('search');
@@ -1605,6 +1646,7 @@ function exitSearch() {
   if (searchEl && searchEl.value) searchEl.value = '';
   const back = state.searchTabReturnTab || 'library';
   if (state.activeTab === 'search') switchTab(back);
+  syncSearchTab();
   commitNav();
 }
 
@@ -1785,7 +1827,7 @@ async function playAllSearch() {
   const seq = ++playReqSeq;
   cancelPendingPlay();
   locateScrollHoldSrc = audio.src; // v1.0.12：等待期禁止定位滚动
-  if (state.activeTab !== 'search') switchTab('search');
+  if (state.activeTab !== 'search') { syncSearchTab(); switchTab('search'); }
   const q = state.searchQuery || '';
   const canReuse = state.activeTab === 'search'
     && state.tracksQuery === q
@@ -5513,6 +5555,8 @@ async function goNavTo(idx) {
         state.searchQuery = target.key || '';
         const searchEl = $('search');
         if (searchEl) searchEl.value = state.searchQuery;
+        // v1.1.2：回放搜索页前先解除 hidden，switchTab 读 offsetTop 才有效。
+        syncSearchTab();
       }
       if (state.activeTab !== target.tab) switchTab(target.tab);
     const pending = state.groupLoads[target.tab];
@@ -5679,6 +5723,8 @@ $('btn-favorites').addEventListener('click', (e) => navigateTab('favorites', e.d
 $('tab-sources').addEventListener('click', (e) => navigateTab('sources', e.detail));
 // v1.1.0：第 7 个一级 Tab「搜索结果」点击绑定（detail 透传与其余六 Tab 同口径）。
 $('tab-search').addEventListener('click', (e) => navigateTab('search', e.detail));
+// v1.1.2：分类浏览分组头折叠/展开（不导航、不入历史，纯布局偏好）。
+$('nav-browse-head').addEventListener('click', () => toggleBrowseGroup());
 // v0.25.0：回收站入口（rail 底部图标）。
 $('btn-trash').addEventListener('click', () => navigateTab('trash'));
 // v0.23.18：6 个一级 Tab 双击整组播放；单击导航行为一字不改。

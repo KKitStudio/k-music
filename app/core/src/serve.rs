@@ -1191,6 +1191,8 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let group_width = cfg_guard.ui.group_width;
     let sidebar_collapsed = cfg_guard.ui.sidebar_collapsed;
     let group_collapsed = cfg_guard.ui.group_collapsed;
+    // v1.1.2：左侧栏「分类浏览」分组展开态（app 级 [ui]）。
+    let browse_group_expanded = cfg_guard.ui.browse_group_expanded;
     let volume = cfg_guard.ui.volume;
     let muted = cfg_guard.ui.muted;
     // v0.18.0：均衡器偏好由 [playback].eq 权威给出，启动回显供前端还原面板。
@@ -1271,6 +1273,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "group_width": group_width,
             "sidebar_collapsed": sidebar_collapsed,
             "group_collapsed": group_collapsed,
+            "browse_group_expanded": browse_group_expanded,
             "volume": volume,
             "muted": muted,
             "eq": eq,
@@ -3056,6 +3059,7 @@ async fn ui_prefs_get_handler(State(st): State<AppState>) -> Response {
         "group_width": ui.group_width,
         "sidebar_collapsed": ui.sidebar_collapsed,
         "group_collapsed": ui.group_collapsed,
+        "browse_group_expanded": ui.browse_group_expanded,
         "volume": ui.volume,
         "muted": ui.muted,
         "lyrics_opacity": ui.lyrics_opacity,
@@ -3198,6 +3202,10 @@ async fn ui_prefs_post_handler(
     if let Some(v) = body.get("group_collapsed").and_then(|v| v.as_bool()) {
         ui.group_collapsed = v;
     }
+    // v1.1.2：左侧栏「分类浏览」分组展开态，严格 bool 判定。
+    if let Some(v) = body.get("browse_group_expanded").and_then(|v| v.as_bool()) {
+        ui.browse_group_expanded = v;
+    }
     if let Some(v) = body.get("volume").and_then(|v| v.as_u64()) {
         ui.volume = v.min(u32::MAX as u64) as u32;
     }
@@ -3276,6 +3284,7 @@ async fn ui_prefs_post_handler(
         "group_width": ui.group_width,
         "sidebar_collapsed": ui.sidebar_collapsed,
         "group_collapsed": ui.group_collapsed,
+        "browse_group_expanded": ui.browse_group_expanded,
         "volume": ui.volume,
         "muted": ui.muted,
         "lyrics_opacity": ui.lyrics_opacity,

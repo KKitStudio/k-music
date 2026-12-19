@@ -105,6 +105,10 @@ const state = {
   tracks: [],
   // 全部曲库视图的筛选状态（会话内有效，不持久化；音质 quality / 仅看收藏 favorite）。
   tracksQuery: '',
+  // v1.1.0：搜索结果页——searchQuery 为本页权威查询词（切到别的 tab 不清空、切回保留），
+  // searchTabReturnTab 记录进入搜索前的来源 tab（清空搜索词时返回）。
+  searchQuery: '',
+  searchTabReturnTab: 'library',
   // v0.16.2：曲库列表加载状态（idle/loading/ready/empty/error）与错误信息。
   // 失败时保留 state.tracks 旧数据，不清空表格；状态条显示在曲库表格上方。
   trackListState: 'idle',
@@ -329,6 +333,8 @@ const VIEW_BOX = {
   artists: 'ar-content',
   // #32：收藏复用曲库表格，故共用同一个滚动容器（无二级栏）。
   favorites: 'library-scroll',
+  // v1.1.0：搜索结果页复用曲库表格与同一个滚动容器。
+  search: 'library-scroll',
   // v0.12.7：曲源页三级歌曲表容器，供选中高亮 / 右键菜单定位。
   sources: 'sv-content',
 };
@@ -674,7 +680,7 @@ async function pollProgressOnce() {
   // （手动任务仍由 finishProgressTask 负责，避免两条路径重复刷列表）。
   if (data.ui_mode === 'pill' && progressState.taskActive && !data.running) {
     consumeImportTracks(data, true);
-    loadTracks($('search').value);
+    reloadCurrentTracks();
     settleProgressDone();
   }
   syncProgressButtons();
@@ -1011,10 +1017,10 @@ function finishProgressTask() {
       consumeImportTracks(data, true);
     }
     // v0.17.2 B：导入完成后无条件重载权威列表，确保增量链路失效时列表也不为空。
-    if (progressState.kind !== 'reorg') loadTracks($('search').value);
+    if (progressState.kind !== 'reorg') reloadCurrentTracks();
     settleProgressDone();
   }).catch(() => {
-    if (progressState.kind !== 'reorg') loadTracks($('search').value);
+    if (progressState.kind !== 'reorg') reloadCurrentTracks();
     settleProgressDone();
   });
 }
@@ -1299,7 +1305,7 @@ async function refreshStatus(prefetchedTracks) {
     // v0.20.3 B：传首屏预取的 tracks promise（仅 boot 路径携带；其它刷新路径为 undefined）。
     // v1.0.2：仅 boot 预取路径等曲目表渲染完成，让随后 restorePlaystate 的启动定位有目标行。
     if (prefetchedTracks) await loadTracks($('search').value, prefetchedTracks);
-    else loadTracks($('search').value);
+    else reloadCurrentTracks();
   }
 }
 
@@ -1351,9 +1357,11 @@ function detailValue(v) {
 function syncSelectionHighlight(view) {
   document.querySelectorAll('.track-table tbody tr.selected')
     .forEach((r) => r.classList.remove('selected'));
-  const sel = state.viewSelection[view];
+  // v1.1.0：搜索页复用曲库表格，选中态与 library 同源（tracksView() 也归 library）。
+  const v = view === 'search' ? 'library' : view;
+  const sel = state.viewSelection[v];
   if (!sel || !sel.track) return;
-  const box = $(VIEW_BOX[view]);
+  const box = $(VIEW_BOX[v]);
   if (!box) return;
   const tr = box.querySelector('tr[data-id="' + sel.track.local_id + '"]');
   if (tr) tr.classList.add('selected');
@@ -1527,7 +1535,7 @@ function setTrackListStatus(st, err) {
     // v0.25.5：loading/error 改投左下角 status-text（零位移，根治表格闪）；
     // empty 仍用原位状态条——搜索/筛选本就重渲染列表，状态条显隐被列表刷新淹没，不算额外闪动。
     // 收藏视图复用同一表格，任何状态都不显示状态条。
-    if (state.activeTab !== 'library' || st !== 'empty') {
+    if (!(state.activeTab === 'library' || state.activeTab === 'search') || st !== 'empty') {
       box.hidden = true; box.textContent = '';
     } else {
       const filtered = !!(state.tracksQuery || state.trackFilters.quality || state.trackFilters.unavailable);
@@ -1568,6 +1576,32 @@ async function loadTracks(q, prefetched) {
   setTrackListStatus(data.tracks.length ? 'ready' : 'empty');
   renderTracks();
   bootPerfMark('list rendered');
+}
+
+// v1.1.0：统一「刷新当前曲目表」入口——搜索页带搜索词、其余视图一律空串。
+// 历史 16 处 reloadCurrentTracks() 收敛到此处，避免搜索词污染「全部」tab。
+function reloadCurrentTracks() {
+  return loadTracks(state.activeTab === 'search' ? (state.searchQuery || '') : '');
+}
+
+// v1.1.0：进入搜索结果页——记录来源 tab，切页后由 switchTab 加载搜索结果。
+function enterSearch(q) {
+  state.searchQuery = q || '';
+  if (state.activeTab !== 'search') {
+    state.searchTabReturnTab = state.activeTab;
+    switchTab('search');
+  } else {
+    loadTracks(state.searchQuery);
+  }
+}
+
+// v1.1.0：退出搜索页——清词、切回来源 tab（由 switchTab 重载无词列表）。
+function exitSearch() {
+  state.searchQuery = '';
+  const searchEl = $('search');
+  if (searchEl && searchEl.value) searchEl.value = '';
+  const back = state.searchTabReturnTab || 'library';
+  if (state.activeTab === 'search') switchTab(back);
 }
 
 // 切换某曲目收藏标记（按 local_id）。更新本地数据 + 所有表格里对应的心形按钮。
@@ -1740,6 +1774,23 @@ async function playAllLibrary() {
   if (seq !== playReqSeq) return; // v0.25.6：过期请求作废（更新请求会重置 token，此处不清）
   if (!state.tracks.length) { locateScrollHoldSrc = null; setHint('当前列表没有可播放的歌曲'); return; }
   startPlayback(state.tracks[0], 'library', { fullGroup: true });
+}
+
+// v1.1.0：搜索结果页双击整组播放——复用 library 整表播放口径，查询词取搜索页权威状态。
+async function playAllSearch() {
+  const seq = ++playReqSeq;
+  cancelPendingPlay();
+  locateScrollHoldSrc = audio.src; // v1.0.12：等待期禁止定位滚动
+  if (state.activeTab !== 'search') switchTab('search');
+  const q = state.searchQuery || '';
+  const canReuse = state.activeTab === 'search'
+    && state.tracksQuery === q
+    && (state.trackListState === 'ready' || state.trackListState === 'empty');
+  if (!canReuse) await loadTracks(q);
+  else await Promise.resolve();
+  if (seq !== playReqSeq) return;
+  if (!state.tracks.length) { locateScrollHoldSrc = null; setHint('当前搜索结果没有可播放的歌曲'); return; }
+  startPlayback(state.tracks[0], 'search', { fullGroup: true });
 }
 
 (function initFavoritesEntry() {
@@ -2365,7 +2416,7 @@ function renderTracks() {
   const body = $('track-body');
   // 状态条只与曲库视图绑定：收藏视图复用同一表格，此时状态条必须隐藏。
   const statusBox = $('track-load-status');
-  if (statusBox && state.activeTab !== 'library') statusBox.hidden = true;
+  if (statusBox && state.activeTab !== 'library' && state.activeTab !== 'search') statusBox.hidden = true;
   // 表头：最左侧固定序号列（文字留空）+ 可见业务列（按 state.columns 顺序）。
   // 业务列带 data-col-key，供列宽拖拽与占比分配使用。
   const cols = visibleTrackCols();
@@ -2632,7 +2683,8 @@ function updateTrackCount() {
 // v0.21.0：单击只维护选中高亮与上下文；歌曲元信息改由 hover / 键盘焦点浮窗
 // 从内存 TrackView 直接读取，不再为详情栏发 /api/track/:id 请求。
 function selectTrack(t, tr) {
-  const view = state.activeTab;
+  // v1.1.0：搜索页复用曲库表格，选中态归 library（与 tracksView/autoSelectFirst 同源）。
+  const view = state.activeTab === 'search' ? 'library' : state.activeTab;
   document.querySelectorAll('.track-table tbody tr.selected')
     .forEach((r) => r.classList.remove('selected'));
   if (tr) tr.classList.add('selected');
@@ -3163,7 +3215,7 @@ function sourceTracks(view) {
   // 已被清为 false，故此处过滤不影响恢复播放。
   const skipUnavailable = (arr) => (arr || []).filter((t) => !t.unavailable);
   if (view === 'favorites') return skipUnavailable(state.favoriteTracks);
-  if (view === 'library') return skipUnavailable(state.tracks);
+  if (view === 'library' || view === 'search') return skipUnavailable(state.tracks);
   if (view === 'playlists') return skipUnavailable(state.playlistTracks);
   if (view === 'albums') return skipUnavailable(state.albumTracks);
   if (view === 'artists') return skipUnavailable(state.artistTracks);
@@ -3231,6 +3283,7 @@ function buildQueue(view, clickedId, named) {
 function queueTitle(view, named) {
   // #32：收藏是第 5 个一级视图，队列标题与曲库区分。
   if (view === 'favorites') return '喜爱';
+  if (view === 'search') return '搜索结果';
   // FR-23：智能三视图（全部曲库 / 专辑 / 歌手）标题直接用维度名；
   // 有名播放列表仍属手工维护列表，标题不变。
   if (view === 'playlists' && state.currentPlaylist) {
@@ -4261,7 +4314,7 @@ async function trashRestore(id) {
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '恢复失败'); return; }
   setHintOk('已恢复到曲库');
   await loadTrash();
-  loadTracks($('search').value);
+  reloadCurrentTracks();
 }
 
 async function trashDeleteForever(id) {
@@ -4298,7 +4351,7 @@ async function trashRestoreAll() {
     const r = await ctxPost('/api/trash/restore', { id });
     if (r.data && r.data.ok) restored++;
   }
-  if (restored > 0) { setHintOk('已恢复 ' + restored + ' 首'); loadTracks($('search').value); }
+  if (restored > 0) { setHintOk('已恢复 ' + restored + ' 首'); reloadCurrentTracks(); }
   await loadTrash();
 }
 
@@ -4382,12 +4435,12 @@ async function refreshAfterTrackDelete(id, view) {
   ['tracks', 'playlistTracks', 'albumTracks', 'artistTracks', 'favoriteTracks', 'sourceTracks'].forEach((k) => {
     state[k] = (state[k] || []).filter((x) => Number(x.local_id) !== id);
   });
-  ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources'].forEach((v) => {
+  ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources', 'search'].forEach((v) => {
     const sel = state.viewSelection[v];
     if (sel && sel.track && Number(sel.track.local_id) === id) state.viewSelection[v] = null;
   });
   if (state.current && Number(state.current.local_id) === id) state.current = null;
-  if (view === 'library') await loadTracks($('search').value);
+  if (view === 'library' || view === 'search') await reloadCurrentTracks();
   else if (view === 'favorites') await loadFavorites(true);
   else if (view === 'playlists' && state.currentPlaylist) await loadPlaylistTracks(state.currentPlaylist.id);
   else if (view === 'albums' && state.currentAlbum) await loadAlbumTracks(state.currentAlbum.name);
@@ -5026,7 +5079,7 @@ $('btn-rescan').addEventListener('click', async () => {
   } else {
     await refreshDuplicateBadge();
   }
-  loadTracks($('search').value);
+  reloadCurrentTracks();
 });
 
 // ==========================================================================
@@ -5236,7 +5289,7 @@ async function submitDuplicateDecisions(prefix = 'dup') {
     closeDuplicatesDialog();
   }
   await refreshDuplicateBadge();
-  loadTracks($('search').value);
+  reloadCurrentTracks();
 }
 
 $('dup-later').addEventListener('click', () => {
@@ -5351,20 +5404,25 @@ $('ncm-organize-go').addEventListener('click', async () => {
   if (data.failed) parts.push(`失败 ${data.failed}`);
   setHintOk(parts.length ? `ncm 整理完成：${parts.join('、')}` : 'ncm 整理完成：无可处理文件');
   await refreshStatus();
-  loadTracks($('search').value);
+  reloadCurrentTracks();
 });
 // v0.16.2：搜索 180ms 防抖，只在此处（不进 loadTracks 本体），重试 / 切页等即时调用不受影响。
+// v1.1.0：输入即切搜索结果页；清空且当前在搜索页则回来源 tab（180ms 防抖不变）。
 $('search').addEventListener('input', (e) => {
   const q = e.target.value;
   if (searchDebounce) clearTimeout(searchDebounce);
-  searchDebounce = setTimeout(() => { searchDebounce = null; loadTracks(q); }, 180);
+  searchDebounce = setTimeout(() => {
+    searchDebounce = null;
+    if (!q) { if (state.activeTab === 'search') exitSearch(); }
+    else enterSearch(q);
+  }, 180);
 });
 // ============ v0.23.0：视图切换历史（前进 / 后退） ============
 // 历史栈只记录「用户主动导航」产生的落点，回放时不写栈（navReplaying 守卫）。
 const NAV_SCROLL_IDS = ['library-scroll', 'pl-content', 'al-content', 'ar-content', 'sv-content'];
 const NAV_TAB_LABEL = {
   library: '全部', playlists: '列表', albums: '专辑',
-  artists: '歌手', favorites: '喜爱', sources: '曲源'
+  artists: '歌手', favorites: '喜爱', sources: '曲源', search: '搜索'
 };
 function navKey() {
   switch (state.activeTab) {
@@ -5372,6 +5430,7 @@ function navKey() {
     case 'artists': return state.currentArtist ? state.currentArtist.name : '';
     case 'playlists': return state.currentPlaylist ? String(state.currentPlaylist.id) : '';
     case 'sources': return state.currentSource ? String(state.currentSource.id) : '';
+    case 'search': return state.searchQuery || '';
     default: return '';
   }
 }
@@ -5442,10 +5501,16 @@ async function goNavTo(idx) {
   if (idx < 0 || idx >= state.navHistory.length || idx === state.navIndex) return;
   const seq = ++navReqSeq;
   const target = state.navHistory[idx];
-  state.navIndex = idx;
-  state.navReplaying = true;
-  try {
-    if (state.activeTab !== target.tab) switchTab(target.tab);
+    state.navIndex = idx;
+    state.navReplaying = true;
+    try {
+      // v1.1.0：回放搜索页先恢复查询词（含搜索框显示），让 switchTab 按历史词加载。
+      if (target.tab === 'search') {
+        state.searchQuery = target.key || '';
+        const searchEl = $('search');
+        if (searchEl) searchEl.value = state.searchQuery;
+      }
+      if (state.activeTab !== target.tab) switchTab(target.tab);
     const pending = state.groupLoads[target.tab];
     if (pending) await pending;
     if (target.key) {
@@ -5453,6 +5518,8 @@ async function goNavTo(idx) {
       else if (target.tab === 'artists') await selectArtist(target.key);
       else if (target.tab === 'playlists' && /^\d+$/.test(target.key)) await selectPlaylist(Number(target.key));
       else if (target.tab === 'sources') await loadSourceTracks(target.key);
+      // v1.1.0：同 tab 回放搜索词变化需重新加载（跨 tab 时 switchTab 已加载，此处幂等）。
+      else if (target.tab === 'search') await loadTracks(state.searchQuery);
     }
     if (seq !== navReqSeq) return; // v1.0.0：过期回放不写最终视图修正（finally 仍统一收口）
     // v0.23.4：selectAlbum 回放会强制进入详情，须按快照纠正墙/详情态；
@@ -5526,15 +5593,15 @@ function switchTab(tab, detail) {
   if (toolbar) {
     toolbar.dataset.title = ({
       library: '全部', playlists: '列表', albums: '专辑', artists: '歌手',
-      favorites: '喜爱', sources: '曲源', trash: '回收站'
+      favorites: '喜爱', sources: '曲源', search: '搜索结果', trash: '回收站'
     })[tab] || '全部';
   }
-  ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources'].forEach((v) => {
+  ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources', 'search'].forEach((v) => {
     const btn = $(v === 'favorites' ? 'btn-favorites' : 'tab-' + v);
     if (btn) btn.classList.toggle('active', tab === v);
   });
   // 收藏与曲库共用同一张表格 DOM；其余页面各自独立 pane。
-  $('library-pane').hidden = !(tab === 'library' || tab === 'favorites');
+  $('library-pane').hidden = !(tab === 'library' || tab === 'favorites' || tab === 'search');
   $('playlists-pane').hidden = (tab !== 'playlists');
   $('albums-pane').hidden = (tab !== 'albums');
   $('artists-pane').hidden = (tab !== 'artists');
@@ -5581,8 +5648,12 @@ function switchTab(tab, detail) {
   // #32：从收藏切回曲库必须重绘表格，否则会停留在收藏集合（空收藏时表现为空白）。
   // 仅跨 Tab 时执行；同 Tab 单击「全部」绝不碰表格 DOM。
   if (!sameTab && tab === 'library') {
-    if (prevTab === 'favorites') renderTracks();
-    locateTasks.push(loadTracks($('search').value));
+    if (prevTab === 'favorites' || prevTab === 'search') renderTracks();
+    locateTasks.push(loadTracks(''));
+  }
+  // v1.1.0：搜索页复用曲库表格，加载搜索词对应的权威列表。
+  if (!sameTab && tab === 'search') {
+    locateTasks.push(loadTracks(state.searchQuery));
   }
   // v1.0.1：切换后定位当前播放曲——跨 Tab 等加载完成再定位；同 Tab（无加载）直接定位。
   // 回放期跳过（滚动位置由 goNavTo 的 navRestoreScroll 快照负责）；不在当前列表则静默。
@@ -5602,13 +5673,16 @@ $('btn-favorites').addEventListener('click', (e) => navigateTab('favorites', e.d
 // v0.12.8：第 6 个一级 Tab「曲源」的点击绑定。v0.12.7 只加了 DOM 与
 // switchTab('sources') 分支却漏了这一行，真机点击无反应；AA32 用真实点击守护。
 $('tab-sources').addEventListener('click', (e) => navigateTab('sources', e.detail));
+// v1.1.0：第 7 个一级 Tab「搜索结果」点击绑定（detail 透传与其余六 Tab 同口径）。
+$('tab-search').addEventListener('click', (e) => navigateTab('search', e.detail));
 // v0.25.0：回收站入口（rail 底部图标）。
 $('btn-trash').addEventListener('click', () => navigateTab('trash'));
 // v0.23.18：6 个一级 Tab 双击整组播放；单击导航行为一字不改。
 // playTabAll 声明在下方（函数声明提升），此处直接引用。
-[['tab-library', 'library'], ['btn-favorites', 'favorites'],
+ [['tab-library', 'library'], ['btn-favorites', 'favorites'],
  ['tab-playlists', 'playlists'], ['tab-albums', 'albums'],
- ['tab-artists', 'artists'], ['tab-sources', 'sources']].forEach(([id, tab]) => {
+ ['tab-artists', 'artists'], ['tab-sources', 'sources'],
+ ['tab-search', 'search']].forEach(([id, tab]) => {
   const el = $(id);
   if (el) el.addEventListener('dblclick', () => playTabAll(tab));
 });
@@ -6959,7 +7033,7 @@ $('import-run').addEventListener('click', async () => {
   // FR-22 P4：批量结束后一起弹对比选择窗（全部未决组一次展示）。
   await refreshDuplicateBadge();
   if (data && data.ok && data.held) await openDuplicatesDialog();
-  loadTracks($('search').value);
+  reloadCurrentTracks();
 });
 
 // ==========================================================================
@@ -7086,7 +7160,7 @@ function renderImportPrefs() {
       return;
     }
     setHintOk(`全量扫描完成：新增 ${data.inserted}，更新 ${data.updated}，移除 ${data.removed}`);
-    loadTracks($('search').value);
+    reloadCurrentTracks();
     maybeShowNcmOrganize(data.ncm_found || [], true);
   });
 }
@@ -7808,7 +7882,7 @@ async function importSource(id, opts) {
     const block = $('src-dup-section');
     if (block && block.scrollIntoView) block.scrollIntoView({ block: 'start' });
   }
-  loadTracks($('search').value);
+  reloadCurrentTracks();
   // 归属可能已修正（替换 / 新入库），曲源页分组按需重算。
   if (state.activeTab === 'sources') loadSourceGroups();
   return {
@@ -8133,7 +8207,7 @@ async function finishInit() {
     if (imported && imported.ok) importText = `，来源导入 ${imported.imported} 首`;
   }
   setHintOk(`初始化完成：${state.library_dir}${scanText}${importText}`);
-  loadTracks($('search').value);
+  reloadCurrentTracks();
 }
 
 // ---------- 插件管理（L1 伪插件：当前仅自定义插件）----------
@@ -8343,7 +8417,7 @@ async function applyScheme() {
   } else {
     state.file_scheme = target;
     setHintOk(`重组完成：已移动 ${data.moved} 个文件，清理 ${data.pruned || 0} 个空目录`);
-    loadTracks($('search').value);
+    reloadCurrentTracks();
   }
   finishProgressTask();
 }
@@ -9109,6 +9183,7 @@ async function playGroupFromList(view, li) {
 async function playTabAll(tab) {
   if (tab === 'library') return playAllLibrary();
   if (tab === 'favorites') return playAllFavorites();
+  if (tab === 'search') return playAllSearch();
   // 真实双击前已有两次 click 完成导航；这里兜底保证合成双击 / 无障碍触发也切到来源视图。
   if (state.activeTab !== tab) switchTab(tab);
   const cfg = {
@@ -9566,6 +9641,8 @@ async function applyDropResult(data, dropSeq) {
   if (dropSeq !== dropReq) return;
   if (searchDebounce) { clearTimeout(searchDebounce); searchDebounce = null; }
   const searchEl = $('search'); if (searchEl && searchEl.value) searchEl.value = '';
+  // v1.1.0：拖入完成清空搜索态——若在搜索页则回来源 tab（switchTab 已加载无词列表）。
+  if (state.activeTab === 'search') exitSearch();
   // v0.24.2：并行刷新列表与曲源分组（原串行两次全库请求），分组仅在曲源页可见时刷。
   const refreshSeq = tracksReq + 1;
   const refreshJobs = [loadTracks('')];

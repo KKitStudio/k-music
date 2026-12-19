@@ -111,6 +111,8 @@ const state = {
   searchTabReturnTab: 'library',
   // v1.1.2：「分类浏览」分组（专辑/歌手/曲源）展开态，持久化到 [ui].browse_group_expanded，默认 true。
   browseGroupExpanded: true,
+  // 竖条目标覆盖：'browse-head' = 最后点的是分组头（竖条落它），null = 跟随 .tab-btn.active。
+  navIndicatorTarget: null,
   // v0.16.2：曲库列表加载状态（idle/loading/ready/empty/error）与错误信息。
   // 失败时保留 state.tracks 旧数据，不清空表格；状态条显示在曲库表格上方。
   trackListState: 'idle',
@@ -1610,14 +1612,11 @@ function applyBrowseGroup() {
   if (head) head.setAttribute('aria-expanded', state.browseGroupExpanded ? 'true' : 'false');
 }
 
-// v1.1.2：折叠/展开分组——若折叠时当前 active 在组内，先切回「全部」（切页会重算指示条），
-// 再改状态、应用显隐、重算指示条，最后持久化到 [ui].browse_group_expanded。
+// v1.1.2：折叠/展开分组——纯布局操作，不切页、不改右侧界面；active 在组内也保留当前视图。
+// 点分组头即把竖条目标设为它（点谁竖条去谁），改状态、应用显隐、重算竖条，最后持久化。
 function toggleBrowseGroup() {
-  const collapsing = state.browseGroupExpanded;
-  if (collapsing && ['albums', 'artists', 'sources'].includes(state.activeTab)) {
-    switchTab('library');
-  }
-  state.browseGroupExpanded = !collapsing;
+  state.navIndicatorTarget = 'browse-head';
+  state.browseGroupExpanded = !state.browseGroupExpanded;
   applyBrowseGroup();
   syncMainNavIndicator();
   void postPrefs('/api/ui-prefs', { browse_group_expanded: state.browseGroupExpanded });
@@ -5634,6 +5633,8 @@ function switchTab(tab, detail) {
   // v1.0.12：双击第二下（detail>1）的同 Tab 导航，跳过同步定位当前曲——
   // 紧随的 dblclick 将起播新曲并定位一次，避免这里先滚到旧曲 A 造成「滚两次」。
   const skipLocate = sameTab && Number(detail) > 1;
+  // 不升版打磨：点任何真 tab，竖条目标回归 active（清掉分组头覆盖）。
+  state.navIndicatorTarget = null;
   state.activeTab = tab;
   // #30：modern 皮肤 stage 顶部标题由 CSS 伪元素读取属性；classic 完全不消费。
   document.body.dataset.tab = tab;
@@ -8809,16 +8810,23 @@ function syncAllSegIndicators() {
 
 // v0.21.17：导航滑动指示竖条位置同步——读当前 active tab 相对导航容器的 offsetTop/offsetHeight。
 // 主导航与设置导航各一处，--tab-y / --tab-h 供 CSS translateY 与高度使用。
-function syncNavIndicator(navSel, indicatorSel, tabSel) {
+// 不升版打磨：主导航传 fallbackSel='#nav-browse-head'。当最后点的是分组头（state.navIndicatorTarget），
+// 或 active 落在折叠组内（hidden，offsetTop=0 会跳顶）时，竖条改落分组头——点谁竖条去谁。
+function syncNavIndicator(navSel, indicatorSel, tabSel, fallbackSel) {
   const nav = $(navSel);
   if (!nav) return;
   const indicator = nav.querySelector(indicatorSel);
   const active = nav.querySelector(tabSel + '.active');
   if (!indicator || !active) return;
-  nav.style.setProperty('--tab-y', active.offsetTop + 'px');
-  nav.style.setProperty('--tab-h', active.offsetHeight + 'px');
+  let target = active;
+  if (fallbackSel && (state.navIndicatorTarget === 'browse-head' || active.hidden)) {
+    const fb = nav.querySelector(fallbackSel);
+    if (fb) target = fb;
+  }
+  nav.style.setProperty('--tab-y', target.offsetTop + 'px');
+  nav.style.setProperty('--tab-h', target.offsetHeight + 'px');
 }
-function syncMainNavIndicator() { syncNavIndicator('sidebar', '.tab-indicator', '.tab-btn'); }
+function syncMainNavIndicator() { syncNavIndicator('sidebar', '.tab-indicator', '.tab-btn', '#nav-browse-head'); }
 function syncSettingsNavIndicator() {
   // v0.21.28：图标轨道无滑动指示条，保留空实现以兼容外部调用。
 }

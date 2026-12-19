@@ -1543,6 +1543,15 @@ html.has-accent {
    设置面板：左侧标签导航 + 右侧分栏内容
    仅作用于 #settings-modal，所有控件 ID 与功能保持不变。
    ============================================================ */
+/* v1.0.5：设置面板列宽统一 token——定义在 #settings-modal 根层（modern 皮肤别名同层引用），
+   所有子页共用、clamp 随面板宽度自适应，避免各处 hardcode。 */
+#settings-modal {
+  --set-label-col: clamp(160px, 28%, 200px);   /* 标签/字段名列 */
+  --set-action-col: clamp(120px, 22%, 200px);  /* 通用右栏操作列（按钮 / 分段） */
+  --set-form-col: clamp(280px, 46%, 340px);    /* 曲源详情表单右栏（宽） */
+  --set-btn-w: 100px;                          /* 功能按钮宽（守 100×38 规范） */
+  --set-col-gap: 14px;                         /* 两栏列间距 */
+}
 #settings-modal .settings-modal {
   width: min(620px, calc(100vw - 32px));
   max-height: min(86vh, 780px);
@@ -1657,7 +1666,7 @@ html.has-accent {
 #settings-modal #src-dup-apply,
 #settings-modal #set-apply-filter,
 #settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh {
-  width: 100px; height: var(--btn-h-md); text-align: center; padding: 0 10px;
+  width: var(--set-btn-w); height: var(--btn-h-md); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
 /* v0.20.13：设置面板内所有底色统一随界面透明度半透明（逐条改，不用变量重定向避免自引用） */
@@ -1716,7 +1725,7 @@ html.has-accent {
 /* v0.21.33：dt 列宽统一 200px 标签列（原 132px），文字 13px/600/主文字色 */
 #settings-modal .about-row { border-bottom: 1px solid var(--divider); }
 #settings-modal .about-row:last-child { border-bottom: none; }
-#settings-modal .about-row dt { width: 200px; font-size: 13px; font-weight: 600; color: var(--text); }
+#settings-modal .about-row dt { width: var(--set-label-col); font-size: 13px; font-weight: 600; color: var(--text); }
 #settings-modal .config-conflict { margin-top: 12px; }
 
 /* ============================================================
@@ -2111,7 +2120,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft); }
 #settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
 #settings-modal .src-pane .src-block {
-  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--set-action-col); gap: var(--set-col-gap); align-items: start;
 }
 #settings-modal .src-pane .src-block .src-block-main { min-width: 0; }
 /* v0.16.11：曲源信息块标题行已删除，首控件为列表；取消 28px 标题偏移使右栏按钮与列表顶部对齐 */
@@ -2134,7 +2143,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
    作用域为曲源总览三块的 .src-block-actions 内按钮；v0.16.1 起历史清除按钮也进该右栏统一，
    v0.16.14 起宽度 120→100px、v0.21.25 高度改标准档 38px；其它弹窗不受影响。 */
 #settings-modal .src-pane .src-block .src-block-actions .md-btn {
-  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px;
+  width: var(--set-btn-w); height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px;
 }
 /* v0.14.11：竖排时按钮保持原生宽度、整体右对齐（不再 stretch 拉满 240px） */
 #settings-modal .src-pane .src-block.side-actions .src-block-actions {
@@ -2147,7 +2156,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* .src-split 类名在块②保留作既有断言锚点；分栏统一由 .src-block 承担，两条规则同形避免优先级冲突 */
 #settings-modal .src-pane .src-block.src-split,
 #settings-modal .src-pane .src-block.src-split.side-actions {
-  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--set-action-col); gap: var(--set-col-gap); align-items: start;
 }
 /* v0.22.10：块②右栏修改表单去卡片框——与页面同底色、无边框/无圆角/无内边距 */
 #settings-modal .src-pane #src-form {
@@ -2198,7 +2207,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-state.st-disabled { color: #64748B; background: color-mix(in srgb, #64748B 14%, transparent); }
 #settings-modal .src-pane .src-label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--text-soft); }
 /* v0.22.13：名称 / 曲源目录标签与输入框同行（详情表单 + 添加弹窗同款）。 */
-#settings-modal .src-pane .src-field-row,
+#settings-modal .src-pane .src-field-row { display: grid; grid-template-columns: var(--set-label-col) minmax(0, 1fr); column-gap: 8px; align-items: center; margin: 8px 0; }
 .source-add-modal .src-field-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: 8px; align-items: center; margin: 8px 0; }
 /* v1.0.4：拖入收纳在设置页隐藏「曲源目录」整行（grid 显示会盖掉 [hidden]，故显式 !important）。 */
 #settings-modal .src-pane #src-path-row[hidden] { display: none !important; }
@@ -2332,7 +2341,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
    作用域严格限于设置弹窗的 library 子页 .lib-block，不动曲源总览、其它子页与主界面。
    modern.css 经 @import 继承本段；v0.16.14 起曲库信息块内两行各自左右对齐，方案块仍固定竖排，无需 JS 高度仲裁。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-block {
-  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--set-action-col); gap: var(--set-col-gap); align-items: start;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-main { min-width: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
@@ -2342,12 +2351,12 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   margin-top: 0;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
-  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: var(--set-btn-w); height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
 /* v0.21.32：lib-block-hint 小字随「移除仅删记录」删除，样式一并移除 */
 /* v0.16.12：黄提示缩短后移入右栏，保留轻量警告卡片外观（缩小 padding） */
 #settings-modal .settings-pane[data-pane="library"] .lib-warn-hint {
-  width: 100px; box-sizing: border-box; margin: 0; padding: 7px 8px;
+  width: var(--set-btn-w); box-sizing: border-box; margin: 0; padding: 7px 8px;
   font-size: 12px; line-height: 1.5; text-align: center;
 }
 /* v0.16.14：曲库信息块 —— 标题「曲库信息」+ 两行左标签/控件、右按钮同行对齐 */
@@ -2355,7 +2364,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4 { margin: 0 0 12px; }
 /* v0.21.31：标签列统一严格 200px（原 76px），与界面页 appearance-block 同源；modern 皮肤覆写同口径。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row {
-  display: grid; grid-template-columns: 200px minmax(0, 1fr) 100px; gap: 10px;
+  display: grid; grid-template-columns: var(--set-label-col) minmax(0, 1fr) var(--set-btn-w); gap: 10px;
   align-items: center; margin-bottom: 10px;
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row:last-child { margin-bottom: 0; }
@@ -2372,7 +2381,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions {
   display: flex; justify-content: flex-start; align-items: center; gap: 10px; min-width: 0;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; width: 100px; height: var(--btn-h-md); flex: none; }
+#settings-modal .settings-pane[data-pane="library"] .lib-info-actions .md-btn { margin: 0; width: var(--set-btn-w); height: var(--btn-h-md); flex: none; }
 /* v0.21.36：曲库子页右栏统一——所有行 actions 一律跨列2..4、内容起点对齐（标签列右端 + gap）；
    名称/最近曲库/方案/全量扫描四行右栏控件左缘相同（用户第 2 点「与界面页右栏对齐」）。 */
 #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions {
@@ -2429,10 +2438,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   gap: 8px; margin: 0 0 14px;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions .md-btn {
-  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: var(--set-btn-w); height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block {
-  display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--set-action-col); gap: var(--set-col-gap); align-items: start;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main { min-width: 0; }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
@@ -2442,7 +2451,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   margin-top: 10px;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
-  width: 100px; height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
+  width: var(--set-btn-w); height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
 }
 /* v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 链路取消）。 */
 #settings-modal .plugin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }

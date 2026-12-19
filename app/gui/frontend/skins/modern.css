@@ -776,7 +776,7 @@ html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block:last
 
 /* 行式控件。v0.21.31：默认单行模板（label|ctrl），无 hint 空轨道——修复 v0.21.30 删小字后
    grid 第二行 "label hint" 空轨道 + row-gap 留出的大空行；有 subhint 的 block 用 :has 展开双行。 */
-html.skin-modern #settings-modal .appearance-block{display:grid;grid-template-columns:200px minmax(0,1fr);
+html.skin-modern #settings-modal .appearance-block{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
   grid-template-areas:"label ctrl";column-gap:20px;align-items:start;padding:12px 0;
   border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent)}
 html.skin-modern #settings-modal .appearance-block:has(> .ap-subhint){grid-template-areas:"label ctrl" "label hint";row-gap:6px}
@@ -785,14 +785,14 @@ html.skin-modern #settings-modal .appearance-block > .ap-label{grid-area:label;m
 html.skin-modern #settings-modal .appearance-block > .ap-subhint{grid-area:hint;margin:0;max-width:54ch;font-size:12px;line-height:1.6;color:var(--text-soft);opacity:1}
 html.skin-modern #settings-modal .appearance-block > .seg,
 html.skin-modern #settings-modal .appearance-block > .accent-row{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:grid;grid-template-columns:200px minmax(0,1fr);
+html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
   grid-template-areas:"label ctrl";column-gap:20px;align-items:center;padding:0;margin:0 0 16px;border-top:none}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .ap-label{grid-area:label;margin:0;padding:0}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .seg{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:200px minmax(0,1fr);
+html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
   column-gap:20px;align-items:center;font-size:13px;font-weight:600;color:var(--text)}
 html.skin-modern #settings-modal #ap-tray-section .switch-row input[type="checkbox"]{justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{margin:4px 0 0;padding-left:220px;max-width:66ch;font-size:12px;color:var(--text-soft)}
+html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{margin:4px 0 0;padding-left:calc(var(--set-label-col) + 20px);max-width:66ch;font-size:12px;color:var(--text-soft)}
 
 /* 按钮并入标题行 */
 html.skin-modern #settings-modal .src-block,
@@ -807,16 +807,17 @@ html.skin-modern #settings-modal .src-block-main > *:not(h4){grid-column:1/-1}
 html.skin-modern #settings-modal .src-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;margin:0}
 /* v0.22.7：曲源列表块——左栏列表、右栏「按钮 + 修改表单」；右栏加宽到 340px 容纳完整表单。
    src-block-main 的 h4/汇总/列表强制落左栏第 1 列；右栏跨行铺满、顶部对齐。 */
-html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto 1fr;column-gap:16px}
+html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr) var(--set-form-col);grid-template-rows:auto 1fr;column-gap:16px}
 html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
 html.skin-modern #settings-modal #src-info-block > .src-block-main > .src-head-row{grid-column:1;grid-row:1}
 html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:stretch;align-self:start;margin-top:0;
   display:flex;flex-direction:column;align-items:stretch;gap:0}
 html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start;gap:8px;flex-direction:row;flex-wrap:nowrap}
-html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
+html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:var(--set-btn-w);height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
 /* v0.22.3：插件右栏三态分段沿用 #settings-modal .seg 同款几何（padding 5 / gap 4 / 13px），不套 100px 按钮宽。 */
-html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap}
-html.skin-modern #settings-modal .plugin-block-actions .seg-btn{min-width:52px;text-align:center}
+/* v1.0.5：三态 seg 随右栏宽度自适应均分，去掉固定 52px 硬编码（随面板缩放/拉伸不溢出）。 */
+html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap;width:100%}
+html.skin-modern #settings-modal .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0;text-align:center;padding-left:6px;padding-right:6px}
 html.skin-modern #settings-modal .plugin-block{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:8px;align-items:start}
 html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;
   margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
@@ -906,7 +907,8 @@ html.skin-modern #settings-modal .settings-section.focus-flash{animation:setting
    v0.21.31：标签列全子页统一严格 200px（--label-col 140→200，
    与界面页 appearance-block 第一段定义同源）。
    ============================================================ */
-html.skin-modern #settings-modal{--nav-w:128px;--label-col:200px;--action-col:116px}
+/* v1.0.5：列宽数值统一来自 base.css #settings-modal 的 --set-* token（clamp 自适应），此处仅做语义别名。 */
+html.skin-modern #settings-modal{--nav-w:128px;--label-col:var(--set-label-col);--action-col:var(--set-action-col)}
 html.skin-modern #settings-modal .settings-modal{height:min(78vh,660px)}
 html.skin-modern #settings-modal .settings-head{border-bottom:0.5px solid var(--divider)}
 
@@ -979,7 +981,7 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-o
 /* v0.22.13：统计数字与「全部更新」同置标题行右栏；「曲源操作」行已删，添加按钮移入列表块右栏。 */
 html.skin-modern #settings-modal #src-overview-block .src-block-actions{grid-column:2;grid-row:1;align-self:center;justify-self:start;display:flex;align-items:center;gap:16px;margin:0}
 /* v0.22.13：总览与列表右栏同宽 340px，「全部更新」按钮左缘与下方三按钮严格对齐；统计不换行。 */
-html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) 340px;column-gap:16px}
+html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) var(--set-form-col);column-gap:16px}
 html.skin-modern #settings-modal #src-overview-block .src-overview-stats{gap:14px;flex-wrap:nowrap}
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .md-btn{grid-area:ctrl;justify-self:start}
@@ -994,7 +996,7 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
   html.skin-modern #settings-modal .src-block,
   html.skin-modern #settings-modal .plugin-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   /* v0.22.6：总览块右栏统计+按钮需宽于通用 116px，改按内容宽度自适应 */
-  html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) 340px}
+  html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) var(--set-form-col)}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{display:grid;grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px;align-items:start}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}

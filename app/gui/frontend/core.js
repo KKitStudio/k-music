@@ -2062,12 +2062,28 @@ function isCurrentGroup(view, key) {
   return false;
 }
 
-// v1.0.9：程序化滚动的距离护栏——原生 smooth 时长随距离增长（Chromium 封顶 3s），
-// 启动恢复/切歌若目标在列表远端会滚数秒。滚动距离超过约一屏（1.2×可视高）改瞬时到位；
-// reduce 一律瞬时。只作用于程序化定位，不碰用户手势（拖拽/滚轮）与 nav 快照恢复。
+// v1.0.9：程序化滚动的距离护栏——原生 smooth 时长随距离增长（Chromium 封顶 3s）。
+// v1.0.10：远距改「两段式」——先 instant 跳到目标附近（约一屏），下一帧再 smooth 滚完最后一段，
+// 保留滚动感且时长恒定（约一屏 smooth，几百 ms），避免 v1.0.9 全瞬时的生硬感。
+// 近距（<=1.2×可视高）单段 smooth；reduce 一律 instant 到底。只作用于程序化定位，
+// 不碰用户手势（拖拽/滚轮）与 nav 快照恢复。
 const SCROLL_FAR_FACTOR = 1.2;
-function scrollBehaviorFor(delta, viewport, reduced) {
-  return (reduced || Math.abs(delta) > viewport * SCROLL_FAR_FACTOR) ? 'instant' : 'smooth';
+function scrollToCapped(sc, targetTop, reduced) {
+  const top = Math.max(0, targetTop);
+  const delta = top - sc.scrollTop;
+  const far = Math.abs(delta) > sc.clientHeight * SCROLL_FAR_FACTOR;
+  if (reduced || !far) {
+    if (sc.scrollTo) sc.scrollTo({ top, behavior: reduced ? 'instant' : 'smooth' });
+    else sc.scrollTop = top;
+    return;
+  }
+  // 远距两段式：先瞬时到离目标约一屏处，再下一帧平滑滚完最后一屏。
+  const sign = delta > 0 ? 1 : -1;
+  const nearTop = Math.max(0, top - sign * sc.clientHeight);
+  if (sc.scrollTo) {
+    sc.scrollTo({ top: nearTop, behavior: 'instant' });
+    requestAnimationFrame(() => sc.scrollTo({ top, behavior: 'smooth' }));
+  } else sc.scrollTop = top;
 }
 
 // v0.22.8：双击播放栏曲名 / 封面，在当前显示的列表里定位并高亮正在播放的歌曲；找不到则静默。
@@ -2106,13 +2122,20 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     if (sc && sc.clientHeight > 0) {
       const delta = tr.getBoundingClientRect().top - sc.getBoundingClientRect().top;
       const top = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
-      // v1.0.9：远距瞬时、近距平滑；'instant' 覆盖容器可能带有的 CSS smooth。
-      const behavior = scrollBehaviorFor(top - sc.scrollTop, sc.clientHeight, reduced);
-      if (sc.scrollTo) sc.scrollTo({ top, behavior });
-      else sc.scrollTop = top;
+      // v1.0.10：两阶段距离护栏（远距瞬移到附近+平滑收尾 / 近距单段 / reduce 瞬时）。
+      scrollToCapped(sc, top, reduced);
     } else if (tr.scrollIntoView) {
-      const behavior = scrollBehaviorFor(tr.getBoundingClientRect().top - window.innerHeight / 2, window.innerHeight, reduced);
-      tr.scrollIntoView({ block: 'center', behavior });
+      // 无滚动容器兜底：按目标相对视口中心的距离估算，用 scrollIntoView 两段式。
+      const vh = window.innerHeight || 0;
+      const off = tr.getBoundingClientRect().top - vh / 2;
+      if (reduced || Math.abs(off) <= vh * SCROLL_FAR_FACTOR) {
+        tr.scrollIntoView({ block: 'center', behavior: reduced ? 'instant' : 'smooth' });
+      } else {
+        const sign = off > 0 ? 1 : -1;
+        // 瞬时先滚到目标附近（用 window.scrollTo 移动视口），下一帧 scrollIntoView 平滑收尾。
+        window.scrollTo({ top: Math.max(0, window.scrollY + off - sign * vh), behavior: 'instant' });
+        requestAnimationFrame(() => tr.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+      }
     }
   }
   clearLocateFlash();
@@ -4525,14 +4548,12 @@ function syncLyrics() {
     if (!el) return;
     el.classList.add('current');
     // 隐藏容器 clientHeight=0，跳过滚动；打开全屏层时会强制重算一次。
-    // v1.0.9：两容器 CSS 带 scroll-behavior:smooth，直接赋值 scrollTop 也会被平滑化，
-    // 远距切歌会滚数秒；改用 scrollTo + 护栏 behavior，'instant' 覆盖 CSS smooth。
+    // v1.0.9/v1.0.10：两容器 CSS 带 scroll-behavior:smooth，直接赋值 scrollTop 也会被平滑化；
+    // 改走 scrollToCapped（远距两段式 / 近距单段 / reduce 瞬时），cover CSS smooth 不滚数秒。
     if (body.clientHeight > 0) {
       const targetTop = el.offsetTop - body.clientHeight / 2 + el.offsetHeight / 2;
       const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-      const behavior = scrollBehaviorFor(targetTop - body.scrollTop, body.clientHeight, reduced);
-      if (body.scrollTo) body.scrollTo({ top: targetTop, behavior });
-      else body.scrollTop = targetTop;
+      scrollToCapped(body, targetTop, reduced);
     }
   });
 }

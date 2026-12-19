@@ -2690,6 +2690,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
    同类设置子页只认一个模型：标签列 | 控件列，右栏起点 = --set-ctrl-start。
    插件 / 曲源不再从面板右缘反推动作列；宽屏统一，窄屏单栏回退不变。
    ============================================================ */
+/* v1.0.7 左右分栏恢复：主内容在左栏、动作/seg 在右栏，右栏起点仍为公共控件列。 */
 @media (min-width:1001px){
   #settings-modal .appearance-block,
   #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
@@ -2716,8 +2717,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   }
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-head h4{grid-column:1;grid-row:1;margin:0}
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions{grid-column:2;grid-row:1;justify-self:start;justify-content:flex-start;margin:0}
-  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main{grid-column:2;grid-row:2}
-  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions{grid-column:2;grid-row:3;justify-self:start;align-self:start;width:100%;margin-top:8px;
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main{grid-column:1;grid-row:2}
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions{grid-column:2;grid-row:2;justify-self:start;align-self:center;width:auto;margin-top:0;
     flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap}
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg{width:var(--set-action-col);max-width:100%;flex:0 1 auto}
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0}
@@ -2727,8 +2728,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
     grid-template-columns: var(--set-label-col) minmax(0, 1fr);
     column-gap: var(--set-col-gap);
   }
-  #settings-modal .src-pane .src-block > .src-block-main{grid-column:2;grid-row:1;min-width:0}
-  #settings-modal .src-pane .src-block > .src-block-actions{grid-column:2;grid-row:2;justify-self:start;align-self:start;margin-top:8px}
-  #settings-modal .src-pane #src-overview-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:start;align-self:center;margin-top:0}
+  #settings-modal .src-pane .src-block > .src-block-main{grid-column:1;grid-row:1;min-width:0}
+  #settings-modal .src-pane .src-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:start;align-self:start;margin-top:0}
+  #settings-modal .src-pane #src-overview-block > .src-block-actions{align-self:center}
   #settings-modal .src-pane #src-info-block > .src-block-actions{width:100%;max-width:var(--set-form-col)}
 }

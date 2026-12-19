@@ -1048,6 +1048,7 @@ html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-s
    插件标题全局操作、单项三态 seg、曲源总览/详情/待处理重复动作区全部落在控件列；
    窄屏（≤1000px）仍走上方单栏回退，不受本节影响。
    ============================================================ */
+/* v1.0.7 左右分栏恢复：主内容在左栏、动作/seg 在右栏，右栏起点仍为公共控件列。 */
 @media (min-width:1001px){
   html.skin-modern #settings-modal .appearance-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
@@ -1074,9 +1075,9 @@ html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-s
   }
   html.skin-modern #settings-modal .plugin-block-head h4{grid-column:1;grid-row:1;margin:0}
   html.skin-modern #settings-modal .plugin-global-actions{grid-column:2;grid-row:1;justify-self:start;justify-content:flex-start;flex-wrap:wrap}
-  html.skin-modern #settings-modal .plugin-block-main{grid-column:2;grid-row:2}
-  html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:3;justify-self:start;align-self:start;
-    width:100%;margin-top:8px;justify-content:flex-start;flex-wrap:wrap}
+  html.skin-modern #settings-modal .plugin-block-main{grid-column:1;grid-row:2}
+  html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:2;justify-self:start;align-self:center;
+    width:auto;margin-top:0;justify-content:flex-start;flex-wrap:wrap}
   html.skin-modern #settings-modal .plugin-block-actions .seg{width:var(--set-action-col);max-width:100%;flex:0 1 auto}
   html.skin-modern #settings-modal .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0}
   html.skin-modern #settings-modal .src-pane .src-block,
@@ -1087,9 +1088,9 @@ html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-s
   }
   html.skin-modern #settings-modal .src-pane .src-block > .src-block-actions{grid-column:2;grid-row:auto;justify-self:start;align-self:start;margin-top:0}
   html.skin-modern #settings-modal #src-overview-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:start;align-self:center;margin-top:0}
-  html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1/-1;grid-row:auto}
-  html.skin-modern #settings-modal #src-info-block > .src-block-main > .src-head-row{grid-column:1/-1;grid-row:1}
-  html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:auto;justify-self:start;align-self:start;
-    width:100%;max-width:var(--set-form-col);margin-top:8px}
+  html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
+  html.skin-modern #settings-modal #src-info-block > .src-block-main > .src-head-row{grid-column:1;grid-row:1}
+  html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:start;align-self:start;
+    width:100%;max-width:var(--set-form-col);margin-top:0}
   html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start}
 }

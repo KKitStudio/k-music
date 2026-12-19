@@ -2057,6 +2057,14 @@ function isCurrentGroup(view, key) {
   return false;
 }
 
+// v1.0.9：程序化滚动的距离护栏——原生 smooth 时长随距离增长（Chromium 封顶 3s），
+// 启动恢复/切歌若目标在列表远端会滚数秒。滚动距离超过约一屏（1.2×可视高）改瞬时到位；
+// reduce 一律瞬时。只作用于程序化定位，不碰用户手势（拖拽/滚轮）与 nav 快照恢复。
+const SCROLL_FAR_FACTOR = 1.2;
+function scrollBehaviorFor(delta, viewport, reduced) {
+  return (reduced || Math.abs(delta) > viewport * SCROLL_FAR_FACTOR) ? 'instant' : 'smooth';
+}
+
 // v0.22.8：双击播放栏曲名 / 封面，在当前显示的列表里定位并高亮正在播放的歌曲；找不到则静默。
 // v1.0.1：scrollOnly=true 时只滚动不写选中态——供「切换视图/分组后定位」用，避免抢走
 // 用户在各视图自己的曲级选中（C6/C8/C10 语义）；切歌（playCurrent）走默认完整语义。
@@ -2093,10 +2101,13 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     if (sc && sc.clientHeight > 0) {
       const delta = tr.getBoundingClientRect().top - sc.getBoundingClientRect().top;
       const top = Math.max(0, sc.scrollTop + delta - sc.clientHeight / 2 + tr.offsetHeight / 2);
-      if (sc.scrollTo) sc.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+      // v1.0.9：远距瞬时、近距平滑；'instant' 覆盖容器可能带有的 CSS smooth。
+      const behavior = scrollBehaviorFor(top - sc.scrollTop, sc.clientHeight, reduced);
+      if (sc.scrollTo) sc.scrollTo({ top, behavior });
       else sc.scrollTop = top;
     } else if (tr.scrollIntoView) {
-      tr.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+      const behavior = scrollBehaviorFor(tr.getBoundingClientRect().top - window.innerHeight / 2, window.innerHeight, reduced);
+      tr.scrollIntoView({ block: 'center', behavior });
     }
   }
   clearLocateFlash();
@@ -4509,8 +4520,14 @@ function syncLyrics() {
     if (!el) return;
     el.classList.add('current');
     // 隐藏容器 clientHeight=0，跳过滚动；打开全屏层时会强制重算一次。
+    // v1.0.9：两容器 CSS 带 scroll-behavior:smooth，直接赋值 scrollTop 也会被平滑化，
+    // 远距切歌会滚数秒；改用 scrollTo + 护栏 behavior，'instant' 覆盖 CSS smooth。
     if (body.clientHeight > 0) {
-      body.scrollTop = el.offsetTop - body.clientHeight / 2 + el.offsetHeight / 2;
+      const targetTop = el.offsetTop - body.clientHeight / 2 + el.offsetHeight / 2;
+      const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      const behavior = scrollBehaviorFor(targetTop - body.scrollTop, body.clientHeight, reduced);
+      if (body.scrollTo) body.scrollTo({ top: targetTop, behavior });
+      else body.scrollTop = targetTop;
     }
   });
 }

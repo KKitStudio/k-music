@@ -1041,3 +1041,55 @@ html.skin-modern #settings-modal .plugin-item{display:grid;grid-template-columns
 html.skin-modern #settings-modal .plugin-item-head{grid-column:1;grid-row:1;justify-content:flex-start;gap:8px}
 html.skin-modern #settings-modal .plugin-desc{grid-column:1;grid-row:2;font-size:12px;line-height:1.5;color:var(--text-soft)}
 html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-size:11px;color:var(--text-muted)}
+
+/* ============================================================
+   v1.0.6 统一列模型（settings unified column model）
+   modern 皮肤与本文件其它子页同口径：标签列 | 控件列，右栏起点 = --set-ctrl-start。
+   插件标题全局操作、单项三态 seg、曲源总览/详情/待处理重复动作区全部落在控件列；
+   窄屏（≤1000px）仍走上方单栏回退，不受本节影响。
+   ============================================================ */
+@media (min-width:1001px){
+  html.skin-modern #settings-modal .appearance-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block,
+  html.skin-modern #settings-modal #src-overview-block .appearance-block,
+  html.skin-modern #settings-modal #ap-tray-section .appearance-block,
+  html.skin-modern #settings-modal #ap-tray-section .switch-row{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr) var(--set-action-col);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .plugin-block{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .plugin-block-head{
+    grid-column:1/-1;grid-row:1;
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);align-items:center;
+  }
+  html.skin-modern #settings-modal .plugin-block-head h4{grid-column:1;grid-row:1;margin:0}
+  html.skin-modern #settings-modal .plugin-global-actions{grid-column:2;grid-row:1;justify-self:start;justify-content:flex-start;flex-wrap:wrap}
+  html.skin-modern #settings-modal .plugin-block-main{grid-column:2;grid-row:2}
+  html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:3;justify-self:start;align-self:start;
+    width:100%;margin-top:8px;justify-content:flex-start;flex-wrap:wrap}
+  html.skin-modern #settings-modal .plugin-block-actions .seg{width:var(--set-action-col);max-width:100%;flex:0 1 auto}
+  html.skin-modern #settings-modal .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0}
+  html.skin-modern #settings-modal .src-pane .src-block,
+  html.skin-modern #settings-modal #src-overview-block,
+  html.skin-modern #settings-modal #src-info-block{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .src-pane .src-block > .src-block-actions{grid-column:2;grid-row:auto;justify-self:start;align-self:start;margin-top:0}
+  html.skin-modern #settings-modal #src-overview-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:start;align-self:center;margin-top:0}
+  html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1/-1;grid-row:auto}
+  html.skin-modern #settings-modal #src-info-block > .src-block-main > .src-head-row{grid-column:1/-1;grid-row:1}
+  html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:auto;justify-self:start;align-self:start;
+    width:100%;max-width:var(--set-form-col);margin-top:8px}
+  html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start}
+}

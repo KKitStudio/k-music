@@ -1551,6 +1551,7 @@ html.has-accent {
   --set-form-col: clamp(280px, 46%, 340px);    /* 曲源详情表单右栏（宽） */
   --set-btn-w: 100px;                          /* 功能按钮宽（守 100×38 规范） */
   --set-col-gap: 14px;                         /* 两栏列间距 */
+  --set-ctrl-start: calc(var(--set-label-col) + var(--set-col-gap)); /* 统一右栏/控件列起点 */
 }
 #settings-modal .settings-modal {
   width: min(620px, calc(100vw - 32px));
@@ -2683,3 +2684,51 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .trash-reason.auto { color: var(--text-soft); background: color-mix(in srgb, var(--text-soft) 12%, transparent); }
 .trash-empty { padding: 40px 16px; text-align: center; color: var(--text-soft); font-size: 13px; }
 .trash-table .md-btn.icon-btn.danger { color: var(--danger, #d33a3a); }
+
+/* ============================================================
+   v1.0.6 统一列模型（settings unified column model）
+   同类设置子页只认一个模型：标签列 | 控件列，右栏起点 = --set-ctrl-start。
+   插件 / 曲源不再从面板右缘反推动作列；宽屏统一，窄屏单栏回退不变。
+   ============================================================ */
+@media (min-width:1001px){
+  #settings-modal .appearance-block,
+  #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
+  #settings-modal .settings-pane[data-pane="about"] .appearance-block,
+  #settings-modal .settings-pane[data-pane="columns"] .appearance-block,
+  #settings-modal #src-overview-block .appearance-block,
+  #settings-modal #ap-tray-section .appearance-block,
+  #settings-modal #ap-tray-section .switch-row{
+    grid-template-columns: var(--set-label-col) minmax(0, 1fr);
+    column-gap: var(--set-col-gap);
+  }
+  #settings-modal .settings-pane[data-pane="library"] .lib-info-row{
+    grid-template-columns: var(--set-label-col) minmax(0, 1fr) var(--set-action-col);
+    column-gap: var(--set-col-gap);
+  }
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block{
+    grid-template-columns: var(--set-label-col) minmax(0, 1fr);
+    column-gap: var(--set-col-gap);
+  }
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-head{
+    display:grid; grid-column:1/-1; grid-row:1;
+    grid-template-columns: var(--set-label-col) minmax(0, 1fr);
+    column-gap: var(--set-col-gap); align-items:center;
+  }
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-head h4{grid-column:1;grid-row:1;margin:0}
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions{grid-column:2;grid-row:1;justify-self:start;justify-content:flex-start;margin:0}
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main{grid-column:2;grid-row:2}
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions{grid-column:2;grid-row:3;justify-self:start;align-self:start;width:100%;margin-top:8px;
+    flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap}
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg{width:var(--set-action-col);max-width:100%;flex:0 1 auto}
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0}
+  #settings-modal .src-pane .src-block,
+  #settings-modal .src-pane #src-overview-block,
+  #settings-modal .src-pane #src-info-block{
+    grid-template-columns: var(--set-label-col) minmax(0, 1fr);
+    column-gap: var(--set-col-gap);
+  }
+  #settings-modal .src-pane .src-block > .src-block-main{grid-column:2;grid-row:1;min-width:0}
+  #settings-modal .src-pane .src-block > .src-block-actions{grid-column:2;grid-row:2;justify-self:start;align-self:start;margin-top:8px}
+  #settings-modal .src-pane #src-overview-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:start;align-self:center;margin-top:0}
+  #settings-modal .src-pane #src-info-block > .src-block-actions{width:100%;max-width:var(--set-form-col)}
+}

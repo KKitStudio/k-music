@@ -1585,6 +1585,7 @@ function reloadCurrentTracks() {
 }
 
 // v1.1.0：进入搜索结果页——记录来源 tab，切页后由 switchTab 加载搜索结果。
+// v1.1.1：提交导航落点——顶栏输入是主入口，必须入历史（此前只有手点 tab 才入栈）。
 function enterSearch(q) {
   state.searchQuery = q || '';
   if (state.activeTab !== 'search') {
@@ -1593,15 +1594,18 @@ function enterSearch(q) {
   } else {
     loadTracks(state.searchQuery);
   }
+  commitNav();
 }
 
 // v1.1.0：退出搜索页——清词、切回来源 tab（由 switchTab 重载无词列表）。
+// v1.1.1：退出同样入历史，前进可回搜索结果。
 function exitSearch() {
   state.searchQuery = '';
   const searchEl = $('search');
   if (searchEl && searchEl.value) searchEl.value = '';
   const back = state.searchTabReturnTab || 'library';
   if (state.activeTab === 'search') switchTab(back);
+  commitNav();
 }
 
 // 切换某曲目收藏标记（按 local_id）。更新本地数据 + 所有表格里对应的心形按钮。

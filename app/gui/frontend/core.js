@@ -2100,7 +2100,7 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     }
   }
   clearLocateFlash();
-  if (reduced) return;
+  // v1.0.3：reduce 下也挂 class，CSS 会用静态高亮替代动画；1s 定时器负责清理。
   void tr.offsetWidth; // 同一行连续定位时强制重排，让 CSS 动画重新播放
   tr.classList.add('track-locate-flash');
   locateFlashRow = tr;
@@ -3281,8 +3281,14 @@ async function playTrackToggleIfCurrent(t, view, opts) {
     });
     setHint('文件已恢复访问');
   }
-  if (isPlayingTrack(t)) { window.kqkCommand('toggle-play'); return; }
+  if (isPlayingTrack(t)) {
+    window.kqkCommand('toggle-play');
+    // v1.0.3：双击播放不滚动，但仍给当前行一次性高亮反馈。
+    if (opts && opts.noLocate) locateCurrentTrack(false, true);
+    return;
+  }
   playTrack(t, view, opts);
+  if (opts && opts.noLocate) locateCurrentTrack(false, true);
 }
 
 // v0.14.10：播放栏左列统一渲染——第一行曲名（播放时含艺人），第二行当前歌词行。

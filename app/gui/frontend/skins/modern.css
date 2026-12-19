@@ -1037,5 +1037,5 @@ html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content
 html.skin-modern #settings-modal .plugin-list{margin:0}
 html.skin-modern #settings-modal .plugin-item{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:2px;padding:12px 0}
 html.skin-modern #settings-modal .plugin-item-head{grid-column:1;grid-row:1;justify-content:flex-start;gap:8px}
-html.skin-modern #settings-modal .plugin-desc{grid-column:1/-1;grid-row:2;font-size:12px;line-height:1.5;color:var(--text-soft)}
+html.skin-modern #settings-modal .plugin-desc{grid-column:1;grid-row:2;font-size:12px;line-height:1.5;color:var(--text-soft)}
 html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-size:11px;color:var(--text-muted)}

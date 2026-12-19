@@ -7384,6 +7384,8 @@ function renderSourceForm() {
   if (infoBlock) { infoBlock.classList.remove('creating'); infoBlock.classList.toggle('no-selection', !s && !builtin); }
   // 每次都先复位，保证从内置项切回真实曲源时表单完全恢复可编辑。
   setSourceFormReadonly(false);
+  // v1.0.4：曲源目录行默认显示，仅拖入收纳（isDrop）分支隐藏，切回其它曲源自动恢复。
+  $('src-path-row').hidden = false;
   if (!s && !builtin) { syncSrcBlockLayout(); srcSavedSig = ''; return; }
   $('src-detail-title').textContent = builtin ? L.localLibrary : (s.name || '曲源详情');
   const detailStatus = $('src-detail-status');
@@ -7405,6 +7407,8 @@ function renderSourceForm() {
   // v0.24.0：拖入专用曲源只开放名称编辑，路径 / 导入方式 / 状态只读。
   if (isDrop) {
     setSourceFormReadonly(true, true);
+    // v1.0.4：拖入收纳无上游目录，设置页无需显示「曲源目录」整行。
+    $('src-path-row').hidden = true;
     if (detailStatus) detailStatus.hidden = true;
     syncSrcBlockLayout();
     srcSavedSig = sourceFormSignature(); // drop 签名只含 name，与 queueSourceSave 一致
@@ -8091,7 +8095,7 @@ function renderPluginsPage(opts) {
   head.append(name, badge);
   const desc = document.createElement('div');
   desc.className = 'plugin-desc';
-  desc.textContent = p.id === 'ncm' ? '调用外部 ncmdump 工具读取加密音频文件；工具需自行准备。' : (p.description || '');
+  desc.textContent = p.id === 'ncm' ? '需自备 ncmdump 工具' : (p.description || '');
   const meta = document.createElement('div');
   meta.className = 'plugin-meta';
   const metaBits = [];

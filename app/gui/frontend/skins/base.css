@@ -2200,6 +2200,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* v0.22.13：名称 / 曲源目录标签与输入框同行（详情表单 + 添加弹窗同款）。 */
 #settings-modal .src-pane .src-field-row,
 .source-add-modal .src-field-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: 8px; align-items: center; margin: 8px 0; }
+/* v1.0.4：拖入收纳在设置页隐藏「曲源目录」整行（grid 显示会盖掉 [hidden]，故显式 !important）。 */
+#settings-modal .src-pane #src-path-row[hidden] { display: none !important; }
 #settings-modal .src-pane .src-field-row > .src-label,
 .source-add-modal .src-field-row > label { margin: 0; white-space: nowrap; }
 #settings-modal .src-pane .src-field-row .directory-picker,

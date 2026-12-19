@@ -1132,15 +1132,20 @@ function esc(s) {
 }
 
 let hintHideTimer = null;
+let hintClearTimer = null;
+const HINT_SLIDE_MS = 180;   // 与 CSS 滑出过渡同长：先滑走、后清文字
 function hideHint() {
   if (hintHideTimer) { clearTimeout(hintHideTimer); hintHideTimer = null; }
-  $('hint').textContent = '';
+  if (hintClearTimer) { clearTimeout(hintClearTimer); hintClearTimer = null; }
   const wrap = $('hint-wrap');
-  if (wrap) wrap.hidden = true;
+  if (!wrap || wrap.hidden) return;
+  wrap.hidden = true;   // 先触发向上收回动画，文字仍在条内
+  hintClearTimer = setTimeout(() => { hintClearTimer = null; $('hint').textContent = ''; }, HINT_SLIDE_MS);
 }
 /** 成功反馈可传 autoHideMs 定时收起；错误 / 失败类不传，保持常驻。 */
 function setHint(msg, opts) {
   if (hintHideTimer) { clearTimeout(hintHideTimer); hintHideTimer = null; }
+  if (hintClearTimer) { clearTimeout(hintClearTimer); hintClearTimer = null; }
   $('hint').textContent = msg || '';
   const wrap = $('hint-wrap');
   if (wrap) wrap.hidden = !msg;

@@ -261,6 +261,10 @@ html.skin-modern .toolbar {
 html.skin-modern .toolbar::before { content: none; }
 /* #36：空提示条不占位；有提示内容时原样显示（classic 基础规则亦已覆盖）。 */
 html.skin-modern #hint.hint-bar:empty { display: none; }
+/* v1.0.9 同轮打磨：modern 下 rail 固定 236px、layout 无 padding，浮层锚点对齐内容区顶部筛选栏。 */
+html.skin-modern .hint-wrap, html.skin-modern .update-bar {
+  top: 4px; left: calc(var(--rail-w) + 4px); right: 4px;
+}
 
 /* ---------- v0.12.3：搜索框落 rail 中段（曲库卡片下方、Tab 列表上方） ---------- */
 /* 与 classic 共用同一个 #search DOM 节点：这里用 fixed 脱离 topbar 的 flex 流，

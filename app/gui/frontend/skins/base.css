@@ -235,12 +235,22 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
   color: var(--hint-text); background: var(--hint-bg);
   border-bottom: 1px solid var(--divider);
 }
-/* v0.12.3：工具栏隐藏后，空提示条不再常驻 26px 淡黄带，内容区真正变大；
-   有提示内容时行为不变（setHint('') 只写空 textContent，:empty 恰好覆盖）。 */
+/* v0.12.3：空提示条不常驻；v1.0.9 同轮打磨：文字延迟 180ms 清空，
+   滑出期间 :empty 不生效，故本规则保持不动。 */
 #hint.hint-bar:empty { display: none; }
-/* v0.16.9：提示条可关闭 + 成功反馈定时收起；容器只做定位，外观仍在 .hint-bar */
-.hint-wrap { position: relative; }
-.hint-wrap[hidden] { display: none; }
+/* 提示条浮层化：脱离文档流，显隐不再挤压内容区；向下滑出显示、向上收回消失。
+   #update-bar 同构一并浮层化（举一反三），两条各自定位、互不推挤。 */
+.hint-wrap, .update-bar {
+  position: absolute; z-index: 25;
+  top: 76px; left: calc(var(--sidebar-w, 144px) + 24px); right: 12px;
+  opacity: 1; visibility: visible; transform: translateY(0);
+  transition: transform .18s ease, opacity .18s ease, visibility 0s linear 0s;
+}
+.hint-wrap[hidden] { display: block; }   /* 覆盖 UA display:none，让过渡可见 */
+.hint-wrap[hidden], .update-bar[hidden] {
+  opacity: 0; visibility: hidden; transform: translateY(-100%); pointer-events: none;
+  transition: transform .18s ease, opacity .18s ease, visibility 0s linear .18s;
+}
 .hint-bar { padding-right: 44px; }
 .hint-close {
   position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
@@ -2040,14 +2050,15 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 
 /* ============================================================
    FR-30：联网设置页 / 更新提示条 / 红点
-   提示条为文档流内的一条（非浮层、非模态），不阻断任何既有操作。
+   提示条为浮层（脱离文档流、非模态），不阻断任何既有操作。
    ============================================================ */
 .update-bar {
   display: flex; align-items: center; gap: 10px; flex: none;
   padding: 7px 20px; font-size: 13px; color: var(--text);
   background: var(--primary-soft); border-bottom: 1px solid var(--divider);
 }
-.update-bar[hidden] { display: none; }
+/* 浮层化：隐藏态保留 flex 盒以播放向上收回动画，不可见由 opacity/visibility 控制。 */
+.update-bar[hidden] { display: flex; }
 .update-bar-mark {
   flex: none; width: 20px; height: 20px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;

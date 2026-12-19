@@ -1705,6 +1705,9 @@ function syncFavoriteCount() {
 let playReqSeq = 0;
 async function playAllFavorites() {
   const seq = ++playReqSeq;
+  // v1.0.11：整组播放先停旧曲再等权威列表——六 Tab 统一「停→等→播」，
+  // 避免 await 期间旧曲继续播（双击切 Tab 时上一列表的歌还响几秒）。
+  cancelPendingPlay();
   if (state.activeTab !== 'favorites') switchTab('favorites');
   // 先取权威集合：boot 缓存可能尚未回来或已过期，直接用它生成 fullGroup 会漏播。
   await loadFavorites(false);
@@ -1718,6 +1721,8 @@ async function playAllFavorites() {
 // 跨 Tab / 查询变化 / 仍在加载或失败仍取权威集合，避免用过期或半写入列表起播。
 async function playAllLibrary() {
   const seq = ++playReqSeq;
+  // v1.0.11：与 playAllFavorites 同口径，await 前先停旧曲。
+  cancelPendingPlay();
   const q = $('search').value || '';
   const canReuse = state.activeTab === 'library'
     && state.tracksQuery === q
@@ -9015,6 +9020,8 @@ function setupVolume() {
 async function playGroupByKey(view, key, allowReuse) {
   if (key === undefined || key === null || key === '') return;
   const seq = ++playReqSeq; // v0.25.6：整组播放序号守卫，过期请求恢复后作废
+  // v1.0.11：二级双击整组播放同样先停旧曲再等曲目 GET；幂等，重复调用无害。
+  cancelPendingPlay();
   // v0.25.3：分组列表双击时，click(1) 已启动该 key 的 load+render。若在途记录与本次
   // 目标一致，直接 await 它拿就绪数据，跳过 selectXxx 的重复 load+render（消除第二下刷新）。
   // 仅在 allowReuse（来自列表 dblclick）时复用；Tab 双击 / 合成双击无前置 click 走兜底。
@@ -9063,6 +9070,9 @@ async function playTabAll(tab) {
     sources: { load: loadSourceGroups, list: () => state.sourceGroups, key: 'id' },
   }[tab];
   if (!cfg) return;
+  // v1.0.11：四个分组 Tab 的第一段 await（cfg.load）前先停旧曲，与整表入口同口径；
+  // 下游 playGroupByKey 还会再停一次（幂等）。
+  cancelPendingPlay();
   await cfg.load();
   const groups = (cfg.list() || []).filter((g) => {
     const n = g.track_count == null ? g.count : g.track_count;

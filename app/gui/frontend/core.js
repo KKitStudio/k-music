@@ -1879,7 +1879,7 @@ function windowControl(action) {
   }).catch(() => {});
 }
 
-// v0.14.13：最大化按钮图标必须跟随窗口真实状态（□=最大化 / ❐=还原）。
+// v1.2.2：最大化按钮的 SVG 图标必须跟随窗口真实状态（.is-maximized 切双 SVG）。
 // 后端在 toggle / 启动恢复 / 外部 Resized 后写入权威值，前端首屏与 resize 时
 // 从 /api/status 回读；点击时即时翻转以保证零延迟（后端动作是确定性 toggle），
 // 避免 Tauri maximize() 异步状态导致读回滞后一帧。
@@ -1888,9 +1888,8 @@ function applyWindowMaximizeState(on) {
   const btn = $('win-maximize');
   if (!btn) return;
   windowMaximized = !!on;
-  const glyph = windowMaximized ? '❐' : '□';
   const label = windowMaximized ? '还原' : '最大化';
-  if (btn.textContent !== glyph) btn.textContent = glyph;
+  btn.classList.toggle('is-maximized', windowMaximized);
   if (btn.title !== label) btn.title = label;
   if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
 }

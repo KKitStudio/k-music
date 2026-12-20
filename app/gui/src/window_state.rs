@@ -26,8 +26,8 @@ pub const MIN_W: u32 = 1080;
 pub const MIN_H: u32 = 720;
 /// v1.2.0：精简界面（迷你播放器）几何。小于硬下限，进入时临时下调 min_inner_size 才放得下；
 /// track() 只收 >= MIN 的尺寸，故该几何永远不会被写进 kqk-window.state。
-pub const MINI_W: u32 = 420;
-pub const MINI_H: u32 = 64;
+pub const MINI_W: u32 = 360;
+pub const MINI_H: u32 = 48;
 /// #33：首次启动 / 旧状态失效 / 取不到窗口尺寸时的默认几何，必须 ≥ 硬下限。
 /// 曾硬编码 1100x720（小于 MIN_W），「不允许更小」在首次启动就不成立。
 /// builder、current_geometry 与 parse() 共用这一组常量，避免出现第二套下限。
@@ -48,16 +48,18 @@ pub struct Geometry {
     pub maximized: bool,
 }
 
-/// 精简态进入前记下的详细界面（w, h, 当时是否最大化）。
-/// 只在会话内由 GUI 壳持有：迷你矩形不落盘，启动时按详细界面恢复。
-static DETAILED: OnceLock<Mutex<(u32, u32, bool)>> = OnceLock::new();
-fn detailed() -> &'static Mutex<(u32, u32, bool)> {
-    DETAILED.get_or_init(|| Mutex::new((DEFAULT_W, DEFAULT_H, false)))
+/// 精简态进入前记下的完整详细几何（x/y/w/h/maximized）。
+/// 只在会话内由 GUI 壳持有：迷你矩形不落盘，退出时严格按快照回原位原尺寸。
+static DETAILED: OnceLock<Mutex<Geometry>> = OnceLock::new();
+fn detailed() -> &'static Mutex<Geometry> {
+    DETAILED.get_or_init(|| Mutex::new(Geometry {
+        x: 0, y: 0, w: DEFAULT_W, h: DEFAULT_H, maximized: false,
+    }))
 }
-pub fn remember_detailed(w: u32, h: u32, maximized: bool) {
-    *detailed().lock().unwrap() = (w, h, maximized);
+pub fn remember_detailed(g: Geometry) {
+    *detailed().lock().unwrap() = g;
 }
-pub fn take_detailed() -> (u32, u32, bool) {
+pub fn take_detailed() -> Geometry {
     *detailed().lock().unwrap()
 }
 
@@ -146,7 +148,8 @@ pub fn visible_on_any_monitor(g: &Geometry, monitors: &[Monitor]) -> bool {
     })
 }
 
-fn current_geometry(win: &WebviewWindow) -> Geometry {
+/// 从窗口读取当前完整几何，供进入精简态时快照。
+pub fn current_geometry(win: &WebviewWindow) -> Geometry {
     let p = win.outer_position().ok();
     let s = win.inner_size().ok();
     Geometry {

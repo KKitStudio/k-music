@@ -9,7 +9,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{LogicalSize, Manager, PhysicalPosition, Position, Size};
+use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size};
 
 mod single_instance;
 mod window_state;
@@ -92,17 +92,19 @@ fn window_control(action: &'static str) {
         // v1.2.0：精简界面（迷你播放器）。详细几何只在会话内由 window_state 持有；
         // 迷你尺寸低于硬下限，必须先下调 min_inner_size 才能 set_size 成功。
         "mini-enter" => {
-            let maximized = win.is_maximized().unwrap_or(false);
-            if maximized {
-                // 最大化时 inner_size 是全屏矩形，不能当详细尺寸；沿用启动时记下的正常矩形。
-                let (w, h, _) = window_state::take_detailed();
-                window_state::remember_detailed(w, h, true);
+            let snap = window_state::current_geometry(&win);
+            if snap.maximized {
+                // 最大化时 inner_size 是全屏矩形，不能当详细尺寸：沿用记下的正常几何，只保留最大化态。
+                let mut normal = window_state::take_detailed();
+                normal.maximized = true;
+                window_state::remember_detailed(normal);
                 let _ = win.unmaximize();
-            } else if let Ok(s) = win.inner_size() {
-                // 与 builder 的 min_inner_size(1080,720) 同口径：逻辑像素，高 DPI 不吃亏。
-                let logical: LogicalSize<f64> = s.to_logical(win.scale_factor().unwrap_or(1.0));
+            } else {
+                let scale = win.scale_factor().unwrap_or(1.0);
+                let logical: LogicalSize<f64> = PhysicalSize::new(snap.w, snap.h).to_logical(scale);
                 if logical.width >= window_state::MIN_W as f64 && logical.height >= window_state::MIN_H as f64 {
-                    window_state::remember_detailed(logical.width.round() as u32, logical.height.round() as u32, false);
+                    // 快照存物理像素，与 kqk-window.state / restore() 同口径。
+                    window_state::remember_detailed(snap);
                 }
             }
             let mini = Size::Logical(LogicalSize::new(window_state::MINI_W as f64, window_state::MINI_H as f64));
@@ -110,19 +112,16 @@ fn window_control(action: &'static str) {
             let _ = win.set_size(mini);
         }
         "mini-exit" => {
-            let (w, h, was_maximized) = window_state::take_detailed();
-            // 沿用用户在迷你态摆放的新位置，只把尺寸恢复成进入前的详细矩形。
-            let pos = win.outer_position().ok();
-            let _ = win.set_size(Size::Logical(LogicalSize::new(w as f64, h as f64)));
+            let g = window_state::take_detailed();
+            // 严格按进入前快照还原位置 + 尺寸 + 最大化态，不沿用迷你窗当前位置。
+            let _ = win.set_size(Size::Physical(PhysicalSize::new(g.w, g.h)));
             let floor = Size::Logical(LogicalSize::new(window_state::MIN_W as f64, window_state::MIN_H as f64));
             let _ = win.set_min_size(Some(floor));
-            if let Some(p) = pos {
-                let _ = win.set_position(Position::Physical(PhysicalPosition::new(p.x, p.y)));
-            }
-            if was_maximized {
+            let _ = win.set_position(Position::Physical(PhysicalPosition::new(g.x, g.y)));
+            if g.maximized {
                 let _ = win.maximize();
             }
-            window_state::remember_detailed(w, h, false);
+            window_state::remember_detailed(window_state::Geometry { maximized: false, ..g });
         }
         // v0.20.15：首帧就绪后显示主窗口并把冷启动实例置前（用户刚点开应用，
         // 预期窗口到前台；不置前时只在任务栏闪一下，容易被当成「没点中」）。
@@ -518,7 +517,7 @@ pub fn run() {
             let geom = saved_geometry.filter(|g| window_state::visible_on_any_monitor(g, &monitors));
             // v1.2.0：精简态恢复用的详细几何以启动时的正常矩形为基准（迷你尺寸永不落盘）。
             if let Some(g) = geom {
-                window_state::remember_detailed(g.w, g.h, g.maximized);
+                window_state::remember_detailed(g);
             }
             let win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(uri))
                 .title(mt_core::app::title())
@@ -545,6 +544,9 @@ pub fn run() {
             log::event(&boot_log_cfg, "gui-boot", &format!("webview built +{}ms", boot_t0.elapsed().as_millis()));
             if let Some(g) = geom {
                 window_state::restore(&win, &g);
+            } else {
+                // 无历史几何时以窗口实际几何为基准，高 DPI 下不拿默认 1080x720 硬像素冒充。
+                window_state::remember_detailed(window_state::current_geometry(&win));
             }
             // v0.14.13：几何恢复（含上次最大化态）完成后立即同步给前端，
             // 否则首屏 /api/status 拿不到真实状态，图标停留在「最大化」。

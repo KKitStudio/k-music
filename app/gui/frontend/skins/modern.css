@@ -1143,9 +1143,9 @@ html.mini-player .topbar {
 }
 html.mini-player .brand { display: block; width: 0; height: 0; overflow: visible; }
 html.mini-player .win-controls {
-  position: fixed; left: auto; right: 8px; top: calc(50% - 11px); bottom: auto;
-  z-index: 70; height: 22px;
+  position: fixed; left: auto; right: 8px; top: 0; bottom: auto;
+  z-index: 70; height: 100vh; align-items: center; justify-content: flex-end;
 }
 html.mini-player .win-btn { width: 22px; height: 22px; font-size: 12px; }
-html.mini-player .player { gap: 6px; padding: 0 78px 0 10px; }
-html.mini-player .player-extras #btn-fav { width: 26px; height: 26px; }
+html.mini-player .player { height: 100vh; gap: 6px; padding: 0 84px 0 8px; }
+/* 22px 口径已在 base 精简态统一；modern 不再额外放大收藏键。 */

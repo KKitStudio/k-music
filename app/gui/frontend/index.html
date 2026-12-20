@@ -413,8 +413,8 @@
     <div class="player-info">
       <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
       <div class="cover np-cover" id="np-cover" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true">♫</span></div>
-      <!-- v0.19.8：首行独立 .np-title 供超宽跑马灯测量；两行 .np-lyric 各含内层 .np-lyric-scroll/.np-lyric-text，供当前句跑马灯（内层滚动、外层淡入）。 -->
-      <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span><span class="np-lyric np-lyric-next"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span></div>
+      <!-- v1.1.3：首行 flex = 收藏心形（无曲目时隐藏）+ 独立 .np-title 供超宽跑马灯测量；第二行 .np-lyric 含内层 scroll/text 供当前句跑马灯（内层滚动、外层淡入）。下一句预告已下线。 -->
+      <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-headline"><button class="fav-btn np-fav" type="button" aria-label="收藏" aria-pressed="false" hidden>♡</button><span class="np-title">未在播放</span></span><span class="np-lyric"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">

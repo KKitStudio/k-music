@@ -1649,14 +1649,22 @@ function exitSearch() {
   commitNav();
 }
 
+/** v1.1.3：是否收藏的唯一口径——直接查权威集合 state.favoriteTracks（一次命中）。
+ *  该集合由 /api/favorites 一次加载、toggleFavorite 增量维护；播放栏心形与列表心形共用此判定。 */
+function isFavorite(id) {
+  const fid = Number(id);
+  if (!fid) return false;
+  return (state.favoriteTracks || []).some((t) => Number(t.local_id) === fid);
+}
+
 // 切换某曲目收藏标记（按 local_id）。更新本地数据 + 所有表格里对应的心形按钮。
 async function toggleFavorite(id) {
   const VIEWS = ['tracks','playlistTracks','albumTracks','artistTracks','favoriteTracks','sourceTracks'];
   const fid = Number(id);
   const matches = [];
   VIEWS.forEach(k => (state[k] || []).forEach(t => { if (Number(t.local_id) === fid) matches.push(t); }));
-  const inFavorites = (state.favoriteTracks || []).some(t => Number(t.local_id) === fid);
-  const next = !(inFavorites || matches.some(t => t.favorite));
+  const inFavorites = isFavorite(id);
+  const next = !inFavorites;
   try {
     const { data } = await api('/api/tracks/' + id + '/favorite', {
       method: 'POST',
@@ -1682,6 +1690,8 @@ async function toggleFavorite(id) {
       b.textContent = next ? '♥' : '♡';
       b.classList.toggle('active', next);
       b.setAttribute('aria-pressed', String(next));
+      // v1.1.3：播放栏心形文案随状态切换；列表心形固定「收藏」不受影响。
+      if (b.classList.contains('np-fav')) b.setAttribute('aria-label', next ? '取消收藏' : '收藏');
     });
   } catch (e) {
     setHint('收藏请求失败：' + (e && e.message ? e.message : e));
@@ -3502,7 +3512,10 @@ function setupNowPlayingMarquee(attempt) {
     if (child.classList.contains('np-title-copy')) child.remove();
   });
   const full = Math.ceil(title.scrollWidth);
-  const avail = np.clientWidth;
+  // v1.1.3：可用宽度扣掉心形（含 6px gap），避免标题误判「装得下」不滚 / 滚动位移算错。
+  const fav = np.querySelector('.np-fav:not([hidden])');
+  const favExtra = fav ? Math.ceil(fav.getBoundingClientRect().width) + 6 : 0;
+  const avail = np.clientWidth - favExtra;
   // 启动早期布局未就绪（宽 0）时最多重测 3 次，避免一次测不到就永久不滚。
   if ((!full || !avail) && n < 3) {
     setTimeout(() => { if (seq === npMarqueeSeq) setupNowPlayingMarquee(n + 1); }, 150);
@@ -3550,7 +3563,7 @@ function setupNpLyricMarquee(attempt) {
   const n = Number(attempt) || 0;
   const np = $('now-playing');
   if (!np) return;
-  const line = np.querySelector('.np-lyric:not(.np-lyric-next)');
+  const line = np.querySelector('.np-lyric');
   const scroll = line && line.querySelector('.np-lyric-scroll');
   const textEl = scroll && scroll.querySelector('.np-lyric-text');
   if (!line || !scroll || !textEl) return;
@@ -3597,14 +3610,29 @@ function setNowPlayingTitle(text, id) {
   // id 为 undefined 表示调用方只想改文字（如清空），此时不动封面。
   if (arguments.length > 1) setNowPlayingCover(id);
   np.textContent = '';
+  // v1.1.3：首行 flex = 收藏心形 + 曲名；有曲目才显示心形，无曲目（未在播放）整块不渲染心形。
+  const headline = document.createElement('span');
+  headline.className = 'np-headline';
+  if (id) {
+    const favOn = isFavorite(id);
+    const fav = document.createElement('button');
+    fav.className = 'fav-btn np-fav' + (favOn ? ' active' : '');
+    fav.type = 'button';
+    fav.dataset.id = String(Number(id));
+    fav.textContent = favOn ? '♥' : '♡';
+    fav.setAttribute('aria-label', favOn ? '取消收藏' : '收藏');
+    fav.setAttribute('aria-pressed', String(favOn));
+    headline.appendChild(fav);
+  }
   const title = document.createElement('span');
   title.className = 'np-title';
   title.textContent = text || '未在播放';
-  np.appendChild(title);
-  // v0.21.24：歌词节点外层 .np-lyric 承载淡入/分层，内层 .np-lyric-scroll/.np-lyric-text 供跑马灯。
-  const makeLyric = (cls) => {
+  headline.appendChild(title);
+  np.appendChild(headline);
+  // v1.1.3：只保留当前句一行（下一句预告已下线）；外层 .np-lyric 承载淡入，内层 scroll/text 供跑马灯。
+  const makeLyric = () => {
     const line = document.createElement('span');
-    line.className = cls;
+    line.className = 'np-lyric';
     const scroll = document.createElement('span');
     scroll.className = 'np-lyric-scroll';
     const text = document.createElement('span');
@@ -3613,9 +3641,7 @@ function setNowPlayingTitle(text, id) {
     line.appendChild(scroll);
     return line;
   };
-  np.appendChild(makeLyric('np-lyric'));
-  // v0.21.9：切曲会重建整块，第二行歌词节点须同步补回，否则下一句永远不显示。
-  np.appendChild(makeLyric('np-lyric np-lyric-next'));
+  np.appendChild(makeLyric());
   setupNowPlayingMarquee();
   setupNpLyricMarquee();
 }
@@ -3625,6 +3651,8 @@ function setNowPlayingTitle(text, id) {
   const info = document.querySelector('.player-info');
   if (!info) return;
   info.addEventListener('dblclick', (e) => {
+    // v1.1.3：双击心形只切收藏，不触发定位。
+    if (e.target && e.target.closest && e.target.closest('.np-fav')) return;
     const el = e.target && e.target.closest ? e.target.closest('#now-playing, #np-cover') : null;
     if (!el) return;
     e.preventDefault();
@@ -3632,6 +3660,8 @@ function setNowPlayingTitle(text, id) {
   });
   info.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
+    // v1.1.3：焦点在心形上时交给按钮自身的 click（切收藏），不触发定位。
+    if (e.target && e.target.closest && e.target.closest('.np-fav')) return;
     const el = e.target && e.target.closest ? e.target.closest('#now-playing, #np-cover') : null;
     if (!el) return;
     e.preventDefault();
@@ -4571,15 +4601,14 @@ async function loadLyrics(localId) {
   state.lyricsIndex = -1;
   state.lyricsSource = '';
   state.lyricsLocalId = localId || null;
-  // v0.21.9：切曲即清空播放栏两行歌词（新曲歌词到达前不残留上一首的歌词）。
-  // v0.21.24：只清内层文本节点，保留 .np-lyric-scroll 结构供下一首跑马灯复用。
-  const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric:not(.np-lyric-next)');
-  const npNext0 = $('now-playing') && $('now-playing').querySelector('.np-lyric-next');
-  [npSub0, npNext0].forEach((line) => {
-    const t = line && line.querySelector('.np-lyric-text');
+  // v1.1.3：切曲即清空播放栏单行歌词（新曲歌词到达前不残留上一首的歌词）。
+  // 只清内层文本节点，保留 .np-lyric-scroll 结构供下一首跑马灯复用。
+  const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric');
+  if (npSub0) {
+    const t = npSub0.querySelector('.np-lyric-text');
     if (t) t.textContent = '';
-    if (line) line.removeAttribute('title');
-  });
+    npSub0.removeAttribute('title');
+  }
   setupNpLyricMarquee();
   const srcEl = $('lyrics-source');
   const nvSrc = $('nv-src');
@@ -4636,21 +4665,23 @@ document.addEventListener('click', (e) => {
 });
 
 // 按播放进度同步高亮行并居中滚动（抽屉 + 全屏层同步）。
-// v0.21.11：无歌词时歌名下沉 14px 居中，有歌词时浮回顶部；只在状态真正变化时写一次。
+// v1.1.3：无歌词时歌名下沉 7px（两行网格）居中，有歌词时浮回顶部；只在状态真正变化时写一次。
+// 同一状态机顺带切 has-lyric class 驱动亮度分层（当前歌词最亮 / 歌名次档）。
 let npOffsetState = null;
 function setNpOffset(mode) {
   if (npOffsetState === mode) return;
   npOffsetState = mode;
   const np = $('now-playing');
-  if (np) np.style.setProperty('--np-offset', mode === 'lyric' ? '0px' : '14px');
+  if (!np) return;
+  np.style.setProperty('--np-offset', mode === 'lyric' ? '0px' : '7px');
+  np.classList.toggle('has-lyric', mode === 'lyric');
 }
 function syncLyrics() {
   const L = state.lyrics;
   const npEl = $('now-playing');
-  // v0.21.9：播放栏两行歌词 = 当前句 + 下一句，textContent 写入不做 HTML 解析。
-  // v0.21.24：文本写内层 .np-lyric-text（外层留淡入 class），title 始终写外层供 hover 看全文。
-  const npSub = npEl && npEl.querySelector('.np-lyric:not(.np-lyric-next)');
-  const npNext = npEl && npEl.querySelector('.np-lyric-next');
+  // v1.1.3：播放栏单行歌词 = 当前句，textContent 写入不做 HTML 解析。
+  // 文本写内层 .np-lyric-text（外层留淡入 class），title 始终写外层供 hover 看全文。
+  const npSub = npEl && npEl.querySelector('.np-lyric');
   const writeLine = (el, text) => {
     if (!el) return;
     const textEl = el.querySelector('.np-lyric-text');
@@ -4665,7 +4696,6 @@ function syncLyrics() {
   };
   if (!L || !L.timed || !L.lines.length) {
     writeLine(npSub, '');
-    writeLine(npNext, '');
     setupNpLyricMarquee();
     setNpOffset('none');
     return;
@@ -4680,7 +4710,6 @@ function syncLyrics() {
   if (idx === state.lyricsIndex) return;
   state.lyricsIndex = idx;
   writeLine(npSub, idx < 0 ? '' : (L.lines[idx].text || ''));
-  writeLine(npNext, idx < 0 ? '' : ((L.lines[idx + 1] && L.lines[idx + 1].text) || ''));
   setupNpLyricMarquee();
   LYRICS_BODIES.forEach((id) => {
     const body = $(id);

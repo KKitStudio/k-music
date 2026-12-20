@@ -1916,6 +1916,26 @@ window.addEventListener('resize', () => {
   maxResizeTimer = setTimeout(syncWindowMaximizeFromStatus, 150);
 });
 
+// v1.2.0：精简界面（迷你播放器）——同一窗口两种形态，原按钮原地变形为还原键。
+// 窗口几何由 Rust 侧记 detailed 尺寸并返回，前端只切 class 与字形，不自己算尺寸。
+let miniMode = false;
+function applyMiniMode(on) {
+  miniMode = !!on;
+  document.documentElement.classList.toggle('mini-player', miniMode);
+  const btn = $('win-mini');
+  if (btn) {
+    const glyph = miniMode ? '▣' : '▭';
+    const label = miniMode ? '还原窗口' : '迷你窗口';
+    if (btn.textContent !== glyph) btn.textContent = glyph;
+    if (btn.title !== label) btn.title = label;
+    if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', miniMode ? 'true' : 'false');
+  }
+  // 浮层在迷你窗里会溢出可视区，进入前统一收起（与切界面口径一致）。
+  if (miniMode) closeFloatingPanels();
+  windowControl(miniMode ? 'mini-enter' : 'mini-exit');
+}
+
 (function initWindowControls() {
   const map = {
     'win-minimize': 'minimize',
@@ -1929,6 +1949,8 @@ window.addEventListener('resize', () => {
       windowControl(map[id]);
     });
   });
+  const miniBtn = $('win-mini');
+  if (miniBtn) miniBtn.addEventListener('click', () => applyMiniMode(!miniMode));
   // v0.12.10：主界面背景空白区也能拖动窗口。判定用 matches 而非 closest —— 只有事件
   // **直接命中**背景容器才算，否则点内容 / 控件时会因其祖先是背景容器而误拖窗口。
   // 播放栏（.player 及其子级）按需求不纳入；两套皮肤共用同一份选择器。
@@ -1980,6 +2002,13 @@ window.addEventListener('resize', () => {
   // v0.16.14：设置弹窗打开时遮罩盖住整窗，标题栏空白区作为等价拖动把手（关闭按钮除外）。
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.detail > 1) return;
+    // v1.2.0：精简态播放栏（封面 / 曲名 / 空白区）整体作拖动把手；控件与自绘控制条不拖。
+    if (document.documentElement.classList.contains('mini-player') &&
+        e.target instanceof Element && e.target.closest('.player') &&
+        !e.target.closest('button, input, .win-controls')) {
+      windowControl('drag');
+      return;
+    }
     // v0.21.30：设置弹窗遮罩空白区也是拖动把手（BG_BLOCK 后面会排除 .modal-mask，需先放行）。
     if (e.target instanceof Element && e.target.id === 'settings-modal') {
       windowControl('drag');

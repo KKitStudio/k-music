@@ -438,13 +438,16 @@ async fn titlebar_color_handler(axum::Json(body): axum::Json<serde_json::Value>)
 /// true = 已显示（前端上报或兜底触发），避免窗口永远隐藏 / 重复 show。
 static WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// #32：自绘窗口控制条。只接受五个固定动作，杜绝任意窗口操作被网页触发。
+/// #32：自绘窗口控制条。只接受固定动作白名单，杜绝任意窗口操作被网页触发。
 async fn window_control_handler(axum::Json(body): axum::Json<serde_json::Value>) -> Response {
     let action = match body.get("action").and_then(|v| v.as_str()) {
         Some("minimize") => "minimize",
         Some("toggle-maximize") => "toggle-maximize",
         Some("close") => "close",
         Some("drag") => "drag",
+        // v1.2.0：精简界面进入 / 退出（显式态，避免前后端各自 toggle 失步）。
+        Some("mini-enter") => "mini-enter",
+        Some("mini-exit") => "mini-exit",
         // v0.20.5：前端首帧就绪后请求显示主窗口（延后 show 消除黑窗）。
         Some("show") => "show",
         _ => return axum::Json(serde_json::json!({ "ok": false })).into_response(),

@@ -9,7 +9,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::Manager;
+use tauri::{LogicalSize, Manager, PhysicalPosition, Position, Size};
 
 mod single_instance;
 mod window_state;
@@ -89,6 +89,41 @@ fn window_control(action: &'static str) {
             else { let _ = win.close(); }
         }
         "drag" => { let _ = win.start_dragging(); }
+        // v1.2.0：精简界面（迷你播放器）。详细几何只在会话内由 window_state 持有；
+        // 迷你尺寸低于硬下限，必须先下调 min_inner_size 才能 set_size 成功。
+        "mini-enter" => {
+            let maximized = win.is_maximized().unwrap_or(false);
+            if maximized {
+                // 最大化时 inner_size 是全屏矩形，不能当详细尺寸；沿用启动时记下的正常矩形。
+                let (w, h, _) = window_state::take_detailed();
+                window_state::remember_detailed(w, h, true);
+                let _ = win.unmaximize();
+            } else if let Ok(s) = win.inner_size() {
+                // 与 builder 的 min_inner_size(1080,720) 同口径：逻辑像素，高 DPI 不吃亏。
+                let logical: LogicalSize<f64> = s.to_logical(win.scale_factor().unwrap_or(1.0));
+                if logical.width >= window_state::MIN_W as f64 && logical.height >= window_state::MIN_H as f64 {
+                    window_state::remember_detailed(logical.width.round() as u32, logical.height.round() as u32, false);
+                }
+            }
+            let mini = Size::Logical(LogicalSize::new(window_state::MINI_W as f64, window_state::MINI_H as f64));
+            let _ = win.set_min_size(Some(mini));
+            let _ = win.set_size(mini);
+        }
+        "mini-exit" => {
+            let (w, h, was_maximized) = window_state::take_detailed();
+            // 沿用用户在迷你态摆放的新位置，只把尺寸恢复成进入前的详细矩形。
+            let pos = win.outer_position().ok();
+            let _ = win.set_size(Size::Logical(LogicalSize::new(w as f64, h as f64)));
+            let floor = Size::Logical(LogicalSize::new(window_state::MIN_W as f64, window_state::MIN_H as f64));
+            let _ = win.set_min_size(Some(floor));
+            if let Some(p) = pos {
+                let _ = win.set_position(Position::Physical(PhysicalPosition::new(p.x, p.y)));
+            }
+            if was_maximized {
+                let _ = win.maximize();
+            }
+            window_state::remember_detailed(w, h, false);
+        }
         // v0.20.15：首帧就绪后显示主窗口并把冷启动实例置前（用户刚点开应用，
         // 预期窗口到前台；不置前时只在任务栏闪一下，容易被当成「没点中」）。
         // 不 unminimize（新窗口非最小化态）；隐藏态二次启动仍走 focus_main_window。
@@ -481,6 +516,10 @@ pub fn run() {
             // 改分辨率后旧坐标会跑到屏幕外），不通过则回退系统默认居中。
             let monitors = app.available_monitors().unwrap_or_default();
             let geom = saved_geometry.filter(|g| window_state::visible_on_any_monitor(g, &monitors));
+            // v1.2.0：精简态恢复用的详细几何以启动时的正常矩形为基准（迷你尺寸永不落盘）。
+            if let Some(g) = geom {
+                window_state::remember_detailed(g.w, g.h, g.maximized);
+            }
             let win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(uri))
                 .title(mt_core::app::title())
                 // v0.18.10：允许「启动后自动播放」在无用户手势时开始播放。

@@ -2809,3 +2809,61 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-mode-wrap .seg{justify-self:start; max-width:100%}
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg{width:auto; min-width:var(--set-action-col); max-width:100%}
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}
+
+/* ============================================================
+   v1.2.0 b 级：迷你播放器（精简界面）
+   html.mini-player 由 core.js 切换；窗口尺寸由 Rust 侧瞬时切换，
+   这里只负责内容形态。动画复用既有 100/150/250ms 档，reduce 总闸
+   会把新动画自动压成 .001ms，无需单独豁免。
+   ============================================================ */
+html.mini-player::before { display: none; }
+html.mini-player body { padding-left: 0; overflow: hidden; }
+html.mini-player .topbar {
+  position: static; width: 0; height: 0; min-height: 0; padding: 0; gap: 0;
+  background: transparent; border: 0; box-shadow: none; overflow: visible;
+}
+html.mini-player .topbar > *:not(.brand),
+html.mini-player .brand > *:not(.win-controls) { display: none; }
+html.mini-player .brand { display: block; width: 0; height: 0; overflow: visible; }
+html.mini-player .sidebar,
+html.mini-player .toolbar,
+html.mini-player .status,
+html.mini-player .actions,
+html.mini-player .layout,
+html.mini-player .now-view,
+html.mini-player .lyrics-drawer,
+html.mini-player .eq-drawer,
+html.mini-player .queue-drawer { display: none !important; }
+/* 原控制条整条移入播放栏右端：精简态只留还原 / 最小化 / 关闭。 */
+html.mini-player .win-controls {
+  position: fixed; left: auto; right: 6px; top: calc(50% - 17px); bottom: auto;
+  z-index: 70; height: 34px; width: auto; padding: 0; gap: 2px;
+  color: var(--text-soft);
+}
+html.mini-player #win-maximize { display: none; }
+html.mini-player .player {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px;
+  padding: 0 114px 0 8px; border: 0; box-shadow: none;
+  animation: mini-player-in 250ms ease-out;
+}
+@keyframes mini-player-in {
+  from { transform: scale(1.06); opacity: .55; }
+  to   { transform: scale(1); opacity: 1; }
+}
+html.mini-player .np-cover { width: 32px; height: 32px; border-radius: 6px; }
+html.mini-player .player-info { width: auto; grid-template-columns: 32px minmax(0, 1fr); gap: 8px; }
+html.mini-player .now-playing { grid-template-rows: 18px; transform: none; }
+html.mini-player .np-lyric { display: none; }
+html.mini-player .player .cbtns .md-btn { width: 26px; height: 26px; min-width: 26px; }
+html.mini-player .player .cbtns #btn-play { width: 30px; height: 30px; min-width: 30px; margin: 0 2px; }
+/* 隐藏浮层入口、模式 / 队列与音量条；收藏保留。 */
+html.mini-player #btn-mode,
+html.mini-player #btn-queue,
+html.mini-player #btn-now-view,
+html.mini-player #btn-lyrics,
+html.mini-player #btn-eq,
+html.mini-player #btn-mute,
+html.mini-player #volume,
+html.mini-player .player-progress-tip { display: none; }
+html.mini-player .player-extras { gap: 4px; }

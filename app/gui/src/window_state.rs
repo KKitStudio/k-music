@@ -13,7 +13,7 @@
 //! `set_size(Size::Physical)` 恢复。
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{Monitor, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow, WindowEvent};
 
 use mt_core::{config, serve};
@@ -24,6 +24,10 @@ pub const STATE_FILE: &str = "kqk-window.state";
 /// 「能完整显示」的 1080x720，更小的窗口会让播放栏控件与列表列被挤出。
 pub const MIN_W: u32 = 1080;
 pub const MIN_H: u32 = 720;
+/// v1.2.0：精简界面（迷你播放器）几何。小于硬下限，进入时临时下调 min_inner_size 才放得下；
+/// track() 只收 >= MIN 的尺寸，故该几何永远不会被写进 kqk-window.state。
+pub const MINI_W: u32 = 420;
+pub const MINI_H: u32 = 64;
 /// #33：首次启动 / 旧状态失效 / 取不到窗口尺寸时的默认几何，必须 ≥ 硬下限。
 /// 曾硬编码 1100x720（小于 MIN_W），「不允许更小」在首次启动就不成立。
 /// builder、current_geometry 与 parse() 共用这一组常量，避免出现第二套下限。
@@ -42,6 +46,19 @@ pub struct Geometry {
     pub w: u32,
     pub h: u32,
     pub maximized: bool,
+}
+
+/// 精简态进入前记下的详细界面（w, h, 当时是否最大化）。
+/// 只在会话内由 GUI 壳持有：迷你矩形不落盘，启动时按详细界面恢复。
+static DETAILED: OnceLock<Mutex<(u32, u32, bool)>> = OnceLock::new();
+fn detailed() -> &'static Mutex<(u32, u32, bool)> {
+    DETAILED.get_or_init(|| Mutex::new((DEFAULT_W, DEFAULT_H, false)))
+}
+pub fn remember_detailed(w: u32, h: u32, maximized: bool) {
+    *detailed().lock().unwrap() = (w, h, maximized);
+}
+pub fn take_detailed() -> (u32, u32, bool) {
+    *detailed().lock().unwrap()
 }
 
 /// 状态文件路径：exe 所在目录（双击运行时 CWD 不可靠），取不到时退回当前目录。
@@ -235,6 +252,13 @@ mod tests {
         assert_eq!(MIN_W, 1080);
         assert_eq!(MIN_H, 720);
         assert!(MIN_W < MAX_W && MIN_H < MAX_H);
+    }
+
+    #[test]
+    fn mini_geometry_stays_below_the_floor_and_out_of_state_file() {
+        // v1.2.0：迷你窗必须小于硬下限，且 parse 会拒绝该尺寸——绝不作为恢复几何落盘。
+        assert!(MINI_W < MIN_W && MINI_H < MIN_H);
+        assert!(parse(&format!("x=0\ny=0\nw={}\nh={}\nmaximized=0\n", MINI_W, MINI_H)).is_none());
     }
 
     #[test]

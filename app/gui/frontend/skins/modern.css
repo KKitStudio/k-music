@@ -1134,6 +1134,14 @@ html.skin-modern #settings-modal .plugin-block-actions .seg-btn{padding-left:15p
    v1.2.0：精简态在 modern 皮肤下的尺寸口径——三键仍 22px，
    与详细态 rail 顶行完全一致，只换位置与可见键位。
    ============================================================ */
+/* rail 底由 html::before 绘制，topbar 自身又是 236×72 的 fixed 块；
+   两者都必须在 modern 侧重新归零，否则盖住封面 / 曲名。 */
+html.skin-modern.mini-player::before { display: none; }
+html.mini-player .topbar {
+  position: static; width: 0; height: 0; min-height: 0; padding: 0; gap: 0;
+  background: transparent; border: 0; box-shadow: none; overflow: visible;
+}
+html.mini-player .brand { display: block; width: 0; height: 0; overflow: visible; }
 html.mini-player .win-controls {
   position: fixed; left: auto; right: 8px; top: calc(50% - 11px); bottom: auto;
   z-index: 70; height: 22px;

@@ -1916,17 +1916,16 @@ window.addEventListener('resize', () => {
   maxResizeTimer = setTimeout(syncWindowMaximizeFromStatus, 150);
 });
 
-// v1.2.0：精简界面（迷你播放器）——同一窗口两种形态，原按钮原地变形为还原键。
-// 窗口几何由 Rust 侧记 detailed 尺寸并返回，前端只切 class 与字形，不自己算尺寸。
+// v1.2.0：精简界面（迷你播放器）——同一窗口两种形态，原按钮原地切换 SVG 图标。
+// 窗口几何由 Rust 侧记 detailed 尺寸并返回，前端只切 class，不自己算尺寸。
 let miniMode = false;
 function applyMiniMode(on) {
   miniMode = !!on;
   document.documentElement.classList.toggle('mini-player', miniMode);
   const btn = $('win-mini');
   if (btn) {
-    const glyph = miniMode ? '▣' : '▭';
     const label = miniMode ? '还原窗口' : '迷你窗口';
-    if (btn.textContent !== glyph) btn.textContent = glyph;
+    btn.classList.toggle('is-mini', miniMode);
     if (btn.title !== label) btn.title = label;
     if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
     btn.setAttribute('aria-pressed', miniMode ? 'true' : 'false');

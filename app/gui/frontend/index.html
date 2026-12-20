@@ -118,8 +118,11 @@
       <button type="button" class="brand-version" id="brand-version" title="查看关于页" aria-label="查看关于页"></button>
       <div class="win-controls" id="win-controls">
         <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">─</button>
-        <!-- v1.2.0：迷你窗口键——精简态下原按钮原地变形为「还原」，最大化键在精简态隐藏。 -->
-        <button id="win-mini" class="win-btn" type="button" aria-label="迷你窗口" title="迷你窗口" aria-pressed="false">▭</button>
+        <!-- v1.2.0：迷你窗口键——画中画图标进入精简态，原地切为还原图标；最大化键在精简态隐藏。 -->
+        <button id="win-mini" class="win-btn mini-btn" type="button" aria-label="迷你窗口" title="迷你窗口" aria-pressed="false">
+          <svg class="mini-icon mini-icon-enter" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><rect x="9.5" y="9" width="6" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
+          <svg class="mini-icon mini-icon-exit" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6" width="11" height="10" rx="1.5"/><path d="M13 6V4.5A1.5 1.5 0 0 0 11.5 3H4.5A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13H6.5"/></svg>
+        </button>
         <button id="win-maximize" class="win-btn" type="button" aria-label="最大化 / 还原" title="最大化 / 还原">□</button>
         <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">×</button>
       </div>

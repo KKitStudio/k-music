@@ -2841,6 +2841,12 @@ html.mini-player .win-controls {
   color: var(--text-soft);
 }
 html.mini-player #win-maximize { display: none; }
+/* 迷你键用内联 SVG 表意：画中画=进入精简，双窗叠放=还原。 */
+.win-btn.mini-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.win-btn.mini-btn .mini-icon { width: 14px; height: 14px; display: none; }
+.win-btn.mini-btn .mini-icon-enter { display: block; }
+.win-btn.mini-btn.is-mini .mini-icon-enter { display: none; }
+.win-btn.mini-btn.is-mini .mini-icon-exit { display: block; }
 html.mini-player .player {
   position: fixed; inset: 0; width: 100%; height: 100%;
   grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px;

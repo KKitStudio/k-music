@@ -10,8 +10,8 @@
 /* ---------- 浅色主题（默认） ---------- */
 :root {
   --font-text: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  /* v1.1.6：歌词行衬线宋体系，与歌名（无衬线 --font-text）拉开层级；字号/字重不变。 */
-  --font-lyric: "Noto Serif CJK SC", "Songti SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+  /* v1.1.7：歌词行手写楷体，与歌名（无衬线 --font-text）拉开层级；字号/字重不变。 */
+  --font-lyric: KaiTi, STKaiti, "KaiTi SC", "Kaiti SC", serif;
   --bg: #f6f7f9;
   --bg-grad: linear-gradient(180deg, #fbfcfd 0%, #eef1f6 100%);
   /* v0.20.11：随 --bg-alpha 透明的背景渐变（html 透明后由 body 绘制，透出桌面） */
@@ -609,14 +609,6 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   0%, 100% { box-shadow: inset 3px 0 0 transparent; }
   18%, 60% { box-shadow: inset 3px 0 0 var(--primary); }
 }
-/* v1.1.6：定位闪烁结束后从列表飞向播放栏标题的 ghost（FLIP，仅 transform/opacity）。 */
-.np-fly-ghost {
-  position: fixed; z-index: 9999; pointer-events: none;
-  transform-origin: top left; white-space: nowrap; overflow: hidden;
-  font-family: var(--font-text); font-size: 13px; line-height: 18px; font-weight: 400;
-  color: var(--text); text-overflow: ellipsis;
-  transition: transform .38s cubic-bezier(.2, .8, .2, 1), opacity .38s ease-out;
-}
 
 /* 收藏心形按钮（列表 / 播放栏工具组共用；SVG 同 path 改 fill，零位移）。 */
 .fav-btn {
@@ -854,8 +846,8 @@ html.is-resizing .list-scroll { overflow-y: hidden; }
 }
 /* v1.1.4：首行回归纯 .np-title（心形移工具组），标题与歌词天然左对齐。 */
 .now-playing .np-title { justify-self: start; }
-/* v1.1.5：歌名恒定次档（--text-mid / 400），与有无歌词无关；歌词才是焦点。 */
-.now-playing .np-title { color: var(--text-mid); font-weight: 400; }
+/* v1.1.7：歌名统一列表口径——14px + --text 主色，与列表歌名显示风格一致；歌词改靠手写字体拉开层级。 */
+.now-playing .np-title { font-size: 14px; color: var(--text); font-weight: 400; }
 /* v0.22.8：播放栏曲名 / 封面可双击定位，键盘同效；焦点环供 Tab 用户识别。 */
 .now-playing, #np-cover { cursor: pointer; }
 .now-playing:focus-visible, #np-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

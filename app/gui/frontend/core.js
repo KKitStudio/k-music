@@ -317,14 +317,22 @@ function trackHeadHtml(cols) {
 function trackCellsHtml(t, cols) {
   return cols.map((k) => `<td>${COLUMN_DEFS[k].render(t)}</td>`).join('');
 }
+// v1.1.4：收藏心形统一 SVG（同 path 改 fill，根治 ♥/♡ 字符基线跳动）；列表 / 播放栏 / 视图头共用。
+// 实心/空心只切 .active 控制 fill，path 与描边完全一致，点击零位移。
+const FAV_SVG_PATH = 'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z';
+function favSvgHtml() {
+  return '<svg class="fav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="' +
+    FAV_SVG_PATH + '"/></svg>';
+}
+
 // 序号列内嵌收藏心形（不新增独立列，避免破坏列宽 / 拖拽 / nth-child 回归断言）。
 // 四表共用：点击心形切换收藏，捕获阶段委托已阻止冒泡到行选中。
 function idxCellHtml(t, i) {
-  const fav = t.favorite ? '♥' : '♡';
   const cls = t.favorite ? 'fav-btn active' : 'fav-btn';
   return (
     `<td class="idx-col"><button class="${cls}" type="button" data-id="${t.local_id}" ` +
-    `aria-label="收藏" aria-pressed="${!!t.favorite}">${fav}</button>` +
+    `aria-label="${t.favorite ? '取消收藏' : '收藏'}" aria-pressed="${!!t.favorite}">${favSvgHtml()}</button>` +
     `<span class="idx-num">${i + 1}</span></td>`
   );
 }
@@ -1687,11 +1695,10 @@ async function toggleFavorite(id) {
     syncFavoriteCount();
     if (state.activeTab === 'favorites') renderTracks();
     document.querySelectorAll('.fav-btn[data-id="' + id + '"]').forEach((b) => {
-      b.textContent = next ? '♥' : '♡';
+      // v1.1.4：SVG 心形只切 .active（控制 fill），不再写 textContent。
       b.classList.toggle('active', next);
       b.setAttribute('aria-pressed', String(next));
-      // v1.1.3：播放栏心形文案随状态切换；列表心形固定「收藏」不受影响。
-      if (b.classList.contains('np-fav')) b.setAttribute('aria-label', next ? '取消收藏' : '收藏');
+      b.setAttribute('aria-label', next ? '取消收藏' : '收藏');
     });
   } catch (e) {
     setHint('收藏请求失败：' + (e && e.message ? e.message : e));
@@ -3512,10 +3519,8 @@ function setupNowPlayingMarquee(attempt) {
     if (child.classList.contains('np-title-copy')) child.remove();
   });
   const full = Math.ceil(title.scrollWidth);
-  // v1.1.3：可用宽度扣掉心形（含 6px gap），避免标题误判「装得下」不滚 / 滚动位移算错。
-  const fav = np.querySelector('.np-fav:not([hidden])');
-  const favExtra = fav ? Math.ceil(fav.getBoundingClientRect().width) + 6 : 0;
-  const avail = np.clientWidth - favExtra;
+  // v1.1.4：心形已移出信息区到右侧工具组，标题可用宽度回归 np.clientWidth（不再扣减）。
+  const avail = np.clientWidth;
   // 启动早期布局未就绪（宽 0）时最多重测 3 次，避免一次测不到就永久不滚。
   if ((!full || !avail) && n < 3) {
     setTimeout(() => { if (seq === npMarqueeSeq) setupNowPlayingMarquee(n + 1); }, 150);
@@ -3594,6 +3599,28 @@ function setupNpLyricMarquee(attempt) {
   line.classList.add('is-marquee');
 }
 
+// v1.1.4：同步右侧工具组收藏心形——支持点击切换、data-id 随当前曲、无曲目隐藏。
+// 心形常驻 DOM（首帧在 index.html），这里只切 data-id / active / aria / hidden，不重建节点。
+function syncPlayerFav(id) {
+  const btn = $('btn-fav');
+  if (!btn) return;
+  const fid = Number(id);
+  if (!fid) {
+    btn.hidden = true;
+    btn.removeAttribute('data-id');
+    btn.classList.remove('active');
+    btn.setAttribute('aria-label', '收藏');
+    btn.setAttribute('aria-pressed', 'false');
+    return;
+  }
+  const favOn = isFavorite(fid);
+  btn.hidden = false;
+  btn.dataset.id = String(fid);
+  btn.classList.toggle('active', favOn);
+  btn.setAttribute('aria-label', favOn ? '取消收藏' : '收藏');
+  btn.setAttribute('aria-pressed', String(favOn));
+}
+
 // v0.21.2：播放栏封面与两行文字分节点维护，写入封面绝不碰第二行歌词。
 function setNowPlayingCover(id) {
   const cover = $('np-cover');
@@ -3610,25 +3637,13 @@ function setNowPlayingTitle(text, id) {
   // id 为 undefined 表示调用方只想改文字（如清空），此时不动封面。
   if (arguments.length > 1) setNowPlayingCover(id);
   np.textContent = '';
-  // v1.1.3：首行 flex = 收藏心形 + 曲名；有曲目才显示心形，无曲目（未在播放）整块不渲染心形。
-  const headline = document.createElement('span');
-  headline.className = 'np-headline';
-  if (id) {
-    const favOn = isFavorite(id);
-    const fav = document.createElement('button');
-    fav.className = 'fav-btn np-fav' + (favOn ? ' active' : '');
-    fav.type = 'button';
-    fav.dataset.id = String(Number(id));
-    fav.textContent = favOn ? '♥' : '♡';
-    fav.setAttribute('aria-label', favOn ? '取消收藏' : '收藏');
-    fav.setAttribute('aria-pressed', String(favOn));
-    headline.appendChild(fav);
-  }
+  // v1.1.4：首行回归纯 .np-title（心形已移到右侧工具组），标题与歌词天然左对齐。
   const title = document.createElement('span');
   title.className = 'np-title';
   title.textContent = text || '未在播放';
-  headline.appendChild(title);
-  np.appendChild(headline);
+  np.appendChild(title);
+  // v1.1.4：同步右侧工具组心形（有曲目才显示、data-id 随曲、状态由 isFavorite 单源）。
+  syncPlayerFav(id);
   // v1.1.3：只保留当前句一行（下一句预告已下线）；外层 .np-lyric 承载淡入，内层 scroll/text 供跑马灯。
   const makeLyric = () => {
     const line = document.createElement('span');
@@ -3952,7 +3967,8 @@ function renderQueueUI() {
   $('queue-list').innerHTML = rows.join('');
 }
 
-// 播放状态持久化：切歌 / 暂停 / 模式切换时写，不做定时落盘（S4）。
+// 播放状态持久化：切歌 / 暂停 / 模式切换时短防抖写；退出 / 隐藏时立即补一次（v1.1.4）。
+// 播放过程中不做周期写盘（S4）——用户明确不接受持续写盘。
 let playstateTimer = null;
 // v0.21.11：启动恢复的待续播位置（ms），由 loadedmetadata 统一消费。
 let pendingResumeMs = 0;
@@ -3979,10 +3995,11 @@ function enqueuePlay() { enqueuePlayAction(() => audio.play()); }
 function cancelPendingPlay() { playGen += 1; audio.pause(); }
 // v0.21.12：顶部细线拖动中，timeupdate 暂停写进度，避免覆盖预览位置。
 let progressDragging = false;
-function savePlaystate() {
+// v1.1.4：正常防抖与退出 flush 共用同一份 payload 口径，避免两处字段漂移。
+function playstatePayload() {
   const pb = state.playback;
-  if (!pb.queue.length) return;
-  const payload = {
+  if (!pb.queue.length) return null;
+  return {
     queue: pb.queue,
     originalQueue: pb.originalQueue,
     meta: pb.meta,
@@ -3996,6 +4013,10 @@ function savePlaystate() {
     positionMs: Number.isFinite(audio.duration) && audio.duration > 0
       ? Math.max(0, Math.round(audio.currentTime * 1000)) : 0,
   };
+}
+function savePlaystate() {
+  const payload = playstatePayload();
+  if (!payload) return;
   clearTimeout(playstateTimer);
   playstateTimer = setTimeout(() => {
     api('/api/playstate', {
@@ -4005,6 +4026,26 @@ function savePlaystate() {
     });
   }, 120);
 }
+
+// v1.1.4：正常关闭窗口时 audio 不触发 pause，playstate 会停在上一次暂停 / 切歌位置。
+// pagehide 与 visibilitychange→hidden 两条路径兜底：清掉在途防抖（旧位置不得覆盖），
+// 立即 keepalive 提交当前播放点；仅在退出 / 隐藏时发生，播放期间零额外写盘。
+function flushPlaystateOnExit() {
+  const payload = playstatePayload();
+  if (!payload) return;
+  clearTimeout(playstateTimer);
+  playstateTimer = null;
+  api('/api/playstate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  });
+}
+window.addEventListener('pagehide', flushPlaystateOnExit);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushPlaystateOnExit();
+});
 
 // 启动恢复：队列与位置读回，但**不自动开始播放**（避免重启即出声）。
 // 失效 id 由后端校验并丢弃整份队列（返回 state:null）。

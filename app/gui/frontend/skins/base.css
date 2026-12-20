@@ -30,6 +30,7 @@
   --primary-soft: #eaf0ff;
   --on-primary: #ffffff;
   --text: #1a1d21;
+  --text-mid: #4a4f57;
   --text-soft: #6b7280;
   --text-muted: #9ca3af;
   --divider: #e5e8ec;
@@ -602,7 +603,7 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   18%, 60% { box-shadow: inset 3px 0 0 var(--primary); }
 }
 
-/* 序号列内嵌的收藏心形按钮（四表共用，不占独立列，不参与业务列宽分配）。 */
+/* 收藏心形按钮（列表 / 播放栏工具组共用；SVG 同 path 改 fill，零位移）。 */
 .fav-btn {
   border: none;
   background: transparent;
@@ -615,6 +616,8 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   user-select: none;
   flex: none;
 }
+.fav-btn .fav-svg { width: 13px; height: 13px; display: block; fill: none; }
+.fav-btn.active .fav-svg { fill: currentColor; }
 .fav-btn:hover { color: var(--primary); transform: scale(1.15); }
 .fav-btn.active { color: #e5484d; }
 .fav-btn.active:hover { color: #f2555a; }
@@ -719,7 +722,8 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   padding: 8px 14px; background: var(--surface-2);
   border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.18));
 }
-.fav-bar-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.fav-bar-title { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--text); }
+.fav-bar-title .fav-svg { width: 14px; height: 14px; fill: #e5484d; flex: none; }
 .fav-bar-count { font-size: 12px; color: var(--text-soft); }
 /* #35：只剩「播放全部」一个按钮，第二个按钮的 margin 复位规则已删。 */
 .favorites-bar .md-btn { margin-left: auto; }
@@ -833,13 +837,10 @@ html.is-resizing .list-scroll { overflow-y: hidden; }
   transform: translateY(var(--np-offset, 0px));
   transition: transform .25s ease-out;
 }
-/* v1.1.3：首行 flex 容器 = 收藏心形 + 曲名；心形紧贴曲名左侧 6px，无曲目时 hidden。 */
-.np-headline { display: flex; align-items: center; gap: 6px; min-width: 0; justify-self: start; }
-.np-fav { margin: 0; padding: 0; font-size: 13px; }
-.np-fav[hidden] { display: none; }
-/* v1.1.3：播放栏第二行只显示当前歌词（下一句预告已下线），焦点最亮；150ms 淡入。 */
+/* v1.1.4：首行回归纯 .np-title（心形移工具组），标题与歌词天然左对齐。 */
 .now-playing .np-title { justify-self: start; }
-/* 有歌词时歌名降一档（--text-soft），无歌词时继承 .now-playing 的 --text-soft 保持满亮口径。 */
+/* 有歌词时歌名降一档（--text-mid），无歌词时继承 .now-playing 的 --text-soft。 */
+.now-playing.has-lyric .np-title { color: var(--text-mid); font-weight: 400; }
 /* v0.22.8：播放栏曲名 / 封面可双击定位，键盘同效；焦点环供 Tab 用户识别。 */
 .now-playing, #np-cover { cursor: pointer; }
 .now-playing:focus-visible, #np-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -977,6 +978,11 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 #btn-lyrics.is-active, #btn-eq.is-active, #btn-now-view.is-active, #btn-queue.is-active {
   position: relative;
 }
+/* v1.1.4：工具组收藏心形——md-btn 点击区 + fav-btn 图形；active 用填充红色，不套下划线。 */
+.player-extras #btn-fav { padding: 0; width: 28px; height: 28px; }
+.player-extras #btn-fav .fav-svg { width: 15px; height: 15px; margin: auto; }
+.player-extras #btn-fav.active { color: #e5484d; background: transparent; }
+.player-extras #btn-fav:hover { background: var(--chip-bg); }
 #btn-lyrics.is-active::after, #btn-eq.is-active::after,
 #btn-now-view.is-active::after, #btn-queue.is-active::after {
   content: ''; position: absolute; z-index: 1;

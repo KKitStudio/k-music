@@ -10,8 +10,6 @@
 /* ---------- 浅色主题（默认） ---------- */
 :root {
   --font-text: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  /* v1.1.7：歌词行手写楷体，与歌名（无衬线 --font-text）拉开层级；字号/字重不变。 */
-  --font-lyric: KaiTi, STKaiti, "KaiTi SC", "Kaiti SC", serif;
   --bg: #f6f7f9;
   --bg-grad: linear-gradient(180deg, #fbfcfd 0%, #eef1f6 100%);
   /* v0.20.11：随 --bg-alpha 透明的背景渐变（html 透明后由 body 绘制，透出桌面） */
@@ -840,7 +838,7 @@ html.is-resizing .list-scroll { overflow-y: hidden; }
 .now-playing {
   min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 18px 14px; align-content: center;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 18px 18px; align-content: center;
   transform: translateY(var(--np-offset, 0px));
   transition: transform .25s ease-out;
 }
@@ -851,8 +849,10 @@ html.is-resizing .list-scroll { overflow-y: hidden; }
 /* v0.22.8：播放栏曲名 / 封面可双击定位，键盘同效；焦点环供 Tab 用户识别。 */
 .now-playing, #np-cover { cursor: pointer; }
 .now-playing:focus-visible, #np-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* v1.1.8：歌词与歌名同字号 14px、同字体 --font-text（与浮窗歌词同步），层级只靠弱化主题色区分。 */
 .now-playing .np-lyric {
-  display: block; font-family: var(--font-lyric); font-size: 12px; font-weight: 500; color: var(--text);
+  display: block; font-family: var(--font-text); font-size: 14px; font-weight: 500;
+  color: color-mix(in srgb, var(--primary) 72%, var(--text));
   opacity: var(--np-lyric-alpha, 1);
   overflow: hidden; text-overflow: ellipsis;
 }

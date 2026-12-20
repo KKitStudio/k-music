@@ -4732,7 +4732,7 @@ function setNpOffset(mode) {
   npOffsetState = mode;
   const np = $('now-playing');
   if (!np) return;
-  np.style.setProperty('--np-offset', mode === 'lyric' ? '0px' : '7px');
+  np.style.setProperty('--np-offset', mode === 'lyric' ? '0px' : '9px');
   np.classList.toggle('has-lyric', mode === 'lyric');
 }
 function syncLyrics() {

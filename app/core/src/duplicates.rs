@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 // ============================================================
@@ -589,8 +590,13 @@ pub struct LogEntry {
     pub candidate_sizes: Vec<i64>,
 }
 
+// v1.0.0：JSONL append/clear 串行化——清历史不得插在 append 的 open 与 write 之间。
+static SYNC_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+fn sync_log_lock() -> &'static Mutex<()> { SYNC_LOG_LOCK.get_or_init(|| Mutex::new(())) }
+
 /// append-only JSONL。日志不是业务判定依据（除决策预选），写失败不阻断主流程。
 pub fn append_log(cfg: &Config, entry: LogEntry) {
+    let _guard = sync_log_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path = sync_log_file(cfg);
     let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
         return;
@@ -615,6 +621,7 @@ pub fn append_log_batch(cfg: &Config, entries: &[LogEntry]) {
     if entries.is_empty() {
         return;
     }
+    let _guard = sync_log_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path = sync_log_file(cfg);
     let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
         return;
@@ -726,6 +733,7 @@ fn decision_hint(cfg: &Config, group: &DuplicateGroup) -> (Option<String>, Optio
 
 /// 设置面板「清除同步/导入历史」：清空整份独立日志（决策预选随之失效）。
 pub fn clear_history(cfg: &Config) -> Result<()> {
+    let _guard = sync_log_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path = sync_log_file(cfg);
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
@@ -1581,7 +1589,23 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
     }
     // 被替换的旧文件 + 它的 .lrc 一起进回收站（不做不可逆删除）。
     if target.exists() && target != src {
-        move_to_trash(cfg, &target)?;
+        // v0.25.0：登记为「自动替换」条目（只可彻底删除）。旧版本元数据取库内 existing。
+        let old_meta = group.existing.as_ref();
+        let old_name = old_meta.map(|e| e.name.clone()).unwrap_or_default();
+        let old_artist = old_meta.and_then(|e| e.artist.clone());
+        let old_dur = old_meta.and_then(|e| e.duration_ms);
+        if let Some(dest) = move_to_trash(cfg, &target)? {
+            let old_stored = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let _ = crate::trash::register_auto(
+                cfg,
+                &target,
+                old_stored,
+                old_name,
+                old_artist,
+                old_dur,
+                db::UNSPECIFIED_SOURCE.to_string(),
+            );
+        }
         let old_lrc = target.with_extension("lrc");
         if old_lrc.is_file() {
             move_to_trash(cfg, &old_lrc)?;
@@ -1660,16 +1684,17 @@ fn discard_candidate(cfg: &Config, c: &Candidate) -> Result<()> {
     Ok(())
 }
 
-fn move_to_trash(cfg: &Config, path: &Path) -> Result<()> {
+/// 把文件移入回收站，返回实际落地的目标路径（同名会加 _1/_2 后缀）。
+fn move_to_trash(cfg: &Config, path: &Path) -> Result<Option<PathBuf>> {
     if !path.exists() {
-        return Ok(());
+        return Ok(None);
     }
     let dir = cfg.paths.app_data.join("trash");
     std::fs::create_dir_all(&dir)?;
     let dest = unique_destination(&dir, path.file_name().unwrap_or_default());
     std::fs::rename(path, &dest)
         .with_context(|| format!("无法移入回收站：{}", path.display()))?;
-    Ok(())
+    Ok(Some(dest))
 }
 
 /// 试听寻址：只按 candidate id 从挂起组里取路径，不接受请求方传入任意路径。

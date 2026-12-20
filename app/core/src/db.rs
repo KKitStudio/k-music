@@ -239,7 +239,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
             processed_at INTEGER NOT NULL,
             PRIMARY KEY (source_key, ncm_name, ncm_size)
         );
-        -- v0.18.11：可选快速扫描的目录指纹。仅在 [library].fast_scan 开启时读写；
+        -- v0.18.11：可选快速扫描的目录指纹。仅在 [import].fast_scan 开启时读写；
         -- audio_count 用于跳过目录时保持 scanned 计数语义，child_dirs 为 JSON 数组。
         CREATE TABLE IF NOT EXISTS scan_dir_cache (
             dir_path TEXT PRIMARY KEY,
@@ -1089,7 +1089,7 @@ pub fn load_dir_cache(conn: &Connection) -> Result<HashMap<String, DirCacheRow>>
     Ok(out)
 }
 
-/// 事务化重写目录指纹表：只在 `fast_scan` 开启时调用，条目数为目录数量级。
+/// 事务化重写目录指纹表：只在 `[import].fast_scan` 开启时调用，条目数为目录数量级。
 pub fn replace_dir_cache(conn: &Connection, rows: &HashMap<String, DirCacheRow>) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM scan_dir_cache", [])?;

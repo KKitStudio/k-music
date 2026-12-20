@@ -19,6 +19,44 @@ mod window_state;
 /// 因此无需手写 Win32、也不依赖 WebView 的 IPC 权限（CLI serve 模式未注册则空转）。
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+/// v1.1.6 A 路：退出边界从 WebView 取当前播放态并同步落盘，**不阻塞事件循环**。
+/// v1.1.5 用 recv_timeout 等回调，反而堵死派发回调的主线程，真机等于没写；改为回调里
+/// 完成落盘后再执行 on_done（destroy / exit）。500ms 超时兜底，避免回调丢失导致关不掉窗。
+pub(crate) fn flush_playstate_from_webview_then(on_done: impl FnOnce() + Send + 'static) {
+    let Some(app) = APP_HANDLE.get() else { on_done(); return; };
+    let Some(win) = app.get_webview_window("main") else { on_done(); return; };
+    let fired = Arc::new(AtomicBool::new(false));
+    let done: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>> =
+        Arc::new(Mutex::new(Some(Box::new(on_done))));
+
+    let fired_timeout = fired.clone();
+    let done_timeout = done.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        if !fired_timeout.swap(true, Ordering::AcqRel) {
+            // 回调丢失兜底：至少把内存里上报的位置落盘，避免关窗到托盘后位置全丢。
+            serve::save_position_snapshot();
+            if let Some(f) = done_timeout.lock().unwrap_or_else(|e| e.into_inner()).take() { f(); }
+        }
+    });
+
+    let script = "window.__getPlaystatePayload ? window.__getPlaystatePayload() : null";
+    let fired_cb = fired.clone();
+    let done_cb = done.clone();
+    if win.eval_with_callback(script, move |text| {
+        if fired_cb.swap(true, Ordering::AcqRel) { return; }
+        if serve::cache_playstate_snapshot_json(&text) {
+            serve::save_cached_playstate_snapshot();
+        } else {
+            // B 路兜底：WebView 取不到时用播放期内存上报的位置补写已落盘的 playstate。
+            serve::save_position_snapshot();
+        }
+        if let Some(f) = done_cb.lock().unwrap_or_else(|e| e.into_inner()).take() { f(); }
+    }).is_err() {
+        // 由上面的超时线程兜底执行 on_done。
+    }
+}
+
 /// 托盘是否成功创建（创建失败则两开关强制按 false 生效，R1 降级）。
 static TRAY_AVAILABLE: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 /// 应用配置路径（供关闭 / 最小化时实时读取托盘开关，避免过期内存副本）。
@@ -277,7 +315,11 @@ fn create_tray(app: &tauri::AppHandle) -> bool {
                 "next" => tray_eval(app, "next"),
                 "mute" => tray_eval(app, "toggle-mute"),
                 "settings" => tray_eval(app, "show-settings"),
-                "quit" => app.exit(0),
+                "quit" => {
+                    // v1.1.6：先取当前播放态并落盘，回调完成后才 exit；500ms 超时兜底。
+                    let app_exit = app.clone();
+                    crate::flush_playstate_from_webview_then(move || app_exit.exit(0));
+                },
                 _ => {}
             }
         })
@@ -498,6 +540,10 @@ pub fn run() {
             // RunEvent::Exit 由 Tauri 在事件循环退出时触发（含托盘退出 / 关窗退出），
             // 且早于 process::exit()，是可靠的清理点。
             if matches!(event, tauri::RunEvent::Exit) {
+                // v1.1.6：最后兜底——A 路缓存 + B 路内存位置都写一次（幂等）。
+                // B 路内存位置先落（兜底），A 路缓存后落（含退出瞬间精确 positionMs，优先）；顺序不可反。
+                serve::save_position_snapshot();
+                serve::save_cached_playstate_snapshot();
                 instance_guard.cleanup();
             }
         });

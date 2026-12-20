@@ -25,6 +25,7 @@
   --surface: #ffffff;
   --surface-2: #f9f9f9;      /* gray 2 */
   --text: #202020;           /* gray 12 */
+  --text-mid: #4a4a4a;       /* gray 10.5，v1.1.4 歌名次档 */
   --text-soft: #646464;      /* gray 11 */
   --text-muted: #8d8d8d;     /* gray 9 */
   --divider: #e0e0e0;        /* gray 5 */
@@ -202,10 +203,12 @@ html.skin-modern .status-lib-row .lib-btn {
 }
 html.skin-modern .status-lib-row .lib-btn svg { width: 15px; height: 15px; display: block; }
 html.skin-modern .status-text { display: block; font-size: 10px; color: var(--rail-muted); }
-html.skin-modern .status-text.has-dups {
+html.skin-modern .status-text.has-dups,
+html.skin-modern .status-text.is-action {
   color: var(--primary); cursor: pointer; font-weight: 600;
 }
-html.skin-modern .status-text.has-dups:hover { text-decoration: underline; }
+html.skin-modern .status-text.has-dups:hover,
+html.skin-modern .status-text.is-action:hover { text-decoration: underline; }
 html.skin-modern .actions {
   position: fixed; left: 12px; bottom: 12px;
   width: calc(var(--rail-w) - 24px); z-index: 31;
@@ -243,6 +246,22 @@ html.skin-modern .tab-btn.active {
   color: var(--primary); font-weight: 600;
   box-shadow: none; border-radius: var(--radius);
 }
+/* v1.1.2：分类浏览分组头（modern）——字体/高度/字色与一级 Tab 对齐（不升版打磨）。 */
+html.skin-modern .nav-group-head {
+  position: relative; width: 100%; height: 38px; padding: 0 12px;
+  border: none; background: transparent; color: var(--rail-muted); font-size: 13px;
+  font-weight: 400; cursor: pointer; text-align: left;
+}
+html.skin-modern .nav-group-head:hover { background: var(--rail-hover); color: var(--rail-text); }
+html.skin-modern .nav-group-caret {
+  position: absolute; left: -3px; top: 50%; width: 12px; height: 12px;
+  transform: translateY(-50%) rotate(0deg); pointer-events: none;
+  transition: transform 150ms ease-out;
+}
+html.skin-modern .nav-group-head[aria-expanded="true"] .nav-group-caret { transform: translateY(-50%) rotate(90deg); }
+html.skin-modern .nav-group-head[aria-expanded="false"] .nav-group-caret { transform: translateY(-50%) rotate(0deg); }
+html.skin-modern .tab-btn.tab-sub { padding-left: 24px; }
+html.skin-modern .tab-btn.tab-sub:not(.active) { color: var(--rail-muted); font-size: 12px; }
 
 /* ---------- v0.12.3：stage 顶栏整行隐藏，页名由 rail 高亮 Tab 承担 ---------- */
 /* 保留 DOM 与 flex-wrap:nowrap 声明（demo 断言读取计算值），只是不再渲染；
@@ -259,6 +278,10 @@ html.skin-modern .toolbar {
 html.skin-modern .toolbar::before { content: none; }
 /* #36：空提示条不占位；有提示内容时原样显示（classic 基础规则亦已覆盖）。 */
 html.skin-modern #hint.hint-bar:empty { display: none; }
+/* v1.0.9 同轮打磨：modern 下 rail 固定 236px、layout 无 padding，浮层锚点对齐内容区顶部筛选栏。 */
+html.skin-modern .hint-wrap, html.skin-modern .update-bar {
+  top: 4px; left: calc(var(--rail-w) + 4px); right: 4px;
+}
 
 /* ---------- v0.12.3：搜索框落 rail 中段（曲库卡片下方、Tab 列表上方） ---------- */
 /* 与 classic 共用同一个 #search DOM 节点：这里用 fixed 脱离 topbar 的 flex 流，
@@ -316,7 +339,8 @@ html.skin-modern .layout { padding: 0; gap: 0; }
 html.skin-modern .playlists-pane { gap: 0; }
 html.skin-modern .list-pane,
 html.skin-modern .pl-sidebar,
-html.skin-modern .pl-main {
+html.skin-modern .pl-main,
+html.skin-modern .trash-pane {
   border-radius: 0; box-shadow: none;
   /* v0.20.9：消费 --panel-bg（随 --bg-alpha 透出桌面），三主题统一生效 */
   background: var(--panel-bg);
@@ -449,7 +473,8 @@ html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: 0
    禁止改 --surface 自身（v0.20.8 自引用 bug：主界面恒实心、设置页独透）。
    ============================================================ */
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
-html.skin-modern[data-visual-theme="scifi"] .pl-main {
+html.skin-modern[data-visual-theme="scifi"] .pl-main,
+html.skin-modern[data-visual-theme="scifi"] .trash-pane {
   /* v0.20.16：科幻渐变加强——斜向 28% + 网格 16%，一眼可辨 */
   background-image:
     linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, transparent) 0%, transparent 62%),
@@ -464,6 +489,7 @@ html.skin-modern[data-visual-theme="scifi"] .player {
     color-mix(in srgb, var(--primary) 26%, transparent) 100%);
 }
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
+html.skin-modern[data-visual-theme="scifi"] .trash-pane,
 html.skin-modern[data-visual-theme="scifi"] .player {
   border-color: color-mix(in srgb, var(--primary) 55%, var(--divider));
   box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--primary) 60%, transparent);
@@ -476,6 +502,7 @@ html.skin-modern[data-visual-theme="scifi"] #ap-bg-alpha-block { opacity: .45; p
 /* v0.20.16：液态玻璃高光——面板内顶部 1px 白色反光 + 极淡斜向光泽（静态，无 transform）。 */
 html.skin-modern[data-visual-theme="liquid"] .list-pane,
 html.skin-modern[data-visual-theme="liquid"] .pl-main,
+html.skin-modern[data-visual-theme="liquid"] .trash-pane,
 html.skin-modern[data-visual-theme="liquid"] .player {
   background-image: linear-gradient(135deg,
     rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, .02) 42%, transparent 60%);
@@ -484,6 +511,7 @@ html.skin-modern[data-visual-theme="liquid"] .player {
 }
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .list-pane,
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .pl-main,
+[data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .trash-pane,
 [data-theme="dark"] html.skin-modern[data-visual-theme="liquid"] .player {
   background-image: linear-gradient(135deg,
     rgba(255, 255, 255, .08) 0%, rgba(255, 255, 255, .01) 42%, transparent 60%);
@@ -633,9 +661,10 @@ html.skin-modern .seg-btn.active {
 /* ---------- 底部播放器：去装饰投影 + 曲名/歌词/时间层级 ---------- */
 html.skin-modern .player { box-shadow: none; }
 html.skin-modern .now-playing { color: var(--text); font-weight: 600; }
-html.skin-modern .now-playing .np-lyric { color: var(--text-soft); --np-lyric-alpha: .62; opacity: var(--np-lyric-alpha); font-weight: 400; }
-/* v0.21.24：下一句在皮肤下也要更淡（复用 base 的 --np-lyric-alpha 变量口径）。 */
-html.skin-modern .now-playing .np-lyric-next { --np-lyric-alpha: var(--np-lyric-next-alpha, .36); }
+/* v1.1.11：歌名 14px/--text 主色；歌词同字号同字体，非当前句中性灰、当前句满主色 --primary（与浮窗高亮一致），发光已下线。 */
+html.skin-modern .now-playing .np-lyric { color: var(--text-soft); --np-lyric-alpha: 1; opacity: var(--np-lyric-alpha); font-family: var(--font-text); font-size: 14px; font-weight: 500; }
+html.skin-modern .np-lyric-line.is-current { color: var(--primary); }
+html.skin-modern .now-playing .np-title { font-size: 14px; color: var(--text); font-weight: 400; }
 
 /* v0.21.1 信息浮窗：与主题共享 0.5px 边框语言，质量标识用主色浅底而非渐变，
    避免 80% 透明度下浮窗透出表格文字。 */
@@ -769,7 +798,7 @@ html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block:last
 
 /* 行式控件。v0.21.31：默认单行模板（label|ctrl），无 hint 空轨道——修复 v0.21.30 删小字后
    grid 第二行 "label hint" 空轨道 + row-gap 留出的大空行；有 subhint 的 block 用 :has 展开双行。 */
-html.skin-modern #settings-modal .appearance-block{display:grid;grid-template-columns:200px minmax(0,1fr);
+html.skin-modern #settings-modal .appearance-block{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
   grid-template-areas:"label ctrl";column-gap:20px;align-items:start;padding:12px 0;
   border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent)}
 html.skin-modern #settings-modal .appearance-block:has(> .ap-subhint){grid-template-areas:"label ctrl" "label hint";row-gap:6px}
@@ -778,14 +807,14 @@ html.skin-modern #settings-modal .appearance-block > .ap-label{grid-area:label;m
 html.skin-modern #settings-modal .appearance-block > .ap-subhint{grid-area:hint;margin:0;max-width:54ch;font-size:12px;line-height:1.6;color:var(--text-soft);opacity:1}
 html.skin-modern #settings-modal .appearance-block > .seg,
 html.skin-modern #settings-modal .appearance-block > .accent-row{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:grid;grid-template-columns:200px minmax(0,1fr);
+html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
   grid-template-areas:"label ctrl";column-gap:20px;align-items:center;padding:0;margin:0 0 16px;border-top:none}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .ap-label{grid-area:label;margin:0;padding:0}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .seg{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:200px minmax(0,1fr);
+html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
   column-gap:20px;align-items:center;font-size:13px;font-weight:600;color:var(--text)}
 html.skin-modern #settings-modal #ap-tray-section .switch-row input[type="checkbox"]{justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{margin:4px 0 0;padding-left:220px;max-width:66ch;font-size:12px;color:var(--text-soft)}
+html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{margin:4px 0 0;padding-left:calc(var(--set-label-col) + 20px);max-width:66ch;font-size:12px;color:var(--text-soft)}
 
 /* 按钮并入标题行 */
 html.skin-modern #settings-modal .src-block,
@@ -800,16 +829,17 @@ html.skin-modern #settings-modal .src-block-main > *:not(h4){grid-column:1/-1}
 html.skin-modern #settings-modal .src-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;margin:0}
 /* v0.22.7：曲源列表块——左栏列表、右栏「按钮 + 修改表单」；右栏加宽到 340px 容纳完整表单。
    src-block-main 的 h4/汇总/列表强制落左栏第 1 列；右栏跨行铺满、顶部对齐。 */
-html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto 1fr;column-gap:16px}
+html.skin-modern #settings-modal #src-info-block{grid-template-columns:minmax(0,1fr) var(--set-form-col);grid-template-rows:auto 1fr;column-gap:16px}
 html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
 html.skin-modern #settings-modal #src-info-block > .src-block-main > .src-head-row{grid-column:1;grid-row:1}
 html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:stretch;align-self:start;margin-top:0;
   display:flex;flex-direction:column;align-items:stretch;gap:0}
 html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start;gap:8px;flex-direction:row;flex-wrap:nowrap}
-html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:100px;height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
+html.skin-modern #settings-modal .src-pane .src-block .src-block-actions .md-btn{width:var(--set-btn-w);height:var(--btn-h-md);padding:0 10px;margin:0;font-size:12px}
 /* v0.22.3：插件右栏三态分段沿用 #settings-modal .seg 同款几何（padding 5 / gap 4 / 13px），不套 100px 按钮宽。 */
-html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap}
-html.skin-modern #settings-modal .plugin-block-actions .seg-btn{min-width:52px;text-align:center}
+/* v1.0.5：三态 seg 随右栏宽度自适应均分，去掉固定 52px 硬编码（随面板缩放/拉伸不溢出）。 */
+html.skin-modern #settings-modal .plugin-block-actions .seg{flex-wrap:nowrap;white-space:nowrap;width:100%}
+html.skin-modern #settings-modal .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0;text-align:center;padding-left:6px;padding-right:6px}
 html.skin-modern #settings-modal .plugin-block{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:8px;align-items:start}
 html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:1;justify-self:end;align-self:center;
   margin:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
@@ -834,7 +864,7 @@ html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list,
 html.skin-modern #settings-modal .scheme-options{max-width:620px}
 /* v0.22.15：EQ 胶囊开关选中态沿用筛选胶囊的淡底描边，不引入实心重块。 */
-html.skin-modern #eq-quick-auto.filter-chip.active{background:color-mix(in srgb,var(--primary) 12%,var(--surface));color:var(--primary);border-color:color-mix(in srgb,var(--primary) 45%,var(--divider));box-shadow:none}
+html.skin-modern .switch-chip.active{background:color-mix(in srgb,var(--primary) 12%,var(--surface));color:var(--primary);border-color:color-mix(in srgb,var(--primary) 45%,var(--divider));box-shadow:none}
 html.skin-modern #settings-modal .col-config-list,
 html.skin-modern #settings-modal .col-width-list{border:none;border-radius:0;margin:0 0 14px}
 /* v0.22.5：歌曲列表显示项 8 条改两列网格铺满右栏（4 行 × 2 列），消除右侧大块留白；
@@ -899,7 +929,8 @@ html.skin-modern #settings-modal .settings-section.focus-flash{animation:setting
    v0.21.31：标签列全子页统一严格 200px（--label-col 140→200，
    与界面页 appearance-block 第一段定义同源）。
    ============================================================ */
-html.skin-modern #settings-modal{--nav-w:128px;--label-col:200px;--action-col:116px}
+/* v1.0.5：列宽数值统一来自 base.css #settings-modal 的 --set-* token（clamp 自适应），此处仅做语义别名。 */
+html.skin-modern #settings-modal{--nav-w:128px;--label-col:var(--set-label-col);--action-col:var(--set-action-col)}
 html.skin-modern #settings-modal .settings-modal{height:min(78vh,660px)}
 html.skin-modern #settings-modal .settings-head{border-bottom:0.5px solid var(--divider)}
 
@@ -972,7 +1003,7 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-o
 /* v0.22.13：统计数字与「全部更新」同置标题行右栏；「曲源操作」行已删，添加按钮移入列表块右栏。 */
 html.skin-modern #settings-modal #src-overview-block .src-block-actions{grid-column:2;grid-row:1;align-self:center;justify-self:start;display:flex;align-items:center;gap:16px;margin:0}
 /* v0.22.13：总览与列表右栏同宽 340px，「全部更新」按钮左缘与下方三按钮严格对齐；统计不换行。 */
-html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) 340px;column-gap:16px}
+html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) var(--set-form-col);column-gap:16px}
 html.skin-modern #settings-modal #src-overview-block .src-overview-stats{gap:14px;flex-wrap:nowrap}
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .md-btn{grid-area:ctrl;justify-self:start}
@@ -987,7 +1018,7 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
   html.skin-modern #settings-modal .src-block,
   html.skin-modern #settings-modal .plugin-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   /* v0.22.6：总览块右栏统计+按钮需宽于通用 116px，改按内容宽度自适应 */
-  html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) 340px}
+  html.skin-modern #settings-modal #src-overview-block{grid-template-columns:minmax(0,1fr) var(--set-form-col)}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block.lib-info-block{display:grid;grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px;align-items:start}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-block > h4{grid-column:1/-1}
@@ -1030,5 +1061,71 @@ html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content
 html.skin-modern #settings-modal .plugin-list{margin:0}
 html.skin-modern #settings-modal .plugin-item{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:2px;padding:12px 0}
 html.skin-modern #settings-modal .plugin-item-head{grid-column:1;grid-row:1;justify-content:flex-start;gap:8px}
-html.skin-modern #settings-modal .plugin-desc{grid-column:1/-1;grid-row:2;font-size:12px;line-height:1.5;color:var(--text-soft)}
+html.skin-modern #settings-modal .plugin-desc{grid-column:1;grid-row:2;font-size:12px;line-height:1.5;color:var(--text-soft)}
 html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-size:11px;color:var(--text-muted)}
+
+/* ============================================================
+   v1.0.6 统一列模型（settings unified column model）
+   modern 皮肤与本文件其它子页同口径：标签列 | 控件列，右栏起点 = --set-ctrl-start。
+   插件标题全局操作、单项三态 seg、曲源总览/详情/待处理重复动作区全部落在控件列；
+   窄屏（≤1000px）仍走上方单栏回退，不受本节影响。
+   ============================================================ */
+/* v1.0.7 左右分栏恢复：主内容在左栏、动作/seg 在右栏，右栏起点仍为公共控件列。 */
+@media (min-width:1001px){
+  html.skin-modern #settings-modal .appearance-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block,
+  html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block,
+  html.skin-modern #settings-modal #src-overview-block .appearance-block,
+  html.skin-modern #settings-modal #ap-tray-section .appearance-block,
+  html.skin-modern #settings-modal #ap-tray-section .switch-row{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr) var(--set-action-col);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .plugin-block{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .plugin-block-head{
+    grid-column:1/-1;grid-row:1;
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);align-items:center;
+  }
+  html.skin-modern #settings-modal .plugin-block-head h4{grid-column:1;grid-row:1;margin:0}
+  html.skin-modern #settings-modal .plugin-global-actions{grid-column:2;grid-row:1;justify-self:start;justify-content:flex-start;flex-wrap:wrap}
+  html.skin-modern #settings-modal .plugin-block-main{grid-column:1;grid-row:2}
+  html.skin-modern #settings-modal .plugin-block-actions{grid-column:2;grid-row:2;justify-self:start;align-self:center;
+    width:auto;margin-top:0;justify-content:flex-start;flex-wrap:wrap}
+  html.skin-modern #settings-modal .plugin-block-actions .seg{width:var(--set-action-col);max-width:100%;flex:0 1 auto}
+  html.skin-modern #settings-modal .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0}
+  html.skin-modern #settings-modal .src-pane .src-block,
+  html.skin-modern #settings-modal #src-overview-block,
+  html.skin-modern #settings-modal #src-info-block{
+    grid-template-columns:var(--set-label-col) minmax(0,1fr);
+    column-gap:var(--set-col-gap);
+  }
+  html.skin-modern #settings-modal .src-pane .src-block > .src-block-actions{grid-column:2;grid-row:auto;justify-self:start;align-self:start;margin-top:0}
+  html.skin-modern #settings-modal #src-overview-block > .src-block-actions{grid-column:2;grid-row:1;justify-self:start;align-self:center;margin-top:0}
+  html.skin-modern #settings-modal #src-info-block > .src-block-main > *{grid-column:1;grid-row:auto}
+  html.skin-modern #settings-modal #src-info-block > .src-block-main > .src-head-row{grid-column:1;grid-row:1}
+  html.skin-modern #settings-modal #src-info-block > .src-block-actions{grid-column:2;grid-row:1/-1;justify-self:start;align-self:start;
+    width:100%;max-width:var(--set-form-col);margin-top:0}
+  html.skin-modern #settings-modal #src-info-block .src-actions{justify-content:flex-start}
+}
+
+
+/* v1.0.8 曲源列表紧凑化：modern 皮肤只覆写自身高特异性的标题行与插件 seg 口径。 */
+html.skin-modern #settings-modal .src-pane #src-info-block .src-head-row{
+  height:var(--src-head-row-h); min-height:var(--src-head-row-h); align-items:center; margin:0 0 4px;
+}
+html.skin-modern #settings-modal .src-pane #src-info-block .src-title-row{
+  height:var(--src-title-row-h); min-height:var(--src-title-row-h); align-items:center; margin:0 0 4px;
+}
+html.skin-modern #settings-modal .src-pane #src-info-block .src-head-row h4,
+html.skin-modern #settings-modal .src-pane #src-info-block #src-detail-title{margin:0; font-size:13px; line-height:1.2}
+html.skin-modern #settings-modal .plugin-block-actions .seg{width:auto; min-width:var(--set-action-col); max-width:100%; flex:0 1 auto}
+html.skin-modern #settings-modal .plugin-block-actions .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}

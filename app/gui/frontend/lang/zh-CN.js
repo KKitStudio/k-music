@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // 空谷 · K music 简体中文资源字典（当前唯一 locale：zh-CN）。
 // 语义 key 采用点分命名空间；值里的 {name} 是插值占位（中文无复数，英文需要复数规则时另行扩展）。
-// 本轮只收录示范模块「窗口与托盘」的静态文案与一处动态文案，
-// 其余界面文案按模块分轮迁入；迁移期间未标注的中文原文保持不变。
+// 当前唯一 locale：zh-CN；字典覆盖托盘、曲源、进度、拖入等已迁移模块的静态与动态文案。
+// 未迁移界面保留中文原文兜底；新增文案一律走 t() / data-i18n，并同步 check_i18n.py 的引用对齐校验。
 (function (root) {
   'use strict';
   var dict = {
@@ -72,6 +72,7 @@
     'progress.stopped': '已停止',
     'progress.done': '已完成',
     'progress.conn_error': '连接异常，进度刷新暂不可用',
+    'progress.toggle_error': '连接异常，暂停 / 继续请求未生效',
     'progress.stopped_keep': '已停止，保留已入库',
     // v0.24.0：拖动外部歌曲文件进主界面歌曲列表（弱提示信息量增强，同轮收尾）。
     'drop.importing': '正在导入「{name}」…',
@@ -81,6 +82,7 @@
     'drop.none': '未导入可播放歌曲：{reason}',
     'drop.imported': '入库 {n} 首',
     'drop.upgraded': '升级 {n} 首',
+    'drop.restored': '原位恢复 {n} 首',
     'drop.skipped': '跳过 {n} 首',
     'drop.held': '挂起 {n} 首待决策',
     'drop.failed_count': '失败 {n} 首',
@@ -92,6 +94,7 @@
     'drop.single_existing': '库内已有《{name}》，播放库内版本',
     'drop.single_new': '已入库《{name}》，正在播放',
     'drop.single_upgraded': '已升级《{name}》，正在播放',
+    'drop.single_restored': '已原位恢复《{name}》，正在播放',
     'drop.playing_any': '正在播放本次曲目',
     'drop.none_ncm_plugin': '{n} 个 .ncm 需转换插件（未安装），原文件保留',
     'drop.none_filtered': '{n} 首未通过大小/时长筛选',

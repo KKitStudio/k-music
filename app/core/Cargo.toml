@@ -11,7 +11,7 @@ toml = "0.8"
 anyhow = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }
 lofty = "0.21"
-# v0.19.0 b 级：音频特征驱动的自动均衡器 —— 解码代表性片段 + FFT。
+# v0.19.0 b 级：音频特征驱动的智能均衡器 —— 解码代表性片段 + FFT。
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "aac", "ogg", "vorbis", "wav", "pcm", "isomp4"] }
 rustfft = "6.4"
 # 仅启用实际用到的 tokio feature（axum 已强制拉齐 rt/net/time/sync/io-util/macros）。

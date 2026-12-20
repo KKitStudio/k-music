@@ -95,7 +95,7 @@ pub struct NeteaseConfig {
     pub library_dir: PathBuf,
 }
 
-/// 曲库来源（歌曲更新源）的一条记录，持久化于 app 级配置的 `[[sources]]` 数组。
+/// 曲库来源（歌曲更新源）的一条记录，持久化于曲库级配置的 `[[sources]]` 数组（随库切换，存 <库>/.mt/config.toml）。
 ///
 /// `is_netease` 由选定目录后的只读探测自动得出，允许用户在界面上覆盖误判；
 /// 命中网易云曲库时导入强制走 `Copy`（只加不删），`mode` 仅作为该来源的展示回退值。
@@ -187,32 +187,10 @@ impl NcmConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScannerConfig {
-    #[serde(default = "default_audio_meta")]
-    pub audio_meta: String,
-    #[serde(default = "default_match_strategy")]
-    pub match_strategy: String,
-}
-
-impl Default for ScannerConfig {
-    fn default() -> Self {
-        Self {
-            audio_meta: default_audio_meta(),
-            match_strategy: default_match_strategy(),
-        }
-    }
-}
-
-/// 音频元信息抽取器默认值。
-fn default_audio_meta() -> String {
-    "lofty".to_string()
-}
-
-/// 扫描匹配策略默认值。
-fn default_match_strategy() -> String {
-    "clean_name_db".to_string()
-}
+/// 扫描配置：旧配置中的 `audio_meta` / `match_strategy` 已无读取者（实际抽取固定走 lofty），
+/// 字段已删除；保留空段仅为兼容旧配置读取（未知键由 serde 忽略）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ScannerConfig {}
 
 // ---- 歌曲筛选设置（app 级 [import]）：0 表示该维度不启用 ----
 pub const MIN_IMPORT_SIZE_KB_DEFAULT: u32 = 500;
@@ -382,22 +360,10 @@ fn default_server_host() -> String {
 }
 
 /// 日志配置（app 级）。日志文件路径由曲库位置推导（`<曲库>/.mt/app.log`），故不持久化。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoggingConfig {
-    #[serde(default = "default_log_level")]
-    pub level: String,
-}
-
-impl Default for LoggingConfig {
-    fn default() -> Self {
-        Self { level: default_log_level() }
-    }
-}
-
-/// 日志级别默认值。
-fn default_log_level() -> String {
-    "info".to_string()
-}
+/// 旧配置中的 `level` 已无读取者（log.rs 仅按 tag 追加写），字段已删除；
+/// 保留空段仅为兼容旧配置读取（未知键由 serde 忽略）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LoggingConfig {}
 
 // ---- FR-24：侧栏宽度 / 收缩 / 音量（app 级 [ui]，不随曲库切换）----
 pub const SIDEBAR_WIDTH_MIN: u32 = 96;
@@ -420,7 +386,7 @@ pub const SKIN_BLUR_MAX: u32 = 40;
 pub const SKIN_BLUR_DEFAULT: u32 = 18;
 
 // ---- v0.20.8：主题风格 / 背景通透度（app 级 [ui]）----
-/// 主题风格枚举（sanitize 只认这三种，非法值回退 solid）。
+/// 主题风格枚举（sanitize 只认这三种，非法值回退 scifi（VISUAL_THEME_DEFAULT））。
 /// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 在 sanitize 里映射为 liquid。
 pub const VISUAL_THEMES: [&str; 3] = ["solid", "liquid", "scifi"];
 pub const VISUAL_THEME_DEFAULT: &str = "scifi";
@@ -451,6 +417,10 @@ fn default_visual_theme() -> String { VISUAL_THEME_DEFAULT.to_string() }
 fn default_bg_alpha() -> u32 { BG_ALPHA_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
 fn default_update_interval() -> String { UPDATE_INTERVAL_DEFAULT.to_string() }
+/// v0.25.0：回收站 30 天自动清理开关，默认开启（老配置缺键回退 true）。
+fn default_trash_auto_clean() -> bool { true }
+/// v1.1.2：左侧栏「分类浏览」分组展开态，默认展开（老配置缺键回退 true）。
+fn default_browse_group_expanded() -> bool { true }
 /// 布局皮肤：v0.15.0 起唯一 modern。字段保留仅为兼容旧配置（classic 等值读时自动回退 modern）。
 /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「界面布局皮肤」，后者换「背景图」。
 fn default_layout_skin() -> String { "modern".to_string() }
@@ -569,7 +539,7 @@ where
     impl<'de> Visitor<'de> for CountVisitor {
         type Value = u32;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("1..=200 的整数（也接受数字字符串）")
+            f.write_str("1..=999 的整数（也接受数字字符串）")
         }
         fn visit_i64<E: Error>(self, v: i64) -> std::result::Result<u32, E> {
             Ok(clamp_auto_playlist_count(v as f64))
@@ -715,7 +685,7 @@ pub struct UiConfig {
     #[serde(default = "default_skin_blur", deserialize_with = "de_ui_u32")]
     pub skin_blur: u32,
     // ---- v0.20.8：主题风格系统（风格 × 明暗正交；背景通透度全局滑块）----
-    /// 主题风格：solid(实心) / liquid(液态，透出桌面 + 系统 Acrylic + 玻璃光泽) / scifi(伪 3D 渐变)。默认 solid。
+    /// 主题风格：solid(实心) / liquid(液态，透出桌面 + 系统 Acrylic + 玻璃光泽) / scifi(伪 3D 渐变)。默认/非法回退 scifi（VISUAL_THEME_DEFAULT）。
     /// v0.20.16：旧值 glass 读时映射为 liquid。
     #[serde(default = "default_visual_theme")]
     pub visual_theme: String,
@@ -737,6 +707,14 @@ pub struct UiConfig {
     /// 检查频率 `daily`(24h) / `weekly`(7d) / `monthly`(30d)：启动触发 + 间隔节流，无后台定时器。
     #[serde(default = "default_update_interval", deserialize_with = "de_ui_enum_string")]
     pub update_check_interval: String,
+    // ---- v0.25.0：回收站自动清理（app 级 [ui]，默认 true）----
+    /// 回收站超过 30 天的条目自动彻底删除，默认开启。
+    #[serde(default = "default_trash_auto_clean")]
+    pub trash_auto_clean: bool,
+    // ---- v1.1.2：左侧栏分组展开态（app 级 [ui]，默认 true = 展开）----
+    /// 「分类浏览」分组（专辑/歌手/曲源）是否展开，默认展开。
+    #[serde(default = "default_browse_group_expanded")]
+    pub browse_group_expanded: bool,
     // ---- 交互增强（b 级）：托盘最小化 / 关闭行为（app 级 [ui]，默认 false = 不进托盘）----
     /// 关闭主窗口（× / Alt+F4 / 任务栏右键关闭）时最小化到托盘而非退出。默认 false。
     #[serde(default)]
@@ -784,6 +762,8 @@ impl Default for UiConfig {
             update_check_interval: default_update_interval(),
             close_to_tray: false,
             minimize_to_tray: false,
+            trash_auto_clean: true,
+            browse_group_expanded: true,
         }
     }
 }
@@ -918,7 +898,7 @@ impl UiConfig {
         if self.layout_skin != "modern" {
             self.layout_skin = default_layout_skin();
         }
-        // v0.20.16 主题风格：旧值 glass → liquid（无感迁移）；只认 solid / liquid / scifi，非法值回退 solid。
+        // v0.20.16 主题风格：旧值 glass → liquid（无感迁移）；只认 solid / liquid / scifi，非法值回退 scifi（VISUAL_THEME_DEFAULT）。
         if self.visual_theme == "glass" {
             self.visual_theme = "liquid".to_string();
         }
@@ -968,7 +948,8 @@ impl UiConfig {
 pub struct EqConfig {
     #[serde(default)]
     pub auto_by_genre: bool,
-    /// v0.19.0 b 级：允许后台低优先级分析音频特征以适配自动均衡器；老配置默认开启。
+    /// v0.19.0 b 级：允许后台低优先级分析音频特征以适配智能均衡器；老配置默认开启。
+    /// v0.21.32 起不参与判定，保留仅为兼容旧配置/旧前端读写。
     #[serde(default = "default_auto_analyze_features")]
     pub auto_analyze_features: bool,
     #[serde(default = "default_eq_preset")]
@@ -1468,10 +1449,7 @@ pub fn default_app_settings() -> AppSettings {
             tool_path: PathBuf::new(), // 未安装（安装后写入 <exe目录>/plugin/ 下工具路径）
             command_template: r#"{tool} "{input}""#.into(),
         },
-        scanner: ScannerConfig {
-            audio_meta: "lofty".into(),
-            match_strategy: "clean_name_db".into(),
-        },
+        scanner: ScannerConfig::default(),
         import: ImportConfig {
             default_mode: "copy".into(),
             min_size_kb: default_min_size_kb(),
@@ -1483,9 +1461,7 @@ pub fn default_app_settings() -> AppSettings {
             host: "127.0.0.1".into(),
             port: 0,
         },
-        logging: LoggingConfig {
-            level: "info".into(),
-        },
+        logging: LoggingConfig::default(),
         ui: UiConfig::default(),
         playback: Some(PlaybackConfig::default()),
         network: Some(NetworkConfig::default()),
@@ -1823,7 +1799,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 35] = [
+pub const UI_FIELD_ORDER: [&str; 37] = [
     "track_columns",
     "track_columns_saved",
     "width_name",
@@ -1865,6 +1841,10 @@ pub const UI_FIELD_ORDER: [&str; 35] = [
     // v0.20.8：主题风格 / 背景通透度（追加到段尾，保持上方既有键序不变）。
     "visual_theme",
     "bg_alpha",
+    // v0.25.0：回收站自动清理开关（追加到段尾，保持既有键序不变）。
+    "trash_auto_clean",
+    // v1.1.2：左侧栏「分类浏览」分组展开态（追加到段尾，保持既有键序不变）。
+    "browse_group_expanded",
 ];
 
 /// 仅读取 `[ui]` 段中的托盘开关（供关闭 / 最小化时实时决策）。
@@ -3344,6 +3324,8 @@ library_dir = "D:/x"
         let txt = r#"
 [netease]
 library_dir = "D:/NetEase/music"
+[logging]
+level = "info"
 "#;
         let parsed: AppSettings = toml::from_str(txt).expect("残缺配置应能容错解析");
         assert_eq!(parsed.netease.library_dir, PathBuf::from("D:/NetEase/music"));
@@ -3351,7 +3333,7 @@ library_dir = "D:/NetEase/music"
         assert_eq!(parsed.ncm.command_template, default_command_template());
         assert_eq!(parsed.import.default_mode, "copy");
         assert_eq!(parsed.server.host, "127.0.0.1");
-        assert_eq!(parsed.logging.level, "info");
+        // 旧 [logging] level 仍能容错解析（level 字段已删除，未知键由 serde 忽略）
         assert_eq!(parsed.ui.track_columns, default_track_columns());
     }
 
@@ -3513,8 +3495,10 @@ track_columns = ["name", "artist"]
             doc["ui"].clone().try_into().unwrap()
         };
         assert_eq!(back.auto_playlist_count, 33);
-        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项，索引顺延。
-        assert_eq!(UI_FIELD_ORDER.len(), 35);
+        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36；v1.1.2 加 browse_group_expanded → 37。
+        assert_eq!(UI_FIELD_ORDER.len(), 37);
+        assert_eq!(UI_FIELD_ORDER[35], "trash_auto_clean");
+        assert_eq!(UI_FIELD_ORDER[36], "browse_group_expanded");
         assert_eq!(UI_FIELD_ORDER[16], "auto_playlist_count");
         assert_eq!(UI_FIELD_ORDER[22], "muted");
         assert_eq!(UI_FIELD_ORDER[23], "lyrics_opacity");
@@ -3586,18 +3570,20 @@ track_columns = ["name", "artist"]
         assert_eq!(ui.lyrics_opacity, LYRICS_OPACITY_DEFAULT);
         assert_eq!(ui.skin_blur, SKIN_BLUR_DEFAULT);
         assert!(!ui.sidebar_collapsed && !ui.group_collapsed && !ui.muted);
+        assert!(ui.browse_group_expanded, "v1.1.2 分组展开态默认 true");
 
         let mut changed = UiConfig::default();
         changed.sidebar_width = 200;
         changed.group_width = 320;
         changed.sidebar_collapsed = true;
         changed.group_collapsed = true;
+        changed.browse_group_expanded = false;
         changed.volume = 37;
         changed.muted = true;
         changed.lyrics_opacity = 55;
         changed.skin_blur = 30;
         let text = upsert_ui_section("[ui]\n", &changed);
-        for key in ["sidebar_width", "group_width", "sidebar_collapsed", "group_collapsed", "volume", "muted", "lyrics_opacity", "skin_blur"] {
+        for key in ["sidebar_width", "group_width", "sidebar_collapsed", "group_collapsed", "browse_group_expanded", "volume", "muted", "lyrics_opacity", "skin_blur"] {
             assert!(text.contains(key), "FR-24 字段 {key} 必须写入 [ui] 段：\n{text}");
         }
         let back: UiConfig = {
@@ -3607,6 +3593,7 @@ track_columns = ["name", "artist"]
         assert_eq!(back.sidebar_width, 200);
         assert_eq!(back.group_width, 320);
         assert!(back.sidebar_collapsed && back.group_collapsed && back.muted);
+        assert!(!back.browse_group_expanded, "v1.1.2 分组展开态 false 必须可持久化回读");
         assert_eq!(back.volume, 37);
         assert_eq!(back.lyrics_opacity, 55);
         assert_eq!(back.skin_blur, 30);

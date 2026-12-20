@@ -19,6 +19,23 @@ mod window_state;
 /// 因此无需手写 Win32、也不依赖 WebView 的 IPC 权限（CLI serve 模式未注册则空转）。
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+/// v1.1.5：退出边界从 WebView 取当前播放态并同步落盘。
+/// 只由 CloseRequested / 托盘退出 / RunEvent::Exit 调用，播放中零写盘；
+/// 用 mpsc + 短等时代替 block_on，避免在主线程上直接阻塞 async runtime。
+pub(crate) fn flush_playstate_from_webview(wait_ms: u64) {
+    let Some(app) = APP_HANDLE.get() else { return; };
+    let Some(win) = app.get_webview_window("main") else { return; };
+    let (tx, rx) = mpsc::channel::<String>();
+    // eval_with_callback 把 JS 返回值序列化成 JSON 字符串回传；返回对象直接交给 serve 缓存。
+    let script = "window.__getPlaystatePayload ? window.__getPlaystatePayload() : null";
+    if win.eval_with_callback(script, move |text| { let _ = tx.send(text); }).is_err() { return; }
+    if let Ok(text) = rx.recv_timeout(Duration::from_millis(wait_ms)) {
+        if serve::cache_playstate_snapshot_json(&text) {
+            serve::save_cached_playstate_snapshot();
+        }
+    }
+}
+
 /// 托盘是否成功创建（创建失败则两开关强制按 false 生效，R1 降级）。
 static TRAY_AVAILABLE: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 /// 应用配置路径（供关闭 / 最小化时实时读取托盘开关，避免过期内存副本）。
@@ -277,7 +294,11 @@ fn create_tray(app: &tauri::AppHandle) -> bool {
                 "next" => tray_eval(app, "next"),
                 "mute" => tray_eval(app, "toggle-mute"),
                 "settings" => tray_eval(app, "show-settings"),
-                "quit" => app.exit(0),
+                "quit" => {
+                    // v1.1.5：托盘退出直接 app.exit(0)，WebView 不卸载；先同步取当前播放态落盘。
+                    crate::flush_playstate_from_webview(300);
+                    app.exit(0);
+                },
                 _ => {}
             }
         })
@@ -498,6 +519,8 @@ pub fn run() {
             // RunEvent::Exit 由 Tauri 在事件循环退出时触发（含托盘退出 / 关窗退出），
             // 且早于 process::exit()，是可靠的清理点。
             if matches!(event, tauri::RunEvent::Exit) {
+                // v1.1.5：最后兜底——把 CloseRequested / 托盘退出前缓存的播放态再写一次（幂等）。
+                serve::save_cached_playstate_snapshot();
                 instance_guard.cleanup();
             }
         });

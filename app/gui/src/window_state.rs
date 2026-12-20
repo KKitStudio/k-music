@@ -209,6 +209,8 @@ pub fn track(
             }
         }
         WindowEvent::CloseRequested { api, .. } => {
+            // v1.1.5：X 关闭（含关闭→托盘的隐藏）前同步取当前播放态落盘，避免后续托盘 quit 直接 exit 丢位置。
+            crate::flush_playstate_from_webview(200);
             // 交互增强 b 级：关闭时若开启了「关闭→托盘」且托盘可用，拦截默认关闭并隐藏到托盘，
             // 与自绘 × 按钮（/api/window/control close）语义一致；否则沿用原退出逻辑。
             if tray_available.load(Ordering::Relaxed) {

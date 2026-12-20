@@ -228,16 +228,20 @@ function syncTrackMarks() {
   document.querySelectorAll('.track-table .name-cell').forEach((cell) => {
     const id = cell.dataset.localId;
     const unavail = cell.dataset.unavailable === 'true';
+    const row = cell.closest('tr');
     const play = cell.querySelector('.play-mark');
     const warn = cell.querySelector('.unavailable-mark');
     if (unavail) {
       if (play) play.remove();
       if (!warn) cell.insertAdjacentHTML('afterbegin', UNAVAILABLE_MARK_HTML);
+      if (row) row.classList.remove('track-playing');
     } else {
       if (warn) warn.remove();
       const should = isPlayingTrack({ local_id: id });
       if (should && !play) cell.insertAdjacentHTML('afterbegin', PLAY_MARK_HTML);
       else if (!should && play) play.remove();
+      // v1.1.5：当前播放曲整行淡高亮（12%），常驻；与 ♪ 同口径、失效优先、切歌即移。
+      if (row) row.classList.toggle('track-playing', should);
     }
   });
 }
@@ -2497,6 +2501,8 @@ function renderTracks() {
   setupColumnResize($('track-table'));
   updateTrackCount();
   autoSelectFirst();
+  // v1.1.5：重建行后补回 ♪ / 当前播放整行高亮（切 Tab、重渲染都不丢标记）。
+  syncPlayingMark();
   notifyFirstFrameReady();  // v0.20.15：冗余兜底（幂等），主通知已在 boot 首绘后发出
 }
 
@@ -4042,6 +4048,8 @@ function flushPlaystateOnExit() {
     keepalive: true,
   });
 }
+// v1.1.5：Rust 退出补存通过 evaluate_script 取同一份 payload（无副作用、不写盘）。
+window.__getPlaystatePayload = function () { return playstatePayload(); };
 window.addEventListener('pagehide', flushPlaystateOnExit);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flushPlaystateOnExit();

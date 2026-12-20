@@ -290,6 +290,41 @@ pub fn set_window_control_sink(f: fn(&'static str)) {
     let _ = WINDOW_CONTROL_SINK.set(f);
 }
 
+// v1.1.5：退出补存的 Rust 侧权威快照。前端在 pagehide / 隐藏时把当前播放态交给 GUI 壳，
+// GUI 壳在 CloseRequested / 托盘退出 / RunEvent::Exit 调 save_cached_playstate_snapshot() 同步落盘。
+// 只在生命周期边界写盘，播放中零写盘；切库后 cfg 走同一 Arc 回读，不会写回旧库。
+static PLAYSTATE_EXIT_SNAPSHOT: OnceLock<(Arc<Mutex<Config>>, Arc<Mutex<Connection>>)> = OnceLock::new();
+static PLAYSTATE_EXIT_CACHE: OnceLock<Mutex<Option<serde_json::Value>>> = OnceLock::new();
+
+fn playstate_exit_cache() -> &'static Mutex<Option<serde_json::Value>> {
+    PLAYSTATE_EXIT_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// GUI 壳在 build_router 拿到真实 AppState 后安装，保证 cfg / read_conn 与 HTTP handler 同源。
+pub fn install_playstate_snapshot(cfg: Arc<Mutex<Config>>, conn: Arc<Mutex<Connection>>) {
+    let _ = PLAYSTATE_EXIT_SNAPSHOT.set((cfg, conn));
+}
+
+/// 缓存前端上报的当前播放态；只接受对象（空队列时前端返回 null，不覆盖已有快照）。
+pub fn cache_playstate_snapshot_json(text: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else { return false; };
+    if !value.is_object() { return false; }
+    *playstate_exit_cache().lock().unwrap_or_else(|e| e.into_inner()) = Some(value);
+    true
+}
+
+/// 退出边界同步落盘；未缓存 / 未安装快照时静默失败，不影响退出流程。
+pub fn save_cached_playstate_snapshot() -> bool {
+    let Some((cfg_arc, conn)) = PLAYSTATE_EXIT_SNAPSHOT.get() else { return false; };
+    let Some(value) = playstate_exit_cache()
+        .lock().unwrap_or_else(|e| e.into_inner()).clone() else { return false; };
+    let cfg = cfg_arc.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match crate::playstate::save(&cfg, &conn.lock().unwrap_or_else(|e| e.into_inner()), &value) {
+        Ok(()) => true,
+        Err(e) => { eprintln!("退出补存播放状态失败: {e}"); false }
+    }
+}
+
 /// 主窗口最大化状态的权威副本（GUI 壳在窗口事件 / toggle 后写入）。
 /// 前端点击按钮时即时翻转图标，启动与 resize 时经 /api/status 回读校准；
 /// CLI serve 模式无窗口，恒为 false，前端按字段缺失同样保持默认。
@@ -588,6 +623,8 @@ fn build_router(
         task_done,
         source_check_cache,
     };
+    // v1.1.5：让退出补存与 HTTP handler 共用同一份 cfg / read_conn（含切库后的新 cfg）。
+    install_playstate_snapshot(state.cfg.clone(), state.read_conn.clone());
     // v0.20.3：启动 EQ 缺特征入队从 build_router 同步路径挪到后台。
     // 原路径在 build_eq_jobs() 内对每首歌做 path.exists() + feature/failure 存在性检查
     // （常开「按曲风自动套用」时可达每首 3 次 stat），build_router 跑完 axum 才开始服务，

@@ -838,7 +838,7 @@ html.is-resizing .list-scroll { overflow-y: hidden; }
 .now-playing {
   min-width: 0; font-size: 13px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 18px 18px; align-content: center;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 18px 18px; row-gap: 4px; align-content: center;
   transform: translateY(var(--np-offset, 0px));
   transition: transform .25s ease-out;
 }
@@ -849,36 +849,30 @@ html.is-resizing .list-scroll { overflow-y: hidden; }
 /* v0.22.8：播放栏曲名 / 封面可双击定位，键盘同效；焦点环供 Tab 用户识别。 */
 .now-playing, #np-cover { cursor: pointer; }
 .now-playing:focus-visible, #np-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-/* v1.1.9：歌词与歌名同字号 14px、同字体 --font-text（与浮窗歌词同步），满主色 --primary 与浮窗高亮一致。 */
+/* v1.1.11：歌词与歌名同字号 14px、同字体 --font-text（与浮窗歌词同步）；当前句满主色由 .np-lyric-line.is-current 单独给，其余句中性灰。 */
 .now-playing .np-lyric {
   display: block; font-family: var(--font-text); font-size: 14px; font-weight: 500;
-  color: var(--primary);
+  color: var(--text-soft);
   opacity: var(--np-lyric-alpha, 1);
   overflow: hidden; text-overflow: ellipsis;
 }
-.np-lyric-scroll { display: inline-block; white-space: nowrap; max-width: none; vertical-align: top; }
-.np-lyric-text { display: inline-block; white-space: nowrap; max-width: none; }
-.np-lyric.is-entering { animation: np-lyric-in 150ms ease-out; }
-@keyframes np-lyric-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: var(--np-lyric-alpha, 1); transform: none; }
+/* v1.1.10：歌词连续滚动带。外层 .np-lyric 是视窗（overflow:hidden），内层 .np-lyric-scroll 是带子，
+   每句 .np-lyric-line 绝对定位在累计起点，core.js 每帧只改带子 transform；换句不中断不回卷。 */
+.np-lyric-scroll {
+  position: relative; display: block; width: 100%; height: 100%;
+  white-space: nowrap; will-change: transform;
 }
-/* 窗口尺寸调整期间（拖动 / 最大化 / 贴靠）统一暂停 CSS 动画，120ms idle 后由 core.js 移除 is-resizing 恢复。 */
+/* v1.1.11：非当前句中性灰（--text-soft），当前句满主色 --primary——靠色相区分，不再叠发光。 */
+.np-lyric-line {
+  position: absolute; top: 0; left: 0; white-space: nowrap;
+  color: var(--text-soft); opacity: var(--np-lyric-alpha, 1);
+}
+.np-lyric-line.is-current { color: var(--primary); }
+/* 窗口尺寸调整期间（拖动 / 最大化 / 贴靠）统一暂停 CSS 动画，120ms idle 后由 core.js 移除 is-resizing 恢复。
+   歌词带由 rAF 驱动，不受此规则影响（resize 时 core.js 只重锚一帧，不重建）。 */
 html.is-resizing *,
 html.is-resizing *::before,
 html.is-resizing *::after { animation-play-state: paused !important; }
-/* 当前句跑马灯：副本间隔 24px，时长/位移由 core.js 实测写入内层变量。 */
-.np-lyric.is-marquee .np-lyric-scroll {
-  animation: np-lyric-marquee var(--marquee-duration, 10s) linear infinite;
-  will-change: transform;
-}
-.np-lyric.is-marquee:hover .np-lyric-scroll,
-.np-lyric.is-marquee:focus-within .np-lyric-scroll { animation-play-state: paused; }
-.np-lyric-copy { margin-left: 24px; }
-@keyframes np-lyric-marquee {
-  from { transform: translateX(0); }
-  to   { transform: translateX(calc(-1 * var(--marquee-shift, 0px))); }
-}
 /* v0.19.8：首行「曲名 — 歌手」超宽才跑马灯；短文本保持原静态省略号，不复制、不动画。
    v0.19.10：减少动效时不再把动画置 none，改由 core.js 写入更慢的时长；hover 暂停保持不变。
    --marquee-shift / --marquee-duration 由 core.js 按实测宽度写入，速度恒定、长文本更慢一圈。 */
@@ -1903,11 +1897,7 @@ html.has-accent {
     animation-duration: var(--marquee-duration, 20s) !important;
     animation-iteration-count: infinite !important;
   }
-  /* v0.21.24：歌词跑马灯同口径放行（超宽仍滚、速度由 core.js 减半写入），淡入仍随全局压扁。 */
-  .np-lyric.is-marquee .np-lyric-scroll {
-    animation-duration: var(--marquee-duration, 20s) !important;
-    animation-iteration-count: infinite !important;
-  }
+  /* v1.1.11：歌词带由 rAF 按时间轴驱动，不是 CSS 动画，无需放行；发光已下线，reduce 无额外弱化。 */
 }
 /* v0.21.16 用户拍板「放行」：仅本轮新增的三处交互动效豁免 reduce 总闸
    （上面的全局 !important 会把 .001ms 注入），用更高特异性 + !important 覆盖。

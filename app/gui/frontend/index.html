@@ -413,8 +413,8 @@
     <div class="player-info">
       <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
       <div class="cover np-cover" id="np-cover" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true">♫</span></div>
-      <!-- v1.1.4：首行回归纯 .np-title（供超宽跑马灯测量），第二行 .np-lyric 供当前句跑马灯；标题与歌词天然左对齐。收藏心形已移到右侧工具组。 -->
-      <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"><span class="np-lyric-text"></span></span></span></div>
+      <!-- v1.1.10：首行 .np-title 供曲名跑马灯（口径不变），第二行 .np-lyric > .np-lyric-scroll 是歌词连续滚动带容器，句子节点由 core.js 按可视窗口动态挂入。收藏心形在右侧工具组。 -->
+      <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"></span></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">

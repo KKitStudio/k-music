@@ -661,8 +661,8 @@ html.skin-modern .seg-btn.active {
 /* ---------- 底部播放器：去装饰投影 + 曲名/歌词/时间层级 ---------- */
 html.skin-modern .player { box-shadow: none; }
 html.skin-modern .now-playing { color: var(--text); font-weight: 600; }
-/* v1.1.8：歌名 14px/--text 主色；歌词同字号同字体、弱化主题色（与浮窗高亮同色系），层级只靠颜色。 */
-html.skin-modern .now-playing .np-lyric { color: color-mix(in srgb, var(--primary) 72%, var(--text)); --np-lyric-alpha: 1; opacity: var(--np-lyric-alpha); font-family: var(--font-text); font-size: 14px; font-weight: 500; }
+/* v1.1.9：歌名 14px/--text 主色；歌词同字号同字体、满主色 --primary 与浮窗高亮一致。 */
+html.skin-modern .now-playing .np-lyric { color: var(--primary); --np-lyric-alpha: 1; opacity: var(--np-lyric-alpha); font-family: var(--font-text); font-size: 14px; font-weight: 500; }
 html.skin-modern .now-playing .np-title { font-size: 14px; color: var(--text); font-weight: 400; }
 
 /* v0.21.1 信息浮窗：与主题共享 0.5px 边框语言，质量标识用主色浅底而非渐变，

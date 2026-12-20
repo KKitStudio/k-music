@@ -849,10 +849,10 @@ html.is-resizing .list-scroll { overflow-y: hidden; }
 /* v0.22.8：播放栏曲名 / 封面可双击定位，键盘同效；焦点环供 Tab 用户识别。 */
 .now-playing, #np-cover { cursor: pointer; }
 .now-playing:focus-visible, #np-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-/* v1.1.8：歌词与歌名同字号 14px、同字体 --font-text（与浮窗歌词同步），层级只靠弱化主题色区分。 */
+/* v1.1.9：歌词与歌名同字号 14px、同字体 --font-text（与浮窗歌词同步），满主色 --primary 与浮窗高亮一致。 */
 .now-playing .np-lyric {
   display: block; font-family: var(--font-text); font-size: 14px; font-weight: 500;
-  color: color-mix(in srgb, var(--primary) 72%, var(--text));
+  color: var(--primary);
   opacity: var(--np-lyric-alpha, 1);
   overflow: hidden; text-overflow: ellipsis;
 }

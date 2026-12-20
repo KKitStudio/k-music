@@ -209,17 +209,15 @@ pub fn track(
             }
         }
         WindowEvent::CloseRequested { api, .. } => {
-            // v1.1.5：X 关闭（含关闭→托盘的隐藏）前同步取当前播放态落盘，避免后续托盘 quit 直接 exit 丢位置。
-            crate::flush_playstate_from_webview(200);
-            // 交互增强 b 级：关闭时若开启了「关闭→托盘」且托盘可用，拦截默认关闭并隐藏到托盘，
-            // 与自绘 × 按钮（/api/window/control close）语义一致；否则沿用原退出逻辑。
-            if tray_available.load(Ordering::Relaxed) {
-                let (close_to_tray, _minimize_to_tray) = config::read_ui_tray_flags(&app_cfg_path);
-                if close_to_tray {
-                    api.prevent_close();
-                    let _ = event_win.hide();
-                }
-            }
+            // v1.1.6：先拦下关闭，等非阻塞取到当前播放态并落盘后再 hide / destroy。
+            // 开启「关闭→托盘」时仍隐藏到托盘（语义不变）；否则走正常退出。
+            let should_hide = tray_available.load(Ordering::Relaxed) &&
+                config::read_ui_tray_flags(&app_cfg_path).0;
+            api.prevent_close();
+            let win = event_win.clone();
+            crate::flush_playstate_from_webview_then(move || {
+                if should_hide { let _ = win.hide(); } else { let _ = win.destroy(); }
+            });
             persist(&s_close, &p_close, &w_close);
         }
         WindowEvent::Destroyed => persist(&s_destroy, &p_destroy, &w_destroy),

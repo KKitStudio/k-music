@@ -2251,6 +2251,40 @@ function clearLocateFlash() {
   if (locateFlashTimer) clearTimeout(locateFlashTimer);
   locateFlashRow = null; locateFlashTimer = 0; locateFlashHandler = null;
 }
+
+// v1.1.6：定位闪烁结束后，把当前播放曲名从列表位置飞到播放栏标题位置（FLIP，纯 transform/opacity）。
+// reduce 模式直接跳过；ghost 不进无障碍树、不参与命中测试，动画结束即移除。
+const NP_FLY_MS = 380;
+function flyPlayingRowToPlayer(row) {
+  if (!row) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const src = row.querySelector('.name-cell .name-text') || row.querySelector('.q-name');
+  const dst = document.querySelector('#now-playing .np-title');
+  if (!src || !dst) return;
+  const a = src.getBoundingClientRect();
+  const b = dst.getBoundingClientRect();
+  if (!a.width || !b.width) return;
+  document.querySelectorAll('.np-fly-ghost').forEach((g) => g.remove());
+  const ghost = document.createElement('div');
+  ghost.className = 'np-fly-ghost';
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.textContent = src.textContent || '';
+  ghost.style.left = a.left + 'px';
+  ghost.style.top = a.top + 'px';
+  ghost.style.width = a.width + 'px';
+  ghost.style.height = a.height + 'px';
+  document.body.appendChild(ghost);
+  void ghost.offsetWidth; // 先落 First 帧，再写 Last 变换
+  const dx = b.left - a.left;
+  const dy = b.top - a.top;
+  const sx = Math.max(0.2, Math.min(3, b.width / a.width));
+  const sy = Math.max(0.5, Math.min(2, b.height / a.height));
+  ghost.style.transform = 'translate(' + dx + 'px, ' + dy + 'px) scale(' + sx + ', ' + sy + ')';
+  ghost.style.opacity = '0';
+  const done = () => ghost.remove();
+  ghost.addEventListener('transitionend', done);
+  setTimeout(done, NP_FLY_MS + 80);
+}
 // v1.0.12：整组播放停旧曲时挂「不滚标记」= 当前 audio.src。在这个 src 未变前，
 // 一切「定位当前曲」的滚动都跳过（选中/高亮照常），避免双击切 Tab 时先滚到旧曲 A、
 // 起播新曲 B 又滚一次。src 一换标记自动失效；不碰 state.playback / state.current，
@@ -2302,7 +2336,12 @@ function locateCurrentTrack(scrollOnly, noScroll) {
   void tr.offsetWidth; // 同一行连续定位时强制重排，让 CSS 动画重新播放
   tr.classList.add('track-locate-flash');
   locateFlashRow = tr;
-  locateFlashHandler = (e) => { if (e && e.animationName === 'track-locate-flash') clearLocateFlash(); };
+  locateFlashHandler = (e) => {
+    if (e && e.animationName === 'track-locate-flash') {
+      clearLocateFlash();
+      flyPlayingRowToPlayer(tr);
+    }
+  };
   tr.addEventListener('animationend', locateFlashHandler);
   locateFlashTimer = setTimeout(clearLocateFlash, 1000);
 }
@@ -4050,6 +4089,16 @@ function flushPlaystateOnExit() {
 }
 // v1.1.5：Rust 退出补存通过 evaluate_script 取同一份 payload（无副作用、不写盘）。
 window.__getPlaystatePayload = function () { return playstatePayload(); };
+// v1.1.6 B 路：播放期只在内存上报当前位置（HTTP 到 Rust 原子值，零磁盘写入），退出兜底用。
+let lastPosReportMs = 0;
+let lastPosReportAt = 0;
+window.__KQK_REPORT_POSITION__ = function (ms) {
+  api('/api/playstate-position', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ positionMs: ms }),
+  });
+};
 window.addEventListener('pagehide', flushPlaystateOnExit);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flushPlaystateOnExit();
@@ -4891,6 +4940,14 @@ audio.addEventListener('timeupdate', () => {
     }
   }
   syncLyrics();
+  // v1.1.6 B 路：播放位置每秒左右上报一次到 Rust 内存（不写盘），退出时补进 playstate.json。
+  const posMs = Math.round(audio.currentTime * 1000);
+  const posNow = Date.now();
+  if (posMs > 0 && Math.abs(posMs - lastPosReportMs) >= 1000 && posNow - lastPosReportAt >= 800) {
+    lastPosReportMs = posMs;
+    lastPosReportAt = posNow;
+    window.__KQK_REPORT_POSITION__(posMs);
+  }
 });
 // v0.21.11：启动恢复的续播位置在此落地；总时长由顶部细线悬停浮层实时读取 audio.duration。
 audio.addEventListener('loadedmetadata', () => {

@@ -295,6 +295,8 @@ pub fn set_window_control_sink(f: fn(&'static str)) {
 // 只在生命周期边界写盘，播放中零写盘；切库后 cfg 走同一 Arc 回读，不会写回旧库。
 static PLAYSTATE_EXIT_SNAPSHOT: OnceLock<(Arc<Mutex<Config>>, Arc<Mutex<Connection>>)> = OnceLock::new();
 static PLAYSTATE_EXIT_CACHE: OnceLock<Mutex<Option<serde_json::Value>>> = OnceLock::new();
+/// v1.1.6 B 路：播放期只在内存记当前位置（HTTP 上报，不写盘），退出时用它补 playstate.json 的 positionMs。
+static EXIT_POSITION_MS: AtomicU64 = AtomicU64::new(0);
 
 fn playstate_exit_cache() -> &'static Mutex<Option<serde_json::Value>> {
     PLAYSTATE_EXIT_CACHE.get_or_init(|| Mutex::new(None))
@@ -322,6 +324,26 @@ pub fn save_cached_playstate_snapshot() -> bool {
     match crate::playstate::save(&cfg, &conn.lock().unwrap_or_else(|e| e.into_inner()), &value) {
         Ok(()) => true,
         Err(e) => { eprintln!("退出补存播放状态失败: {e}"); false }
+    }
+}
+
+/// 播放期内存上报：仅更新原子值，零磁盘写入。
+pub fn set_exit_position_ms(ms: u64) {
+    EXIT_POSITION_MS.store(ms, Ordering::Relaxed);
+}
+
+/// 退出兜底：把内存中的位置补进已落盘的 playstate.json（A 路缓存为空时用）。
+pub fn save_position_snapshot() -> bool {
+    let ms = EXIT_POSITION_MS.load(Ordering::Relaxed);
+    if ms == 0 { return false; }
+    let Some((cfg_arc, conn)) = PLAYSTATE_EXIT_SNAPSHOT.get() else { return false; };
+    let cfg = cfg_arc.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let conn_guard = conn.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut state) = crate::playstate::load(&cfg, &conn_guard) else { return false; };
+    state["positionMs"] = serde_json::json!(ms);
+    match crate::playstate::save(&cfg, &conn_guard, &state) {
+        Ok(()) => true,
+        Err(e) => { eprintln!("退出补存播放位置失败: {e}"); false }
     }
 }
 
@@ -748,6 +770,7 @@ fn build_router(
         // FR-30：远程版本检测成功后写一行本地诊断日志（仅版本号，前端失败路径不发请求）。
         .route("/api/update-check/log", post(update_check_log_handler))
         .route("/api/playstate", get(playstate_get_handler).post(playstate_post_handler))
+        .route("/api/playstate-position", post(playstate_position_handler))
         .route("/api/focus", get(focus_handler))
         .route("/api/tray/state", post(tray_state_handler))
         .route("/api/about", get(about_handler))
@@ -1335,6 +1358,13 @@ async fn status_handler(State(st): State<AppState>) -> Response {
 }
 
 /// 读取播放状态（跨重启恢复队列与位置）。失效 id → 后端返回 `state: null`，前端按「无队列」处理。
+/// v1.1.6 B 路：播放期内存上报当前位置（不落盘），退出时由 save_position_snapshot 补写。
+async fn playstate_position_handler(axum::Json(body): axum::Json<serde_json::Value>) -> Response {
+    let ms = body.get("positionMs").and_then(|v| v.as_u64()).unwrap_or(0);
+    set_exit_position_ms(ms);
+    axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
 async fn playstate_get_handler(State(st): State<AppState>) -> Response {
     // v0.18.5：配置在 async 侧 clone 后即释放 guard，且校验只读 → 走 WAL 读连接。
     // 旧写法在 blocking 线程持 cfg 等写库锁，导入整批持锁时会拖住所有同步等 cfg 的 handler。

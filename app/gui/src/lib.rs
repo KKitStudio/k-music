@@ -64,6 +64,21 @@ static APP_CFG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 /// v0.20.5：启动埋点日志路径（setup 存入，show 回调写延迟 show 触发点）。
 static BOOT_LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
+/// 当前所有显示器的物理矩形，转成 window_state 的纯数值 Rect。
+/// 取不到时返回空 Vec（保护函数对空列表放行，不擅自否决坐标）。
+fn monitor_rects(win: &tauri::WebviewWindow) -> Vec<window_state::Rect> {
+    win.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            (p.x as i64, p.y as i64,
+             p.x as i64 + s.width as i64, p.y as i64 + s.height as i64)
+        })
+        .collect()
+}
+
 fn window_control(action: &'static str) {
     let Some(app) = APP_HANDLE.get() else { return };
     let Some(win) = app.get_webview_window("main") else { return };
@@ -108,11 +123,23 @@ fn window_control(action: &'static str) {
                 }
             }
             let detailed = window_state::take_detailed();
-            let m = window_state::mini_geometry_from(detailed, win.scale_factor().unwrap_or(1.0));
+            let mut m = window_state::mini_geometry_from(detailed, win.scale_factor().unwrap_or(1.0));
+            // v1.2.4：迷你窗「找不到」保护——派生坐标（详细窗右下角）若落在屏外，
+            // clamp 到详细窗所在显示器（找不到则主屏）工作区内，留边距。
+            let rects = monitor_rects(&win);
+            if !window_state::mini_visible_on_any(&m, &rects) {
+                let center = (detailed.x as i64 + detailed.w as i64 / 2,
+                              detailed.y as i64 + detailed.h as i64 / 2);
+                let fallback = window_state::rect_containing_point(center, &rects)
+                    .or_else(|| rects.first().copied());
+                if let Some(rect) = fallback {
+                    m = window_state::clamp_mini_to_rect(m, rect);
+                }
+            }
             let mini = Size::Logical(LogicalSize::new(window_state::MINI_W as f64, window_state::MINI_H as f64));
             let _ = win.set_min_size(Some(mini));
             let _ = win.set_size(mini);
-            // v1.2.3：迷你窗右下角贴合缩小前详细窗右下角，位置独立计算。
+            // v1.2.3：迷你窗右下角贴合缩小前详细窗右下角（屏外时已被 clamp）。
             let _ = win.set_position(Position::Physical(PhysicalPosition::new(m.x, m.y)));
         }
         "mini-exit" => {
@@ -519,9 +546,17 @@ pub fn run() {
             // 改分辨率后旧坐标会跑到屏幕外），不通过则回退系统默认居中。
             let monitors = app.available_monitors().unwrap_or_default();
             let geom = saved_geometry.filter(|g| window_state::visible_on_any_monitor(g, &monitors));
-            // v1.2.0：精简态恢复用的详细几何以启动时的正常矩形为基准（迷你尺寸永不落盘）。
+            // v1.2.4：精简态详细几何快照启动时必须有合理值——存档有效用存档，
+            // 否则用主屏居中默认，绝不留在「原点 1080×720」这个不代表实际位置的初值，
+            // 从根上避免迷你窗派生沿用到屏外坐标。
             if let Some(g) = geom {
                 window_state::remember_detailed(g);
+            } else if let Ok(Some(pm)) = app.primary_monitor() {
+                let p = pm.position();
+                let s = pm.size();
+                let rect = (p.x as i64, p.y as i64,
+                            p.x as i64 + s.width as i64, p.y as i64 + s.height as i64);
+                window_state::remember_detailed(window_state::default_geometry_on(rect));
             }
             let win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(uri))
                 .title(mt_core::app::title())

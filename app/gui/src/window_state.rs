@@ -79,6 +79,62 @@ pub fn mini_geometry_from(detailed: Geometry, scale: f64) -> Geometry {
     }
 }
 
+/// 显示器矩形（物理像素，左上角 x/y + 右下角 x/y）。与 tauri::Monitor 解耦，便于单测。
+pub type Rect = (i64, i64, i64, i64);
+
+/// 迷你窗至少要有自身一半宽/高落在某台显示器上，才认为「找得到」。
+/// 迷你窗本身只有 360×48，不能套用详细窗 160×120 的阈值。
+/// 显示器列表为空时不擅自否决调用方坐标（真机必有主屏）。
+pub fn mini_visible_on_any(m: &Geometry, monitors: &[Rect]) -> bool {
+    if monitors.is_empty() {
+        return true;
+    }
+    let (mx1, my1) = (m.x as i64, m.y as i64);
+    let (mx2, my2) = (mx1 + m.w as i64, my1 + m.h as i64);
+    let half_w = (m.w as i64) / 2;
+    let half_h = (m.h as i64) / 2;
+    monitors.iter().any(|&(rx1, ry1, rx2, ry2)| {
+        let iw = mx2.min(rx2) - mx1.max(rx1);
+        let ih = my2.min(ry2) - my1.max(ry1);
+        iw >= half_w && ih >= half_h
+    })
+}
+
+/// 找包含指定点（物理像素）的显示器矩形；没有则 None。
+/// 用于确定详细窗所在屏，作为迷你窗 clamp 的首选目标。
+pub fn rect_containing_point(point: (i64, i64), monitors: &[Rect]) -> Option<Rect> {
+    let (px, py) = point;
+    monitors.iter().copied().find(|&(rx1, ry1, rx2, ry2)| {
+        px >= rx1 && px < rx2 && py >= ry1 && py < ry2
+    })
+}
+
+/// 把迷你窗 clamp 进指定显示器矩形（物理像素），四边留 8px 边距。
+/// 用于派生坐标落在屏外时的兜底：优先传详细窗所在屏，其次主屏。
+/// 显示器比迷你窗还小（极端）时退到显示器左上角，保证窗口顶部/左侧可见可拖。
+pub fn clamp_mini_to_rect(m: Geometry, rect: Rect) -> Geometry {
+    const PAD: i64 = 8;
+    let (rx1, ry1, rx2, ry2) = rect;
+    let mw = m.w as i64;
+    let mh = m.h as i64;
+    let max_x = (rx2 - PAD - mw).max(rx1 + PAD);
+    let max_y = (ry2 - PAD - mh).max(ry1 + PAD);
+    let x = (m.x as i64).clamp(rx1 + PAD, max_x);
+    let y = (m.y as i64).clamp(ry1 + PAD, max_y);
+    Geometry { x: x as i32, y: y as i32, ..m }
+}
+
+/// 在指定显示器上居中的默认详细几何（物理像素）。启动时存档几何无效时用它初始化
+/// DETAILED 快照，避免迷你窗派生沿用了「原点 1080×720」这个不代表实际位置的默认值。
+pub fn default_geometry_on(rect: Rect) -> Geometry {
+    let (rx1, ry1, rx2, ry2) = rect;
+    let sw = (rx2 - rx1).max(DEFAULT_W as i64);
+    let sh = (ry2 - ry1).max(DEFAULT_H as i64);
+    let x = rx1 + (sw - DEFAULT_W as i64) / 2;
+    let y = ry1 + (sh - DEFAULT_H as i64) / 2;
+    Geometry { x: x as i32, y: y as i32, w: DEFAULT_W, h: DEFAULT_H, maximized: false }
+}
+
 /// 状态文件路径：exe 所在目录（双击运行时 CWD 不可靠），取不到时退回当前目录。
 pub fn state_path(exe_dir: Option<&Path>) -> PathBuf {
     let base = exe_dir
@@ -289,6 +345,63 @@ mod tests {
         assert_eq!(m.y + m.h as i32, d.y + d.h as i32);
         let hi = mini_geometry_from(Geometry { x: 0, y: 0, w: 1920, h: 1080, maximized: false }, 1.5);
         assert_eq!((hi.x, hi.y, hi.w, hi.h), (1380, 1008, 540, 72));
+    }
+
+    #[test]
+    fn mini_visible_on_any_checks_half_overlap() {
+        let monitors = [(0, 0, 1920, 1080)];
+        // 完全在屏内 / 贴右下角都可见。
+        assert!(mini_visible_on_any(&Geometry { x: 1500, y: 1000, w: MINI_W, h: MINI_H, maximized: false }, &monitors));
+        // 整体在屏外（负坐标副屏方向的旧快照）不可见。
+        assert!(!mini_visible_on_any(&Geometry { x: -500, y: 300, w: MINI_W, h: MINI_H, maximized: false }, &monitors));
+        // 只露出极小一角（不足半宽/半高）不可见。
+        assert!(!mini_visible_on_any(&Geometry { x: 1900, y: 1070, w: MINI_W, h: MINI_H, maximized: false }, &monitors));
+        // 空列表不否决。
+        assert!(mini_visible_on_any(&Geometry { x: -9999, y: -9999, w: MINI_W, h: MINI_H, maximized: false }, &[]));
+    }
+
+    #[test]
+    fn clamp_mini_back_into_monitor_with_margin() {
+        let rect = (0, 0, 1920, 1080);
+        // 右下角越界：clamp 到屏内留 8px。
+        let off = Geometry { x: 1900, y: 1070, w: MINI_W, h: MINI_H, maximized: false };
+        let c = clamp_mini_to_rect(off, rect);
+        assert_eq!((c.x, c.y), (1920 - 8 - MINI_W as i32, 1080 - 8 - MINI_H as i32));
+        assert!(mini_visible_on_any(&c, &[rect]));
+        // 负坐标：clamp 到左上 8px。
+        let neg = Geometry { x: -300, y: -200, w: MINI_W, h: MINI_H, maximized: false };
+        let c2 = clamp_mini_to_rect(neg, rect);
+        assert_eq!((c2.x, c2.y), (8, 8));
+        assert!(mini_visible_on_any(&c2, &[rect]));
+        // 副屏负坐标原点：clamp 落在该屏内。
+        let secondary = (-1920, 0, 0, 1080);
+        let c3 = clamp_mini_to_rect(Geometry { x: 100, y: 500, w: MINI_W, h: MINI_H, maximized: false }, secondary);
+        assert_eq!(c3.x, 0 - 8 - MINI_W as i32);
+        assert!(mini_visible_on_any(&c3, &[secondary]));
+    }
+
+    #[test]
+    fn rect_containing_point_picks_right_monitor() {
+        let monitors = [(0, 0, 1920, 1080), (-1920, 0, 0, 1080)];
+        assert_eq!(rect_containing_point((100, 100), &monitors), Some((0, 0, 1920, 1080)));
+        assert_eq!(rect_containing_point((-100, 100), &monitors), Some((-1920, 0, 0, 1080)));
+        assert_eq!(rect_containing_point((5000, 5000), &monitors), None);
+    }
+
+    #[test]
+    fn default_geometry_centers_on_monitor() {
+        let g = default_geometry_on((0, 0, 1920, 1080));
+        assert_eq!(g.w, DEFAULT_W);
+        assert_eq!(g.h, DEFAULT_H);
+        assert_eq!(g.x as i64, (1920 - DEFAULT_W as i64) / 2);
+        assert_eq!(g.y as i64, (1080 - DEFAULT_H as i64) / 2);
+        assert!(!g.maximized);
+        // 副屏负坐标原点也要居中，不是回到屏幕原点。
+        let g2 = default_geometry_on((-1920, 0, 0, 1080));
+        assert_eq!(g2.x as i64, -1920 + (1920 - DEFAULT_W as i64) / 2);
+        // 显示器比默认还小：不产生负坐标越界，退到显示器左上角。
+        let g3 = default_geometry_on((100, 100, 500, 400));
+        assert_eq!((g3.x, g3.y), (100, 100));
     }
 
     #[test]

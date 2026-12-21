@@ -63,6 +63,22 @@ pub fn take_detailed() -> Geometry {
     *detailed().lock().unwrap()
 }
 
+/// v1.2.3：由详细窗快照派生精简窗坐标——右下角贴合详细窗右下角。
+/// x/y 为物理像素，w/h 这里也返回物理尺寸，供 set_position 使用；
+/// set_size 仍用 MINI_W/MINI_H 的逻辑值，避免高 DPI 下 CSS 视口被缩小。
+pub fn mini_geometry_from(detailed: Geometry, scale: f64) -> Geometry {
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let mw = ((MINI_W as f64) * s).round() as u32;
+    let mh = ((MINI_H as f64) * s).round() as u32;
+    Geometry {
+        x: detailed.x.saturating_add(detailed.w as i32).saturating_sub(mw as i32),
+        y: detailed.y.saturating_add(detailed.h as i32).saturating_sub(mh as i32),
+        w: mw,
+        h: mh,
+        maximized: false,
+    }
+}
+
 /// 状态文件路径：exe 所在目录（双击运行时 CWD 不可靠），取不到时退回当前目录。
 pub fn state_path(exe_dir: Option<&Path>) -> PathBuf {
     let base = exe_dir
@@ -262,6 +278,17 @@ mod tests {
         // v1.2.0：迷你窗必须小于硬下限，且 parse 会拒绝该尺寸——绝不作为恢复几何落盘。
         assert!(MINI_W < MIN_W && MINI_H < MIN_H);
         assert!(parse(&format!("x=0\ny=0\nw={}\nh={}\nmaximized=0\n", MINI_W, MINI_H)).is_none());
+    }
+
+    #[test]
+    fn mini_geometry_aligns_bottom_right_of_detailed() {
+        let d = sample();
+        let m = mini_geometry_from(d, 1.0);
+        assert_eq!((m.x, m.y, m.w, m.h), (1040, 832, MINI_W, MINI_H));
+        assert_eq!(m.x + m.w as i32, d.x + d.w as i32);
+        assert_eq!(m.y + m.h as i32, d.y + d.h as i32);
+        let hi = mini_geometry_from(Geometry { x: 0, y: 0, w: 1920, h: 1080, maximized: false }, 1.5);
+        assert_eq!((hi.x, hi.y, hi.w, hi.h), (1380, 1008, 540, 72));
     }
 
     #[test]

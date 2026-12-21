@@ -1931,6 +1931,10 @@ function applyMiniMode(on) {
   }
   // 浮层在迷你窗里会溢出可视区，进入前统一收起（与切界面口径一致）。
   if (miniMode) closeFloatingPanels();
+  // v1.2.3：进出精简态都重置单行接力，并按新宽度重测跑马灯。
+  resetMiniLyricPhase();
+  updateMiniCoverTitle();
+  setupNowPlayingMarquee();
   windowControl(miniMode ? 'mini-enter' : 'mini-exit');
 }
 
@@ -3532,6 +3536,46 @@ const NP_MARQUEE_SPEED = 40;      // px/s（常态）
 const NP_MARQUEE_SLOW_SPEED = 20; // px/s（减少动效：仍滚动，只是更慢）
 const NP_MARQUEE_MIN_MS = 8000;
 let npMarqueeSeq = 0;
+// v1.2.3：精简态歌名只滚一次后接歌词带；短歌名（无动画）直接进歌词阶段。
+let miniLyricDone = false;
+function hasTimedLyrics() {
+  const L = state.lyrics;
+  return !!(L && L.timed && L.lines && L.lines.length);
+}
+function miniIsActive() {
+  return document.documentElement.classList.contains('mini-player');
+}
+function resetMiniLyricPhase() {
+  miniLyricDone = false;
+  const np = $('now-playing');
+  if (np) np.classList.remove('np-lyric-phase');
+}
+function enterMiniLyricPhase() {
+  if (!miniIsActive()) return;
+  const np = $('now-playing');
+  if (!np) return;
+  miniLyricDone = true;
+  if (!hasTimedLyrics()) {
+    np.classList.remove('is-marquee'); // 无歌词：滚完保持静态歌名，不回卷也不卡在动画尾。
+    return;
+  }
+  np.classList.add('np-lyric-phase');
+}
+function updateMiniCoverTitle() {
+  const cover = $('np-cover');
+  if (!cover) return;
+  if (!miniIsActive()) {
+    cover.title = '双击在列表中定位这首歌';
+    return;
+  }
+  const pb = state.playback || {};
+  const id = pb.queue ? pb.queue[pb.index] : undefined;
+  const meta = (id !== undefined && pb.meta) ? (pb.meta[id] || {}) : {};
+  const t = state.current || {};
+  const parts = [meta.name || t.name || '未在播放', meta.artist || t.artist || '', t.album || '']
+    .filter((v) => v && String(v).trim());
+  cover.title = parts.join(' · ');
+}
 // v1.1.10：播放栏歌词改「连续滚动带」——句子首尾相接一直流，滚动位置由播放绝对时间算出，
 // 换句不中断不回卷；DOM 只渲染可视窗口附近几句（歌词数据全量在内存）。曲名跑马灯保持原口径不动。
 const NP_LYRIC_GAP = 36; // 句间距（px），给相邻句子留呼吸。
@@ -3551,6 +3595,11 @@ function setupNowPlayingMarquee(attempt) {
   const n = Number(attempt) || 0;
   const np = $('now-playing');
   if (!np) return;
+  // 精简态已切到歌词阶段：不再重建标题动画，避免 resize 把接力重置。
+  if (miniLyricDone && miniIsActive()) {
+    np.classList.remove('is-marquee');
+    return;
+  }
   const title = np.querySelector('.np-title');
   if (!title) return;
   np.classList.remove('is-marquee');
@@ -3567,7 +3616,10 @@ function setupNowPlayingMarquee(attempt) {
     setTimeout(() => { if (seq === npMarqueeSeq) setupNowPlayingMarquee(n + 1); }, 150);
     return;
   }
-  if (!full || !avail || full <= avail + 1) return;
+  if (!full || !avail || full <= avail + 1) {
+    if (miniIsActive()) enterMiniLyricPhase(); // 短歌名无需滚动，直接进入歌词阶段。
+    return;
+  }
   const copy = document.createElement('span');
   copy.className = 'np-title-copy';
   copy.setAttribute('aria-hidden', 'true');
@@ -3748,6 +3800,7 @@ function setupNpLyricMarquee() {
   npLyricMeasureWidths();
   npLyricTick(true);
   npLyricStart();
+  if (miniLyricDone) enterMiniLyricPhase();
 }
 
 // v1.1.4：同步右侧工具组收藏心形——支持点击切换、data-id 随当前曲、无曲目隐藏。
@@ -3806,9 +3859,19 @@ function setNowPlayingTitle(text, id) {
     return line;
   };
   np.appendChild(makeLyric());
+  resetMiniLyricPhase();
+  updateMiniCoverTitle();
   setupNowPlayingMarquee();
   setupNpLyricMarquee();
 }
+
+// v1.2.3：精简态曲名跑马灯结束即切歌词带（detail 态 infinite 不受影响）。
+document.addEventListener('animationend', (e) => {
+  if (!miniIsActive() || e.animationName !== 'np-marquee') return;
+  const el = e.target;
+  if (!(el instanceof Element) || !el.closest('#now-playing .np-title')) return;
+  enterMiniLyricPhase();
+});
 
 // v0.22.8：播放栏曲名 / 封面双击（或 Enter）定位当前列表；节点每次切曲重建，故委托在 .player-info。
 (function initPlayerLocate() {

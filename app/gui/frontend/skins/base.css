@@ -2868,6 +2868,10 @@ html.mini-player .np-cover { width: 22px; height: 22px; border-radius: 4px; }
 html.mini-player .player-info { width: auto; grid-template-columns: 22px 96px; gap: 6px; }
 html.mini-player .now-playing { grid-template-rows: 18px; transform: none; max-width: 96px; }
 html.mini-player .np-lyric { display: none; }
+/* v1.2.3：精简态歌名只滚一次，结束切到既有歌词连续带；短歌名无动画时直接进歌词。 */
+html.mini-player .now-playing.is-marquee .np-title { animation-iteration-count: 1; }
+html.mini-player .now-playing.np-lyric-phase .np-title { display: none; }
+html.mini-player .now-playing.np-lyric-phase .np-lyric { display: block; }
 html.mini-player .player .cbtns .md-btn { width: 22px; height: 22px; min-width: 22px; }
 html.mini-player .player .cbtns #btn-play { width: 22px; height: 22px; min-width: 22px; margin: 0 2px; }
 /* 隐藏浮层入口、模式 / 队列与音量条；收藏保留。 */
@@ -2882,3 +2886,7 @@ html.mini-player .player-progress-tip { display: none; }
 html.mini-player .player-extras { gap: 4px; }
 html.mini-player .player-extras #btn-fav { width: 22px; height: 22px; padding: 0; }
 html.mini-player .player-extras #btn-fav .fav-svg { width: 13px; height: 13px; }
+/* reduce 总闸對跑马灯放行 infinite，精简态必须再压回一次。 */
+@media (prefers-reduced-motion: reduce) {
+  html.mini-player .now-playing.is-marquee .np-title { animation-iteration-count: 1 !important; }
+}

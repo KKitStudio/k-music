@@ -107,9 +107,13 @@ fn window_control(action: &'static str) {
                     window_state::remember_detailed(snap);
                 }
             }
+            let detailed = window_state::take_detailed();
+            let m = window_state::mini_geometry_from(detailed, win.scale_factor().unwrap_or(1.0));
             let mini = Size::Logical(LogicalSize::new(window_state::MINI_W as f64, window_state::MINI_H as f64));
             let _ = win.set_min_size(Some(mini));
             let _ = win.set_size(mini);
+            // v1.2.3：迷你窗右下角贴合缩小前详细窗右下角，位置独立计算。
+            let _ = win.set_position(Position::Physical(PhysicalPosition::new(m.x, m.y)));
         }
         "mini-exit" => {
             let g = window_state::take_detailed();

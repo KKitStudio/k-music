@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""K music 多语言骨架离线校验（不依赖第三方包、不修改任何文件）。
+"""Kmusic 多语言骨架离线校验（不依赖第三方包、不修改任何文件）。
 
 用法：python app/gui/scripts/check_i18n.py
 退出码：0 = 全部通过；1 = 存在 FAIL。

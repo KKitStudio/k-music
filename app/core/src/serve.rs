@@ -1262,6 +1262,8 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let eq = cfg_guard.playback.eq.clone();
     // v0.18.10：启动自动播放开关（app 级 [playback]，默认关）。
     let auto_play_on_start = cfg_guard.playback.auto_play_on_start;
+    // v1.2.12：播放模式应用级偏好（清空队列 / 重启不重置）。
+    let play_mode = cfg_guard.playback.play_mode.clone();
     // FR-30：联网总闸 / 版本检测（默认全关；前端 refreshStatus() 据此决定是否发起唯一一次外部 GET）。
     let network_enabled = cfg_guard.ui.network_enabled;
     let update_check_enabled = cfg_guard.ui.update_check_enabled;
@@ -1340,6 +1342,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "muted": muted,
             "eq": eq,
             "auto_play_on_start": auto_play_on_start,
+            "play_mode": play_mode,
             "network_enabled": network_enabled,
             "update_check_enabled": update_check_enabled,
             "update_source": update_source,
@@ -3315,6 +3318,7 @@ async fn ui_prefs_post_handler(
     let mut playback = config::PlaybackConfig::from_ui(&ui);
     playback.eq = g.playback.eq.clone();
     playback.auto_play_on_start = g.playback.auto_play_on_start;
+    playback.play_mode = g.playback.play_mode.clone();
     let network = config::NetworkConfig::from_ui(&ui);
     let window = config::WindowConfig::from_ui(&ui);
     if let Err(e) = config::save_playback_in_place(&app_cp, &playback)
@@ -3444,6 +3448,8 @@ fn playback_prefs_json(p: &config::PlaybackConfig) -> serde_json::Value {
         "eq": p.eq,
         // v0.18.10：启动自动播放开关（老配置回退 false）。
         "auto_play_on_start": p.auto_play_on_start,
+        // v1.2.12：播放模式应用级偏好（老配置回退 sequential）。
+        "play_mode": p.play_mode,
     })
 }
 
@@ -3470,6 +3476,10 @@ async fn playback_prefs_post_handler(
     }
     if let Some(v) = body.get("auto_play_on_start").and_then(|v| v.as_bool()) {
         pref.auto_play_on_start = v;
+    }
+    // v1.2.12：播放模式部分更新，非法值回退 sequential（不破坏既有偏好）。
+    if let Some(v) = body.get("play_mode").and_then(|v| v.as_str()) {
+        pref.play_mode = config::clamp_play_mode(v);
     }
     // v0.18.0：eq 为部分更新（字段缺省沿用当前值），坏值忽略、不破坏既有偏好。
     if let Some(obj) = body.get("eq").and_then(|v| v.as_object()) {

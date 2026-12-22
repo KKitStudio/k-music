@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 空谷 · K music 多语言骨架：t() 查表 / 插值 / 缺失回退 + applyI18n() 静态节点应用。
+// 空谷 · Kmusic 多语言骨架：t() 查表 / 插值 / 缺失回退 + applyI18n() 静态节点应用。
 // 设计约束：无依赖、零网络请求、零定时器、零轮询；字典由 index.html 同步加载，
 // 故 t() 在首帧即可用，不会有异步 fetch 造成的文案闪烁。
 // 后续加语言包：扩 K.LANG 并按用户偏好设置 K.LOCALE，t() 契约不变。

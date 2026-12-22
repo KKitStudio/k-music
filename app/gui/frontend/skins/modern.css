@@ -159,7 +159,7 @@ html.skin-modern .brand-cn::after {
   top: calc(100% + 8px); bottom: auto; left: 0;
   background: var(--rail-base); color: var(--rail-text);
   border: 0.5px solid var(--rail-line);
-  /* v0.23.10：气泡用正文栈（否则继承品牌手写体，中文回退后比 "K music" 显小）；
+  /* v0.23.10：气泡用正文栈（否则继承品牌手写体，中文回退后比 "Kmusic" 显小）；
      气泡下移会盖住搜索框上半，属瞬时悬停态，接受覆盖。 */
   font-family: var(--font-text);
 }
@@ -215,7 +215,7 @@ html.skin-modern .actions {
   display: flex; align-items: center; justify-content: flex-start; gap: 8px;
   padding-top: 10px; border-top: 0.5px solid var(--rail-line);
 }
-/* v0.12.3：左下「K music」与顶部 brand 重复，已移除（不再声明 ::before）。 */
+/* v0.12.3：左下「Kmusic」与顶部 brand 重复，已移除（不再声明 ::before）。 */
 html.skin-modern .actions .md-btn {
   background: transparent; color: var(--rail-muted); border-color: transparent;
   font-size: 10px;

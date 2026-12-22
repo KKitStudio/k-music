@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 空谷 · K music 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
+// 空谷 · Kmusic 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
 // 设计要点：网易云服务端登录/下载已移除（2026-10-29）；本地导入源仅「从本地网易云曲库更新」按钮。
 
 const $ = (id) => document.getElementById(id);
@@ -11,7 +11,7 @@ window.kqkCommand = function (cmd) {
   switch (cmd) {
     case 'toggle-play':
       // v1.0.0：play 入链（捕获代次+src）；pause 不入链、同步生效并作废旧 play。
-      if (!audio.src) { if (state.playback.queue.length) playCurrent(); }
+      if (!audio.src) { if (state.playback.queue.length) playCurrent(); else playFromSelectionOrFirst(); }
       else if (audio.paused) { enqueuePlay(); $('btn-play').textContent = '⏸'; }
       else { cancelPendingPlay(); $('btn-play').textContent = '▶'; }
       break;
@@ -172,6 +172,8 @@ const state = {
   columnWidths: { name: 24, artist: 16, album: 18, quality_tier: 6, duration_ms: 6, file_size: 8, imported_at: 11, created_at: 11 },
   // 自动播放列表上限（由 /api/status 读回；设置 → 播放 可改）。
   autoPlaylistCount: 20,
+  // v1.2.12：播放模式应用级偏好（[playback].play_mode，由 /api/status 读回；清空队列 / 重启不重置）。
+  playMode: 'sequential',
   // v0.18.10：启动后自动播放上次歌曲（app 级 [playback]，默认关，由 /api/status 读回）。
   autoPlayOnStart: false,
   // 歌曲筛选设置（app 级 [import]；0 = 不启用）。
@@ -1238,6 +1240,11 @@ async function refreshStatus(prefetchedTracks) {
     if (data.auto_play_on_start !== undefined) {
       state.autoPlayOnStart = !!data.auto_play_on_start;
     }
+    // v1.2.12：播放模式 [playback].play_mode（队列尚未恢复时先作为初值，restorePlaystate 再按单库状态覆盖）。
+    if (data.play_mode !== undefined && PLAY_MODES.includes(data.play_mode)) {
+      state.playMode = data.play_mode;
+      if (!state.playback.queue.length) state.playback.mode = data.play_mode;  // 只作队列恢复前的初值
+    }
     // 歌曲筛选阈值（app 级 [import]，坏值由后端 sanitize；这里再兜一层）。
     if (data.min_size_kb !== undefined) {
       const n = Number(data.min_size_kb);
@@ -1408,7 +1415,7 @@ function updateLibraryName() {
 }
 
 // ---------- 关于（应用元信息） ----------
-// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「空谷 · K music vX.Y.Z」同源。
+// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「空谷 · Kmusic vX.Y.Z」同源。
 async function loadAbout() {
   const { data } = await api('/api/about');
   if (data) state.about = data;
@@ -1421,7 +1428,7 @@ function renderAbout() {
   // 版本号：文档标题（窗口标题栏已显示版本号，顶栏不再重复徽标）。
   const ver = a && a.version ? a.version : '';
   if (ver) {
-    document.title = (a.name || '空谷 · K music') + ' v' + ver;
+    document.title = (a.name || '空谷 · Kmusic') + ' v' + ver;
   }
   if (!a) return;
   const set = (id, text) => {
@@ -3104,7 +3111,7 @@ function renderEqValues() {
     if (autoOn) quickCurrent.textContent = eqCurrentText();
     else quickCurrent.textContent = '';
   }
-  // v0.21.12：播放栏 EQ 按钮投射功能态——主色 = 自动套用开启；抽屉态另由下划线表达。
+  // v1.2.11：播放栏 EQ 按钮投射功能态——主色 = 自动套用开启；抽屉态另由浅 chip 底表达。
   const btnEqMode = $('btn-eq');
   if (btnEqMode) {
     btnEqMode.classList.toggle('eq-auto-on', autoOn);
@@ -3439,6 +3446,46 @@ function restoreOriginalOrder() {
   pb.index = Math.max(0, pb.queue.indexOf(cur));
 }
 
+// v1.2.12：随机模式「换一批」——保留当前播放曲不打断，从来源视图重抽其余 n-1 首，
+// 当前曲置于队首（index=0），不重设 audio.src（声音 / 进度 / 歌词 / EQ 全连续）。
+function regenerateShuffleBatch() {
+  const pb = state.playback;
+  if (pb.mode !== 'shuffle') return;
+  const curId = pb.queue[pb.index];
+  if (!curId) { setHint('当前没有正在播放的歌曲'); return; }
+  const n = pb.n || pb.queue.length;   // 无名列表用生成时的 n；有名 / 全量列表保持原队列长度
+  const pool = sourceTracks(pb.source || state.activeTab)
+    .map((t) => Number(t.local_id)).filter((id) => id > 0 && id !== curId);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+  }
+  const ids = [curId, ...pool.slice(0, Math.max(0, n - 1))];
+  const have = new Set(ids);
+  for (const id of pb.queue) {
+    if (ids.length >= n) break;
+    if (!have.has(id)) { ids.push(id); have.add(id); }
+  }
+  pb.queue = ids;
+  pb.originalQueue = ids.slice();      // 界面顺序快照同步：切出随机时按新一批还原
+  pb.index = 0;
+  ids.forEach((id) => ensureQueueMeta(pb, id, pb.source || state.activeTab));
+  renderQueueUI();
+  savePlaystate();
+  setHintOk('已换一批，当前歌曲继续播放');
+}
+
+// v1.2.12：队列为空时播放键兜底——优先光标所在歌曲，否则当前视图首曲。
+function playFromSelectionOrFirst() {
+  const view = state.activeTab;
+  const key = view === 'search' ? 'library' : view;
+  const sel = state.viewSelection[key] && state.viewSelection[key].track;
+  const cur = sel && Number(sel.local_id) > 0 && !sel.unavailable ? sel : null;
+  const t = cur || sourceTracks(view).find((x) => Number(x.local_id) > 0) || null;
+  if (!t) { setHint('当前没有可播放的歌曲'); return; }
+  playTrack(t, view);
+}
+
 // 播放入口：所有来源（曲库 / 播放列表 / 专辑 / 歌手）都走这里重建上下文。
 function startPlayback(t, view, opts) {
   const v = view || state.activeTab;
@@ -3743,7 +3790,9 @@ function npLyricTick(force) {
   if (audio.paused && !force) return true; // 暂停冻结；seek 的 force 仍瞬时重锚。
   const x = npLyricScrollXAt(t);
   const avail = np.clientWidth || 240;
-  let cur = 0;
+  // v1.2.13：未到第一句时间戳前不预告高亮，与 syncLyrics() 抽屉/全屏层 idx=-1 同口径；
+  // 首句仍按连续带显示（中性灰），只是不抢「当前句」主色。
+  let cur = -1;
   for (let k = 0; k < L.lines.length; k++) {
     if (L.lines[k].t <= t + 0.05) cur = k; else break;
   }
@@ -4130,6 +4179,7 @@ function clearQueue() {
   state.playback = freshPlayback();
   state.playback.mode = mode;
   setNowPlayingTitle('未在播放', null);
+  loadLyrics(null);                    // v1.2.12：清空队列同步清歌词（抽屉 / 全屏层 / 播放栏滚动带 / 来源标签）
   $('btn-play').textContent = '▶';
   renderQueueUI();
   syncPlayingMark();
@@ -4154,6 +4204,13 @@ function renderQueueUI() {
     const meta = MODE_META[pb.mode] || MODE_META.sequential;
     if (modeBtn.title !== meta.hint) modeBtn.title = meta.hint;
     if (modeBtn.getAttribute('aria-label') !== meta.label) modeBtn.setAttribute('aria-label', meta.label);
+  }
+  // v1.2.12：「换一批」仅随机模式显示；队列无当前曲时禁用（避免重抽无锚点）。
+  const batchBtn = $('queue-shuffle-batch');
+  if (batchBtn) {
+    batchBtn.hidden = pb.mode !== 'shuffle';
+    const noCur = !pb.queue.length || pb.index < 0 || !pb.queue[pb.index];
+    if (batchBtn.disabled !== noCur) batchBtn.disabled = noCur;
   }
   const WINDOW = 120;
   let from = 0;
@@ -4293,6 +4350,11 @@ async function restorePlaystate(opts = {}) {
   pb.mode = PLAY_MODES.indexOf(s.mode) >= 0 ? s.mode
     : (s.shuffle ? 'shuffle' : (s.repeat ? 'loop-all' : 'sequential'));
   state.playback = pb;
+  // v1.2.12：单库 playstate 的 mode 覆盖配置初值后回写 [playback]，保持应用级偏好单一权威源。
+  if (state.playMode !== pb.mode) {
+    state.playMode = pb.mode;
+    savePanePrefs({ play_mode: pb.mode });
+  }
   const id = pb.queue[pb.index];
   // v0.21.11：恢复上次播放位置（老 playstate 无此字段按 0）；只预载元信息，不 play。
   pendingResumeMs = Math.max(0, Number(s.positionMs) || 0);
@@ -4876,13 +4938,14 @@ async function loadLyrics(localId) {
   const nvSrc = $('nv-src');
   if (srcEl) srcEl.textContent = '';
   if (nvSrc) nvSrc.textContent = '';
-  if (!localId) { renderLyrics(); return; }
+  if (!localId) { syncLyrics(); renderLyrics(); return; }  // v1.2.12：同步复位歌名偏移 / has-lyric 与两处歌词容器
   const { data } = await api('/api/lyrics/' + localId);
   // 过期响应（期间又切歌 / 切库 / 重开抽屉）直接丢弃：不改 state、不碰播放栏 / 抽屉 / 全屏层 / 来源标签。
   if (seq !== lyricsReq) return;
-  if (!data || !data.ok) { renderLyrics(); return; }
+  // v1.2.13：无歌词响应也要复位歌名偏移 / has-lyric，不能沿用上一首的「有歌词」状态。
+  if (!data || !data.ok) { syncLyrics(); renderLyrics(); return; }
   const text = data.text || '';
-  if (!text.trim()) { renderLyrics(); return; }
+  if (!text.trim()) { syncLyrics(); renderLyrics(); return; }
   state.lyrics = parseLrc(text);
   state.lyricsSource = data.source || '';
   const label = data.source === 'lrc' ? 'LRC 文件' : (data.source === 'embedded' ? '内嵌歌词' : '');
@@ -4953,7 +5016,9 @@ function syncLyrics() {
     if (L.lines[i].t <= now + 0.05) idx = i;
     else break;
   }
-  setNpOffset(idx >= 0 ? 'lyric' : 'none');
+  // v1.2.13：歌名上浮只取决于「有无时间轴歌词」——滚动带在歌词到达时就渲染首句，
+  // 未起播 / 前奏期第一句已可见；若按 idx>=0 判无词会把歌名压回两行中间，起播越过首句才跳上去。
+  setNpOffset('lyric');
   if (idx === state.lyricsIndex) return;
   state.lyricsIndex = idx;
   LYRICS_BODIES.forEach((id) => {
@@ -4986,6 +5051,8 @@ $('btn-lyrics').addEventListener('click', () => {
     if (cur) {
       $('lyrics-title').textContent = cur.name + ' — ' + (cur.artist || '');
       loadLyrics(cur.local_id);
+    } else {
+      loadLyrics(null);  // v1.2.12：空队列打开歌词抽屉也清歌词
     }
   }
 });
@@ -5040,7 +5107,7 @@ function openNowView() {
   } else if (id) {
     loadLyrics(id);
   } else {
-    renderLyrics();
+    loadLyrics(null);  // v1.2.12：无当前曲打开全屏层同样清滚动带与来源标签
   }
 }
 
@@ -5065,6 +5132,7 @@ $('btn-play').addEventListener('click', () => {
   if (!audio.src) {
     // 重启后恢复了队列但尚未设置 audio.src：点播放即从恢复的位置继续。
     if (state.playback.queue.length) { playCurrent(); return; }
+    playFromSelectionOrFirst();   // v1.2.12：空队列从光标所在歌曲（或首曲）起播，不再静默无反应
     return;
   }
   // v1.0.0：play 入链；pause 不入链——同步生效并作废旧 play，避免「点暂停却先响一声」。
@@ -5313,8 +5381,8 @@ function updateMediaSessionMetadata() {
   const meta = currentTrackMeta();
   navigator.mediaSession.metadata = new MediaMetadata({
     title: meta.title || '未在播放',
-    artist: meta.artist || 'K music',
-    album: 'K music',
+    artist: meta.artist || 'Kmusic',
+    album: 'Kmusic',
   });
 }
 function updateMediaSessionPlaybackState(s) {
@@ -5346,6 +5414,8 @@ $('btn-mode').addEventListener('click', () => {
   const from = pb.mode;
   const to = PLAY_MODES[(PLAY_MODES.indexOf(from) + 1) % PLAY_MODES.length];
   pb.mode = to;
+  state.playMode = to;          // v1.2.12：同步应用级偏好，清空队列 / 重启不丢失
+  savePanePrefs({ play_mode: to });
   if (to === 'shuffle' && from !== 'shuffle') applyShuffle();
   else if (from === 'shuffle' && to !== 'shuffle') restoreOriginalOrder();
   renderQueueUI();
@@ -5360,6 +5430,7 @@ $('btn-queue').addEventListener('click', () => {
   $('btn-queue').classList.toggle('is-active', opening);
   if (opening) renderQueueUI();
 });
+$('queue-shuffle-batch').addEventListener('click', () => regenerateShuffleBatch());
 $('queue-clear').addEventListener('click', () => clearQueue());
 $('queue-list').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]');
@@ -7258,6 +7329,7 @@ async function resetLibraryScopedState() {
   cancelPendingPlay();
   audio.removeAttribute('src');
   state.playback = freshPlayback();
+  state.playback.mode = state.playMode;   // v1.2.12：切库不改播放模式偏好
   state.current = null;
   state.viewSelection = { library: null, playlists: null, albums: null, artists: null, favorites: null, sources: null };
   state.favoriteTracks = []; state.favoriteCount = 0;
@@ -7269,7 +7341,7 @@ async function resetLibraryScopedState() {
   state.sources = []; state.sourcesCurrentId = '';
   state.duplicateGroups = []; state.duplicatesDir = ''; state.duplicatesLogPath = '';
   state.ncmOrganizePaths = []; state.ncmDismissed.clear();
-  state.lyrics = null; state.lyricsIndex = -1; state.lyricsSource = ''; state.lyricsLocalId = null;
+  loadLyrics(null);  // v1.2.12：切库统一走清空入口，避免旧库歌词 DOM 残留
   // v0.24.6/24.7/24.8：切库清EQ特征缓存（local_id 在新库会撞号）+ 作废在途查表/退避重试/查表标记。
   state.eqRetryTimers.forEach(clearTimeout); state.eqRetryTimers.clear();
   state.eqFeatureCache.clear(); state.eqFeatureReq++; state.eqFeatureLookupId = null;
@@ -9419,7 +9491,7 @@ function applyPaneLayout() {
   updatePaneHandleArrows();
 }
 // v0.16.18：非 UI 偏好已从 [ui] 拆出，按 patch 键路由到专用端点；真 UI 仍走 /api/ui-prefs。
-const PLAYBACK_PREF_KEYS = new Set(['auto_play_on_start', 'auto_playlist_count', 'volume', 'muted', 'eq']);
+const PLAYBACK_PREF_KEYS = new Set(['auto_play_on_start', 'auto_playlist_count', 'volume', 'muted', 'eq', 'play_mode']);
 const WINDOW_PREF_KEYS = new Set(['close_to_tray', 'minimize_to_tray']);
 function postPrefs(path, patch) {
   return api(path, {

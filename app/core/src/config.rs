@@ -990,7 +990,16 @@ impl EqConfig {
     }
 }
 
-/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音 + v0.18.0 均衡器 + v0.18.10 启动自动播放。
+// v1.2.12：播放模式是应用级偏好，与当前队列相互独立（清空队列 / 队列失效 / 重启都不重置）。
+// 与前端 PLAY_MODES 同口径；老配置无 play_mode 键时回退 sequential。
+pub const PLAY_MODES: [&str; 4] = ["sequential", "loop-all", "loop-one", "shuffle"];
+pub const PLAY_MODE_DEFAULT: &str = "sequential";
+pub fn clamp_play_mode(s: &str) -> String {
+    let v = s.trim();
+    if PLAY_MODES.contains(&v) { v.to_string() } else { PLAY_MODE_DEFAULT.to_string() }
+}
+
+/// 播放行为偏好（app 级 `[playback]`）：自动队列上限 + 音量 / 静音 + v0.18.0 均衡器 + v0.18.10 启动自动播放 + v1.2.12 播放模式。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybackConfig {
     #[serde(default = "default_auto_playlist_count", deserialize_with = "de_auto_playlist_count")]
@@ -1005,6 +1014,13 @@ pub struct PlaybackConfig {
     /// v0.18.10：启动后自动播放恢复的上次歌曲（默认关，老配置无键回退 false）。
     #[serde(default)]
     pub auto_play_on_start: bool,
+    /// v1.2.12：播放模式（sequential / loop-all / loop-one / shuffle，坏值回退 sequential）。
+    #[serde(default = "default_play_mode", deserialize_with = "de_ui_enum_string")]
+    pub play_mode: String,
+}
+
+fn default_play_mode() -> String {
+    PLAY_MODE_DEFAULT.to_string()
 }
 
 impl Default for PlaybackConfig {
@@ -1015,6 +1031,7 @@ impl Default for PlaybackConfig {
             muted: false,
             eq: EqConfig::default(),
             auto_play_on_start: false,
+            play_mode: default_play_mode(),
         }
     }
 }
@@ -1028,19 +1045,21 @@ impl PlaybackConfig {
             muted: ui.muted,
             eq: EqConfig::default(),
             auto_play_on_start: false,
+            play_mode: default_play_mode(),
         }
     }
     /// 与 `UiConfig::sanitize()` 对这三项的规则保持一致；EQ 独立钳制。
     pub fn sanitize(&mut self) {
         self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX).max(AUTO_PLAYLIST_COUNT_MIN);
         self.volume = self.volume.min(100);
+        self.play_mode = clamp_play_mode(&self.play_mode);
         self.eq.sanitize();
     }
     pub fn apply_to_ui(&self, ui: &mut UiConfig) {
         ui.auto_playlist_count = self.auto_playlist_count;
         ui.volume = self.volume;
         ui.muted = self.muted;
-        // EQ 只存 `[playback].eq`，不回写 `[ui]`（保持 UI_FIELD_ORDER 35 项不变）。
+        // EQ / play_mode 只存 `[playback]`，不回写 `[ui]`（保持 UI_FIELD_ORDER 35 项不变）。
     }
 }
 
@@ -2024,7 +2043,7 @@ pub fn upsert_import_section(text: &str, import: &ImportConfig) -> String {
 }
 
 /// v0.18.0 起 `eq` 追加到段尾；v0.18.10 再追加 `auto_play_on_start`，保持既有键位置不变。
-const PLAYBACK_FIELD_ORDER: [&str; 5] = ["auto_playlist_count", "volume", "muted", "eq", "auto_play_on_start"];
+const PLAYBACK_FIELD_ORDER: [&str; 6] = ["auto_playlist_count", "volume", "muted", "eq", "auto_play_on_start", "play_mode"];
 const NETWORK_FIELD_ORDER: [&str; 4] = [
     "network_enabled",
     "update_check_enabled",
@@ -3005,10 +3024,10 @@ fn set_hidden(path: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn set_hidden(_path: &Path) {}
 
-const README_TEXT: &str = r#"空谷 · K music 曲库数据目录
+const README_TEXT: &str = r#"空谷 · Kmusic 曲库数据目录
 =======================
 
-本目录（.mt）由 空谷 · K music 自动创建并维护，是该曲库的隐藏数据目录。
+本目录（.mt）由 空谷 · Kmusic 自动创建并维护，是该曲库的隐藏数据目录。
 
 存放内容：
 - config.toml   本曲库的配置文件（曲库名称、文件结构方案、目录布局）
@@ -3424,6 +3443,34 @@ track_columns = ["name", "artist"]
     }
 
     #[test]
+    fn play_mode_defaults_tolerates_and_persists() {
+        assert_eq!(PlaybackConfig::default().play_mode, "sequential");
+        assert_eq!(clamp_play_mode("shuffle"), "shuffle");
+        assert_eq!(clamp_play_mode("loop-one"), "loop-one");
+        assert_eq!(clamp_play_mode("  loop-all "), "loop-all");
+        assert_eq!(clamp_play_mode("bogus"), "sequential");
+        for v in ["play_mode = \"shuffle\"", "play_mode = 42", "play_mode = true"] {
+            let mut pb: PlaybackConfig = toml::from_str(v).unwrap();
+            pb.sanitize();
+            assert_eq!(pb.play_mode, if v.contains("shuffle") { "shuffle" } else { "sequential" });
+        }
+        let dir = std::env::temp_dir().join(format!("kqk_play_mode_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("kqk-app.toml");
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, "[ui]\ntheme = \"dark\"\n").unwrap();
+        let mut pref = PlaybackConfig::default();
+        pref.play_mode = "shuffle".to_string();
+        save_playback_in_place(&path, &pref).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("play_mode = \"shuffle\""), "[playback] 应写入 play_mode：\n{text}");
+        let back: PlaybackConfig = toml::from_str::<toml::Table>(&text).unwrap()["playback"]
+            .clone().try_into().unwrap();
+        assert_eq!(back.play_mode, "shuffle");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn auto_playlist_count_defaults_and_clamps() {
         assert_eq!(AUTO_PLAYLIST_COUNT_DEFAULT, 20);
         assert_eq!(AUTO_PLAYLIST_COUNT_MAX, 999);
@@ -3797,7 +3844,7 @@ my_own_key = 42
         assert_eq!(cfg.network.update_check_interval, "weekly");
         assert!(cfg.window.close_to_tray);
 
-        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false, eq: EqConfig::default(), auto_play_on_start: false });
+        app.playback = Some(PlaybackConfig { auto_playlist_count: 33, volume: 77, muted: false, eq: EqConfig::default(), auto_play_on_start: false, play_mode: "shuffle".to_string() });
         app.network = Some(NetworkConfig { network_enabled: false, ..NetworkConfig::default() });
         app.window = Some(WindowConfig { close_to_tray: false, minimize_to_tray: true });
         let cfg = Config::merge(&app, &lib);
@@ -3815,7 +3862,7 @@ my_own_key = 42
         std::fs::create_dir_all(&dir).expect("应能建临时目录");
         let path = dir.join("kqk-app.toml");
         std::fs::write(&path, "# 用户注释\n[ui]\ntheme = \"dark\"\nvolume = 9\n").unwrap();
-        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true, eq: EqConfig::default(), auto_play_on_start: true }).unwrap();
+        save_playback_in_place(&path, &PlaybackConfig { auto_playlist_count: 55, volume: 66, muted: true, eq: EqConfig::default(), auto_play_on_start: true, play_mode: "loop-all".to_string() }).unwrap();
         save_network_in_place(&path, &NetworkConfig { network_enabled: true, update_check_enabled: true, ..NetworkConfig::default() }).unwrap();
         save_window_in_place(&path, &WindowConfig { close_to_tray: true, minimize_to_tray: false }).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -4105,7 +4152,7 @@ library_dir = "D:/CloudMusic"
         let orig = "[playback]\nvolume = 100\neq = { preset = \"old\" }\n\n[playback.eq]\npreset = \"flat\"\n";
         let pref = PlaybackConfig {
             auto_playlist_count: 20, volume: 66, muted: false,
-            eq: EqConfig::default(), auto_play_on_start: false,
+            eq: EqConfig::default(), auto_play_on_start: false, play_mode: "shuffle".to_string(),
         };
         let out = upsert_playback_section(orig, &pref);
         assert!(out.contains("[playback.eq]"), "子表必须保留");

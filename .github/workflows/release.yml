@@ -40,7 +40,7 @@ jobs:
       # 复用本地打包脚本：
       #   [1] cargo build --release -p mt-gui -p mt-cli
       #   [2] build.rs 在编译期把 app/gui/frontend 同步到 dist/frontend
-      #   [3] 把 mt-gui.exe → dist/k_music.exe、删除旧 mt-gui.exe；CLI 不进 dist（仅内部构建供测试）
+      #   [3] 把 mt-gui.exe → dist/kmusic.exe、删除旧 mt-gui.exe；CLI 不进 dist（仅内部构建供测试）
       - name: Build & package into dist/
         shell: cmd
         run: tools\package_gui.bat
@@ -50,7 +50,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $zip = "k-music-$tag-windows-x64.zip"
+          $zip = "kmusic-$tag-windows-x64.zip"
           Compress-Archive -Path dist\* -DestinationPath $zip -Force
 
       # 安装版（setup.exe）：用 NSIS 把 dist/ 打成可安装包（开始菜单/桌面快捷方式 + 卸载程序 + 内置 WebView2 检测）。
@@ -86,8 +86,8 @@ jobs:
         with:
           name: dist-windows
           path: |
-            k-music-*.zip
-            k-music-setup-*.exe
+            kmusic-*.zip
+            kmusic-setup-*.exe
           if-no-files-found: error
 
   build-linux:
@@ -129,7 +129,7 @@ jobs:
         run: |
           cargo build --release -p mt-gui -p mt-cli
           mkdir -p dist/plugin
-          cp target/release/mt-gui dist/k_music
+          cp target/release/mt-gui dist/kmusic
           cp tools/dist_readme.md dist/README.md
           cp LICENSE dist/LICENSE
           cp app/plugin/README.md dist/plugin/README.md
@@ -137,13 +137,13 @@ jobs:
       - name: Tar dist
         run: |
           tag="${{ github.ref_name }}"
-          tar -czf "k-music-$tag-linux-x64.tar.gz" -C dist .
+          tar -czf "kmusic-$tag-linux-x64.tar.gz" -C dist .
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-linux
-          path: k-music-*.tar.gz
+          path: kmusic-*.tar.gz
           if-no-files-found: error
 
   build-macos:
@@ -169,7 +169,7 @@ jobs:
         run: |
           cargo build --release -p mt-gui -p mt-cli
           mkdir -p dist/plugin
-          cp target/release/mt-gui dist/k_music
+          cp target/release/mt-gui dist/kmusic
           cp tools/dist_readme.md dist/README.md
           cp LICENSE dist/LICENSE
           cp app/plugin/README.md dist/plugin/README.md
@@ -177,13 +177,13 @@ jobs:
       - name: Tar dist
         run: |
           tag="${{ github.ref_name }}"
-          tar -czf "k-music-$tag-macos-arm64.tar.gz" -C dist .
+          tar -czf "kmusic-$tag-macos-arm64.tar.gz" -C dist .
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-macos
-          path: k-music-*.tar.gz
+          path: kmusic-*.tar.gz
           if-no-files-found: error
 
   # 三平台产物汇总到一个 Release；任一平台构建失败则整个 release job 跳过。
@@ -204,11 +204,11 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: K music ${{ github.ref_name }}
+          name: Kmusic ${{ github.ref_name }}
           files: |
-            artifacts/*/k-music-*.zip
-            artifacts/*/k-music-setup-*.exe
-            artifacts/*/k-music-*.tar.gz
+            artifacts/*/kmusic-*.zip
+            artifacts/*/kmusic-setup-*.exe
+            artifacts/*/kmusic-*.tar.gz
           # 任一形态缺失（如 NSIS 失败）仍发布其余产物。
           fail_on_unmatched_files: false
           body_path: release-note.md

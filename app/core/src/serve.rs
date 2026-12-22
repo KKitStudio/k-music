@@ -1280,7 +1280,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
         "lyrics_opacity": cfg_guard.ui.lyrics_opacity,
         "skin_blur": cfg_guard.ui.skin_blur,
         "visual_theme": cfg_guard.ui.visual_theme,
-        "bg_alpha": cfg_guard.ui.bg_alpha,
     });
     // 本地网易云曲库目录（导入源）：空 = 未设置。
     let netease_library_dir = cfg_guard.netease.library_dir.to_string_lossy().to_string();
@@ -3165,9 +3164,8 @@ fn appearance_json(ui: &config::UiConfig) -> serde_json::Value {
         // FR-29：两个可调数值也走同一份注入（首屏脚本据此预设 CSS 变量，避免启动闪烁）。
         "lyrics_opacity": ui.lyrics_opacity,
         "skin_blur": ui.skin_blur,
-        // v0.20.8：主题风格 + 背景通透度（首屏脚本预设 data-visual-theme / --bg-alpha 防闪）。
+        // v0.20.8：主题风格（首屏脚本预设 data-visual-theme / --bg-alpha 防闪）。
         "visual_theme": ui.visual_theme,
-        "bg_alpha": ui.bg_alpha,
     })
 }
 
@@ -3236,15 +3234,6 @@ async fn ui_prefs_post_handler(
                 _ => f64::NAN,
             };
             ui.skin_blur = config::clamp_skin_blur(n);
-        }
-        // v0.20.8 背景通透度：低于 40 自动应用 40（后端双保险）。
-        if let Some(v) = obj.get("bg_alpha") {
-            let n = match v {
-                serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
-                serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
-                _ => f64::NAN,
-            };
-            ui.bg_alpha = config::clamp_bg_alpha(n);
         }
         // 收到外观请求即视为「已显式保存过」，用于旧配置的一次性迁移判定。
         ui.appearance_saved = true;

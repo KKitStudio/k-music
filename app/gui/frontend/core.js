@@ -8552,70 +8552,130 @@ function pluginNcm() {
 }
 
 /** 渲染插件页：loading 态先给反馈，检测完成后再显示真实列表。 */
+// 开发中占位插件：仅前端展示，不进后端 PLUGIN_DESCRIPTORS（无需 install/toggle/remove 分派与配置字段）。
+// 真正实现时再在后端登记 id，并把本表对应项删掉即可，UI 行结构不动。
+const WIP_PLUGINS = [
+  { id: 'tags', name: '歌曲信息编辑', desc: '编辑歌曲标签' },
+  { id: 'export', name: '导出', desc: '导出列表歌曲到指定文件夹' },
+  { id: 'transcode', name: '转码', desc: '转换歌曲并导出' },
+];
+
+/** 一行插件：左栏（名称/状态/描述/附注）+ 右栏控件（seg 或开发中占位）。 */
+function buildPluginRow(name, desc, badgeText, badgeCls, metaText) {
+  const item = document.createElement('div');
+  item.className = 'plugin-item';
+  const main = document.createElement('div');
+  main.className = 'plugin-item-main';
+  const head = document.createElement('div');
+  head.className = 'plugin-item-head';
+  const nm = document.createElement('span');
+  nm.className = 'plugin-name';
+  nm.textContent = name;
+  head.append(nm);
+  if (badgeText) {
+    const badge = document.createElement('span');
+    badge.className = 'plugin-badge ' + (badgeCls || 'muted');
+    badge.textContent = badgeText;
+    head.append(badge);
+  }
+  main.append(head);
+  if (desc) {
+    const d = document.createElement('div');
+    d.className = 'plugin-desc';
+    d.textContent = desc;
+    main.append(d);
+  }
+  if (metaText) {
+    const m = document.createElement('div');
+    m.className = 'plugin-meta';
+    m.textContent = metaText;
+    main.append(m);
+  }
+  const ctrl = document.createElement('div');
+  ctrl.className = 'plugin-item-ctrl';
+  item.append(main, ctrl);
+  return item;
+}
+
+/** 开发中占位：与真实 seg 同宽同款的禁用单段，不绑定任何点击。 */
+function buildWipSeg() {
+  const seg = document.createElement('div');
+  seg.className = 'seg plugin-wip-seg';
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', '开发中');
+  // 与所有 .seg 一样带指示块（无 active 时宽度 0，纯占位不显示），维持 UA8 不变量。
+  const indicator = document.createElement('span');
+  indicator.className = 'seg-indicator';
+  indicator.setAttribute('aria-hidden', 'true');
+  seg.append(indicator);
+  const btn = document.createElement('button');
+  btn.className = 'seg-btn';
+  btn.type = 'button';
+  btn.disabled = true;
+  btn.textContent = '开发中';
+  seg.append(btn);
+  return seg;
+}
+
+/** 渲染插件页：ncm 行吃真实状态，其余三项固定为开发中；loading 只影响 ncm 行。 */
 function renderPluginsPage(opts) {
   const list = $('plugin-list');
   if (!list) return;
   const loading = !!(opts && opts.loading);
-  const p = loading ? null : pluginNcm();
-  if (!p) {
-    list.textContent = '';
-    list.classList.add('plugin-empty');
-    const empty = document.createElement('div');
-    empty.innerHTML = loading
-      ? '<p>检测中…</p>'
-      : '<p>未发现插件</p><button class="md-btn" type="button" id="plugin-empty-install">安装插件</button>';
-    list.appendChild(empty);
-    const emptyInstall = $('plugin-empty-install');
-    if (emptyInstall) emptyInstall.addEventListener('click', () => {
-      const inst = $('plugin-install'); if (inst) inst.click();
-    });
-    // v0.22.3：插件信息缺失时同步隐藏右栏三态分段，避免上一次渲染的显隐残留。
-    const stateSeg = $('plugin-state-seg');
-    if (stateSeg) stateSeg.hidden = true;
-    return;
-  }
-  list.classList.remove('plugin-empty');
-  // v0.17.0：状态以 installed/enabled 为准（后端保证 ready = installed && enabled），
-  // 不再出现「未安装」却显示「关闭插件」的口径冲突；meta 去掉重复的「状态：」。
-  const statusCls = p.installed ? (p.enabled ? 'ok' : 'warn') : 'muted';
-  const statusText = p.installed ? (p.enabled ? '已启用' : '已停用') : '未安装';
-  const version = p.version ? `v${p.version}` : '';
-
-  const item = document.createElement('div');
-  item.className = 'plugin-item';
-  item.dataset.id = 'ncm';
-  const head = document.createElement('div');
-  head.className = 'plugin-item-head';
-  const name = document.createElement('span');
-  name.className = 'plugin-name';
-  name.textContent = p.id === 'ncm' ? '自定义插件' : (p.name || '自定义插件');
-  const badge = document.createElement('span');
-  badge.className = 'plugin-badge ' + statusCls;
-  badge.textContent = statusText;
-  head.append(name, badge);
-  const desc = document.createElement('div');
-  desc.className = 'plugin-desc';
-  desc.textContent = p.id === 'ncm' ? '需自备 ncmdump 工具' : (p.description || '');
-  const meta = document.createElement('div');
-  meta.className = 'plugin-meta';
-  const metaBits = [];
-  if (version) metaBits.push(version);
-  if (!p.installed) metaBits.push('请安装后使用');
-  meta.textContent = metaBits.join(' · ');
-  item.append(head, desc, meta);
-  list.replaceChildren(item);
-  // v0.22.3：右栏三态分段——启用/停用映射 p.enabled（滑动指示块随之移动），删除不落选中态。
+  // 复用 HTML 里的同一节点：模块级点击委托在页面加载时已绑定，移动节点不会丢监听。
   const stateSeg = $('plugin-state-seg');
-  if (stateSeg) {
-    stateSeg.hidden = !p.installed;
-    const wantAct = p.enabled ? 'enable' : 'disable';
-    stateSeg.querySelectorAll('.seg-btn').forEach((b) => {
-      const on = b.dataset.pluginAct === wantAct;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
-    syncSegIndicator(stateSeg);
+  const p = loading ? null : pluginNcm();
+  list.classList.remove('plugin-empty');
+
+  // v0.17.0：状态以 installed/enabled 为准（后端保证 ready = installed && enabled）。
+  let statusText = loading ? '检测中…' : '未安装';
+  let statusCls = 'muted';
+  const metaBits = [];
+  if (!loading && p) {
+    statusCls = p.installed ? (p.enabled ? 'ok' : 'warn') : 'muted';
+    statusText = p.installed ? (p.enabled ? '已启用' : '已停用') : '未安装';
+    if (p.version) metaBits.push(`v${p.version}`);
+    if (!p.installed) metaBits.push('请安装后使用');
+  } else if (!loading) {
+    metaBits.push('请安装后使用');
   }
+  const ncmRow = buildPluginRow('自定义插件', '需自备 ncmdump 工具', statusText, statusCls, metaBits.join(' · '));
+  ncmRow.dataset.id = 'ncm';
+  const ncmCtrl = ncmRow.querySelector('.plugin-item-ctrl');
+  let needSync = false;
+  if (stateSeg) {
+    stateSeg.hidden = !p || !p.installed;
+    if (p && p.installed) {
+      const wantAct = p.enabled ? 'enable' : 'disable';
+      stateSeg.querySelectorAll('.seg-btn').forEach((b) => {
+        const on = b.dataset.pluginAct === wantAct;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+      needSync = true;
+    }
+    ncmCtrl.append(stateSeg);
+  }
+  // 未安装时保留就地安装入口（原「未发现插件」空态里的内联按钮）。
+  if (!loading && (!p || !p.installed)) {
+    const install = document.createElement('button');
+    install.className = 'md-btn';
+    install.type = 'button';
+    install.id = 'plugin-empty-install';
+    install.textContent = '安装插件';
+    install.addEventListener('click', () => { const b = $('plugin-install'); if (b) b.click(); });
+    ncmCtrl.append(install);
+  }
+
+  const rows = [ncmRow];
+  WIP_PLUGINS.forEach((w) => {
+    const row = buildPluginRow(w.name, w.desc, '', '', '');
+    row.dataset.id = w.id;
+    row.querySelector('.plugin-item-ctrl').append(buildWipSeg());
+    rows.push(row);
+  });
+  list.replaceChildren(...rows);
+  if (needSync && stateSeg) syncSegIndicator(stateSeg);
   // v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 积压链路取消）；
   // 原始 .ncm 留在源曲源，用户通过「更新曲源」/「处理散落 .ncm」显式转换。
 }
@@ -8776,9 +8836,8 @@ const SKIN_BLUR_MIN = 0, SKIN_BLUR_MAX = 40, SKIN_BLUR_DEFAULT = 18;
 const VISUAL_THEMES = ['solid', 'liquid', 'scifi'];
 const VISUAL_THEME_DEFAULT = 'scifi';
 function normalizeVisual(v) { return v === 'glass' ? 'liquid' : v; }
-// v0.20.16：透明度仅实心主题生效；液态固定透明、科幻固定不透明。
-function visualUsesAlpha(v) { return normalizeVisual(v) === 'solid'; }
-const BG_ALPHA_MIN = 40, BG_ALPHA_MAX = 100, BG_ALPHA_DEFAULT = 100;
+// v1.2.8：窗口背景不透明度不再可调，--bg-alpha 由主题风格固定：回声/薄暮 100%（实底），泛音 60%（透桌面）。
+function visualBgAlpha(v) { return normalizeVisual(v) === 'liquid' ? 60 : 100; }
 function clampLyricsOpacity(v) {
   const n = Number(v);
   return isFinite(n) ? Math.min(LYRICS_OPACITY_MAX, Math.max(LYRICS_OPACITY_MIN, Math.round(n))) : LYRICS_OPACITY_DEFAULT;
@@ -8786,11 +8845,6 @@ function clampLyricsOpacity(v) {
 function clampSkinBlur(v) {
   const n = Number(v);
   return isFinite(n) ? Math.min(SKIN_BLUR_MAX, Math.max(SKIN_BLUR_MIN, Math.round(n))) : SKIN_BLUR_DEFAULT;
-}
-/** 背景通透度安全钳制：低于 40 自动应用 40（用户拍板，防桌面干扰文字）。 */
-function clampBgAlpha(v) {
-  const n = Number(v);
-  return isFinite(n) ? Math.min(BG_ALPHA_MAX, Math.max(BG_ALPHA_MIN, Math.round(n))) : BG_ALPHA_DEFAULT;
 }
 
 // Radix 色阶与映射统一来自 radix.js（index.html 首屏脚本与 core.js 共用，禁止各自复制色表）。
@@ -8850,7 +8904,6 @@ function defaultAppearance() {
     lyricsOpacity: LYRICS_OPACITY_DEFAULT,
     skinBlur: SKIN_BLUR_DEFAULT,
     visualTheme: VISUAL_THEME_DEFAULT,
-    bgAlpha: BG_ALPHA_DEFAULT,
     skin: { enabled: false, type: null, src: null, gradient: null, name: null, accent: null },
   };
 }
@@ -8889,9 +8942,8 @@ function appearanceToConfig(a) {
     // 后端 appearance 段是部分更新语义，两个可调数值随外观一起落盘。
     lyrics_opacity: clampLyricsOpacity(a.lyricsOpacity),
     skin_blur: clampSkinBlur(a.skinBlur),
-    // v0.20.8：主题风格 + 背景通透度（40% 安全下限）。
+    // v0.20.8：主题风格（v1.2.8 起窗口背景不透明度由风格固定，不再落盘）。
     visual_theme: VISUAL_THEMES.includes(normalizeVisual(a.visualTheme)) ? normalizeVisual(a.visualTheme) : VISUAL_THEME_DEFAULT,
-    bg_alpha: clampBgAlpha(a.bgAlpha),
   };
 }
 
@@ -8921,7 +8973,6 @@ function appearanceFromConfig(cfg) {
     skinBlur: clampSkinBlur(cfg.skin_blur === undefined ? local.skinBlur : cfg.skin_blur),
     visualTheme: VISUAL_THEMES.includes(normalizeVisual(cfg.visual_theme)) ? normalizeVisual(cfg.visual_theme)
       : (VISUAL_THEMES.includes(normalizeVisual(local.visualTheme)) ? normalizeVisual(local.visualTheme) : VISUAL_THEME_DEFAULT),
-    bgAlpha: clampBgAlpha(cfg.bg_alpha === undefined ? local.bgAlpha : cfg.bg_alpha),
     skin,
   };
 }
@@ -9054,13 +9105,10 @@ function applyAppearance() {
   const lyrics = clampLyricsOpacity(a.lyricsOpacity);
   root.style.setProperty('--lyrics-alpha', lyrics + '%');
 
-  // v0.20.16：主题风格（语义属性）+ 透明度仅实心生效。
-  // 实心用用户档位；液态固定 60%（透桌面 + Acrylic）；科幻固定 100%（不透，渐变可见）。
+  // v1.2.8：主题风格（语义属性）+ 风格固定透明度（回声/薄暮 100% 实底；泛音 60% 透桌面 + Acrylic）。
   const visual = VISUAL_THEMES.includes(normalizeVisual(a.visualTheme)) ? normalizeVisual(a.visualTheme) : VISUAL_THEME_DEFAULT;
-  const alpha = visualUsesAlpha(visual) ? clampBgAlpha(a.bgAlpha)
-    : (visual === 'liquid' ? 60 : 100);
   root.setAttribute('data-visual-theme', visual);
-  root.style.setProperty('--bg-alpha', alpha + '%');
+  root.style.setProperty('--bg-alpha', visualBgAlpha(visual) + '%');
   applyWindowEffects(visual);
 
   // 顶栏图标：暗色时显示太阳（点一下回浅色），亮色时显示月亮。
@@ -9175,10 +9223,9 @@ function renderAppearanceUI() {
 
   // v0.20.8：皮肤背景 UI 已删除，不再渲染缩略图与说明。
 
-  // v0.20.13：两个透明度改为 4 档分段，回显最近档位（配置值可能来自旧滑块非档位值）。
+  // v0.20.13：歌词透明度 4 档分段，回显最近档位（配置值可能来自旧滑块非档位值）。
   const snapAlpha = (v) => [100, 80, 60, 40].reduce((best, x) =>
     Math.abs(x - v) < Math.abs(best - v) ? x : best, 100);
-  syncSegGroup('ap-bg-alpha-seg', 'alpha', String(snapAlpha(clampBgAlpha(a.bgAlpha))));
   syncSegGroup('ap-lyrics-opacity-seg', 'opacity', String(snapAlpha(clampLyricsOpacity(a.lyricsOpacity))));
   // 托盘互斥选择回显（隐藏 checkbox 保留原 state / 持久化链路）。
   const ctt = $('ap-close-to-tray'), mtt = $('ap-minimize-to-tray');
@@ -9246,7 +9293,7 @@ function initAppearanceEvents() {
     a.accent = e.target.value;
     saveAppearance(a); applyAppearance(); renderAppearanceUI();
   });
-  // v0.20.13：两个透明度统一 4 档分段（100/80/60/40）。点按一次写一次，
+  // v0.20.13：歌词透明度 4 档分段（100/80/60/40）。点按一次写一次，
   // 无高频 input，彻底规避透明窗口下拖动重绘卡顿；回显走 renderAppearanceUI。
   const bindAlphaSeg = (segId, dataKey, field, clamp) => {
     const seg = $(segId);
@@ -9261,7 +9308,6 @@ function initAppearanceEvents() {
       renderAppearanceUI();
     });
   };
-  bindAlphaSeg('ap-bg-alpha-seg', 'alpha', 'bgAlpha', clampBgAlpha);
   bindAlphaSeg('ap-lyrics-opacity-seg', 'opacity', 'lyricsOpacity', clampLyricsOpacity);
 
   // v0.20.8：主题风格 / 列表密度分段按钮（布局按钮已删，恒 modern）。

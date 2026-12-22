@@ -19,7 +19,7 @@
   --surface: #ffffff;
   --surface-2: #f2f4f8;
   --surface-glass: rgba(255, 255, 255, 0.62);
-  /* v0.20.8：背景通透度（40%-100%，首屏脚本/core.js 覆盖；40% 为安全下限） */
+  /* v1.2.8：窗口背景不透明度由主题风格固定（回声/薄暮 100%，泛音 60%），首屏脚本/core.js 覆盖 */
   --bg-alpha: 100%;
   /* v0.20.9：面板背景层统一令牌——引用未被覆盖的 --surface，随 --bg-alpha 重算透出桌面。
      禁止在主题覆盖里改 --surface 自身（自引用会导致计算无效，v0.20.8 bug 根因）。 */
@@ -1575,8 +1575,8 @@ html.has-accent {
 /* v0.20.8：主题风格系统
    ------------------------------------------------------------
    皮肤背景（body.skin-active）整套已删除：窗口层固定 transparent(true)，
-   背景通透度由 --bg-alpha（40%-100%，40% 安全下限）统一控制，
-   三主题（solid / glass / scifi）在 modern.css 中各自消费该令牌。
+   窗口背景不透明度由 --bg-alpha 按主题风格固定（solid / scifi 100%，liquid 60%），
+   三主题（solid / liquid / scifi）在 modern.css 中各自消费该令牌。
    毛玻璃的系统模糊由 setEffects() 完成（见 core.js），不在此处用 CSS backdrop-filter，
    避免 fixed 后代包含块回归（U8/U9：设置按钮上移 553px）。
    ============================================================ */
@@ -2215,9 +2215,9 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 }
 /* v0.22.12：删除档统一 danger 红字 / 淡红 hover（不做实心红主按钮）；禁用档选中走中性灰 */
 #settings-modal .src-pane #src-enabled-seg .seg-btn[data-enabled="delete"],
-#settings-modal .plugin-block-actions .seg-btn[data-plugin-act="remove"] { color: var(--danger, #d33a3a); }
+#settings-modal .seg-btn[data-plugin-act="remove"] { color: var(--danger, #d33a3a); }
 #settings-modal .src-pane #src-enabled-seg .seg-btn[data-enabled="delete"]:hover,
-#settings-modal .plugin-block-actions .seg-btn[data-plugin-act="remove"]:hover {
+#settings-modal .seg-btn[data-plugin-act="remove"]:hover {
   background: color-mix(in srgb, var(--danger, #d33a3a) 10%, transparent);
   color: var(--danger, #d33a3a);
 }
@@ -2488,21 +2488,22 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   display: grid; grid-template-columns: minmax(0, 1fr) var(--set-action-col); gap: var(--set-col-gap); align-items: start;
 }
 #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main { min-width: 0; }
-#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
-  display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 8px;
-  /* v0.16.15：删「已安装插件」栏标题、目录说明移主标题旁后，按钮与左栏
-     #plugin-list 顶部对齐（列表自身 10px 上边距，故此处同取 10px）。 */
-  margin-top: 10px;
-}
-#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .md-btn {
-  width: var(--set-btn-w); height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
-}
+/* 每行自带「左内容 / 右控件」两列；列宽沿用统一列模型，右栏起点 = --set-ctrl-start。 */
 /* v0.17.3：「转换积压 .ncm」按钮与角标已删除（pendingNcm 链路取消）。 */
 #settings-modal .plugin-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 #settings-modal .plugin-item {
-  border: 1px solid var(--divider); border-radius: 8px; padding: 10px 12px;
+  border: 1px solid var(--divider); border-radius: 8px; padding: 10px 0;
   background: var(--surface-2);
+  display: grid; grid-template-columns: var(--set-label-col) minmax(0, 1fr);
+  column-gap: var(--set-col-gap); row-gap: 2px; align-items: start;
 }
+#settings-modal .plugin-item-main { min-width: 0; }
+#settings-modal .plugin-item-ctrl { grid-column: 2; justify-self: start; align-self: center; }
+#settings-modal .plugin-item-ctrl .seg { width: var(--set-action-col); max-width: 100%; flex-wrap: nowrap; white-space: nowrap; }
+#settings-modal .plugin-item-ctrl .seg-btn { flex: 1 1 0; min-width: 0; text-align: center; padding-left: 6px; padding-right: 6px; }
+#settings-modal .plugin-item-ctrl .md-btn { width: var(--set-action-col); max-width: 100%; height: var(--btn-h-md); margin: 0; padding: 0 10px; }
+#settings-modal .plugin-wip-seg .seg-btn:disabled { opacity: .45; cursor: not-allowed; }
+#settings-modal .plugin-wip-seg .seg-btn:disabled:hover { background: transparent; color: var(--text-soft); }
 #settings-modal .plugin-item-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #settings-modal .plugin-name { font-size: 14px; font-weight: 600; color: var(--text); }
 #settings-modal .plugin-badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
@@ -2514,9 +2515,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .plugin-empty { padding: 16px; text-align: center; color: var(--text-soft); font-size: 12px; }
 @media (max-width: 1000px) {
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block { grid-template-columns: minmax(0, 1fr); }
-  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions {
-    flex-direction: row; align-items: center; justify-content: flex-end; margin-top: 10px;
-  }
+  #settings-modal .plugin-item { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  #settings-modal .plugin-item-ctrl { grid-column: 1; justify-self: end; }
 }
 
 /* ---------- v0.12.7 曲源总览 / 进度控制 / rail 曲源页（只追加，不改既有规则） ---------- */
@@ -2760,11 +2760,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   }
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-head h4{grid-column:1;grid-row:1;margin:0}
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-global-actions{grid-column:2;grid-row:1;justify-self:start;justify-content:flex-start;margin:0}
-  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main{grid-column:1;grid-row:2}
-  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions{grid-column:2;grid-row:2;justify-self:start;align-self:center;width:auto;margin-top:0;
-    flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap}
-  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg{width:var(--set-action-col);max-width:100%;flex:0 1 auto}
-  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg-btn{flex:1 1 0;min-width:0}
+  #settings-modal .settings-pane[data-pane="plugins"] .plugin-block-main{grid-column:1/-1;grid-row:2}
   #settings-modal .src-pane .src-block,
   #settings-modal .src-pane #src-overview-block,
   #settings-modal .src-pane #src-info-block{
@@ -2815,8 +2811,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-mode-wrap > .src-label{margin:0; white-space:nowrap}
 #settings-modal .src-pane .src-state-wrap .seg,
 #settings-modal .src-pane .src-mode-wrap .seg{justify-self:start; max-width:100%}
-#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg{width:auto; min-width:var(--set-action-col); max-width:100%}
-#settings-modal .settings-pane[data-pane="plugins"] .plugin-block-actions .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}
+#settings-modal .plugin-item-ctrl .seg{width:auto; min-width:var(--set-action-col); max-width:100%}
+#settings-modal .plugin-item-ctrl .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}
 
 /* ============================================================
    v1.2.0 b 级：迷你播放器（精简界面）

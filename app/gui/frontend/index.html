@@ -37,14 +37,10 @@
       ? (local && local.skinBlur) : src.skin_blur);
     if (!isFinite(blur) || blur < 0 || blur > 40) blur = 18;
     root.style.setProperty('--skin-blur', Math.round(blur) + 'px');
-    // v0.20.8：主题风格 + 背景通透度（40% 安全下限，防闪烁链路与 core.js 同源）。
+    // v1.2.8：取消可调背景不透明度，--bg-alpha 由主题风格固定（回声/薄暮 100%，泛音 60%）。
     var visual = ['solid', 'liquid', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : (src.visual_theme === 'glass' ? 'liquid' : 'scifi');
     root.setAttribute('data-visual-theme', visual);
-    var alpha = Number(src.bg_alpha === undefined || src.bg_alpha === null
-      ? (local && local.bgAlpha) : src.bg_alpha);
-    if (!isFinite(alpha) || alpha < 40) alpha = 40;
-    if (alpha > 100) alpha = 100;
-    root.style.setProperty('--bg-alpha', Math.round(alpha) + '%');
+    root.style.setProperty('--bg-alpha', visual === 'liquid' ? '60%' : '100%');
 
     // v0.13.0：主题色（配置注入用下划线键名；皮肤激活时 skin_accent 优先于手动 accent）。
     // 与 core.js::applyAppearance() 共用 radix.js，把色值映射到最近的 Radix 色阶并成套预设，
@@ -73,7 +69,6 @@
           lyricsOpacity: Math.round(pct),
           skinBlur: Math.round(blur),
           visualTheme: visual,
-          bgAlpha: Math.round(alpha),
           skin: {
             enabled: enabled,
             type: type || null,
@@ -668,18 +663,6 @@
             <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false" title="桌面模糊，玻璃光泽">泛音</button>
           </div>
         </div>
-        <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
-        <div class="appearance-block" id="ap-bg-alpha-block">
-          <div class="ap-label">窗口背景不透明度</div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint" title="40% 为可读性下限">仅回声主题可调</div>
-          <div class="seg" id="ap-bg-alpha-seg" aria-label="窗口背景不透明度">
-            <span class="seg-indicator" aria-hidden="true"></span>
-            <button type="button" class="seg-btn" data-alpha="100">100%</button>
-            <button type="button" class="seg-btn" data-alpha="80">80%</button>
-            <button type="button" class="seg-btn" data-alpha="60">60%</button>
-            <button type="button" class="seg-btn" data-alpha="40">40%</button>
-          </div>
-        </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
           <div class="ap-label">配色</div>
@@ -1001,15 +984,15 @@
                 </div>
               </div>
               <div class="plugin-block-main">
-                <div id="plugin-list" class="plugin-list"></div>
-              </div>
-              <!-- v0.22.3：单项操作改三态分段（与主题风格同款 .seg）；启用/停用为持久态，删除为动作段。 -->
-              <div class="plugin-block-actions">
-                <div class="seg" id="plugin-state-seg" role="group" aria-label="插件状态与操作" hidden>
-                  <span class="seg-indicator" aria-hidden="true"></span>
-                  <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false">启用</button>
-                  <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false">停用</button>
-                  <button class="seg-btn" type="button" data-plugin-act="remove" aria-pressed="false">删除</button>
+                <div id="plugin-list" class="plugin-list">
+                  <!-- v0.22.3：ncm 单项三态分段（启用/停用持久态，删除为动作段）。
+                       渲染时由 core.js 移入 ncm 行右栏；其余插件行右栏为开发中禁用段。 -->
+                  <div class="seg" id="plugin-state-seg" role="group" aria-label="插件状态与操作" hidden>
+                    <span class="seg-indicator" aria-hidden="true"></span>
+                    <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false">启用</button>
+                    <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false">停用</button>
+                    <button class="seg-btn" type="button" data-plugin-act="remove" aria-pressed="false">删除</button>
+                  </div>
                 </div>
               </div>
             </div>

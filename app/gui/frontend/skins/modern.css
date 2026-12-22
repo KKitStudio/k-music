@@ -985,6 +985,7 @@ html[data-theme="dark"].skin-modern #settings-modal .seg-indicator{background:va
 html.skin-modern #settings-modal .swatch{width:26px;height:26px;border:none;box-shadow:none}
 html.skin-modern #settings-modal .swatch.active{transform:none;box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--primary)}
 html.skin-modern #settings-modal .swatch.active::after{content:none}
+html.skin-modern #settings-modal .swatch svg{display:none}
 html.skin-modern #settings-modal input[type="checkbox"]{-webkit-appearance:none;appearance:none;flex:none;width:17px;height:17px;margin:0;
   border:0.5px solid var(--divider-strong);border-radius:6px;background:var(--surface) center/11px 11px no-repeat;cursor:pointer}
 html.skin-modern #settings-modal input[type="checkbox"]:hover{border-color:var(--primary)}

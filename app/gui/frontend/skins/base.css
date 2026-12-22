@@ -1359,6 +1359,7 @@ input[type="radio"], input[type="checkbox"] {
 /* ---------- 「关于」分区 ---------- */
 .about-list { margin: 0; display: flex; flex-direction: column; }
 .about-row { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; font-size: 13px; }
+.about-row[hidden] { display: none; }
 .about-row dt { flex: none; width: 92px; color: var(--text-soft); }
 .about-row dd { margin: 0; flex: 1 1 auto; min-width: 0; color: var(--text); word-break: break-word; }
 .about-row dd a { color: var(--primary); text-decoration: none; }
@@ -1541,13 +1542,13 @@ input[type="radio"], input[type="checkbox"] {
 .swatch {
   width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; cursor: pointer;
   box-shadow: var(--shadow-sm); transition: transform .12s, border-color .12s; position: relative;
+  display: flex; align-items: center; justify-content: center;
 }
 .swatch:hover { transform: scale(1.12); }
 .swatch.active { border-color: var(--primary); transform: scale(1.12); }
-.swatch.active::after {
-  content: "✓"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: 14px; text-shadow: 0 1px 2px rgba(0,0,0,.4);
-}
+/* v1.2.14：勾选改内联 SVG；线稿图标需显式给白色（填充型图标不吃 currentColor 继承）。 */
+.swatch svg { display: none; width: 16px; height: 16px; stroke: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,.4)); }
+.swatch.active svg { display: block; }
 .custom-color { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-soft); cursor: pointer; margin-left: 4px; }
 .custom-color input[type="color"] {
   width: 30px; height: 30px; border: none; border-radius: 50%; padding: 0; background: none; cursor: pointer;
@@ -1677,11 +1678,16 @@ html.has-accent {
   cursor: pointer; list-style: none;
 }
 .hint-detail > summary::-webkit-details-marker { display: none; }
-.hint-detail > summary::before {
+/* v1.2.14：折叠箭头改内联 SVG；#cfg-detail-toggle 按既有决定保留原字符，不在此收口。 */
+.hint-detail#cfg-detail-toggle > summary::before {
   content: "▸"; display: inline-block; margin-right: 6px;
   transition: transform 150ms ease-out;
 }
-.hint-detail[open] > summary::before { transform: rotate(90deg); }
+.hint-detail#cfg-detail-toggle[open] > summary::before { transform: rotate(90deg); }
+.hint-detail:not(#cfg-detail-toggle) > summary::before { content: none; }
+.hint-detail .hint-caret { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px;
+  transition: transform 150ms ease-out; }
+.hint-detail[open] > summary .hint-caret { transform: rotate(90deg); }
 .hint-detail > .modal-hint { margin: 0; padding: 0 12px 10px; }
 
 /* 只读值：纯文字展示，不加编辑框式边框/底色；用常规字号与正文色区别于灰色说明文字 */
@@ -2105,9 +2111,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* v0.21.33：更新页并入关于——net-toggle/field/check 系列样式删除；
    eq-switches/preset-row 旧布局类随 EQ 两列化删除（浮窗 eq-quick-left 行内保留 .eq-current 截断）。 */
 /* 关于页更新行：红字提示 + 下载按钮（有更新才可见）。 */
-.update-note { color: #ef4444; font-size: 12px; font-weight: 600; margin: 8px 0 0; }
-.about-update-download { display: inline-flex; align-items: center; justify-content: center; margin-top: 10px; text-decoration: none; }
-.settings-section[hidden], .update-note[hidden], .about-update-download[hidden] { display: none; }
+/* v1.2.14：提示与按钮收进 .about-row 右栏，行内 padding 已给出间距，去掉原通栏 margin。 */
+.update-note { color: #ef4444; font-size: 12px; font-weight: 600; margin: 0; }
+.about-update-download { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.settings-section[hidden], .about-row[hidden], .update-note[hidden], .about-update-download[hidden] { display: none; }
 /* v0.21.33：版本号可点击=手动检查更新（悬浮提示走 title）。
    v0.21.35：常态主色无下划线（颜色已足够暗示可点），hover 才加下划线。 */
 .about-version-btn {
@@ -2876,3 +2883,26 @@ html.mini-player .player-extras #btn-fav .fav-svg { width: 13px; height: 13px; }
 @media (prefers-reduced-motion: reduce) {
   html.mini-player .now-playing.is-marquee .np-title { animation-iteration-count: 1 !important; }
 }
+
+/* ============================================================
+   v1.2.14 图标 SVG 化：全库字符图标改内联 SVG，统一尺寸与 currentColor。
+   原字符（⏮/⏭/▶/⏸/🔊/🗑/♫ 等）在部分 Windows / WebView2 字体回退到 emoji 字体，
+   会渲染成蓝底彩色图形；线稿与填充两类都随主题着色，深浅色皮肤自动跟随。
+   ============================================================ */
+.hint-close svg, .pp-close svg, .imp-close svg { width: 14px; height: 14px; }
+.update-bar-mark svg { width: 12px; height: 12px; }
+.pane-handle svg { width: 12px; height: 12px; }
+.pane-mini-icon svg { width: 20px; height: 20px; }
+.group-view-seg button svg { width: 14px; height: 14px; }
+.np-fallback svg { width: 20px; height: 20px; }
+.nv-fallback svg, .gcard-fallback svg { width: 42px; height: 42px; }
+.player .cbtns #btn-prev svg,
+.player .cbtns #btn-play svg,
+.player .cbtns #btn-next svg,
+.player .cbtns #btn-queue svg,
+.player-extras #btn-mute svg { width: 16px; height: 16px; }
+.dup-preview-btn svg, .save-flash svg, .src-state-icon svg,
+.unavailable-mark svg, .ctx-item .ctx-icon svg, .col-config-list .col-drag svg { width: 14px; height: 14px; }
+.dup-preview-btn, .save-flash, .ctx-item .ctx-icon { display: inline-flex; align-items: center; gap: 4px; }
+.ctx-item .ctx-icon { justify-content: center; }
+html.mini-player .player .cbtns svg { width: 14px; height: 14px; }

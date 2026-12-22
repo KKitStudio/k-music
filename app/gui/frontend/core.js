@@ -5,6 +5,55 @@
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 
+// v1.2.14：图标一律内联 SVG + currentColor。字符图标（⏮/⏭/▶/⏸/🔊/🗑 等）在部分
+// Windows / WebView2 上会回退到 emoji 字体，渲染成蓝底彩色图形，与线稿风格冲突。
+const SVG_O = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+const SVG_F = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true">';
+const ICON = {
+  play: SVG_F + '<path d="M8 5.5v13l11-6.5z"/></svg>',
+  pause: SVG_F + '<rect x="7" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+  // v1.2.14：标准媒体符号 = 竖条（填充矩形，不能用无 stroke 的线段）+ 双三角。
+  prev: SVG_F + '<rect x="3" y="5" width="2.2" height="14" rx="1"/><path d="M7 12 14 5v14z"/><path d="M14 12 21 5v14z"/></svg>',
+  next: SVG_F + '<path d="M3 5l7 7-7 7z"/><path d="M10 5l7 7-7 7z"/><rect x="18.8" y="5" width="2.2" height="14" rx="1"/></svg>',
+  volume: SVG_O + '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5.5a9 9 0 0 1 0 13"/></svg>',
+  muted: SVG_O + '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m17 9 5 6M22 9l-5 6"/></svg>',
+  music: SVG_O + '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
+  menu: SVG_O + '<path d="M4 6h16M4 12h16M4 18h16"/></svg>',
+  grid: SVG_O + '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+  chevronLeft: SVG_O + '<path d="m14 6-6 6 6 6"/></svg>',
+  chevronRight: SVG_O + '<path d="m10 6 6 6-6 6"/></svg>',
+  chevronUp: SVG_O + '<path d="m6 14 6-6 6 6"/></svg>',
+  close: SVG_O + '<path d="M5 5l14 14M19 5 5 19"/></svg>',
+  minus: SVG_O + '<path d="M5 12h14"/></svg>',
+  plus: SVG_O + '<path d="M12 5v14M5 12h14"/></svg>',
+  minusCircle: SVG_O + '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>',
+  folder: SVG_O + '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 9h18l-2 9H5z"/></svg>',
+  copy: SVG_O + '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
+  refresh: SVG_O + '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+  trash: SVG_O + '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg>',
+  grip: SVG_F + '<circle cx="9" cy="5" r="1.3"/><circle cx="15" cy="5" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="19" r="1.3"/><circle cx="15" cy="19" r="1.3"/></svg>',
+  check: SVG_O + '<path d="m4 12 5 5L20 6"/></svg>',
+  warning: SVG_O + '<path d="M12 3 2 20h20L12 3z"/><path d="M12 9v5M12 17h.01"/></svg>',
+  dash: SVG_O + '<path d="M6 12h12"/></svg>',
+};
+function setPlayIcon(paused) {
+  const b = $('btn-play');
+  if (!b) return;
+  b.innerHTML = paused ? ICON.pause : ICON.play;
+  b.dataset.icon = paused ? 'pause' : 'play';
+  const label = paused ? '暂停' : '播放';
+  b.title = label; b.setAttribute('aria-label', label);
+}
+function setMuteIcon(muted) {
+  const b = $('btn-mute');
+  if (!b) return;
+  b.innerHTML = muted ? ICON.muted : ICON.volume;
+  b.dataset.icon = muted ? 'muted' : 'volume';
+}
+function setPreviewIcon(btn, playing) {
+  if (btn) btn.innerHTML = (playing ? ICON.pause : ICON.play) + '<span>' + (playing ? '停止试听' : '试听') + '</span>';
+}
+
 // 交互增强 b 级：托盘菜单 / 媒体键的顶层命令入口（必须定义在 boot 之外，供 Rust 侧 window.eval 调用）。
 // 白名单：toggle-play / prev / next / toggle-mute / show-settings；其余命令被忽略。
 window.kqkCommand = function (cmd) {
@@ -12,8 +61,8 @@ window.kqkCommand = function (cmd) {
     case 'toggle-play':
       // v1.0.0：play 入链（捕获代次+src）；pause 不入链、同步生效并作废旧 play。
       if (!audio.src) { if (state.playback.queue.length) playCurrent(); else playFromSelectionOrFirst(); }
-      else if (audio.paused) { enqueuePlay(); $('btn-play').textContent = '⏸'; }
-      else { cancelPendingPlay(); $('btn-play').textContent = '▶'; }
+      else if (audio.paused) { enqueuePlay(); setPlayIcon(true); }
+      else { cancelPendingPlay(); setPlayIcon(false); }
       break;
     case 'prev': stepQueue(-1, false); break;
     case 'next': stepQueue(1, false); break;
@@ -214,7 +263,7 @@ const ICON_EXPORT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const ICON_DELETE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 const PLAY_MARK_HTML = `<span class="play-mark" title="正在播放" aria-label="正在播放">${PLAY_MARK_SVG}</span>`;
 // v0.17.7：文件不可访问标记（与正在播放 ♪ 同一位置、互斥；失效优先覆盖 ♪）。
-const UNAVAILABLE_MARK_HTML = `<span class="unavailable-mark" title="文件不可访问（双击尝试恢复）" aria-label="文件不可访问">⚠</span>`;
+const UNAVAILABLE_MARK_HTML = `<span class="unavailable-mark" title="文件不可访问（双击尝试恢复）" aria-label="文件不可访问">${ICON.warning}</span>`;
 // 当前播放曲目 id（queue 为空 / index 越界时为 null）。兼容 number / string。
 function currentPlayingId() {
   const pb = state.playback;
@@ -575,25 +624,6 @@ function showProgressPanel(title, kind) {
   if (fill) fill.style.width = '0%';
 }
 
-// 空积压 / 无任务：显示单行提示，隐藏留白进度条与日志，随后由 scheduleAutoHideProgressPanel 自动消失。
-function showProgressEmpty(line) {
-  const panel = $('progress-panel');
-  if (!panel) return;
-  progressState.emptyMode = true;
-  $('pp-title').textContent = state.progressTitle || '处理完成';
-  const bar = panel.querySelector('.pp-bar');
-  if (bar) { bar.hidden = true; bar.classList.remove('indeterminate'); }
-  const table = $('pp-table');
-  if (table) table.hidden = true;
-  const log = $('pp-log');
-  if (log) { log.hidden = true; log.innerHTML = ''; }
-  const spin = panel.querySelector('.pp-spinner');
-  if (spin) spin.hidden = true;
-  $('pp-count').textContent = '';
-  const sum = $('pp-summary');
-  if (sum) { sum.hidden = false; sum.textContent = line; }
-}
-
 // v0.24.2：完成态两段式延时消失。
 // - 基础延时 AUTO_HIDE_BASE_MS：任务完成后先给足查看时间（旧值 2.5s 太短）；
 // - 大延时 AUTO_HIDE_IDLE_MS：用户查看/操作过面板后，离开再给一段更长时间；
@@ -742,7 +772,9 @@ function renderProgress(p) {
   // 仅「面板收起」时才跳过面板 DOM，仅更新胶囊。
   if (!progressState.visible) {
     // v0.14.5：用户点「×」彻底关闭后，后台轮询更新也不再弹胶囊。
-    if (!progressState.dismissed) renderProgressPill(p);
+    // v1.2.14：已收口后残留的在途轮询帧同样不得弹回胶囊——否则自动消失定时器收口
+    // （finishProgressPanel）后胶囊会永久留在屏幕上（启动自动更新 pill 路径最常见）。
+    if (!progressState.dismissed && !progressState.finished) renderProgressPill(p);
     return;
   }
   // 空积压单行模式：残留轮询帧不要覆盖「无积压」提示。
@@ -985,6 +1017,10 @@ function dismissProgressPanel() {
 /** 完成态收口（v0.14.5）：渲染最终帧、标题「已完成」、按钮禁用、停 spinner、胶囊 done，
  *  并安排约 2.5s 后自动消失。幂等：重复调用不再叠加定时器。 */
 function settleProgressDone() {
+  // v1.2.14：完成即停轮询。启动自动更新走 ui_mode='pill'，没有可 await 的导入请求，
+  // 旧逻辑收口后仍每 400ms 轮询：重复收口不断刷新 finishedAt 令 60s 上限永不触发，
+  // 且定时器收口后的在途帧会把胶囊重新弹回。手动任务在此重复停一次无副作用。
+  stopProgressPolling();
   progressState.finished = true;
   // v0.24.11：每次收口（含串行多曲源的重复收口）都刷新完成时刻，作为 viewing 顺延的最大存活基准。
   progressState.finishedAt = Date.now();
@@ -3878,7 +3914,7 @@ function syncPlayerFav(id) {
 function setNowPlayingCover(id) {
   const cover = $('np-cover');
   if (!cover) return;
-  const fallback = '<span class="np-fallback" aria-hidden="true">♫</span>';
+  const fallback = '<span class="np-fallback" aria-hidden="true">' + ICON.music + '</span>';
   if (!Number(id)) { cover.innerHTML = fallback; return; }
   // fallback 常驻、被 img 盖住；/api/cover 返回 204/404 时只隐藏 img，不删节点。
   cover.innerHTML = '<img src="/api/cover/' + Number(id) + '" alt="" />' + fallback;
@@ -4085,7 +4121,7 @@ function stepQueue(delta, auto) {
     }
     if (pb.mode === 'sequential') {
       if (auto) {
-        $('btn-play').textContent = '▶';
+        setPlayIcon(false);
         setHint('播放结束');
       } else {
         setHint(delta > 0 ? '已是播放列表最后一首' : '已是播放列表第一首');
@@ -4180,7 +4216,7 @@ function clearQueue() {
   state.playback.mode = mode;
   setNowPlayingTitle('未在播放', null);
   loadLyrics(null);                    // v1.2.12：清空队列同步清歌词（抽屉 / 全屏层 / 播放栏滚动带 / 来源标签）
-  $('btn-play').textContent = '▶';
+  setPlayIcon(false);
   renderQueueUI();
   syncPlayingMark();
   api('/api/playstate', {
@@ -4451,24 +4487,24 @@ function ctxItem(icon, label, act, extra, danger) {
 }
 
 function renderTrackContextMenu(lists, view) {
-  let html = ctxItem('▶', '播放', 'play') + ctxItem('⏭', '下一首播放', 'enqueue');
+  let html = ctxItem(ICON.play, '播放', 'play') + ctxItem(ICON.next, '下一首播放', 'enqueue');
   html += '<div class="ctx-sep"></div><div class="ctx-group-title">添加到播放列表</div>';
   if (lists && lists.length) {
     lists.forEach((pl) => {
-      html += ctxItem('＋', pl.name || '未命名列表', 'add', `data-pl-id="${Number(pl.id)}"`);
+      html += ctxItem(ICON.plus, pl.name || '未命名列表', 'add', `data-pl-id="${Number(pl.id)}"`);
     });
   } else {
     html += '<div class="ctx-empty">暂无播放列表，可新建</div>';
   }
-  html += ctxItem('＋', '新建播放列表并加入', 'new');
+  html += ctxItem(ICON.plus, '新建播放列表并加入', 'new');
   if (view === 'playlists') {
-    html += '<div class="ctx-sep"></div>' + ctxItem('⊖', '从本播放列表移除', 'remove');
+    html += '<div class="ctx-sep"></div>' + ctxItem(ICON.minusCircle, '从本播放列表移除', 'remove');
   }
   html += '<div class="ctx-sep"></div>';
-  html += ctxItem('📂', '打开文件所在位置', 'reveal') + ctxItem('⧉', '复制歌曲信息', 'copy');
+  html += ctxItem(ICON.folder, '打开文件所在位置', 'reveal') + ctxItem(ICON.copy, '复制歌曲信息', 'copy');
   // v0.21.32：单曲重建特征（分析/套用解耦——套用开关关着也可重建，特征落盘备用）。
-  html += ctxItem('⟳', '重建歌曲特征', 'reanalyze-feature');
-  html += '<div class="ctx-sep"></div>' + ctxItem('🗑', '删除歌曲', 'delete', '', true);
+  html += ctxItem(ICON.refresh, '重建歌曲特征', 'reanalyze-feature');
+  html += '<div class="ctx-sep"></div>' + ctxItem(ICON.trash, '删除歌曲', 'delete', '', true);
   $('ctx-menu-items').innerHTML = html;
 }
 
@@ -4824,7 +4860,7 @@ function dropFromPlaybackQueue(id) {
     if (wasPlaying) playCurrent();
     else {
       cancelPendingPlay(); audio.removeAttribute('src');
-      $('btn-play').textContent = '▶';
+      setPlayIcon(false);
       renderQueueUI(); savePlaystate();
     }
   } else {
@@ -5080,7 +5116,7 @@ function syncNowViewMeta() {
   if (!m) {
     titleEl.textContent = '未在播放';
     if (metaEl) metaEl.textContent = '';
-    coverEl.innerHTML = '<span class="nv-fallback" aria-hidden="true">♫</span>';
+    coverEl.innerHTML = '<span class="nv-fallback" aria-hidden="true">' + ICON.music + '</span>';
     return;
   }
   const t = nowViewTrack(id);
@@ -5088,7 +5124,7 @@ function syncNowViewMeta() {
   if (metaEl) metaEl.textContent = [m.artist, t && t.album, t && t.format].filter(Boolean).join('，');
   // fallback 常驻、被 img 盖住；/api/cover 返回 204/404 时只隐藏 img、不删节点（同 #27）。
   coverEl.innerHTML = `<img src="/api/cover/${Number(id)}" alt="" />` +
-    '<span class="nv-fallback" aria-hidden="true">♫</span>';
+    '<span class="nv-fallback" aria-hidden="true">' + ICON.music + '</span>';
 }
 
 function openNowView() {
@@ -5138,10 +5174,10 @@ $('btn-play').addEventListener('click', () => {
   // v1.0.0：play 入链；pause 不入链——同步生效并作废旧 play，避免「点暂停却先响一声」。
   if (audio.paused) {
     enqueuePlay();
-    $('btn-play').textContent = '⏸';
+    setPlayIcon(true);
   } else {
     cancelPendingPlay();
-    $('btn-play').textContent = '▶';
+    setPlayIcon(false);
   }
 });
 audio.addEventListener('timeupdate', () => {
@@ -5224,13 +5260,13 @@ audio.addEventListener('error', async () => {
   if (!pb.queue.length) {
     setHint('曲目文件不可访问，已从播放队列移除');
     errorSkips = 0;
-    $('btn-play').textContent = '▶';
+    setPlayIcon(false);
     return;
   }
   if (errorSkips > pb.queue.length + 1) {
     setHint('播放列表中多首歌曲已失效，播放停止');
     errorSkips = 0;
-    $('btn-play').textContent = '▶';
+    setPlayIcon(false);
     return;
   }
   setHint('曲目文件不可访问，已从播放队列移除');
@@ -5238,7 +5274,7 @@ audio.addEventListener('error', async () => {
 });
 audio.addEventListener('playing', () => {
   errorSkips = 0;
-  $('btn-play').textContent = '⏸';
+  setPlayIcon(true);
   const id = currentPlayingId();
   if (id != null) loadLyrics(id);
 });
@@ -5247,13 +5283,13 @@ audio.addEventListener('playing', () => {
 // 根治「开启智能EQ后直接点播放一直沿用上一曲且 0 增益不动」。playCurrent 已同步查表，
 // applyEqForCurrentTrack 的 eqFeatureLookupId dedup 保证同曲不会双查表。
 audio.addEventListener('play', () => {
-  $('btn-play').textContent = '⏸';
+  setPlayIcon(true);
   if (!state.eq || !state.eq.auto_by_genre) return;
   const pb = state.playback;
   const id = pb && pb.queue ? pb.queue[pb.index] : undefined;
   if (id != null) applyEqForCurrentTrack(id);
 });
-audio.addEventListener('pause', () => { $('btn-play').textContent = '▶'; });
+audio.addEventListener('pause', () => { setPlayIcon(false); });
 // v0.21.10：底部空白事件监听已随 #seek 删除；顶部细线接管进度显示与跳转。
 // 按悬停位置时间找对应歌词行，与 syncLyrics() 同一口径（line.t <= t 取最后一行）。
 function lyricTextAt(t) {
@@ -5544,7 +5580,7 @@ function dupOptionHtml(g, choice, name, meta, previewUrl, checked) {
       `<span class="dup-option-name">${esc(name)}</span>` +
     `</span>` +
     dupAttrsHtml(Object.assign({}, meta, { origin })) +
-    `<button type="button" class="md-btn sm dup-preview-btn" data-preview-url="${esc(previewUrl)}">▶ 试听</button>` +
+    `<button type="button" class="md-btn sm dup-preview-btn" data-preview-url="${esc(previewUrl)}">${ICON.play}<span>试听</span></button>` +
   `</label>`;
 }
 
@@ -5595,22 +5631,22 @@ function previewDuplicate(url, btn) {
   const a = $('dup-preview-audio');
   if (!a) return;
   const seq = ++dupPreviewSeq;
-  if (dupPreviewBtn && dupPreviewBtn !== btn) dupPreviewBtn.textContent = '▶ 试听';
+  if (dupPreviewBtn && dupPreviewBtn !== btn) setPreviewIcon(dupPreviewBtn, false);
   if (!a.paused && a.dataset.url === url) {
     a.pause();
-    btn.textContent = '▶ 试听';
+    setPreviewIcon(btn, false);
     dupPreviewBtn = null;
     return;
   }
   a.dataset.url = url;
   a.src = url;
   dupPreviewBtn = btn;
-  btn.textContent = '⏸ 停止试听';
+  setPreviewIcon(btn, true);
   const played = a.play();
   if (played && typeof played.catch === 'function') {
     played.catch(() => {
       if (seq !== dupPreviewSeq || a.dataset.url !== url) return;
-      btn.textContent = '▶ 试听';
+      setPreviewIcon(btn, false);
       dupPreviewBtn = null;
     });
   }
@@ -5620,7 +5656,7 @@ function stopDuplicatePreview() {
   const a = $('dup-preview-audio');
   dupPreviewSeq += 1;
   if (a) { a.pause(); a.removeAttribute('src'); a.load(); delete a.dataset.url; }
-  if (dupPreviewBtn) dupPreviewBtn.textContent = '▶ 试听';
+  if (dupPreviewBtn) setPreviewIcon(dupPreviewBtn, false);
   dupPreviewBtn = null;
 }
 
@@ -5727,7 +5763,7 @@ bindDuplicateGroups($('dup-groups'));
 bindDuplicateGroups($('src-dup-groups'));
 $('dup-preview-audio').addEventListener('ended', () => {
   dupPreviewSeq += 1; // v1.0.0：作废旧试听的 abort catch，避免误复位新按钮。
-  if (dupPreviewBtn) dupPreviewBtn.textContent = '▶ 试听';
+  if (dupPreviewBtn) setPreviewIcon(dupPreviewBtn, false);
   dupPreviewBtn = null;
 });
 document.addEventListener('keydown', (e) => {
@@ -6307,7 +6343,7 @@ function renderGroupCards(listId, items, emptyText, selectedKey) {
     if (yr) metaParts.push(yr);
     if (count !== null) metaParts.push(`${count} 首`);
     li.innerHTML =
-      `<div class="gcard-art">${cover}<span class="gcard-fallback" aria-hidden="true">♫</span></div>` +
+      `<div class="gcard-art">${cover}<span class="gcard-fallback" aria-hidden="true">${ICON.music}</span></div>` +
       (name !== null ? `<span class="gcard-name">${esc(name)}</span>` : '') +
       (metaParts.length ? `<span class="gcard-count">${esc(metaParts.join('，'))}</span>` : '');
     if (selectedKey !== null && selectedKey !== undefined && it.name === selectedKey) {
@@ -6863,7 +6899,7 @@ function renderLibraryHistory(container, allowRemove) {
       rm.type = 'button';
       rm.className = 'library-history-remove';
       rm.title = '仅从列表移除，不删除曲库文件夹';
-      rm.textContent = '×';
+      rm.innerHTML = ICON.close;
       rm.addEventListener('click', (ev) => { ev.stopPropagation(); removeLibraryHistory(path); });
       item.appendChild(rm);
     }
@@ -7120,7 +7156,7 @@ function renderColConfig() {
     li.dataset.key = key;
     li.classList.toggle('is-hidden-col', !state.visible.has(key));
     li.innerHTML =
-      `<span class="col-drag" data-act="drag" title="拖动调整列顺序（键盘 Alt+↑/↓）" tabindex="0" role="button" aria-label="拖动调整「${esc(def.label)}」列顺序">⠿</span>` +
+      `<span class="col-drag" data-act="drag" title="拖动调整列顺序（键盘 Alt+↑/↓）" tabindex="0" role="button" aria-label="拖动调整「${esc(def.label)}」列顺序">${ICON.grip}</span>` +
       `<input class="col-vis" type="checkbox" ${state.visible.has(key) ? 'checked' : ''} data-act="vis" aria-label="显示「${esc(def.label)}」列" />` +
       `<span class="col-label">${esc(def.label)}</span>`;
     ul.appendChild(li);
@@ -7595,7 +7631,7 @@ function flashSaved(el, msg) {
     tag.className = 'save-flash';
     host.appendChild(tag);
   }
-  tag.textContent = msg || '✓ 已保存';
+  tag.innerHTML = ICON.check + '<span>' + esc(msg || '已保存') + '</span>';
   tag.classList.add('is-on');
   clearTimeout(tag._timer);
   tag._timer = setTimeout(() => tag.classList.remove('is-on'), 800);
@@ -7701,7 +7737,7 @@ function sourceCapsuleInfo(s) {
 }
 /** v1.0.8：列表状态用裸图标（不用圆底/状态点）；完整文案仍由 title / aria-label 承担。 */
 function sourceStateIcon(key) {
-  return key === 'error' ? '⚠' : key === 'disabled' ? '—' : '✓';
+  return key === 'error' ? ICON.warning : key === 'disabled' ? ICON.dash : ICON.check;
 }
 
 /** 曲源信息列表（v0.22.16）：内置「本地曲库」置首，全项带序号 + 状态胶囊。
@@ -7730,7 +7766,7 @@ function renderSourcesList() {
     btn.title = `${name}\n${path}\n${s.is_netease ? L.typeNetease : L.typeLocal}，`
       + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}`;
     const stateHtml = isDropSource(s.id) ? ''
-      : `<span class="src-state st-${esc(info.key)}" role="img" title="${esc(info.text)}" aria-label="${esc(info.text)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon(info.key)}</span></span>`;
+      : `<span class="src-state st-${esc(info.key)}" data-icon="${esc(info.key)}" role="img" title="${esc(info.text)}" aria-label="${esc(info.text)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon(info.key)}</span></span>`;
     btn.innerHTML = `<span class="src-row"><span class="src-no">${i + 2}.</span><strong>${esc(name)}</strong>`
       + stateHtml
       + '</span>';
@@ -7753,7 +7789,7 @@ function renderSourcesList() {
   builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
     + `${L.typeLibrary}，${L.builtinMeta}`;
   builtin.innerHTML = `<span class="src-row"><span class="src-no">1.</span><strong>${esc(L.localLibrary)}</strong>`
-    + `<span class="src-state st-enabled" role="img" title="${esc(L.stEnabled)}" aria-label="${esc(L.stEnabled)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon('enabled')}</span></span></span>`;
+    + `<span class="src-state st-enabled" data-icon="enabled" role="img" title="${esc(L.stEnabled)}" aria-label="${esc(L.stEnabled)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon('enabled')}</span></span></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = state.sourcesCurrentId === LOCAL_LIBRARY_ID ? '' : LOCAL_LIBRARY_ID;
     renderSourcesList();
@@ -9272,6 +9308,7 @@ function renderAppearanceUI() {
     ACCENT_PRESETS.forEach((p) => {
       const el = document.createElement('button');
       el.className = 'swatch'; el.type = 'button'; el.title = p.name;
+      el.innerHTML = ICON.check; // v1.2.14：勾选改内联 SVG，不再用伪元素字符 ✓。
       el.style.background = p.hex;
       el.dataset.hex = p.hex;
       el.addEventListener('click', () => {
@@ -9466,11 +9503,13 @@ function setPaneTip(el, text) {
 function updatePaneHandleArrows() {
   const sh = $('handle-sidebar');
   if (sh) {
-    sh.textContent = paneCollapsed('sidebar') ? '›' : '‹';
+    sh.innerHTML = paneCollapsed('sidebar') ? ICON.chevronRight : ICON.chevronLeft;
+    sh.dataset.dir = paneCollapsed('sidebar') ? 'right' : 'left';
     setPaneTip(sh, paneCollapsed('sidebar') ? '展开一级菜单' : '收起一级菜单');
   }
   document.querySelectorAll('.pane-handle.group-handle').forEach((b) => {
-    b.textContent = paneCollapsed('group') ? '›' : '‹';
+    b.innerHTML = paneCollapsed('group') ? ICON.chevronRight : ICON.chevronLeft;
+    b.dataset.dir = paneCollapsed('group') ? 'right' : 'left';
     setPaneTip(b, paneCollapsed('group') ? '展开二级列表' : '收起二级列表');
   });
 }
@@ -9567,7 +9606,7 @@ function applyVolume() {
   if (slider) slider.value = String(v);
   const btn = $('btn-mute');
   if (btn) {
-    btn.textContent = (state.muted || v === 0) ? '🔇' : '🔊';
+    setMuteIcon(state.muted || v === 0);
     btn.classList.toggle('is-active', !!state.muted);
   }
 }
@@ -9888,12 +9927,19 @@ function renderAboutUpdateUI(hasUpdate, gate) {
 
   const note = $('about-update-note');
   const dl = $('about-update-download');
+  // v1.2.14：左右两列的行本身也要隐藏，否则空行会留下标签列文字与分隔线。
+  const noteRow = $('about-update-note-row');
+  const dlRow = $('about-update-download-row');
   if (gate && hasUpdate) {
     if (note) { note.textContent = '发现新版本 ' + cache.latestVersion + '（当前 v' + (state.app_version || '—') + '）'; note.hidden = false; }
     if (dl) { dl.href = safeReleaseUrl(cache.htmlUrl); dl.hidden = false; }
+    if (noteRow) noteRow.hidden = false;
+    if (dlRow) dlRow.hidden = false;
   } else {
     if (note) note.hidden = true;
     if (dl) dl.hidden = true;
+    if (noteRow) noteRow.hidden = true;
+    if (dlRow) dlRow.hidden = true;
   }
 }
 

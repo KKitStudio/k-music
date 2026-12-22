@@ -177,13 +177,13 @@
 
   <div class="hint-wrap" id="hint-wrap" hidden>
     <div id="hint" class="hint-bar"></div>
-    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" title="关闭提示">×</button>
+    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" title="关闭提示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
   </div>
 
   <!-- FR-30：主界面非阻塞更新提示条。仅「下载链接」由用户自行点击，程序绝不下载 / 安装 / 写盘。
        「稍后」只在本次会话隐藏；重启后按缓存结果重现（A6）。无「跳过此版本」。 -->
   <div id="update-bar" class="update-bar" hidden role="status" aria-live="polite">
-    <span class="update-bar-mark" aria-hidden="true">↑</span>
+    <span class="update-bar-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></span>
     <span id="update-bar-text" class="update-bar-text"></span>
     <a id="update-bar-download" class="md-btn primary sm" target="_blank" rel="noopener noreferrer"
        href="https://github.com/KKitStudio/k-music/releases">前往下载</a>
@@ -200,9 +200,9 @@
       <button class="pp-btn pp-btn-danger" id="pp-stop" type="button" data-i18n="progress.stop"
               aria-label="停止导入，保留已入库">停止</button>
       <button class="pp-close pp-minimize" id="pp-minimize" type="button" title="最小化到浮动图标"
-              aria-label="最小化到浮动图标">−</button>
+              aria-label="最小化到浮动图标"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
       <button class="pp-close" id="pp-close" type="button" title="关闭进度面板"
-              aria-label="关闭进度面板">×</button>
+              aria-label="关闭进度面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
     </div>
     <div class="pp-bar"><div class="pp-bar-fill" id="pp-bar-fill"></div></div>
     <div class="pp-time" id="pp-time"></div>
@@ -250,7 +250,7 @@
       <!-- v1.1.2：搜索结果 Tab——默认 hidden，仅当有查询词时显示（顶栏输入即切入、清空回来源 tab）。
            纯文字（data-icon 为历史死属性不渲染）；固定末尾，显示/隐藏不影响上方 tab 与指示条。 -->
       <button class="tab-btn" id="tab-search" type="button" title="双击播放" hidden><span>搜索结果</span></button>
-      <button class="pane-handle" id="handle-sidebar" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单">‹</button>
+      <button class="pane-handle" id="handle-sidebar" data-dir="left" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
       <div class="pane-resizer" data-resize="sidebar" title="拖动调整一级菜单宽度"></div>
     </nav>
 
@@ -297,8 +297,8 @@
         <ul id="pl-list" class="pl-list">
           <li class="pl-empty">暂无播放列表</li>
         </ul>
-        <button class="pane-handle group-handle" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表">‹</button>
-        <div class="pane-mini-icon" aria-hidden="true">☰</div>
+        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+        <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></div>
         <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
@@ -321,15 +321,15 @@
           <span>专辑</span>
           <!-- #27：专辑集合的网格 / 列表视图切换（只改二级列表呈现，曲目表格与列宽不变） -->
           <div class="group-view-seg" id="al-view-seg" role="group" aria-label="专辑视图切换">
-            <button type="button" data-view="grid" aria-label="网格视图" aria-pressed="false" title="网格视图">▦</button>
-            <button type="button" class="on" data-view="list" aria-label="列表视图" aria-pressed="true" title="列表视图">☰</button>
+            <button type="button" data-view="grid" aria-label="网格视图" aria-pressed="false" title="网格视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
+            <button type="button" class="on" data-view="list" aria-label="列表视图" aria-pressed="true" title="列表视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           </div>
         </div>
         <ul id="al-list" class="pl-list">
           <li class="pl-empty">暂无专辑</li>
         </ul>
-        <button class="pane-handle group-handle" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表">‹</button>
-        <div class="pane-mini-icon" aria-hidden="true">◉</div>
+        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+        <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg></div>
         <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
@@ -351,8 +351,8 @@
         <ul id="ar-list" class="pl-list">
           <li class="pl-empty">暂无歌手</li>
         </ul>
-        <button class="pane-handle group-handle" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表">‹</button>
-        <div class="pane-mini-icon" aria-hidden="true">♫</div>
+        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+        <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
         <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
@@ -419,7 +419,7 @@
   <footer class="player">
     <div class="player-info">
       <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
-      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true">♫</span></div>
+      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></div>
       <!-- v1.1.10：首行 .np-title 供曲名跑马灯（口径不变），第二行 .np-lyric > .np-lyric-scroll 是歌词连续滚动带容器，句子节点由 core.js 按可视窗口动态挂入。收藏心形在右侧工具组。 -->
       <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"></span></span></div>
     </div>
@@ -432,10 +432,10 @@
           <svg class="mode-icon mode-loop-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><text x="12" y="16" font-size="10" font-family="sans-serif" text-anchor="middle" fill="currentColor" stroke="none">1</text></svg>
           <svg class="mode-icon mode-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="M18 2l4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="M18 14l4 4-4 4"/></svg>
         </button>
-        <button id="btn-prev" class="md-btn round sm" type="button" title="上一首" aria-label="上一首">⏮</button>
-        <button id="btn-play" class="md-btn round">▶</button>
-        <button id="btn-next" class="md-btn round sm" type="button" title="下一首" aria-label="下一首">⏭</button>
-        <button id="btn-queue" class="md-btn sm queue-btn" type="button" title="播放列表" aria-label="播放列表">☰</button>
+        <button id="btn-prev" class="md-btn round sm" type="button" title="上一首" aria-label="上一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><rect x="3" y="5" width="2.2" height="14" rx="1"/><path d="M7 12 14 5v14z"/><path d="M14 12 21 5v14z"/></svg></button>
+        <button id="btn-play" class="md-btn round" type="button" title="播放" aria-label="播放"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
+        <button id="btn-next" class="md-btn round sm" type="button" title="下一首" aria-label="下一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M3 5l7 7-7 7z"/><path d="M10 5l7 7-7 7z"/><rect x="18.8" y="5" width="2.2" height="14" rx="1"/></svg></button>
+        <button id="btn-queue" class="md-btn sm queue-btn" type="button" title="播放列表" aria-label="播放列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </div>
     </div>
     <div class="player-extras">
@@ -445,7 +445,7 @@
       <button id="btn-now-view" class="md-btn sm" type="button" title="全屏歌词" aria-label="全屏歌词"><svg viewBox="0 0 14 14"><path d="M5 2H2v3M9 2h3v3M5 12H2V9M9 12h3V9"/></svg></button>
       <button id="btn-lyrics" class="md-btn sm" type="button" title="显示歌词" aria-label="显示歌词"><span class="ch">词</span></button>
       <button id="btn-eq" class="md-btn sm" type="button" title="均衡器" aria-label="均衡器"><span class="ch">EQ</span></button>
-      <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" title="静音 / 恢复" aria-label="静音 / 恢复">🔊</button>
+      <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" title="静音 / 恢复" aria-label="静音 / 恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5.5a9 9 0 0 1 0 13"/></svg></button>
       <input id="volume" type="range" min="0" max="100" value="100" title="音量" aria-label="音量" />
     </div>
     <audio id="audio"></audio>
@@ -458,7 +458,7 @@
   <div class="now-view" id="now-view" hidden aria-label="正在播放">
     <div class="nv-left">
       <div class="nv-eyebrow">正在播放</div>
-      <div class="cover nv-cover" id="nv-cover"><span class="nv-fallback" aria-hidden="true">♫</span></div>
+      <div class="cover nv-cover" id="nv-cover"><span class="nv-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></div>
       <h2 class="nv-title" id="nv-title">未在播放</h2>
       <p class="nv-meta" id="nv-meta"></p>
     </div>
@@ -581,7 +581,7 @@
           <button id="wiz-ncm-install" class="md-btn primary" type="button">安装插件</button>
         </div>
         <details class="hint-detail">
-          <summary>版权提示</summary>
+          <summary><svg class="hint-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>版权提示</summary>
           <p class="modal-hint">处理加密音乐可能涉及版权问题。请仅处理已购买或获授权的音乐，勿用于传播。</p>
         </details>
       </div>
@@ -1016,10 +1016,11 @@
           <div class="about-row"><dt>开源许可证</dt><dd id="about-license">—</dd></div>
           <div class="about-row"><dt>技术栈</dt><dd id="about-tech">—</dd></div>
           <div class="about-row"><dt>检测到的最新版本</dt><dd id="about-update-latest">—</dd></div>
+          <!-- v1.2.14：更新提示与下载入口并入键值行两列模型；放在末行之前，保住 :last-child 去边框规则。 -->
+          <div class="about-row" id="about-update-note-row" hidden><dt>更新提示</dt><dd><p class="update-note" id="about-update-note" hidden></p></dd></div>
+          <div class="about-row" id="about-update-download-row" hidden><dt>下载</dt><dd><a class="md-btn about-update-download" id="about-update-download" href="#" target="_blank" rel="noopener" hidden>前往下载</a></dd></div>
           <div class="about-row"><dt>上次检查时间</dt><dd id="about-update-checked-at">—</dd></div>
         </dl>
-        <p class="update-note" id="about-update-note" hidden></p>
-        <a class="md-btn about-update-download" id="about-update-download" href="#" target="_blank" rel="noopener" hidden>前往下载</a>
       </div>
 
       <div class="settings-section" id="about-update-section">
@@ -1186,7 +1187,7 @@
           <h3>导入文件夹</h3>
           <p>把本地音乐加入曲库</p>
         </div>
-        <button class="imp-close" id="import-close" type="button" aria-label="关闭">×</button>
+        <button class="imp-close" id="import-close" type="button" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
       </div>
 
       <div class="imp-body">

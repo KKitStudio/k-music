@@ -1431,13 +1431,20 @@ function syncSelectionHighlight(view) {
   if (tr) tr.classList.add('selected');
 }
 
+// v1.2.16：曲库名称唯一回退口径——自定义名为空时用当前库目录末段兜底。
+// 顶栏 / 设置输入框 / 清空恢复 / 初始化向导共用，避免旧库缺 [library].name 时口径打架。
+function displayLibraryName() {
+  if (state.library_name) return state.library_name;
+  const parts = (state.library_dir || '').split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || '';
+}
+
 // 顶栏曲库名称：优先显示用户自定义名称；已配置但未命名时回退为「未命名曲库」。
 function updateLibraryName() {
   const el = $('library-name');
   if (!el) return;
   // v0.23.2：无自定义名时用库目录末段兜底，不再动不动就写「未命名曲库」。
-  const dirName = (state.library_dir || '').split(/[\\/]/).filter(Boolean).pop() || '';
-  const name = state.library_name || dirName;
+  const name = displayLibraryName();
   if (name) {
     el.textContent = name;
     el.title = (state.library_name ? '曲库名称：' : '曲库目录：') + name + '（点击 ✎ 切换曲库）';
@@ -6955,7 +6962,7 @@ $('library-name').addEventListener('click', () => openChangeLibrary());
     const saveName = async () => {
       if (nameSaving) return;
       const name = nameInput.value.trim();
-      if (!name) { nameInput.value = state.library_name || ''; setHint('请输入曲库名称'); return; }
+      if (!name) { nameInput.value = displayLibraryName(); setHint('请输入曲库名称'); return; }
       if (name === state.library_name) return;
       nameSaving = true;
       try {
@@ -6965,7 +6972,7 @@ $('library-name').addEventListener('click', () => openChangeLibrary());
           body: JSON.stringify({ name }),
         });
         if (!data || !data.ok) {
-          nameInput.value = state.library_name || '';
+          nameInput.value = displayLibraryName();
           setHint((data && data.error) || '保存失败');
           return;
         }
@@ -7106,7 +7113,8 @@ function openSettings() {
   activateSettingsTab('appearance');
   // v0.21.33：曲库位置行已删（当前库在最近曲库首条体现）。
   renderLibraryHistory($('set-library-history'), true);
-  $('set-name-input').value = state.library_name || '';
+  // v1.2.16：与顶栏同口径回退目录名，避免旧库空名时只露出 placeholder。
+  $('set-name-input').value = displayLibraryName();
   const schemeSel = $('set-scheme-select');
   if (schemeSel) schemeSel.value = state.file_scheme;
   renderColConfig();
@@ -8443,15 +8451,8 @@ function showInitWizard() {
   wizNeedNcm = false;
   state.wizSourceProbe = null;
   $('wiz-library-input').value = state.library_dir || '';
-  // 预填曲库名称：已有则沿用，否则用目录名。
-  if (state.library_name) {
-    $('wiz-name-input').value = state.library_name;
-  } else if (state.library_dir) {
-    const parts = state.library_dir.split(/[\\/]/);
-    $('wiz-name-input').value = parts[parts.length - 1] || '';
-  } else {
-    $('wiz-name-input').value = '';
-  }
+  // 预填曲库名称：与顶栏 / 设置输入框同口径（v1.2.16）。
+  $('wiz-name-input').value = displayLibraryName();
   $('wiz-netease-input').value = '';
   $('wiz-netease-status').textContent = '';
   setSourceMode('wiz', 'copy');

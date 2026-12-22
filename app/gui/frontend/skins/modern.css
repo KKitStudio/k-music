@@ -883,21 +883,27 @@ html.skin-modern #settings-modal .settings-pane{display:none}
 html.skin-modern #settings-modal .settings-pane.active{display:block}
 html.skin-modern #settings-modal .settings-pane + .settings-pane{margin-top:0;padding-top:0;border-top:none}
 
-/* 无卡分区：细线分隔。v0.21.31：section 间距收紧（22/20→16/14），删小字后不再叠出大空白。 */
+/* 无卡分区：细线分隔。v1.2.15：section 的 margin-bottom 归零，分区间距只由
+   + .settings-section 的 padding-top:12px + 0.5px 线提供，消除外边距与内边距双份叠加。 */
 html.skin-modern #settings-modal .settings-section,
-html.skin-modern #settings-modal .settings-section:first-of-type{background:transparent;border:none;border-radius:0;padding:0;margin:0 0 16px}
-html.skin-modern #settings-modal .settings-section + .settings-section{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:14px}
+html.skin-modern #settings-modal .settings-section:first-of-type{background:transparent;border:none;border-radius:0;padding:0;margin:0}
+html.skin-modern #settings-modal .settings-section + .settings-section{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:12px}
 html.skin-modern #settings-modal .settings-section:last-child{margin-bottom:0}
 /* v0.21.32：子页 h4 与界面页 .ap-label 同款——13px / 600 / 主文字色 / 无字距（原 12px 灰字 0.8px 字距）。 */
 html.skin-modern #settings-modal .settings-section h4{margin:0 0 10px;font-size:13px;font-weight:600;letter-spacing:0;color:var(--text)}
 html.skin-modern #settings-modal .modal-hint{margin:0 0 12px;max-width:72ch;font-size:12px;line-height:1.72;color:var(--text-soft)}
 html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block,
-html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block:last-child{padding:0;margin:0 0 20px;background:transparent;border:none}
+html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block:last-child{padding:0;margin:0;background:transparent;border:none}
+/* v1.2.15：曲源 / 曲库分区与全子页同口径——细线 + 12px 上内边距，不再叠 20px 空档。 */
+html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block + .settings-section.src-pane-block,
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .settings-section.lib-block + .settings-section.lib-block{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:12px}
 
 /* 行式控件。v0.21.31：默认单行模板（label|ctrl），无 hint 空轨道——修复 v0.21.30 删小字后
-   grid 第二行 "label hint" 空轨道 + row-gap 留出的大空行；有 subhint 的 block 用 :has 展开双行。 */
+   grid 第二行 "label hint" 空轨道 + row-gap 留出的大空行；有 subhint 的 block 用 :has 展开双行。
+   v1.2.15：归零 base.css 遗留的 margin-bottom:18px（此前仅其他子页归零，界面页漏掉导致
+   外边距 + 24px 内边距叠加），行内边距统一 10px 0，与播放/列表/关于/曲源页同口径。 */
 html.skin-modern #settings-modal .appearance-block{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
-  grid-template-areas:"label ctrl";column-gap:20px;align-items:start;padding:12px 0;
+  grid-template-areas:"label ctrl";column-gap:20px;align-items:start;padding:10px 0;margin-bottom:0;
   border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent)}
 html.skin-modern #settings-modal .appearance-block:has(> .ap-subhint){grid-template-areas:"label ctrl" "label hint";row-gap:6px}
 html.skin-modern #settings-modal .appearance-block:first-of-type{border-top:none;padding-top:0}
@@ -906,7 +912,9 @@ html.skin-modern #settings-modal .appearance-block > .ap-subhint{grid-area:hint;
 html.skin-modern #settings-modal .appearance-block > .seg,
 html.skin-modern #settings-modal .appearance-block > .accent-row{grid-area:ctrl;justify-self:start}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
-  grid-template-areas:"label ctrl";column-gap:20px;align-items:center;padding:0;margin:0 0 16px;border-top:none}
+  grid-template-areas:"label ctrl";column-gap:20px;align-items:center;padding:10px 0;margin:0;
+  border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent)}
+html.skin-modern #settings-modal #ap-tray-section .appearance-block:first-of-type{border-top:none;padding-top:0}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .ap-label{grid-area:label;margin:0;padding:0}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .seg{grid-area:ctrl;justify-self:start}
 html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
@@ -995,8 +1003,9 @@ html.skin-modern #settings-modal .settings-content::-webkit-scrollbar{width:8px}
 html.skin-modern #settings-modal .settings-content::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--text-soft) 26%,transparent);border-radius:99px;border:2px solid transparent;background-clip:padding-box}
 
 /* 去框：布局容器一律 0.5px 线、无底色、无阴影 */
-html.skin-modern #settings-modal .src-pane .src-workbench{border:0;background:transparent;box-shadow:none;border-radius:0;padding:0;margin:0 0 20px}
-html.skin-modern #settings-modal .src-pane #src-info-block{border-top:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);padding-top:16px;margin-top:16px}
+/* v1.2.15：曲源工作台与全子页分区口径一致——12px 单份间距，不再叠 16+16 / 20px 空档。 */
+html.skin-modern #settings-modal .src-pane .src-workbench{border:0;background:transparent;box-shadow:none;border-radius:0;padding:0;margin:0 0 12px}
+html.skin-modern #settings-modal .src-pane #src-info-block{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:12px;margin-top:0}
 html.skin-modern #settings-modal .scheme-options label{border:0;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
   border-radius:0;background:transparent;box-shadow:none;padding:10px 0;font-size:13px}
 html.skin-modern #settings-modal .scheme-options label:has(input:checked),
@@ -1009,6 +1018,11 @@ html.skin-modern #settings-modal .dup-group{border:0;border-bottom:0.5px solid c
   border-radius:0;background:transparent;padding:14px 0}
 html.skin-modern #settings-modal .dup-group:last-child{border-bottom:0}
 html.skin-modern #settings-modal .eq-bands{border:0;border-top:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+  border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);border-radius:0;background:transparent}
+/* v1.2.18：浮窗 EQ 滑块区与设置页同口径去框——透明底、0.5px 上下细线、无圆角；
+   此前浮窗仍走 base.css .eq-bands 的 --surface-2 卡片，与皮肤内其余容器不一致（举一反三同口径）。
+   base.css 的 0dB 虚线基准 ::before 不受影响，透明底上仍可见。 */
+html.skin-modern .eq-quick-body .eq-bands{border:0;border-top:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
   border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);border-radius:0;background:transparent}
 html.skin-modern #settings-modal .hint-detail{border:0;border-left:2px solid color-mix(in srgb,var(--primary) 55%,transparent);
   border-radius:0;background:transparent;padding-left:12px}
@@ -1069,6 +1083,9 @@ html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block:first-of-type,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block:first-of-type,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block:first-of-type{border-top:none;padding-top:0}
+/* v1.2.15：EQ 分区首行与「启动后自动播放」之间补细线 + 10px 上内边距，
+   否则首行豁免把两行压到 10px 净空，与同页其余 20px 行距不一致。 */
+html.skin-modern #settings-modal #eq-section .appearance-block:first-of-type{border-top:0.5px solid color-mix(in srgb,var(--divider) 55%,transparent);padding-top:10px}
 /* v0.22.2：「歌曲列表显示项」标签顶对齐——共享规则的 align-items:center 把标签钉在右侧 8 行列表中央、上下空档过大；只覆盖列表页首块，播放/关于页居中不变。标签补 10px 上内边距，与右侧首行内容齐平。 */
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block:first-of-type{align-items:start}
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block:first-of-type > .ap-label{padding-top:10px}

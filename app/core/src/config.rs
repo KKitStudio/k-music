@@ -2234,6 +2234,106 @@ fn record_recent_library(
     list
 }
 
+/// 曲库名称为空时的统一回退：取曲库目录末段，再兜底「我的曲库」。
+/// v1.2.16：启动加载 / init_library / 历史条目展示名共用此口径。
+pub fn fallback_library_name(library_dir: &Path) -> String {
+    library_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "我的曲库".to_string())
+}
+
+/// 配置字段回填作用域：app 级 / 曲库级，各自按自己的 `[meta]` 判定版本。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackfillScope {
+    App,
+    Library,
+}
+
+/// 按 `config_version` 递增的保留式字段回填条目。
+/// `since` = 该回填规则自本版本起生效；磁盘版本低于它（或无版本信息）时才检查。
+/// 表整体引入时所有规则统一用引入版本作 since，保证已盖章但尚未启动过的旧配置也能回填。
+/// 只补「键缺失 / 字符串为空」的字段，非空值一律保留；写入复用 `upsert_section`，
+/// 注释 / 未知键 / 键序原样不动。新增字段时只在表尾追加一条，不改既有条目。
+struct BackfillRule {
+    since: &'static str,
+    scope: BackfillScope,
+    section: &'static str,
+    field: &'static str,
+    default: fn(&Path) -> toml::Value,
+}
+
+fn toml_str(s: &str) -> toml::Value {
+    toml::Value::String(s.to_string())
+}
+
+fn toml_path(p: &Path) -> toml::Value {
+    toml_str(&p.to_string_lossy().to_string())
+}
+
+/// 配置字段回填表（按版本递增，app / 曲库共用一张表，靠 scope 分流）。
+const CONFIG_BACKFILL_RULES: &[BackfillRule] = &[
+    // 基础运行字段：旧配置缺失时按运行目录补（不覆盖用户已有值）。
+    BackfillRule { since: "1.2.17", scope: BackfillScope::App, section: "server", field: "host", default: |_| toml_str("127.0.0.1") },
+    BackfillRule { since: "1.2.17", scope: BackfillScope::App, section: "server", field: "port", default: |_| toml::Value::Integer(0) },
+    BackfillRule { since: "1.2.17", scope: BackfillScope::App, section: "logging", field: "level", default: |_| toml_str("info") },
+    BackfillRule { since: "1.2.17", scope: BackfillScope::Library, section: "library", field: "file_scheme", default: |_| toml_str("artist_album") },
+    BackfillRule { since: "1.2.17", scope: BackfillScope::Library, section: "paths", field: "download_root", default: |dir| toml_path(dir) },
+    BackfillRule { since: "1.2.17", scope: BackfillScope::Library, section: "paths", field: "app_data", default: |dir| toml_path(&dir.join(".mt")) },
+    BackfillRule { since: "1.2.17", scope: BackfillScope::Library, section: "paths", field: "convert_dir", default: |dir| toml_path(&dir.join(".mt").join("convert")) },
+    // v1.2.17：本表引入时一并回填旧库空名（含 v1.2.16 已盖章但尚未启动回填的配置）。
+    BackfillRule { since: "1.2.17", scope: BackfillScope::Library, section: "library", field: "name", default: |dir| toml_str(&fallback_library_name(dir)) },
+];
+
+/// 磁盘版本低于字段引入版本（或无版本信息）时才检查该条回填规则。
+fn backfill_needed(meta: &ConfigMeta, since: &str) -> bool {
+    meta.config_version.is_empty()
+        || crate::app::version_cmp(&meta.config_version, since) == std::cmp::Ordering::Less
+}
+
+fn backfill_value_missing(value: Option<&toml::Value>) -> bool {
+    match value {
+        None => true,
+        Some(toml::Value::String(s)) => s.trim().is_empty(),
+        Some(_) => false, // 数字 / 布尔 / 数组等只要存在就算用户已设置，不覆盖
+    }
+}
+
+/// 按回填表就地补齐配置中缺失 / 空值的字段，返回是否实际写入。
+/// 解析失败（冲突）不回填，交给调用方按既有冲突策略备份重建。
+pub fn backfill_config_file(
+    path: &Path,
+    scope: BackfillScope,
+    meta: &ConfigMeta,
+    ctx_dir: &Path,
+) -> Result<bool> {
+    let text = std::fs::read_to_string(path)?;
+    let parsed: toml::Value = match toml::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => return Ok(false),
+    };
+    let mut out = text.clone();
+    for rule in CONFIG_BACKFILL_RULES
+        .iter()
+        .filter(|r| r.scope == scope && backfill_needed(meta, r.since))
+    {
+        let current = parsed.get(rule.section).and_then(|s| s.get(rule.field));
+        if !backfill_value_missing(current) {
+            continue;
+        }
+        let mut table = toml::Table::new();
+        table.insert(rule.field.to_string(), (rule.default)(ctx_dir));
+        out = upsert_section(&out, rule.section, &[rule.field], &table);
+    }
+    if out == text {
+        return Ok(false); // 无变化 → 不触碰文件（连时间戳都不动）
+    }
+    std::fs::write(path, out)?;
+    Ok(true)
+}
+
 /// 历史条目的展示名：优先曲库配置里的名称，其次目录名。
 pub fn library_display_name(dir: &Path) -> String {
     if dir.as_os_str().is_empty() {
@@ -2246,10 +2346,7 @@ pub fn library_display_name(dir: &Path) -> String {
             return lib.library.name;
         }
     }
-    dir.file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("我的曲库")
-        .to_string()
+    fallback_library_name(dir)
 }
 
 /// 就地替换 app 配置中的 `[[recent_libraries]]` 段；其余段 / 注释 / 未知键原样保留。
@@ -2739,6 +2836,22 @@ pub fn load_startup() -> Result<LoadedConfig> {
     // ---- app 配置的版本信息落盘（保留式）----
     let cur_meta = ConfigMeta::current();
     let app_meta_on_disk = app.meta.clone();
+    // v1.2.16：按 config_version 回填缺失 / 空值字段（只补该补的，不覆盖用户值）。
+    if app_existed && !app_compat.is_conflict() {
+        match backfill_config_file(&app_path, BackfillScope::App, &app_meta_on_disk, &app_dir()) {
+            Ok(true) => {
+                // 回填只写缺失字段，内存里的迁移值（曲库路径等）保持不动，只同步表覆盖的段。
+                if let Ok(text) = std::fs::read_to_string(&app_path) {
+                    if let Ok(fresh) = toml::from_str::<AppSettings>(&text) {
+                        app.server = fresh.server;
+                        app.logging = fresh.logging;
+                    }
+                }
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!("[config] app 配置字段回填失败：{e}"),
+        }
+    }
     if !app_existed {
         // 首次生成：整份写出（含当前版本信息）。
         app.meta = cur_meta.clone();
@@ -2805,11 +2918,26 @@ pub fn load_startup() -> Result<LoadedConfig> {
             // 再把旧单值 [netease].library_dir 兜底迁移到**曲库配置**（不是 app 配置）。
             migrate_app_sources_to_library(&app_path, &mut lib, &lib_path);
             migrate_legacy_netease_source(&app, &mut lib, &lib_path);
+            // v1.2.16：按同一张回填表补齐曲库配置（含旧库缺 [library].name 的目录名回退）。
+            let lib_meta_on_disk = lib.meta.clone();
+            if lib_existed && !library_compat.is_conflict() {
+                match backfill_config_file(&lib_path, BackfillScope::Library, &lib_meta_on_disk, &dir) {
+                    Ok(true) => {
+                        if let Ok(text) = std::fs::read_to_string(&lib_path) {
+                            if let Ok(fresh) = toml::from_str::<LibrarySettings>(&text) {
+                                lib.library = fresh.library;
+                                lib.paths = fresh.paths;
+                            }
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => eprintln!("[config] 曲库配置字段回填失败：{e}"),
+                }
+            }
             let mut cfg = Config::merge(&app, &lib);
             cfg.last_library_dir = Some(dir.clone());
 
             // ---- 曲库配置的版本信息落盘（保留式，与 app 配置同一策略）----
-            let lib_meta_on_disk = lib.meta.clone();
             if !lib_existed {
                 cfg.save_library(&lib_path)?;
             } else {
@@ -2840,15 +2968,19 @@ pub fn load_startup() -> Result<LoadedConfig> {
                     }
                 }
             }
+            // 曲库 meta 已就地升级到当前版本，运行态展示同步为新值。
+            lib.meta = cur_meta.clone();
 
             Ok(LoadedConfig {
                 cfg,
                 app_path,
                 library_path: lib_path,
                 library_configured: true,
-                app_meta: app_meta_on_disk,
+                // 返回的 meta 是本次启动写盘后的版本（兼容判定仍按写盘前旧值），
+                // 避免设置页刚自动升级完仍显示上一版号。
+                app_meta: app.meta.clone(),
                 app_compat,
-                library_meta: lib_meta_on_disk,
+                library_meta: lib.meta.clone(),
                 library_compat,
             })
         }
@@ -2875,7 +3007,7 @@ pub fn load_startup() -> Result<LoadedConfig> {
                 app_path,
                 library_path: guest.join(".mt").join(LIBRARY_CONFIG_FILE),
                 library_configured: false,
-                app_meta: app_meta_on_disk,
+                app_meta: app.meta.clone(),
                 app_compat,
                 library_meta: cur_meta.clone(),
                 library_compat: ConfigCompat::Compatible,
@@ -2909,23 +3041,15 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
         }
         let trimmed = name.trim();
         fresh.library.name = if trimmed.is_empty() {
-            library_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("我的曲库")
-                .to_string()
+            fallback_library_name(library_dir)
         } else {
             trimmed.chars().take(120).collect()
         };
         fresh
     };
-    // 新建库必须可读；已有库即使名字为空也不覆盖用户自定义名。
+    // v1.2.16：空名一律回退目录名（含已有旧库），非空自定义名原样保留。
     if lib.library.name.trim().is_empty() {
-        lib.library.name = library_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("我的曲库")
-            .to_string();
+        lib.library.name = fallback_library_name(library_dir);
     }
     // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 跳过留源目录）。
     let detected = detect_ncm_tool().unwrap_or_else(PathBuf::new);
@@ -2986,11 +3110,7 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     }
     let trimmed = name.trim();
     cfg.library.name = if trimmed.is_empty() {
-        library_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("我的曲库")
-            .to_string()
+        fallback_library_name(library_dir)
     } else {
         trimmed.chars().take(120).collect()
     };
@@ -3141,6 +3261,51 @@ mod config_tests {
         let cfg: LibrarySettings = toml::from_str(toml).expect("旧配置应能正常解析");
         assert_eq!(cfg.library.name, "");
         assert_eq!(cfg.library.file_scheme, "artist_album");
+    }
+
+    #[test]
+    fn fallback_library_name_uses_dir_stem() {
+        assert_eq!(fallback_library_name(Path::new("/music/My Cool Library")), "My Cool Library");
+        assert_eq!(fallback_library_name(Path::new("")), "我的曲库");
+    }
+
+    #[test]
+    fn config_backfill_preserves_comments_and_respects_version() {
+        let dir = std::env::temp_dir().join(format!("kqk_libname_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let legacy_meta = ConfigMeta::default(); // 无 [meta] → 所有规则生效
+        let current_meta = ConfigMeta::current();
+        let fallback = fallback_library_name(&dir);
+        // 旧库配置：注释 + 未知键 + 缺 name / paths
+        std::fs::write(&path, "# 用户注释\n[library]\nfile_scheme = \"artist_album\"\ncustom_key = 1\n").unwrap();
+        assert!(backfill_config_file(&path, BackfillScope::Library, &legacy_meta, &dir).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# 用户注释"), "注释必须保留");
+        assert!(text.contains("custom_key = 1"), "未知键必须保留");
+        assert!(text.contains(&format!("name = \"{fallback}\"")), "缺失名称按目录名补写");
+        assert!(text.contains("download_root ="), "缺失路径补写");
+        assert_eq!(load_library_settings(&path).unwrap().library.name, fallback);
+        // 已是当前版本 → 全表跳过，连时间戳都不碰
+        let before = text.clone();
+        assert!(!backfill_config_file(&path, BackfillScope::Library, &current_meta, &dir).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        // 空名键：老版本回填；新版本因版本闸门不回填
+        std::fs::write(&path, "[library]\nname = \"\"\n").unwrap();
+        assert!(!backfill_config_file(&path, BackfillScope::Library, &current_meta, &dir).unwrap());
+        assert!(backfill_config_file(&path, BackfillScope::Library, &legacy_meta, &dir).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("name =").count(), 1, "不得重复写 name 键");
+        assert!(text.contains(&format!("name = \"{fallback}\"")));
+        // app 级：缺 host 补写，用户已有 port 不覆盖
+        let app_path = dir.join("kqk-app.toml");
+        std::fs::write(&app_path, "[server]\nport = 18765\n").unwrap();
+        assert!(backfill_config_file(&app_path, BackfillScope::App, &legacy_meta, &dir).unwrap());
+        let app_text = std::fs::read_to_string(&app_path).unwrap();
+        assert!(app_text.contains("host = \"127.0.0.1\""));
+        assert!(app_text.contains("port = 18765") && !app_text.contains("port = 0"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

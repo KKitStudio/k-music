@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* ============================================================
-   空谷 · K music 前端样式
+   空谷 · Kmusic 前端样式
    设计系统：浅色 / 暗色主题（data-theme） + 换肤玻璃拟态（body.skin-active）
    #37：--primary / --primary-dark 的出厂值见 :root / [data-theme=dark]；
    用户可选主题色或由皮肤背景自动提取主色，由 :root 行内覆盖（html.has-accent 同步染色）。

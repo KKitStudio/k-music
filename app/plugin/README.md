@@ -1,6 +1,6 @@
 # 插件目录（plugin）
 
-本目录用于存放 空谷 · K music 的**外部插件工具**。程序启动时会自动探测 `<exe目录>/plugin/`（发布后即 `dist/plugin/`）下的插件文件：
+本目录用于存放 空谷 · Kmusic 的**外部插件工具**。程序启动时会自动探测 `<exe目录>/plugin/`（发布后即 `dist/plugin/`）下的插件文件：
 
 - `ncmdump.exe` / `ncmdump` / `ncmpy.exe` —— NCM 转换器插件（把网易云 `.ncm` 加密文件还原为原始音频）
 

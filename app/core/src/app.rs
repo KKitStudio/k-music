@@ -9,7 +9,7 @@
 //! 因此升级只需改该处一处版本号即可全局同步。
 
 /// 产品名称（窗口标题 / 顶栏品牌 / 关于面板）。
-pub const APP_NAME: &str = "空谷 · K music";
+pub const APP_NAME: &str = "空谷 · Kmusic";
 /// 历史代号（2026-11-02 改名前为 musicMT；保留以便识别旧安装与旧文档）。
 pub const APP_LEGACY_NAME: &str = "musicMT";
 /// 版本号：取自 Cargo 包版本，与 `Cargo.toml` 的 `[workspace.package] version` 一致。
@@ -29,6 +29,7 @@ pub const MIN_COMPATIBLE_VERSION: &str = "0.2.0";
 /// 作者。
 pub const APP_AUTHOR: &str = "KKitStudio";
 /// 项目主页（GitHub 仓库）。
+/// 仓库 slug 有意沿用历史名 `k-music`，以保持更新检查与下载链接稳定（不随品牌改名）。
 pub const APP_HOMEPAGE: &str = "https://github.com/KKitStudio/k-music";
 /// 开源许可证（GPL-3.0 或更新版本）。
 pub const APP_LICENSE: &str = "GPL-3.0-or-later";
@@ -37,12 +38,12 @@ pub const APP_DESCRIPTION: &str = "本地曲库管理 + 桌面播放器";
 /// 技术栈摘要（关于面板展示用）。
 pub const APP_TECH: &str = "Rust · Tauri 2 · SQLite(rusqlite) · lofty · axum";
 
-/// 带版本号的窗口标题（例：`空谷 · K music v0.2.0`）。
+/// 带版本号的窗口标题（例：`空谷 · Kmusic v0.2.0`）。
 pub fn title() -> String {
     format!("{APP_NAME} v{APP_VERSION}")
 }
 
-/// 带版本号的应用标识（例：`空谷 · K music v0.2.0`），供 CLI / 日志等场景复用。
+/// 带版本号的应用标识（例：`空谷 · Kmusic v0.2.0`），供 CLI / 日志等场景复用。
 pub fn full_name() -> String {
     title()
 }

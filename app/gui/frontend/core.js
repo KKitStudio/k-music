@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 空谷 · K music 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
+// 空谷 · Kmusic 前端（原生 JS + Material 风样式）。所有接口走相对路径（WebView 与后端同源）。
 // 设计要点：网易云服务端登录/下载已移除（2026-10-29）；本地导入源仅「从本地网易云曲库更新」按钮。
 
 const $ = (id) => document.getElementById(id);
@@ -1415,7 +1415,7 @@ function updateLibraryName() {
 }
 
 // ---------- 关于（应用元信息） ----------
-// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「空谷 · K music vX.Y.Z」同源。
+// 数据源：后端 /api/about（编译期常量 mt_core::app），与原生窗口标题「空谷 · Kmusic vX.Y.Z」同源。
 async function loadAbout() {
   const { data } = await api('/api/about');
   if (data) state.about = data;
@@ -1428,7 +1428,7 @@ function renderAbout() {
   // 版本号：文档标题（窗口标题栏已显示版本号，顶栏不再重复徽标）。
   const ver = a && a.version ? a.version : '';
   if (ver) {
-    document.title = (a.name || '空谷 · K music') + ' v' + ver;
+    document.title = (a.name || '空谷 · Kmusic') + ' v' + ver;
   }
   if (!a) return;
   const set = (id, text) => {
@@ -5381,8 +5381,8 @@ function updateMediaSessionMetadata() {
   const meta = currentTrackMeta();
   navigator.mediaSession.metadata = new MediaMetadata({
     title: meta.title || '未在播放',
-    artist: meta.artist || 'K music',
-    album: 'K music',
+    artist: meta.artist || 'Kmusic',
+    album: 'Kmusic',
   });
 }
 function updateMediaSessionPlaybackState(s) {

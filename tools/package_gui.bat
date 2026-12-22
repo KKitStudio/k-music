@@ -1,13 +1,13 @@
 @echo off
 REM ============================================================================
-REM  K music (musicMT) one-click packaging script  (dist builder)
+REM  Kmusic (musicMT) one-click packaging script  (dist builder)
 REM
 REM  Usage: double-click this file, or run  tools\package_gui.bat
 REM
 REM  WHAT IT DOES
 REM    [1/3] cargo build --release -p mt-gui -p mt-cli (CLI kept as internal test harness, not shipped)
 REM    [1.5/3] prune stale cargo target artifacts older than 30 days (cargo sweep)
-REM    [2/3] copy target\release\mt-gui.exe -> dist\k_music.exe (GUI entry) + README + LICENSE
+REM    [2/3] copy target\release\mt-gui.exe -> dist\kmusic.exe (GUI entry) + README + LICENSE
 REM    [3/3] mirror app\gui\frontend -> dist\frontend via robocopy /MIR (incremental-build fallback)
 REM          create dist\plugin (empty + README); user-placed plugin tools are preserved
 REM
@@ -29,7 +29,7 @@ REM    These hold the user's test config (current library path, NCM tool path,
 REM    import source, UI preferences). dist\plugin\ (user-placed tool binaries)
 REM    is also preserved. They MUST survive every rebuild so the user does not
 REM    have to re-select the library or reinstall plugins each time.
-REM    This script overwrites k_music.exe / README.md, and removes
+REM    This script overwrites kmusic.exe / README.md, and removes
 REM    the obsolete dist\mt-gui.exe left by older builds. Runtime config stays.
 REM
 REM  *** WRITING RULES FOR THIS FILE (learned the hard way - do not remove) ***
@@ -68,12 +68,13 @@ if errorlevel 1 (
 
 echo [2/3] Copying exe / README into dist\ ...
 if not exist dist mkdir dist
-copy /Y target\release\mt-gui.exe dist\k_music.exe >nul
+copy /Y target\release\mt-gui.exe dist\kmusic.exe >nul
 if errorlevel 1 (
-  echo [ERR] Cannot update dist\k_music.exe - close K music and retry.
+  echo [ERR] Cannot update dist\kmusic.exe - close Kmusic and retry.
   exit /b 1
 )
 if exist dist\mt-gui.exe del /f /q dist\mt-gui.exe >nul 2>&1
+if exist dist\k_music.exe del /f /q dist\k_music.exe >nul 2>&1
 if exist dist\mt-cli.exe del /f /q dist\mt-cli.exe >nul 2>&1
 if exist tools\dist_readme.md copy /Y tools\dist_readme.md dist\README.md >nul
 if exist LICENSE copy /Y LICENSE dist\LICENSE >nul
@@ -99,7 +100,7 @@ if exist app\plugin\README.md copy /Y app\plugin\README.md dist\plugin\README.md
 echo Done.
 echo.
 echo  Publish folder: dist\
-echo     k_music.exe   GUI entry - double-click it, no CLI needed
+echo     kmusic.exe   GUI entry - double-click it, no CLI needed
 echo     frontend\     Frontend assets - synced explicitly by this script via robocopy
 echo     README.md    Full Chinese documentation
 echo.

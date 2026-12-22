@@ -3024,10 +3024,10 @@ fn set_hidden(path: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn set_hidden(_path: &Path) {}
 
-const README_TEXT: &str = r#"空谷 · K music 曲库数据目录
+const README_TEXT: &str = r#"空谷 · Kmusic 曲库数据目录
 =======================
 
-本目录（.mt）由 空谷 · K music 自动创建并维护，是该曲库的隐藏数据目录。
+本目录（.mt）由 空谷 · Kmusic 自动创建并维护，是该曲库的隐藏数据目录。
 
 存放内容：
 - config.toml   本曲库的配置文件（曲库名称、文件结构方案、目录布局）

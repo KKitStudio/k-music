@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 空谷 · K music 简体中文资源字典（当前唯一 locale：zh-CN）。
+// 空谷 · Kmusic 简体中文资源字典（当前唯一 locale：zh-CN）。
 // 语义 key 采用点分命名空间；值里的 {name} 是插值占位（中文无复数，英文需要复数规则时另行扩展）。
 // 当前唯一 locale：zh-CN；字典覆盖托盘、曲源、进度、拖入等已迁移模块的静态与动态文案。
 // 未迁移界面保留中文原文兜底；新增文案一律走 t() / data-i18n，并同步 check_i18n.py 的引用对齐校验。

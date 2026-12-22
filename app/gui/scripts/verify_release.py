@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K music 交付验证：一条命令跑完全套检查，输出 ASCII 汇总表 + 退出码。
+"""Kmusic 交付验证：一条命令跑完全套检查，输出 ASCII 汇总表 + 退出码。
 
 用法（项目根目录）：
     python app/gui/scripts/verify_release.py            # 全套（含 package_gui.bat 重建）
@@ -193,7 +193,7 @@ def check_md5():
             if target.exists():
                 pairs.append((f, target, str(rel).replace("\\", "/")))
     pairs += [
-        (ROOT / "target/release/mt-gui.exe", ROOT / "dist/k_music.exe", "mt-gui.exe->k_music.exe"),
+        (ROOT / "target/release/mt-gui.exe", ROOT / "dist/kmusic.exe", "mt-gui.exe->kmusic.exe"),
         (ROOT / "tools/dist_readme.md", ROOT / "dist/README.md", "dist_readme.md->README.md"),
     ]
     bad = []
@@ -226,13 +226,13 @@ def check_assert_refs():
 
 
 def main():
-    ap = argparse.ArgumentParser(description="K music release verification")
+    ap = argparse.ArgumentParser(description="Kmusic release verification")
     ap.add_argument("--skip-build", action="store_true",
                     help="skip package_gui.bat (use when exe/frontend already built)")
     args = ap.parse_args()
 
     print("=" * 62)
-    print("K music release verification   (all checks local, no publish)")
+    print("Kmusic release verification   (all checks local, no publish)")
     print("=" * 62)
     # v0.18.7：先重建产物再校验版本，避免改号后首跑读到旧 target/release/mt-cli.exe 假 FAIL。
     check_build(args.skip_build)

@@ -928,13 +928,13 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 .player .cbtns #btn-queue:not(.is-active):hover {
   background: var(--chip-bg); color: var(--text);
 }
-/* v0.21.12：模式键激活 = 功能态（浅主色底 + 主色）；队列键激活 = 抽屉态，
-   改用下划线（与播放栏另三个浮层入口一致），不再用蓝底蓝字。 */
+/* v1.2.11：模式键激活 = 功能态（浅主色底 + 主色）；队列键激活 = 抽屉态，
+   改浅 chip 底 + 弱字色（与播放栏另三个浮层入口一致），不再用蓝底蓝字或下划线。 */
 .player .cbtns #btn-mode.is-active {
   background: var(--chip-bg); color: var(--primary);
 }
 .player .cbtns #btn-queue.is-active {
-  background: transparent; color: var(--text-soft);
+  background: var(--chip-bg); color: var(--text-soft);
 }
 /* v0.21.13：顶部 1px 细线即播放进度条，已播段用品牌渐变（左深右亮）；--play-progress 由 timeupdate 写入。 */
 .player::before {
@@ -980,25 +980,15 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 .player-extras { display: flex; align-items: center; gap: 6px; flex: none; }
 .player-extras .md-btn { background: transparent; color: var(--text-soft); box-shadow: none; }
 .player-extras .md-btn:hover { filter: none; box-shadow: none; background: var(--chip-bg); color: var(--text); }
-/* v0.21.12：抽屉态统一弱字色 + 1px 下划线；功能态（静音 / 自动 EQ）才用主色字。
-   下划线用伪元素而非 text-decoration（压字基线）/ box-shadow（违 UI_STYLE §10）。 */
-.player-extras .md-btn.is-active { background: transparent; color: var(--text-soft); }
+/* v1.2.11：抽屉态统一浅 chip 底 + 弱字色（去 v0.21.12 的 1px 下划线——图标下观感杂乱，
+   且下划线在主流设计里属导航 Tab 选中语义）；功能态（静音 / 自动 EQ）仍用主色字。 */
+.player-extras .md-btn.is-active { background: var(--chip-bg); color: var(--text-soft); }
 .player-extras #btn-mute.is-active { color: var(--primary); }
-#btn-lyrics.is-active, #btn-eq.is-active, #btn-now-view.is-active, #btn-queue.is-active {
-  position: relative;
-}
-/* v1.1.4：工具组收藏心形——md-btn 点击区 + fav-btn 图形；active 用填充红色，不套下划线。 */
+/* v1.1.4：工具组收藏心形——md-btn 点击区 + fav-btn 图形；active 用填充红色，不套 chip 底。 */
 .player-extras #btn-fav { padding: 0; width: 28px; height: 28px; }
 .player-extras #btn-fav .fav-svg { width: 15px; height: 15px; margin: auto; }
 .player-extras #btn-fav.active { color: #e5484d; background: transparent; }
 .player-extras #btn-fav:hover { background: var(--chip-bg); }
-#btn-lyrics.is-active::after, #btn-eq.is-active::after,
-#btn-now-view.is-active::after, #btn-queue.is-active::after {
-  content: ''; position: absolute; z-index: 1;
-  left: 50%; bottom: 5px; margin-left: -7px;
-  width: 14px; height: 1px;
-  background: var(--primary); pointer-events: none;
-}
 /* v0.18.8：播放模式单按钮——四态 SVG 靠 data-mode 显隐，替代原 emoji 图标。
    v0.21.7：未激活态与其余次要键同色，激活态由上面的 .is-active 规则给浅主色。 */
 #btn-mode .mode-icon { width: 16px; height: 16px; display: none; }

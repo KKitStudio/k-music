@@ -152,6 +152,24 @@ fn fingerprints_match(current: &[db::DirCacheRow], saved: &[db::DirCacheRow]) ->
         })
 }
 
+/// v1.2.6：本轮仍有未完成项——抽取失败 / 未配工具跳过的加密文件 / 被筛选阈值过滤。
+/// 这类批次不能记为「整源已处理」，否则下次「更新」会整源跳过，失败文件永远没有
+/// 重试机会（修好标签、装上工具、改了筛选阈值也不会重新导入）。
+/// held（重复挂起）不在此列：用户处理挂起会写库改变 lib_rev，且纳入会导致每次重复弹窗。
+fn import_has_unfinished(imported: &ImportResult) -> bool {
+    imported.failed > 0 || imported.ncm_skipped > 0 || imported.filtered > 0
+}
+
+/// 从持久化的 last_result 判未完成项。用 Value 读，旧版 state 缺字段按 0 处理；
+/// 非法 JSON 视为无未完成项（保守，不主动制造重扫）。
+fn state_has_unfinished(last_result: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(last_result) else {
+        return false;
+    };
+    let n = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
+    n("failed") > 0 || n("ncm_skipped") > 0 || n("filtered") > 0
+}
+
 // 只有「没有进入 candidates」的源文件需要阶段②单独结算进度；
 // 成功构造成候选的曲目一律由 finalize_with_hook 的钩子逐首结算。
 enum Prepared {
@@ -471,8 +489,11 @@ pub fn import_source_with_progress_options(
     if force {
         db::clear_source_state(conn, source_id)?;
     } else if let Some(state) = db::load_source_state(conn, source_id)? {
+        // v1.2.6：上轮有未完成项时不再整源跳过，并清掉旧 state，让失败文件获得重试机会。
+        let unfinished = state_has_unfinished(&state.last_result);
         let mut dirs = Vec::new();
-        if state.lib_rev == rev_before
+        if !unfinished
+            && state.lib_rev == rev_before
             && source_dir_fingerprint(source_dir, &mut dirs).is_ok()
             && fingerprints_match(&dirs, &state.dirs)
         {
@@ -480,6 +501,9 @@ pub fn import_source_with_progress_options(
             // 否则前端会每次都显示"新增 N 首"。last_result 仅留作诊断。
             tracker.set_total(0);
             return Ok(ImportResult::default());
+        }
+        if unfinished {
+            db::clear_source_state(conn, source_id)?;
         }
     }
     let result = if is_netease {
@@ -506,15 +530,20 @@ pub fn import_source_with_progress_options(
         )
     };
     if let Ok(ref imported) = result {
-        let mut dirs = Vec::new();
-        if source_dir_fingerprint(source_dir, &mut dirs).is_ok() {
-            let state = db::SourceState {
-                source_id: source_id.to_string(),
-                lib_rev: db::library_rev(conn)?,
-                dirs,
-                last_result: serde_json::to_string(imported)?,
-            };
-            db::save_source_state(conn, &state)?;
+        if import_has_unfinished(imported) {
+            // 有未完成项：不写「整源已处理」状态，并清掉历史残留，保证下轮「更新」仍会重试。
+            db::clear_source_state(conn, source_id)?;
+        } else {
+            let mut dirs = Vec::new();
+            if source_dir_fingerprint(source_dir, &mut dirs).is_ok() {
+                let state = db::SourceState {
+                    source_id: source_id.to_string(),
+                    lib_rev: db::library_rev(conn)?,
+                    dirs,
+                    last_result: serde_json::to_string(imported)?,
+                };
+                db::save_source_state(conn, &state)?;
+            }
         }
     }
     result
@@ -1699,5 +1728,100 @@ mod drop_import_tests {
         assert_eq!(r2.imported, 0);
         assert!(r2.outcomes.is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod source_state_tests {
+    use super::*;
+    use crate::config;
+
+    /// 建一个临时曲库 + 源目录，源目录内放一个内容损坏的 `.wav`（扩展名可收集、抽取必失败）。
+    fn setup(tag: &str) -> (config::Config, rusqlite::Connection, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("mt_srcstate_lib_{}_{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = config::build_library_config(&root, "artist_album", "");
+        cfg.import.min_size_kb = 0;
+        cfg.import.min_duration_sec = 0;
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+
+        let src = std::env::temp_dir().join(format!("mt_srcstate_src_{}_{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("bad.wav"), b"not a real wav file").unwrap();
+        (cfg, conn, src)
+    }
+
+    #[test]
+    fn state_has_unfinished_covers_all_unfinished_kinds_and_tolerates_legacy_json() {
+        assert!(state_has_unfinished(r#"{"failed":1}"#));
+        assert!(state_has_unfinished(r#"{"ncm_skipped":2}"#));
+        assert!(state_has_unfinished(r#"{"filtered":3}"#));
+        assert!(state_has_unfinished(r#"{"failed":0,"ncm_skipped":0,"filtered":1}"#));
+        // held 不纳入：用户处理挂起会写库改变 lib_rev，且纳入会重复弹窗。
+        assert!(!state_has_unfinished(r#"{"held":5}"#));
+        assert!(!state_has_unfinished(r#"{"failed":0,"ncm_skipped":0,"filtered":0}"#));
+        assert!(!state_has_unfinished(r#"{}"#), "旧版 state 缺字段按 0 处理");
+        assert!(!state_has_unfinished("not json"), "非法 JSON 保守视为完成");
+    }
+
+    #[test]
+    fn failed_batch_clears_state_and_next_update_retries() {
+        let (cfg, conn, src) = setup("retry");
+        let sid = "src-state-retry";
+        let first = import_source_with_progress(
+            &cfg, &conn, &src, false, ImportMode::Copy, sid, &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(first.failed, 1, "损坏音频应计入 failed");
+        assert!(
+            db::load_source_state(&conn, sid).unwrap().is_none(),
+            "有未完成项的批次不得写入整源跳过状态"
+        );
+
+        let second = import_source_with_progress(
+            &cfg, &conn, &src, false, ImportMode::Copy, sid, &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(second.failed, 1, "第二轮必须真正重试，不能被整源跳过");
+
+        let _ = std::fs::remove_dir_all(src.parent().unwrap().join(format!(
+            "mt_srcstate_lib_{}_retry",
+            std::process::id()
+        )));
+        let _ = std::fs::remove_dir_all(&src);
+    }
+
+    #[test]
+    fn legacy_state_with_unfinished_result_does_not_skip_source() {
+        let (cfg, conn, src) = setup("legacy");
+        let sid = "src-state-legacy";
+        let mut dirs = Vec::new();
+        source_dir_fingerprint(&src, &mut dirs).unwrap();
+        db::save_source_state(&conn, &db::SourceState {
+            source_id: sid.to_string(),
+            lib_rev: db::library_rev(&conn).unwrap(),
+            dirs,
+            last_result: r#"{"imported":0,"failed":1}"#.to_string(),
+        })
+        .unwrap();
+
+        let r = import_source_with_progress(
+            &cfg, &conn, &src, false, ImportMode::Copy, sid, &ProgressTracker::new(),
+        )
+        .unwrap();
+        assert_eq!(r.failed, 1, "旧 state 含 failed 时不得整源跳过");
+        assert!(
+            db::load_source_state(&conn, sid).unwrap().is_none(),
+            "识别到未完成项的旧 state 应被清除"
+        );
+
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!(
+            "mt_srcstate_lib_{}_legacy",
+            std::process::id()
+        )));
+        let _ = std::fs::remove_dir_all(&src);
     }
 }

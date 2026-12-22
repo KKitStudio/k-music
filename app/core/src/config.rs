@@ -385,15 +385,11 @@ pub const SKIN_BLUR_MIN: u32 = 0;
 pub const SKIN_BLUR_MAX: u32 = 40;
 pub const SKIN_BLUR_DEFAULT: u32 = 18;
 
-// ---- v0.20.8：主题风格 / 背景通透度（app 级 [ui]）----
+// ---- v0.20.8：主题风格（app 级 [ui]）----
 /// 主题风格枚举（sanitize 只认这三种，非法值回退 scifi（VISUAL_THEME_DEFAULT））。
 /// v0.20.16：毛玻璃改名「液态」；旧配置里的 glass 在 sanitize 里映射为 liquid。
 pub const VISUAL_THEMES: [&str; 3] = ["solid", "liquid", "scifi"];
 pub const VISUAL_THEME_DEFAULT: &str = "scifi";
-/// 背景不透明度下限 40：低于此值桌面图案会严重干扰文字可读性，自动钳到 40。
-pub const BG_ALPHA_MIN: u32 = 40;
-pub const BG_ALPHA_MAX: u32 = 100;
-pub const BG_ALPHA_DEFAULT: u32 = 100;
 
 // ---- FR-30：联网总闸 / 远程版本检测（app 级 [ui]，默认全部关闭）----
 /// 允许的更新源（目前只有 GitHub；新增源时在此登记并在前端 UPDATE_SOURCES 同步）。
@@ -414,7 +410,6 @@ pub fn clamp_volume(n: f64) -> u32 {
 fn default_lyrics_opacity() -> u32 { LYRICS_OPACITY_DEFAULT }
 fn default_skin_blur() -> u32 { SKIN_BLUR_DEFAULT }
 fn default_visual_theme() -> String { VISUAL_THEME_DEFAULT.to_string() }
-fn default_bg_alpha() -> u32 { BG_ALPHA_DEFAULT }
 fn default_update_source() -> String { UPDATE_SOURCE_DEFAULT.to_string() }
 fn default_update_interval() -> String { UPDATE_INTERVAL_DEFAULT.to_string() }
 /// v0.25.0：回收站 30 天自动清理开关，默认开启（老配置缺键回退 true）。
@@ -443,12 +438,6 @@ pub fn clamp_lyrics_opacity(v: f64) -> u32 {
 pub fn clamp_skin_blur(v: f64) -> u32 {
     if !v.is_finite() { return SKIN_BLUR_DEFAULT; }
     (v.round() as i64).clamp(SKIN_BLUR_MIN as i64, SKIN_BLUR_MAX as i64) as u32
-}
-
-/// v0.20.8：背景通透度安全钳制——低于 40 自动应用 40（用户拍板安全下限），高于 100 回 100。
-pub fn clamp_bg_alpha(v: f64) -> u32 {
-    if !v.is_finite() { return BG_ALPHA_DEFAULT; }
-    (v.round() as i64).clamp(BG_ALPHA_MIN as i64, BG_ALPHA_MAX as i64) as u32
 }
 
 /// u32 字段宽容反序列化：配置文件手写坏值（负数 / 字符串 / 布尔）不会让整份配置加载失败；
@@ -689,10 +678,6 @@ pub struct UiConfig {
     /// v0.20.16：旧值 glass 读时映射为 liquid。
     #[serde(default = "default_visual_theme")]
     pub visual_theme: String,
-    /// 界面背景不透明度（%），[40, 100]，默认 100。低于 40 自动钳到 40（防桌面干扰文字）。
-    /// 所有主题风格统一消费；通过 color-mix 派生背景色，让桌面透出。
-    #[serde(default = "default_bg_alpha", deserialize_with = "de_ui_u32")]
-    pub bg_alpha: u32,
     // ---- FR-30：联网总闸 / 远程版本检测（默认全部关闭，零遥测、不下载任何文件）----
     /// 联网总闸。**false 时前端不得发起任何非本机请求**；关闭只灰显子项、不清零其值，
     /// 并立即隐藏更新提示条与两个红点（A3）。目前唯一联网点是 GitHub Releases 版本查询。
@@ -755,7 +740,6 @@ impl Default for UiConfig {
             lyrics_opacity: default_lyrics_opacity(),
             skin_blur: default_skin_blur(),
             visual_theme: default_visual_theme(),
-            bg_alpha: default_bg_alpha(),
             network_enabled: false,
             update_check_enabled: false,
             update_source: default_update_source(),
@@ -905,8 +889,6 @@ impl UiConfig {
         if !VISUAL_THEMES.contains(&self.visual_theme.as_str()) {
             self.visual_theme = default_visual_theme();
         }
-        // 背景通透度安全下限：低于 40 自动应用 40（双保险，接口层另有 clamp_bg_alpha）。
-        self.bg_alpha = clamp_bg_alpha(self.bg_alpha as f64);
         // 列表密度：只认 comfortable / compact，其余回退默认 comfortable。
         if !matches!(self.list_density.as_str(), "comfortable" | "compact") {
             self.list_density = default_list_density();
@@ -1799,7 +1781,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 37] = [
+pub const UI_FIELD_ORDER: [&str; 36] = [
     "track_columns",
     "track_columns_saved",
     "width_name",
@@ -1838,9 +1820,8 @@ pub const UI_FIELD_ORDER: [&str; 37] = [
     // 交互增强 b 级：托盘最小化 / 关闭行为（追加到段尾，保持既有键序不变）。
     "close_to_tray",
     "minimize_to_tray",
-    // v0.20.8：主题风格 / 背景通透度（追加到段尾，保持上方既有键序不变）。
+    // v0.20.8：主题风格（追加到段尾，保持上方既有键序不变；v1.2.8 删除 bg_alpha）。
     "visual_theme",
-    "bg_alpha",
     // v0.25.0：回收站自动清理开关（追加到段尾，保持既有键序不变）。
     "trash_auto_clean",
     // v1.1.2：左侧栏「分类浏览」分组展开态（追加到段尾，保持既有键序不变）。
@@ -3495,10 +3476,11 @@ track_columns = ["name", "artist"]
             doc["ui"].clone().try_into().unwrap()
         };
         assert_eq!(back.auto_playlist_count, 33);
-        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36；v1.1.2 加 browse_group_expanded → 37。
-        assert_eq!(UI_FIELD_ORDER.len(), 37);
-        assert_eq!(UI_FIELD_ORDER[35], "trash_auto_clean");
-        assert_eq!(UI_FIELD_ORDER[36], "browse_group_expanded");
+        // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36；
+        // v1.1.2 加 browse_group_expanded → 37；v1.2.8 删除 bg_alpha → 36。
+        assert_eq!(UI_FIELD_ORDER.len(), 36);
+        assert_eq!(UI_FIELD_ORDER[34], "trash_auto_clean");
+        assert_eq!(UI_FIELD_ORDER[35], "browse_group_expanded");
         assert_eq!(UI_FIELD_ORDER[16], "auto_playlist_count");
         assert_eq!(UI_FIELD_ORDER[22], "muted");
         assert_eq!(UI_FIELD_ORDER[23], "lyrics_opacity");
@@ -3510,7 +3492,6 @@ track_columns = ["name", "artist"]
         assert_eq!(UI_FIELD_ORDER[29], "layout_skin");
         assert_eq!(UI_FIELD_ORDER[30], "list_density");
         assert_eq!(UI_FIELD_ORDER[33], "visual_theme");
-        assert_eq!(UI_FIELD_ORDER[34], "bg_alpha");
     }
 
     #[test]

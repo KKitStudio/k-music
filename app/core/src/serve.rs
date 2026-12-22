@@ -438,13 +438,16 @@ async fn titlebar_color_handler(axum::Json(body): axum::Json<serde_json::Value>)
 /// true = 已显示（前端上报或兜底触发），避免窗口永远隐藏 / 重复 show。
 static WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// #32：自绘窗口控制条。只接受五个固定动作，杜绝任意窗口操作被网页触发。
+/// #32：自绘窗口控制条。只接受固定动作白名单，杜绝任意窗口操作被网页触发。
 async fn window_control_handler(axum::Json(body): axum::Json<serde_json::Value>) -> Response {
     let action = match body.get("action").and_then(|v| v.as_str()) {
         Some("minimize") => "minimize",
         Some("toggle-maximize") => "toggle-maximize",
         Some("close") => "close",
         Some("drag") => "drag",
+        // v1.2.0：精简界面进入 / 退出（显式态，避免前后端各自 toggle 失步）。
+        Some("mini-enter") => "mini-enter",
+        Some("mini-exit") => "mini-exit",
         // v0.20.5：前端首帧就绪后请求显示主窗口（延后 show 消除黑窗）。
         Some("show") => "show",
         _ => return axum::Json(serde_json::json!({ "ok": false })).into_response(),
@@ -1277,7 +1280,6 @@ async fn status_handler(State(st): State<AppState>) -> Response {
         "lyrics_opacity": cfg_guard.ui.lyrics_opacity,
         "skin_blur": cfg_guard.ui.skin_blur,
         "visual_theme": cfg_guard.ui.visual_theme,
-        "bg_alpha": cfg_guard.ui.bg_alpha,
     });
     // 本地网易云曲库目录（导入源）：空 = 未设置。
     let netease_library_dir = cfg_guard.netease.library_dir.to_string_lossy().to_string();
@@ -3162,9 +3164,8 @@ fn appearance_json(ui: &config::UiConfig) -> serde_json::Value {
         // FR-29：两个可调数值也走同一份注入（首屏脚本据此预设 CSS 变量，避免启动闪烁）。
         "lyrics_opacity": ui.lyrics_opacity,
         "skin_blur": ui.skin_blur,
-        // v0.20.8：主题风格 + 背景通透度（首屏脚本预设 data-visual-theme / --bg-alpha 防闪）。
+        // v0.20.8：主题风格（首屏脚本预设 data-visual-theme / --bg-alpha 防闪）。
         "visual_theme": ui.visual_theme,
-        "bg_alpha": ui.bg_alpha,
     })
 }
 
@@ -3233,15 +3234,6 @@ async fn ui_prefs_post_handler(
                 _ => f64::NAN,
             };
             ui.skin_blur = config::clamp_skin_blur(n);
-        }
-        // v0.20.8 背景通透度：低于 40 自动应用 40（后端双保险）。
-        if let Some(v) = obj.get("bg_alpha") {
-            let n = match v {
-                serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
-                serde_json::Value::String(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
-                _ => f64::NAN,
-            };
-            ui.bg_alpha = config::clamp_bg_alpha(n);
         }
         // 收到外观请求即视为「已显式保存过」，用于旧配置的一次性迁移判定。
         ui.appearance_saved = true;

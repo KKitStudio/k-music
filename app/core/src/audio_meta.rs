@@ -2,7 +2,8 @@
 //! 音频元数据采集（lofty，纯 Rust）。对应 docs/03 §5。
 //! 抽取采样率/位深/码率/声道/时长，并尽力提取内嵌专辑封面。
 use crate::Result;
-use lofty::file::FileType;
+use lofty::config::ParseOptions;
+use lofty::file::{FileType, TaggedFile};
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use std::path::Path;
@@ -59,13 +60,67 @@ fn file_type_ext(ft: &FileType, fallback_ext: &str) -> String {
     ext.to_ascii_lowercase()
 }
 
+/// 读取音频容器与标签；坏标签不阻断整首歌。
+///
+/// lofty 0.21 解析 ID3v2 文本帧时不按终止符截断，标签里奇数长度的 UTF-16 帧
+/// （FFmpeg 写入的 `Lavf…` 尾部多一个 00 即属此类）会让整次 `read()` 失败，
+/// 但音频本体完好。此时降级为只读属性并用 ID3v1 兜底身份字段，无 ID3v1 时再由
+/// `derive_names` 回退文件名/目录名。
+fn read_tagged_lenient(path: &Path) -> Result<(TaggedFile, bool)> {
+    let first_err = match Probe::open(path)
+        .map_err(|e| anyhow::anyhow!("lofty open: {e}"))?
+        .read()
+    {
+        Ok(tagged) => return Ok((tagged, false)),
+        Err(e) => e,
+    };
+    let props_only = Probe::open(path)
+        .map_err(|e| anyhow::anyhow!("lofty open: {e}"))?
+        .options(ParseOptions::new().read_tags(false))
+        .read()
+        .map_err(|e| anyhow::anyhow!("lofty read (properties only): {e}"))?;
+    // 只在降级成功时打诊断：彻底坏掉的文件由调用方报一条「导入失败」即可，
+    // 否则会先误报「标签解析失败，仅读取音频属性」再报失败，误导排查方向。
+    eprintln!("标签解析失败，仅读取音频属性 {}：{first_err}", path.display());
+    Ok((props_only, true))
+}
+
+/// 降级读取时 lofty 不再返回任何 tag；MP3 尾部 128 字节 ID3v1 仍可兜底身份字段。
+/// 只取标题/歌手/专辑（流派索引与年份常为默认值，不据此写库）。
+fn id3v1_fallback(path: &Path) -> Option<(String, String, String)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    if f.metadata().ok()?.len() < 128 {
+        return None;
+    }
+    f.seek(SeekFrom::End(-128)).ok()?;
+    let mut buf = [0u8; 128];
+    f.read_exact(&mut buf).ok()?;
+    if &buf[..3] != b"TAG" {
+        return None;
+    }
+    let dec = |range: std::ops::Range<usize>| -> String {
+        buf[range]
+            .iter()
+            .take_while(|&&b| b != 0)
+            .map(|&b| b as char)
+            .collect()
+    };
+    let (title, artist, album) = (dec(3..33), dec(33..63), dec(63..93));
+    if title.is_empty() && artist.is_empty() && album.is_empty() {
+        None
+    } else {
+        Some((title, artist, album))
+    }
+}
+
 /// 抽取文件音质元数据与基础标签。
 pub fn extract(path: &Path) -> Result<AudioMeta> {
     let mut meta = AudioMeta {
         format: ext_of(path),
         ..Default::default()
     };
-    let tagged = Probe::open(path).map_err(|e| anyhow::anyhow!("lofty open: {e}"))?.read()?;
+    let (tagged, degraded) = read_tagged_lenient(path)?;
     // 按内容探测真实容器类型：修正「扩展名与内容不符」导致的格式/质量档误判。
     // 探测失败或未知容器时沿用扩展名（meta.format 初始值），保持向后兼容。
     let detected = file_type_ext(&tagged.file_type(), &meta.format);
@@ -116,6 +171,19 @@ pub fn extract(path: &Path) -> Result<AudioMeta> {
             && meta.year.is_some()
         {
             break;
+        }
+    }
+    if degraded {
+        if let Some((title, artist, album)) = id3v1_fallback(path) {
+            if meta.title.is_none() {
+                meta.title = Some(title);
+            }
+            if meta.artist.is_none() {
+                meta.artist = Some(artist);
+            }
+            if meta.album.is_none() {
+                meta.album = Some(album);
+            }
         }
     }
     Ok(meta)
@@ -204,5 +272,51 @@ mod tests {
         assert_eq!(tier("mp3", Some(44100), None, Some(128)), "higher");
         assert_eq!(tier("mp3", Some(44100), None, Some(96)), "standard");
         assert_eq!(tier("ogg", Some(44100), None, None), "standard");
+    }
+
+    #[test]
+    fn odd_length_utf16_tag_degrades_but_keeps_audio_and_id3v1() {
+        // 复现 FFmpeg 写入的坏 ID3v2 TSSE 帧：尾部多一个 00 → 31 字节 UTF-16（奇数）。
+        let text: [u8; 32] = [
+            0x01, 0xFE, 0xFF, 0x00, 0x4C, 0x00, 0x61, 0x00, 0x76, 0x00, 0x66, 0x00, 0x35,
+            0x00, 0x38, 0x00, 0x2E, 0x00, 0x37, 0x00, 0x36, 0x00, 0x2E, 0x00, 0x31, 0x00,
+            0x30, 0x00, 0x30, 0x00, 0x00, 0x00,
+        ];
+        let mut bytes = b"ID3\x03\x00\x00".to_vec();
+        let tag_size = 10 + text.len();
+        bytes.extend_from_slice(&[
+            ((tag_size >> 21) & 0x7F) as u8,
+            ((tag_size >> 14) & 0x7F) as u8,
+            ((tag_size >> 7) & 0x7F) as u8,
+            (tag_size & 0x7F) as u8,
+        ]);
+        bytes.extend_from_slice(b"TSSE");
+        bytes.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&text);
+        // MPEG1 Layer III 128kbps 44.1kHz joint stereo，每帧 417 字节。
+        for _ in 0..4 {
+            bytes.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
+            bytes.extend(std::iter::repeat(0u8).take(413));
+        }
+        let mut v1 = [0u8; 128];
+        v1[..3].copy_from_slice(b"TAG");
+        v1[3..8].copy_from_slice(b"TITLE");
+        v1[33..39].copy_from_slice(b"ARTIST");
+        v1[63..68].copy_from_slice(b"ALBUM");
+        bytes.extend_from_slice(&v1);
+
+        let dir = std::env::temp_dir().join(format!("mt-badtag-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("bad-tag.mp3");
+        std::fs::write(&path, &bytes).unwrap();
+        let meta = super::extract(&path).expect("坏标签不应阻断元数据抽取");
+        assert_eq!(meta.format, "mp3");
+        assert!(meta.duration_ms.is_some(), "音频属性应保留");
+        assert_eq!(meta.title.as_deref(), Some("TITLE"));
+        assert_eq!(meta.artist.as_deref(), Some("ARTIST"));
+        assert_eq!(meta.album.as_deref(), Some("ALBUM"));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 }

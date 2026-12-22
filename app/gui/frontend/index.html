@@ -37,14 +37,10 @@
       ? (local && local.skinBlur) : src.skin_blur);
     if (!isFinite(blur) || blur < 0 || blur > 40) blur = 18;
     root.style.setProperty('--skin-blur', Math.round(blur) + 'px');
-    // v0.20.8：主题风格 + 背景通透度（40% 安全下限，防闪烁链路与 core.js 同源）。
+    // v1.2.8：取消可调背景不透明度，--bg-alpha 由主题风格固定（回声/薄暮 100%，泛音 60%）。
     var visual = ['solid', 'liquid', 'scifi'].indexOf(src.visual_theme) >= 0 ? src.visual_theme : (src.visual_theme === 'glass' ? 'liquid' : 'scifi');
     root.setAttribute('data-visual-theme', visual);
-    var alpha = Number(src.bg_alpha === undefined || src.bg_alpha === null
-      ? (local && local.bgAlpha) : src.bg_alpha);
-    if (!isFinite(alpha) || alpha < 40) alpha = 40;
-    if (alpha > 100) alpha = 100;
-    root.style.setProperty('--bg-alpha', Math.round(alpha) + '%');
+    root.style.setProperty('--bg-alpha', visual === 'liquid' ? '60%' : '100%');
 
     // v0.13.0：主题色（配置注入用下划线键名；皮肤激活时 skin_accent 优先于手动 accent）。
     // 与 core.js::applyAppearance() 共用 radix.js，把色值映射到最近的 Radix 色阶并成套预设，
@@ -73,7 +69,6 @@
           lyricsOpacity: Math.round(pct),
           skinBlur: Math.round(blur),
           visualTheme: visual,
-          bgAlpha: Math.round(alpha),
           skin: {
             enabled: enabled,
             type: type || null,
@@ -117,9 +112,21 @@
       <span class="brand-name"><span class="brand-cn src-tip" data-tip="空谷 · K music" tabindex="0" aria-describedby="brand-tip-desc">空谷</span><span class="tip-sr" id="brand-tip-desc" role="tooltip">空谷 · K music</span></span>
       <button type="button" class="brand-version" id="brand-version" title="查看关于页" aria-label="查看关于页"></button>
       <div class="win-controls" id="win-controls">
-        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">─</button>
-        <button id="win-maximize" class="win-btn" type="button" aria-label="最大化 / 还原" title="最大化 / 还原">□</button>
-        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">×</button>
+        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">
+          <svg class="win-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10h13"/></svg>
+        </button>
+        <!-- v1.2.2：四键统一 14px SVG；迷你键画中画=进入、双窗叠放=还原；最大化键在精简态隐藏。 -->
+        <button id="win-mini" class="win-btn mini-btn" type="button" aria-label="迷你窗口" title="迷你窗口" aria-pressed="false">
+          <svg class="win-svg mini-icon mini-icon-enter" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><rect x="9.5" y="9" width="6" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
+          <svg class="win-svg mini-icon mini-icon-exit" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6" width="11" height="10" rx="1.5"/><path d="M13 6V4.5A1.5 1.5 0 0 0 11.5 3H4.5A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13H6.5"/></svg>
+        </button>
+        <button id="win-maximize" class="win-btn max-btn" type="button" aria-label="最大化" title="最大化">
+          <svg class="win-svg max-icon max-icon-max" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/></svg>
+          <svg class="win-svg max-icon max-icon-restore" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 6.5V5A1.5 1.5 0 0 0 12 3.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/><rect x="6.5" y="6.5" width="10" height="10" rx="1.5"/></svg>
+        </button>
+        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">
+          <svg class="win-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 4.5l11 11M15.5 4.5l-11 11"/></svg>
+        </button>
       </div>
     </div>
     <!-- v0.12.3：搜索 / 计数 / 刷新上移到顶栏「重新扫描」图标右侧，原 .toolbar 整行隐藏。
@@ -656,18 +663,6 @@
             <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false" title="桌面模糊，玻璃光泽">泛音</button>
           </div>
         </div>
-        <!-- v0.20.16：界面透明度仅实心主题生效；液态固定透、科幻固定不透，控件灰显。 -->
-        <div class="appearance-block" id="ap-bg-alpha-block">
-          <div class="ap-label">窗口背景不透明度</div>
-          <div class="ap-subhint" id="ap-bg-alpha-hint" title="40% 为可读性下限">仅回声主题可调</div>
-          <div class="seg" id="ap-bg-alpha-seg" aria-label="窗口背景不透明度">
-            <span class="seg-indicator" aria-hidden="true"></span>
-            <button type="button" class="seg-btn" data-alpha="100">100%</button>
-            <button type="button" class="seg-btn" data-alpha="80">80%</button>
-            <button type="button" class="seg-btn" data-alpha="60">60%</button>
-            <button type="button" class="seg-btn" data-alpha="40">40%</button>
-          </div>
-        </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
           <div class="ap-label">配色</div>
@@ -989,15 +984,15 @@
                 </div>
               </div>
               <div class="plugin-block-main">
-                <div id="plugin-list" class="plugin-list"></div>
-              </div>
-              <!-- v0.22.3：单项操作改三态分段（与主题风格同款 .seg）；启用/停用为持久态，删除为动作段。 -->
-              <div class="plugin-block-actions">
-                <div class="seg" id="plugin-state-seg" role="group" aria-label="插件状态与操作" hidden>
-                  <span class="seg-indicator" aria-hidden="true"></span>
-                  <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false">启用</button>
-                  <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false">停用</button>
-                  <button class="seg-btn" type="button" data-plugin-act="remove" aria-pressed="false">删除</button>
+                <div id="plugin-list" class="plugin-list">
+                  <!-- v0.22.3：ncm 单项三态分段（启用/停用持久态，删除为动作段）。
+                       渲染时由 core.js 移入 ncm 行右栏；其余插件行右栏为开发中禁用段。 -->
+                  <div class="seg" id="plugin-state-seg" role="group" aria-label="插件状态与操作" hidden>
+                    <span class="seg-indicator" aria-hidden="true"></span>
+                    <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false">启用</button>
+                    <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false">停用</button>
+                    <button class="seg-btn" type="button" data-plugin-act="remove" aria-pressed="false">删除</button>
+                  </div>
                 </div>
               </div>
             </div>

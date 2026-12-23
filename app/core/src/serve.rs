@@ -4078,7 +4078,7 @@ async fn sources_import_handler(
     };
     let conn = st.conn.clone();
     let tracker = st.import_progress.clone();
-    if !tracker.try_start(&format!("来源 {}", s.name), "panel") {
+    if !tracker.try_start(&s.name, "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待

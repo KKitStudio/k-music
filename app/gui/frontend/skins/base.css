@@ -264,7 +264,7 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 /* ---------- 导入进度面板（右下角浮层） ---------- */
 .progress-panel {
   position: fixed; right: 18px; bottom: 18px; z-index: 60;
-  width: 400px; max-width: calc(100vw - 36px);
+  width: 440px; max-width: calc(100vw - 36px);
   display: flex; flex-direction: column; gap: 8px;
   padding: 14px 16px 12px;
   background: var(--surface); border: 1px solid var(--divider);
@@ -272,7 +272,7 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .progress-panel[hidden] { display: none; }
 
-.pp-head { display: flex; align-items: center; gap: 8px; }
+.pp-head { display: flex; align-items: center; gap: 6px; }
 .pp-title { font-size: 14px; font-weight: 600; color: var(--text); flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* v0.24.2：N/M 从头部移到面板底部主行，14px 粗体、随状态点着色，与胶囊同构。 */
@@ -2464,7 +2464,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 
 /* 进度面板头部：暂停 / 停止小按钮（停止用危险色描边，避免误点） */
 .pp-btn {
-  flex: none; height: 24px; padding: 0 9px; font-size: 12px; cursor: pointer;
+  flex: none; height: 24px; padding: 0 7px; font-size: 12px; cursor: pointer;
   border: 1px solid var(--divider); border-radius: 6px;
   background: var(--surface-2); color: var(--text-soft);
   transition: background .15s, color .15s, border-color .15s;

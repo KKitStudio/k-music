@@ -616,6 +616,7 @@ function showProgressPanel(title, kind) {
   }
   // v0.14.5：新一轮任务重置完成态 / 关闭态。
   progressState.finished = false;
+  progressState.finishedAt = 0;
   progressState.dismissed = false;
   // v0.12.7：新一轮任务重置暂停 / 取消 / 失败计数，收起胶囊。
   progressState.paused = false;
@@ -634,6 +635,7 @@ function showProgressPanel(title, kind) {
   progressState.visible = true;
   progressState.logSeq = 0;
   $('pp-title').textContent = state.progressTitle;
+  $('pp-title').title = state.progressTitle;
   $('pp-count').textContent = '';
   // 复位空积压模式隐藏的子元素与进度条状态。
   const bar = panel.querySelector('.pp-bar');
@@ -690,11 +692,16 @@ function clearAutoHideProgressPanel() {
   progressState.autoHideMs = 0;
 }
 
-/** v0.24.2：用户 hover / 点击 / 滚动面板 → 暂停自动消失（查看期间不消失）。 */
+/** v0.24.2：用户 hover / 点击 / 滚动面板 → 暂停自动消失（查看期间不消失）。
+ *  v1.3.1：只顺延不清空兜底——若 pointerleave 从未触发，也要在最大存活时刻强制收口，
+ *  避免「已完成」面板永久停留。 */
 function holdProgressAutoHide() {
   if (!progressState.finished) return; // 仅完成态需要防消失；进行中本无定时器
   progressState.viewing = true;
-  clearAutoHideProgressPanel();
+  if (!progressState.autoHideTimer) {
+    const remain = Math.max(1000, AUTO_HIDE_MAX_ALIVE_MS - (Date.now() - progressState.finishedAt));
+    scheduleAutoHideProgressPanel(remain);
+  }
 }
 
 /** v0.24.2：鼠标离开面板 → 若此前在查看，重新启动大延时；期间再交互会再次 hold。 */
@@ -816,10 +823,11 @@ function renderProgress(p) {
   // v0.14.5：完成态用「已完成」收口（不再停在「导入中」）；v0.12.18 的暂停/停止态保留。
   const title = $('pp-title');
   if (title && p.source) {
+    let fullTitle;
     if (progressState.kind === 'reorg') {
       // 重组阶段文案由后端 set_source 下发（扫描 / 移动 / 清理 / 回滚 / 完成），
       // 不再拼「导入中」；暂停单独标注，完成/取消状态已含在后端文案里。
-      title.textContent = p.source + (p.paused && !p.cancelled && !progressState.finished ? '（已暂停）' : '');
+      fullTitle = p.source + (p.paused && !p.cancelled && !progressState.finished ? '（已暂停）' : '');
     } else {
       // 后端已收敛（running=false 且 processed 达 total）也视为完成，避免异步快照稍慢时
       // 面板停在「导入中」——这是「看起来已完成却还显示更新中」的直接修复。
@@ -831,8 +839,10 @@ function renderProgress(p) {
           : p.paused
             ? t('progress.paused', { _fallback: '已暂停' })
             : t('progress.updating', { _fallback: '导入中' });
-      title.textContent = p.source + '：' + phase;
+      fullTitle = p.source + '：' + phase;
     }
+    title.textContent = fullTitle;
+    title.title = fullTitle; // 超长时悬停可见全文
   }
 
   // 计数：主行 N/M（v0.24.2 从头部移到底部主行，样式与胶囊同构）。
@@ -966,6 +976,11 @@ function renderProgress(p) {
     const parts = [`入库 ${p.imported}`, `跳过 ${p.skipped}`];
     if (p.held) parts.push(`重复挂起 ${p.held}`);
     if (p.failed) parts.push(`失败 ${p.failed}`);
+    // v1.3.1：整源跳过等全零收敛时补「无新增」，避免 0 被误读为卡住。
+    const allZero = !p.imported && !p.skipped && !p.held && !p.failed;
+    if (allZero && (progressState.finished || (!p.running && p.total > 0 && p.processed >= p.total)) && !p.cancelled) {
+      parts.push('无新增');
+    }
     sum.textContent = p.cancelled
       ? t('progress.stopped_keep', { _fallback: '已停止，保留已入库' }) + '，' + parts.join('，')
       : parts.join('，');
@@ -1026,7 +1041,7 @@ function renderProgressPill(p) {
   if (count) count.textContent = p && p.total > 0 ? `${p.processed} / ${p.total}` : `${(p && p.processed) || 0}`;
   // v0.24.2：胶囊补来源（与面板主进度行同构），CSS 限宽省略防撑破。
   const src = $('pill-source');
-  if (src) src.textContent = (p && p.source) || '';
+  if (src) { const text = (p && p.source) || ''; src.textContent = text; src.title = text; }
   if (p && p.cancelled) setProgressPillMode('stopped');
   showProgressPill();
 }
@@ -1085,8 +1100,8 @@ function settleProgressDone() {
   // 且定时器收口后的在途帧会把胶囊重新弹回。手动任务在此重复停一次无副作用。
   stopProgressPolling();
   progressState.finished = true;
-  // v0.24.11：每次收口（含串行多曲源的重复收口）都刷新完成时刻，作为 viewing 顺延的最大存活基准。
-  progressState.finishedAt = Date.now();
+  // v1.3.1：完成时刻只在本轮首次收口时记一次，避免串行多曲源重复收口不断推后 60s 存活上限。
+  if (!progressState.finishedAt) progressState.finishedAt = Date.now();
   progressState.paused = false;
   const final = progressState.lastSnapshot;
   // 面板可见且非空积压：用最终快照刷新（标题走「已完成」、计数补上重复挂起）。

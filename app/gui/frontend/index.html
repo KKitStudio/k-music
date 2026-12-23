@@ -211,6 +211,11 @@
       <div class="pp-log-head" id="pp-log-head" aria-hidden="true"><span>歌名</span><span>状态</span><span>说明</span></div>
       <ul class="pp-log" id="pp-log"></ul>
     </div>
+    <!-- 失败明细：独立于滚动日志常驻，不被大量跳过/入库行冲没，也不随完成态自动消失 -->
+    <div class="pp-failures" id="pp-failures" hidden>
+      <div class="pp-failures-head" id="pp-failures-head"></div>
+      <ul class="pp-log pp-failures-list" id="pp-failures-list"></ul>
+    </div>
     <!-- v0.24.2：底部两行统计——上次行结果分布（次），下主行状态点 + N/M（主），与胶囊同构 -->
     <div class="pp-summary" id="pp-summary"></div>
     <div class="pp-primary" id="pp-primary">

@@ -27,6 +27,8 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportAction {
+    /// 阶段①：读取音频容器与标签（尚未复制/移动，避免误报「复制中」）。
+    Inspect,
     /// 复制到曲库。
     Copy,
     /// 移动到曲库。
@@ -43,6 +45,7 @@ impl ImportAction {
     /// 供日志/调试使用的稳定键。
     pub fn as_str(&self) -> &'static str {
         match self {
+            ImportAction::Inspect => "inspect",
             ImportAction::Copy => "copy",
             ImportAction::Move => "move",
             ImportAction::Convert => "convert",
@@ -127,6 +130,8 @@ pub struct ImportProgress {
     pub failed: u32,
     /// 最近的动作日志（新的在前，最多保留 100 条）。
     pub recent: Vec<ProgressEntry>,
+    /// 失败明细（新的在前，独立于 recent 保留，不被大量跳过/入库日志挤出）。
+    pub failures: Vec<ProgressEntry>,
     /// 本次导入新入库的曲目（按 seq 升序，最多保留 500 条）。前端据 seq 增量追加到列表。
     /// 与 `recent` 分开：日志含全部动作，这里只含真正入库、可直接渲染成列表行的曲目。
     pub new_imports: Vec<ImportedTrack>,
@@ -146,6 +151,8 @@ pub struct ImportProgress {
 
 /// 日志保留上限（防止长时间导入导致内存与响应体无限膨胀）。
 const RECENT_LIMIT: usize = 100;
+/// 失败明细保留上限（单独留存，避免被海量跳过/入库行冲没）。
+const FAILURE_LIMIT: usize = 200;
 /// 新入库曲目明细保留上限（与日志同理，防止快照响应体无限膨胀）。
 const NEW_IMPORTS_LIMIT: usize = 500;
 
@@ -339,18 +346,24 @@ impl ProgressTracker {
         };
         {
             let mut g = self.inner.lock().unwrap();
-            g.recent.insert(
-                0,
-                ProgressEntry {
-                    seq,
-                    action,
-                    name: name.to_string(),
-                    status,
-                    message: message.to_string(),
-                },
-            );
+            let entry = ProgressEntry {
+                seq,
+                action,
+                name: name.to_string(),
+                status,
+                message: message.to_string(),
+            };
+            g.recent.insert(0, entry.clone());
             if g.recent.len() > RECENT_LIMIT {
                 g.recent.truncate(RECENT_LIMIT);
+            }
+            // 失败明细单独留存：大量跳过/入库日志不会把失败原因挤出快照，
+            // 前端据此常驻展示失败行，不再依赖滚动日志中的某一帧。
+            if status == EntryStatus::Failed {
+                g.failures.insert(0, entry);
+                if g.failures.len() > FAILURE_LIMIT {
+                    g.failures.truncate(FAILURE_LIMIT);
+                }
             }
             // v0.17.4：转换成功的独立结果计数（非进度分子），供前端「已转换 N 首（待入库）」展示。
             // 阶段①转换成功记 Convert+Converted（**不是已入库**）；真正入库由阶段②的 Imported 日志体现。
@@ -504,6 +517,24 @@ mod tests {
         let s = t.snapshot();
         assert_eq!(s.recent.len(), RECENT_LIMIT, "日志长度应受限");
         assert_eq!(s.recent[0].name, format!("f{}.mp3", RECENT_LIMIT + 9), "新的在前");
+    }
+
+    #[test]
+    fn failures_survive_recent_trimming_and_reset_on_start() {
+        let t = ProgressTracker::new();
+        t.start("x");
+        t.log(ImportAction::Inspect, "坏文件.mp3", EntryStatus::Failed, "lofty 解析失败");
+        for i in 0..(RECENT_LIMIT + 20) {
+            t.log(ImportAction::Skip, &format!("f{i}.mp3"), EntryStatus::Skipped, "同大小");
+        }
+        let s = t.snapshot();
+        assert_eq!(s.recent.len(), RECENT_LIMIT);
+        assert!(!s.recent.iter().any(|e| e.status == EntryStatus::Failed), "滚动日志已裁掉早期失败");
+        assert_eq!(s.failures.len(), 1, "失败明细不受滚动日志裁剪影响");
+        assert_eq!(s.failures[0].name, "坏文件.mp3");
+        assert_eq!(s.failures[0].message, "lofty 解析失败");
+        t.start("y");
+        assert!(t.snapshot().failures.is_empty(), "新一轮导入必须清空失败明细");
     }
 
     #[test]

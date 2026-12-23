@@ -344,6 +344,16 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 .pp-log-item.st-converted .pp-log-status { color: var(--primary); }
 .pp-log-item.st-current .pp-log-status { color: var(--primary); }
 
+/* 失败明细常驻区：与滚动日志隔离，说明列加宽便于读清报错；最多 8 行可滚动 */
+.pp-failures[hidden] { display: none; }
+.pp-failures-head {
+  font-size: 11px; font-weight: 600; color: #DC2626; padding: 6px 2px 4px;
+  border-bottom: 1px solid var(--divider);
+}
+.pp-failures-list { max-height: 160px; }
+.pp-failures-list .pp-log-item { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+.pp-failures-list .pp-log-note { color: #DC2626; }
+
 /* v0.24.2：底部两行统计——结果分布（次）+ 状态点 N/M（主，与胶囊同构） */
 .pp-summary { font-size: 12px; color: var(--text-soft); }
 .pp-summary:empty { display: none; }

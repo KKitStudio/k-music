@@ -849,7 +849,8 @@ fn import_batch(
         let mut prepared: Option<Prepared> = None;
         match item.kind {
             SourceKind::Audio => {
-                tracker.set_action(default_action);
+                // 阶段①只读元数据/判重，尚未复制；真正的「复制中/移动中」由阶段② ImportHook 设置。
+                tracker.set_action(ImportAction::Inspect);
                 if cache_enabled {
                     audio_seen += 1;
                 }

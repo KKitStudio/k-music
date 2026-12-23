@@ -548,6 +548,7 @@ function fmtProgressDuration(sec) {
 
 // 动作 key → 中文文案（与后端 progress.rs 的 ImportAction 对应）。
 const ACTION_LABELS = {
+  inspect: '读取',
   copy: '复制',
   move: '移动',
   convert: '转换',
@@ -614,6 +615,10 @@ function showProgressPanel(title, kind) {
   if (table) table.hidden = false;
   const log = $('pp-log');
   if (log) { log.hidden = false; log.innerHTML = ''; }
+  const failuresBox = $('pp-failures');
+  const failuresList = $('pp-failures-list');
+  if (failuresBox) failuresBox.hidden = true;
+  if (failuresList) failuresList.innerHTML = '';
   const spin = panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = false;
   const timeEl = $('pp-time');
@@ -918,6 +923,8 @@ function renderProgress(p) {
     if (logEl.style.height !== h + 'px') logEl.style.height = h + 'px';
   }
 
+  renderProgressFailures(p);
+
   // 底部汇总计数；取消后切换为「已停止，保留已入库」。
   // 重复挂起计入 held，结果分布见底部汇总。
   const sum = $('pp-summary');
@@ -936,6 +943,35 @@ function renderProgress(p) {
       ? t('progress.stopped_keep', { _fallback: '已停止，保留已入库' }) + '，' + parts.join('，')
       : parts.join('，');
     sum.classList.toggle('is-stopped', !!p.cancelled);
+  }
+}
+
+/** 失败明细常驻区：数据来自后端 failures（独立于 100 条滚动日志），
+ *  因此不会被成百上千条跳过/入库行冲没，也不受日志 60 行 DOM 上限影响。
+ *  顺序与滚动日志一致（旧在上、新在下），说明列加宽便于直接查看报错。 */
+function renderProgressFailures(p) {
+  const box = $('pp-failures');
+  const head = $('pp-failures-head');
+  const list = $('pp-failures-list');
+  if (!box || !head || !list) return;
+  const failures = Array.isArray(p.failures) ? p.failures : [];
+  if (!failures.length) {
+    box.hidden = true;
+    head.textContent = '';
+    list.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  head.textContent = '失败明细（' + (p.failed || failures.length) + '）';
+  list.innerHTML = '';
+  for (let i = failures.length - 1; i >= 0; i--) {
+    const e = failures[i];
+    const li = document.createElement('li');
+    li.className = 'pp-log-item st-failed';
+    const note = progressNote(e.message);
+    li.innerHTML = `<span class="pp-log-name" title="${esc(e.name)}">${esc(e.name)}</span>` +
+      `<span class="pp-log-note" title="${esc(note)}">${esc(note)}</span>`;
+    list.appendChild(li);
   }
 }
 
@@ -1034,10 +1070,12 @@ function settleProgressDone() {
   const panel = $('progress-panel');
   const spin = panel && panel.querySelector('.pp-spinner');
   if (spin) spin.hidden = true;
-  // v0.24.11 竞态修复：旧逻辑 `if (finished) return` 会让串行多曲源里「前一轮已置 finished=true、
-  // 但定时器被中途 showProgressPanel() 清掉」时不再补排，面板永久卡在「已完成」。
-  // 现在无论是否首次收口，只要没有在途定时器且未手动关闭，就补排消失定时器。
-  if (!progressState.dismissed && !progressState.autoHideTimer) {
+  // 有失败时面板常驻，直到用户手动关闭 / 最小化：失败原因不该在没看清前被自动消失冲掉。
+  // 无失败时沿用 v0.24.11 竞态修复：无论是否首次收口，只要没有在途定时器且未手动关闭，
+  // 就补排消失定时器（避免串行多曲源里前一轮面板永久卡在「已完成」）。
+  if (Number(final && final.failed) > 0) {
+    clearAutoHideProgressPanel();
+  } else if (!progressState.dismissed && !progressState.autoHideTimer) {
     scheduleAutoHideProgressPanel(AUTO_HIDE_BASE_MS);
   }
 }

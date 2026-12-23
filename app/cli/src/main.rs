@@ -174,6 +174,7 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
         for e in fresh {
             *cursor = e.seq;
             let verb = match e.action {
+                ImportAction::Inspect => "读取",
                 ImportAction::Copy => "复制",
                 ImportAction::Move => "移动",
                 ImportAction::Convert => "转换",

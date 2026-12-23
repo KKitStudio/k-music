@@ -196,12 +196,6 @@ html.skin-modern .status::before { content: none; }
 html.skin-modern .status-lib-row {
   display: flex; align-items: center; gap: 6px; margin-bottom: 2px;
 }
-html.skin-modern .status-lib-row .lib-btn {
-  width: 24px; height: 24px; flex: none; padding: 0; position: relative;
-  background: transparent; color: var(--rail-muted); border-color: transparent;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-html.skin-modern .status-lib-row .lib-btn svg { width: 15px; height: 15px; display: block; }
 html.skin-modern .status-text { display: block; font-size: 10px; color: var(--rail-muted); }
 html.skin-modern .status-text.has-dups,
 html.skin-modern .status-text.is-action {
@@ -355,15 +349,12 @@ html.skin-modern .pl-content { padding-left: 0; padding-right: 0; }
 html.skin-modern .sources-view-pane .pl-main-head { padding-left: 18px; padding-right: 18px; }
 html.skin-modern .pane,
 html.skin-modern .card,
-html.skin-modern .settings-modal,
-html.skin-modern .dialog { border-radius: var(--radius-lg); }
+html.skin-modern .settings-modal { border-radius: var(--radius-lg); }
 html.skin-modern .md-btn.primary {
   background: linear-gradient(135deg, var(--primary), var(--primary-dark));
   box-shadow: none;
 }
-html.skin-modern .track-row:hover,
 html.skin-modern .group-row:hover { background: var(--primary-soft); }
-html.skin-modern .md-select { border-radius: var(--radius); }
 
 /* ---------- stage 底栏：80px 播放器 / 覆盖层偏移 ----------
    v0.12.15：三列网格、圆形播放键、渐变进度条均由 classic.css 继承，本段只覆盖
@@ -649,15 +640,6 @@ html.skin-modern .src-tip::after { background: var(--rail); color: var(--rail-te
 html.skin-modern .library-name {
   min-width: 0;
 }
-html.skin-modern .lib-btn {
-  width: var(--rail-hbtn); height: var(--rail-hbtn);
-  padding: 0; flex: none; justify-content: center; position: relative;
-  background: transparent; color: var(--rail-muted); border-color: transparent;
-}
-html.skin-modern .lib-btn:hover {
-  background: var(--rail-hover); color: var(--rail-text); opacity: 1; filter: none;
-}
-html.skin-modern .lib-btn svg { width: 17px; height: 17px; display: block; }
 /* ============================================================
    v0.13.0：交互动效统一为 100 / 150 / 250ms 三档 ease-out。
    不削减动画数量；spinner 等必要 animation 完全不动。
@@ -684,12 +666,10 @@ html.skin-modern .settings-section { transition-duration: 150ms; }
 html.skin-modern .md-btn,
 html.skin-modern .seg-btn,
 html.skin-modern .swatch,
-html.skin-modern .lib-btn,
 html.skin-modern .filter-chip,
 html.skin-modern .gcard-art { transition-duration: 100ms; }
 
 /* 250ms：浮层 / 弹窗 / 抽屉进出。 */
-html.skin-modern .dialog,
 html.skin-modern .modal,
 html.skin-modern .pl-main,
 html.skin-modern .lyrics-drawer { transition-duration: 250ms; }
@@ -917,11 +897,6 @@ html.skin-modern #settings-modal #ap-tray-section .appearance-block{display:grid
 html.skin-modern #settings-modal #ap-tray-section .appearance-block:first-of-type{border-top:none;padding-top:0}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .ap-label{grid-area:label;margin:0;padding:0}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block > .seg{grid-area:ctrl;justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .switch-row{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);
-  column-gap:20px;align-items:center;font-size:13px;font-weight:600;color:var(--text)}
-html.skin-modern #settings-modal #ap-tray-section .switch-row input[type="checkbox"]{justify-self:start}
-html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{margin:4px 0 0;padding-left:calc(var(--set-label-col) + 20px);max-width:66ch;font-size:12px;color:var(--text-soft)}
-
 /* 按钮并入标题行 */
 html.skin-modern #settings-modal .src-block,
 html.skin-modern #settings-modal .plugin-block,
@@ -1056,9 +1031,7 @@ html.skin-modern #settings-modal .settings-nav .settings-tab > .update-dot{top:6
 html.skin-modern #settings-modal .settings-content{padding:14px 18px 18px}
 html.skin-modern #settings-modal .appearance-block{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
 html.skin-modern #settings-modal .appearance-block > .ap-subhint{max-width:100%}
-html.skin-modern #settings-modal #ap-tray-section .switch-row{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
 html.skin-modern #settings-modal #ap-tray-section .appearance-block{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
-html.skin-modern #settings-modal #ap-tray-section .ap-tray-hint{padding-left:calc(var(--label-col) + 14px);max-width:100%}
 /* v0.22.4：筛选阈值三态 seg 占满标签右栏（原 140px 输入框规则已删）。 */
 html.skin-modern #settings-modal #src-filter-block .src-block-main{grid-template-columns:var(--label-col) minmax(0,1fr);column-gap:14px}
 html.skin-modern #settings-modal .col-config-list,
@@ -1093,16 +1066,12 @@ html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearanc
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block > .ap-label,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block > .ap-label{
   grid-area:label;margin:0;padding:0;font-size:13px;font-weight:600;color:var(--text)}
-html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block > .copy-opt,
 html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block > .eq-select,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block > .modal-hint,
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block > .hint-detail,
 html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block > .md-btn{
   grid-area:ctrl;justify-self:start}
 html.skin-modern #settings-modal .settings-pane[data-pane="about"] .cfg-detail-block .hint-detail{margin:0}
-/* 曲库页文件结构方案块：标题与单选组也走两列 */
-html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-main > .scheme-options{max-width:100%}
-
 /* v0.21.34：曲源总览块两列化——appearance-block 行式（统计/启动时/扫描方式三行），
    右栏按钮组贴底对齐末行；曲库页方案行复用 lib-info-row 两列。 */
 html.skin-modern #settings-modal #src-overview-block .appearance-block{
@@ -1111,8 +1080,7 @@ html.skin-modern #settings-modal #src-overview-block .appearance-block{
 html.skin-modern #settings-modal #src-overview-block .appearance-block:first-of-type{border-top:none;padding-top:0}
 html.skin-modern #settings-modal #src-overview-block .appearance-block > .ap-label{
   grid-area:label;margin:0;padding:0;font-size:13px;font-weight:600;color:var(--text)}
-html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats,
-html.skin-modern #settings-modal #src-overview-block .appearance-block > .copy-opt{
+html.skin-modern #settings-modal #src-overview-block .appearance-block > .src-overview-stats{
   grid-area:ctrl;justify-self:start}
 /* v0.22.13：统计数字与「全部更新」同置标题行右栏；「曲源操作」行已删，添加按钮移入列表块右栏。 */
 html.skin-modern #settings-modal #src-overview-block .src-block-actions{grid-column:2;grid-row:1;align-self:center;justify-self:start;display:flex;align-items:center;gap:16px;margin:0}
@@ -1139,7 +1107,6 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-column:1/-1;grid-template-columns:var(--label-col) minmax(0,1fr) var(--action-col);column-gap:14px;align-items:center}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
   html.skin-modern #settings-modal .lib-warn-hint{width:100%}
-  html.skin-modern #settings-modal .lib-block-actions{align-self:start;margin-top:0}
 }
 
 /* 单选选中态：浅底 + 0.5px 主色描边，去掉贴着圆点的竖线 */
@@ -1190,8 +1157,7 @@ html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-s
   html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="columns"] .appearance-block,
   html.skin-modern #settings-modal #src-overview-block .appearance-block,
-  html.skin-modern #settings-modal #ap-tray-section .appearance-block,
-  html.skin-modern #settings-modal #ap-tray-section .switch-row{
+  html.skin-modern #settings-modal #ap-tray-section .appearance-block{
     grid-template-columns:var(--set-label-col) minmax(0,1fr);
     column-gap:var(--set-col-gap);
   }

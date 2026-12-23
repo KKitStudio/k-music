@@ -175,10 +175,6 @@ impl EqAnalysisQueue {
         self.inner.lock().unwrap().status.skipped = n;
     }
 
-    pub fn has_pending(&self) -> bool {
-        !self.inner.lock().unwrap().jobs.is_empty()
-    }
-
     pub fn begin(&self) -> Option<(EqAnalysisJob, u64)> {
         let mut inner = self.inner.lock().unwrap();
         if inner.status.running {

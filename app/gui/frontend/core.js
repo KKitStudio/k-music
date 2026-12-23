@@ -2939,43 +2939,6 @@ const EQ_PRESET_LABELS = {
   flat: '平坦', pop: '流行', rock: '摇滚', jazz: '爵士', classical: '古典',
   electronic: '电子', vocal: '人声', bass: '低音增强', treble: '高音增强',
 };
-// 曲风标签归一化后走别名表；未知曲风保持平坦（不猜）。
-const GENRE_ALIASES = {
-  pop: 'pop', '流行': 'pop', '华语流行': 'pop', '欧美流行': 'pop',
-  rock: 'rock', '摇滚': 'rock', '摇滚乐': 'rock', '硬摇滚': 'rock', metal: 'rock', '金属': 'rock',
-  jazz: 'jazz', '爵士': 'jazz', blues: 'jazz', '蓝调': 'jazz',
-  classical: 'classical', '古典': 'classical', '古典音乐': 'classical', '交响': 'classical',
-  instrumental: 'classical', '纯音乐': 'classical',
-  electronic: 'electronic', '电子': 'electronic', '电音': 'electronic', edm: 'electronic',
-  dance: 'electronic', '舞曲': 'electronic',
-  'hip-hop': 'bass', hiphop: 'bass', '嘻哈': 'bass', '说唱': 'bass', rap: 'bass',
-  folk: 'vocal', '民谣': 'vocal', acoustic: 'vocal', '轻音乐': 'vocal', '原声': 'vocal',
-  'r&b': 'vocal', rnb: 'vocal', '节奏布鲁斯': 'vocal', soul: 'vocal',
-  country: 'vocal', '乡村': 'vocal',
-};
-
-function normalizeGenre(raw) {
-  if (!raw) return '';
-  let s = String(raw).toLowerCase().trim();
-  s = s.replace(/[、,，;；/|\\&+（）()\[\]【】]/g, ' ');
-  s = s.replace(/(华语|欧美|中文|英语|日语|韩语|国语|粤语|音乐|歌曲|经典)/g, ' ');
-  return s.replace(/\s+/g, ' ').trim();
-}
-function eqPresetForGenre(raw) {
-  const s = normalizeGenre(raw);
-  if (!s) return '';
-  if (GENRE_ALIASES[s]) return GENRE_ALIASES[s];
-  const parts = s.split(' ');
-  for (const part of parts) {
-    if (GENRE_ALIASES[part]) return GENRE_ALIASES[part];
-  }
-  for (const part of parts) {
-    for (const key of Object.keys(GENRE_ALIASES)) {
-      if (key.length >= 2 && part.indexOf(key) >= 0) return GENRE_ALIASES[key];
-    }
-  }
-  return '';
-}
 function eqDefaultState() {
   return { auto_by_genre: false, auto_analyze_features: true, feature_active: false, preset: 'flat', preamp: 0, gains: EQ_PRESETS.flat.slice() };
 }
@@ -3057,18 +3020,6 @@ function applyEqGains() {
   const pre = Math.pow(10, quantizePreamp(eq.preamp) / 20);
   if (eqNodes.preamp.gain.setTargetAtTime) eqNodes.preamp.gain.setTargetAtTime(pre, now, 0.01);
   else eqNodes.preamp.gain.value = pre;
-}
-// v0.18.13：曲风解析只留一处，自动套曲与浮窗回显共用，避免两处口径漂移。
-function currentTrackGenre() {
-  const pb = state.playback;
-  const id = pb && pb.queue ? pb.queue[pb.index] : undefined;
-  if (id === undefined) return '';
-  let genre = (pb.meta && pb.meta[id] && pb.meta[id].genre) || '';
-  if (!genre) {
-    const hit = (state.tracks || []).find((x) => Number(x.local_id) === Number(id));
-    genre = hit ? (hit.genre || '') : '';
-  }
-  return genre;
 }
 function eqCurrentText() {
   if (!state.eq.auto_by_genre) return '';
@@ -4757,13 +4708,6 @@ function trashTimeLabel(ms) {
     ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 function trashToast(msg) { if (msg) setHintOk(msg); }
-
-function renderTrashHead() {
-  const head = $('trash-head');
-  if (!head) return;
-  head.innerHTML = '<th class="trash-check-col"><input type="checkbox" id="trash-check-all" aria-label="全选" /></th>' +
-    '<th>歌名</th><th>艺人</th><th>曲源</th><th>删除原因</th><th>删除时间</th><th class="trash-op-col">操作</th>';
-}
 
 function renderTrash(entries) {
   const body = $('trash-body');

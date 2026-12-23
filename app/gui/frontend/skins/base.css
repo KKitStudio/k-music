@@ -1054,7 +1054,6 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 .nav-history-btn:disabled { opacity: .6; cursor: default; }
 .nav-history-btn:not(:disabled):hover { background: rgba(255,255,255,.26); }
 .nav-history-menu[hidden] { display: none; }
-.nav-history-menu .ctx-item-current { font-weight: 600; color: var(--primary); }
 .ctx-menu-head {
   padding: 7px 14px 9px; margin: 0 0 4px; font-size: 12px; font-weight: 600;
   color: var(--text-soft); border-bottom: 1px solid var(--divider);
@@ -1208,8 +1207,7 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 .library-dir-modal label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
 /* v0.22.6：添加曲源独立窗口（沿用 library-dir-modal 的简洁风格，宽版容纳导入方式卡片） */
 .source-add-modal { width: min(500px, calc(100vw - 32px)); }
-.source-add-modal label:not(.copy-opt):not(.imp-option) { display: block; margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
-.source-add-modal label.copy-opt { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--text); }
+.source-add-modal label:not(.imp-option) { display: block; margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
 .source-add-modal .scheme-options { margin-top: 12px; }
 .source-add-modal .conv-status:empty { display: none; }
 /* 目录输入框：提升为全局统一（原先只覆盖 library-dir / settings，初始化向导 4 个输入框漏样式）。
@@ -1358,14 +1356,9 @@ input[type="radio"], input[type="checkbox"] {
   background: color-mix(in srgb, var(--primary) 8%, var(--surface));
   box-shadow: inset 0 0 0 1px var(--primary);
 }
-.copy-opt {
-  display: inline-flex; align-items: center; gap: 8px;
-  margin: 10px 0; font-size: 13px; color: var(--text-soft); cursor: pointer;
-}
 .settings-section { padding: 16px 0; border-top: 1px solid var(--divider); }
 .settings-section:first-of-type { border-top: none; padding-top: 4px; }
 .settings-section h4 { margin: 0 0 10px; font-size: 14px; color: var(--text-soft); font-weight: 600; letter-spacing: .3px; }
-.settings-value { font-size: 13px; word-break: break-all; margin-bottom: 8px; color: var(--text); }
 /* ---------- 「关于」分区 ---------- */
 .about-list { margin: 0; display: flex; flex-direction: column; }
 .about-row { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; font-size: 13px; }
@@ -1452,7 +1445,6 @@ input[type="radio"], input[type="checkbox"] {
 .eq-drawer { width: min(380px, calc(100vw - 36px)); max-height: min(300px, 60vh); }
 .eq-quick-body { padding: 10px 12px 12px; overflow-y: auto; min-height: 0; }
 .eq-quick-body .eq-switches { gap: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
-.eq-quick-body .eq-switches .copy-opt { margin: 0; }
 .eq-quick-body .eq-preset-row { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
 .eq-quick-body .eq-preset-row label { color: var(--text-soft); }
 .eq-quick-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -1700,10 +1692,6 @@ html.has-accent {
 .hint-detail[open] > summary .hint-caret { transform: rotate(90deg); }
 .hint-detail > .modal-hint { margin: 0; padding: 0 12px 10px; }
 
-/* 只读值：纯文字展示，不加编辑框式边框/底色；用常规字号与正文色区别于灰色说明文字 */
-#settings-modal .settings-value {
-  margin: 0 0 10px; font-size: 13px; color: var(--text); word-break: break-all;
-}
 /* 控件统一：按钮成行、输入框高度/圆角一致、单选卡片化 */
 #settings-modal .settings-section > .md-btn { margin: 10px 8px 0 0; }
 /* v0.15.2：设置子界面「专属功能按钮」宽度统一 100px（v0.16.14 由 120px 缩档；v0.21.25 高度改标准档 38px）。
@@ -1754,11 +1742,6 @@ html.has-accent {
   color: var(--primary); border-color: var(--primary); outline: none;
 }
 #settings-modal .directory-picker .src-pick-btn:disabled { opacity: .5; cursor: not-allowed; }
-#settings-modal .copy-opt {
-  display: flex; align-items: center; gap: 8px; margin: 12px 0 0;
-  font-size: 13px; color: var(--text-soft); cursor: pointer;
-}
-#settings-modal .copy-opt input { accent-color: var(--primary); width: 15px; height: 15px; }
 #settings-modal .scheme-options { gap: 8px; margin: 0; }
 #settings-modal .scheme-options label {
   display: flex; align-items: center; gap: 9px; padding: 9px 11px;
@@ -2029,24 +2012,6 @@ body.group-collapsed .pl-sidebar .pl-list,
 body.group-collapsed .pl-sidebar .pane-resizer,
 body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 
-/* ============================================================
-   交互增强 b 级：窗口与托盘开关（设置 → 界面）
-   ============================================================ */
-.switch-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  font-size: 13px; color: var(--text);
-}
-.switch-row span { flex: 1 1 auto; min-width: 0; }
-.switch-row input[type="checkbox"] {
-  flex: none; width: 18px; height: 18px; margin: 0;
-  accent-color: var(--primary); cursor: pointer;
-}
-.ap-tray-hint {
-  margin-top: 8px; font-size: 12px; line-height: 1.5;
-  color: var(--text-soft);
-}
-.ap-tray-hint:empty { display: none; }
-.ap-tray-hint.warn { color: #c0392b; }
 /* 贯穿全高细条：相对所属栏（position:relative）绝对定位，外移一个 --pane-rail-w
    正好落在该栏与相邻栏的 12px 间隙上，不占布局宽度、不压列表文字与计数徽标。 */
 #handle-sidebar,
@@ -2147,17 +2112,6 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
    v0.12.2：入口统一为纯图标 + 悬浮提示，未决状态改无数字小圆点。
    只调整本段，既有 classic 基础规则一字未改。
    ============================================================ */
-.lib-extra-actions { display: flex; align-items: center; gap: 4px; }
-/* 与「切换曲库」同款：28px 透明方形、白色线稿，hover 才出底色。 */
-.lib-extra-actions .lib-btn {
-  width: 28px; height: 28px; padding: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-  position: relative; border: none; border-radius: 8px;
-  background: transparent; color: #fff; opacity: .85;
-}
-.lib-extra-actions .lib-btn:hover {
-  background: rgba(255, 255, 255, .16); opacity: 1; filter: none; box-shadow: none;
-}
 /* v0.23.0：未决重复红点删除，改状态栏文字提示；设置页数字胶囊保留 */
 #sources-nav-badge[hidden] { display: none; }
 
@@ -2168,8 +2122,6 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-pane-block { margin-bottom: 12px; }
 /* v0.22.1：待处理重复块空态整块隐藏——.src-block 的 grid（base/modern 双皮肤）会压过 UA [hidden]，须显式声明。 */
 #settings-modal .src-pane .src-pane-block[hidden] { display: none !important; }
-#settings-modal .src-pane .src-block-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-soft); }
-#settings-modal .src-pane .ov-toolbar { margin-bottom: 0; }
 #settings-modal .src-pane .src-block {
   display: grid; grid-template-columns: minmax(0, 1fr) var(--set-action-col); gap: var(--set-col-gap); align-items: start;
 }
@@ -2200,8 +2152,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-block.side-actions .src-block-actions {
   flex-direction: column; align-items: flex-end;
 }
-#settings-modal .src-pane .src-block.side-actions .src-block-actions .src-actions,
-#settings-modal .src-pane .src-block.side-actions .src-block-actions .ov-toolbar {
+#settings-modal .src-pane .src-block.side-actions .src-block-actions .src-actions {
   display: flex; flex-direction: column; align-items: flex-end; width: auto;
 }
 /* .src-split 类名在块②保留作既有断言锚点；分栏统一由 .src-block 承担，两条规则同形避免优先级冲突 */
@@ -2394,16 +2345,6 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-block {
   display: grid; grid-template-columns: minmax(0, 1fr) var(--set-action-col); gap: var(--set-col-gap); align-items: start;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-main { min-width: 0; }
-#settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
-  display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start;
-  gap: 8px;
-  /* v0.21.32：「应用并重排」上提一行——顶对齐 h4（去 v0.16.1 的 32px 下移） */
-  margin-top: 0;
-}
-#settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions .md-btn {
-  width: var(--set-btn-w); height: var(--btn-h-md); flex: none; text-align: center; padding: 0 10px; margin: 0;
-}
 /* v0.21.32：lib-block-hint 小字随「移除仅删记录」删除，样式一并移除 */
 /* v0.16.12：黄提示缩短后移入右栏，保留轻量警告卡片外观（缩小 padding） */
 #settings-modal .settings-pane[data-pane="library"] .lib-warn-hint {
@@ -2426,9 +2367,6 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker { margin: 0; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker input { flex: none; width: 200px; height: 30px; font-size: 12px; }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-main .settings-value {
-  margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal;
-}
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions {
   display: flex; justify-content: flex-start; align-items: center; gap: 10px; min-width: 0;
 }
@@ -2471,13 +2409,9 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   #settings-modal .settings-pane[data-pane="library"] .lib-block {
     grid-template-columns: minmax(0, 1fr);
   }
-  #settings-modal .settings-pane[data-pane="library"] .lib-block .lib-block-actions {
-    flex-direction: row; align-items: center; justify-content: flex-end; margin-top: 10px;
-  }
   #settings-modal .settings-pane[data-pane="library"] .lib-info-row { grid-template-columns: minmax(0, 1fr); }
   #settings-modal .settings-pane[data-pane="library"] .lib-info-actions { margin-top: 8px; }
-  #settings-modal .settings-pane[data-pane="library"] .lib-history-actions,
-  #settings-modal .settings-pane[data-pane="library"] .lib-scheme-row .lib-info-actions { grid-column: 1 / -1; }
+  #settings-modal .settings-pane[data-pane="library"] .lib-history-actions { grid-column: 1 / -1; }
 }
 
 /* ---------- v0.16.0 设置→插件子页：左栏插件列表 + 右栏竖排按钮(160px) ----------
@@ -2633,8 +2567,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .track-hover-card { animation: none; } }
 
-/* 曲源总览：工具栏 + 汇总反馈，全部在 .settings-content 内部滚动 */
-.ov-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+/* 曲源总览：汇总反馈，全部在 .settings-content 内部滚动 */
 .ov-summary { font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums; margin-bottom: 6px; }
 /* v0.16.2：汇总行仅作为操作反馈显示，空闲态隐藏不占位 */
 .ov-summary[hidden] { display: none; }
@@ -2747,8 +2680,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   #settings-modal .settings-pane[data-pane="about"] .appearance-block,
   #settings-modal .settings-pane[data-pane="columns"] .appearance-block,
   #settings-modal #src-overview-block .appearance-block,
-  #settings-modal #ap-tray-section .appearance-block,
-  #settings-modal #ap-tray-section .switch-row{
+  #settings-modal #ap-tray-section .appearance-block{
     grid-template-columns: var(--set-label-col) minmax(0, 1fr);
     column-gap: var(--set-col-gap);
   }

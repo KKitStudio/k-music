@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn delete_forever_removes_file_and_entry() {
         let (cfg, base) = test_cfg("forever");
-        let (conn, id) = insert_track(&cfg, "SongB", "local_scan");
+        let (conn, _id) = insert_track(&cfg, "SongB", "local_scan");
         let src = cfg.paths.download_root.join("SongB.flac");
         std::fs::write(&src, b"audio").unwrap();
         let stored = "SongB.flac".to_string();
@@ -547,12 +547,11 @@ mod tests {
     #[test]
     fn auto_clean_only_removes_entries_older_than_30_days() {
         let (cfg, base) = test_cfg("autoclean");
-        let (conn, id) = insert_track(&cfg, "Old", "local_scan");
+        let (conn, _id) = insert_track(&cfg, "Old", "local_scan");
         let src = cfg.paths.download_root.join("Old.flac");
         std::fs::write(&src, b"audio").unwrap();
         let stored = "Old.flac".to_string();
         register_auto(&cfg, &src, stored.clone(), "Old".to_string(), Some("Artist".to_string()), Some(200000), "local_scan".to_string()).unwrap();
-        let idstr = list(&cfg)[0].id.clone();
         std::fs::rename(&src, trash_dir(&cfg).join(&stored)).unwrap();
         // 手动把该条目的 deleted_at 改成 31 天前。
         let mp = manifest_path(&cfg);

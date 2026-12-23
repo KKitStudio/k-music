@@ -2076,14 +2076,6 @@ pub fn upsert_playback_section(text: &str, pref: &PlaybackConfig) -> String {
     upsert_section(text, "playback", &PLAYBACK_FIELD_ORDER, &table_of(pref))
 }
 
-pub fn upsert_network_section(text: &str, pref: &NetworkConfig) -> String {
-    upsert_section(text, "network", &NETWORK_FIELD_ORDER, &table_of(pref))
-}
-
-pub fn upsert_window_section(text: &str, pref: &WindowConfig) -> String {
-    upsert_section(text, "window", &WINDOW_FIELD_ORDER, &table_of(pref))
-}
-
 fn write_section_pref(
     path: &Path,
     section: &str,
@@ -2696,19 +2688,6 @@ fn load_library_settings_with_compat(
                 true,
             )
         }
-    }
-}
-
-/// 读取 app 级配置（文件不存在 → 写入默认配置后返回）。
-pub fn load_app_settings(path: &Path) -> Result<AppSettings> {
-    if path.exists() {
-        let text = std::fs::read_to_string(path)?;
-        // 解析失败时回退默认（不让一个坏文件导致应用无法启动）。
-        Ok(toml::from_str(&text).unwrap_or_else(|_| default_app_settings()))
-    } else {
-        let app = default_app_settings();
-        write_toml(path, &app)?;
-        Ok(app)
     }
 }
 

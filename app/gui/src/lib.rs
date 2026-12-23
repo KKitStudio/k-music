@@ -389,7 +389,7 @@ fn create_tray(app: &tauri::AppHandle) -> bool {
             }
         })
         .build(app);
-    let tray = match tray {
+    let _tray = match tray {
         Ok(t) => t,
         Err(e) => { eprintln!("托盘图标创建失败: {e}"); return false; }
     };

@@ -716,7 +716,6 @@ fn build_router(
         .route("/api/library-history/remove", post(library_history_remove_handler))
         .route("/api/library-name", post(library_name_handler))
         .route("/api/pick-folder", post(pick_folder_handler))
-        .route("/api/ncm-tool", post(ncm_tool_handler))
         .route("/api/ncm/organize", post(encrypted_organize_handler))
         // 插件（L1 伪插件：当前仅 NCM 转换器一项）
         .route("/api/plugins", get(plugins_list_handler))
@@ -757,7 +756,6 @@ fn build_router(
         .route("/api/playlists/:id/move", post(playlist_move_handler))
         .route("/api/playlists/:id/export", post(playlist_export_handler))
         .route("/api/playlist-import", post(playlist_import_handler))
-        .route("/api/pick-playlist-file", post(pick_playlist_file_handler))
         .route("/api/albums", get(albums_handler))
         .route("/api/albums/tracks", get(album_tracks_handler))
         .route("/api/artists", get(artists_handler))
@@ -1521,30 +1519,6 @@ async fn playlist_import_handler(
         }
         Err(e) => err_json(&e.to_string()),
     }
-}
-
-/// 原生文件对话框选择导入源（rfd）；关闭后恢复主窗口焦点，避免历史「对话框抢焦点」问题。
-async fn pick_playlist_file_handler(State(st): State<AppState>) -> Response {
-    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
-    let init_dir = st.cfg.lock().unwrap().paths.download_root.clone();
-    let resp = match blocking(move || {
-        rfd::FileDialog::new()
-            .set_title("选择播放列表文件（.m3u8 / .m3u / .json / .csv）")
-            .set_directory(init_dir)
-            .add_filter("播放列表", &["m3u", "m3u8", "json", "csv"])
-            .pick_file()
-    })
-    .await
-    {
-        Some(p) => axum::Json(serde_json::json!({
-            "ok": true,
-            "path": p.to_string_lossy()
-        }))
-        .into_response(),
-        None => axum::Json(serde_json::json!({ "ok": true, "canceled": true })).into_response(),
-    };
-    restore_focus_after_dialog();
-    resp
 }
 
 /// 「关于」信息：应用名称 / 版本号 / 作者 / 项目主页 / 许可证 / 技术栈。
@@ -2337,61 +2311,6 @@ async fn library_directory_handler(
         }
         Err(e) => err_json(&e.to_string()),
     }
-}
-
-#[derive(Deserialize)]
-struct NcmToolRequest {
-    path: String,
-    #[serde(default)]
-    copy_to_library: bool,
-}
-
-/// 兼容端点：指定 NCM 工具路径。copy_to_library=true 时复制到 `<exe目录>/plugin/` 并用该路径；
-/// 否则用原路径。插件化后前端统一走 `/api/plugins/install`，本端点保留供旧客户端/向导过渡。
-async fn ncm_tool_handler(
-    State(st): State<AppState>,
-    axum::Json(body): axum::Json<NcmToolRequest>,
-) -> Response {
-    let src = body.path.trim().to_string();
-    if src.is_empty() {
-        return err_json("工具路径不能为空");
-    }
-    let src_p = PathBuf::from(&src);
-    if !src_p.is_file() {
-        return err_json("指定的文件不存在");
-    }
-
-    let final_path = if body.copy_to_library {
-        let dir = crate::config::plugin_dir();
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            return err_json(&format!("创建 plugin 目录失败：{e}"));
-        }
-        let dst = dir.join(src_p.file_name().unwrap_or_default());
-        if let Err(e) = std::fs::copy(&src_p, &dst) {
-            return err_json(&format!("复制工具失败：{e}"));
-        }
-        dst
-    } else {
-        src_p
-    };
-
-    let mut cfg = st.cfg.lock().unwrap().clone();
-    cfg.converter.tool_path = final_path.clone();
-    // NCM 工具属 app 级设置 → 写 app 配置文件（kqk-app.toml），不写曲库配置。
-    let app_cp = st.app_config_path.lock().unwrap().clone();
-    if let Err(e) = cfg.save_app(&app_cp) {
-        return err_json(&format!("保存配置失败：{e}"));
-    }
-    *st.cfg.lock().unwrap() = cfg.clone();
-
-    // v0.17.3：指定工具只保存配置，不再自动回补积压（pendingNcm 已删除）。
-    // 原始 .ncm 留在源曲源，用户通过「更新曲源」或「处理散落 .ncm」显式转换入库。
-    axum::Json(serde_json::json!({
-        "ok": true,
-        "tool_path": final_path.to_string_lossy(),
-        "tool_ready": true
-    }))
-    .into_response()
 }
 
 /// 插件静态描述表（轻量通用化）。新增插件只需在此登记一项，并在下方 `plugin_*` 分支补配置读写。

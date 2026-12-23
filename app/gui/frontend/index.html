@@ -527,7 +527,7 @@
   </div>
 
   <!-- 初始化向导（首次启动 / 曲库被移除时）
-       NCM 工具是条件步骤：仅当所选来源/曲库被判为网易云曲库、或探测到 .ncm 文件时才进入
+       转换工具是条件步骤：仅当所选来源/曲库探测到加密文件时才进入
        （由 renderWizStep 动态编排步骤，故步骤标题不再写死编号）。 -->
   <div class="modal-mask" id="init-wizard" hidden>
     <div class="modal init-wizard">
@@ -559,31 +559,30 @@
         </div>
       </div>
 
-      <!-- 通用曲源目录（可选）：不再是专门「导入网易云曲库」的界面，选完由后端自动检测类型 -->
+      <!-- 通用曲源目录（可选）：选完由后端自动检测曲库类型与加密文件 -->
       <div class="wizard-step" data-step="3" hidden>
         <h4>曲源目录（可选）</h4>
         <p class="modal-hint">可选填本地歌曲目录作导入源，自动检测类型；留空则只建曲库。</p>
         <div class="directory-picker">
-          <input id="wiz-netease-input" type="text" autocomplete="off" placeholder="曲源目录（可选）" />
-          <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
+          <input id="wiz-source-input" type="text" autocomplete="off" placeholder="曲源目录（可选）" />
+          <button id="wiz-source-browse" class="md-btn" type="button">浏览…</button>
         </div>
-        <div id="wiz-netease-status" class="ncm-status" aria-live="polite"></div>
+        <div id="wiz-source-status" class="conv-status" aria-live="polite"></div>
         <div class="seg wiz-mode-options" id="wiz-mode-options" role="group" aria-label="导入方式">
           <span class="seg-indicator" aria-hidden="true"></span>
-          <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+          <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
           <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留源文件，只把副本加入曲库">复制</button>
           <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="源文件移入曲库，原位置不再保留。">移动</button>
         </div>
       </div>
 
-      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。可直接在本步安装插件，无需跳到设置页。 -->
-      <div class="wizard-step" data-step="4" hidden id="wiz-ncm-step">
-        <h4>NCM 转换器插件（可选）</h4>
-        <p class="modal-hint">检测到网易云曲库或加密文件，可在此安装自定义插件，也可稍后到「设置 → 插件」补装。</p>
-        <p class="modal-hint">正常音频与同名 .lrc 入库；加密文件未装插件时跳过（下次更新会重扫），装插件后音频入库、原件归档。</p>
-        <div class="wiz-ncm-row">
-          <div id="wiz-ncm-status" class="ncm-status">插件状态：未安装</div>
-          <button id="wiz-ncm-install" class="md-btn primary" type="button">安装插件</button>
+      <!-- 条件步骤：仅当探测命中加密文件时才出现。可直接在本步安装转换工具，无需跳到设置页。 -->
+      <div class="wizard-step" data-step="4" hidden id="wiz-converter-step">
+        <h4><span id="wiz-converter-platform">加密曲库</span>转换工具（可选）</h4>
+        <p class="modal-hint" id="wiz-converter-hint">检测到加密文件，可在此安装对应转换工具；未安装时跳过并保留原件。</p>
+        <div class="wiz-converter-row">
+          <div id="wiz-converter-status" class="conv-status">转换工具：未安装</div>
+          <button id="wiz-converter-install" class="md-btn primary" type="button">安装转换工具</button>
         </div>
         <details class="hint-detail">
           <summary><svg class="hint-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>版权提示</summary>
@@ -933,7 +932,7 @@
                       <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
                     </div>
                   </div>
-                  <div id="src-probe" class="ncm-status"></div>
+                  <div id="src-probe" class="conv-status"></div>
                   <!-- v0.22.11：启用 / 停用 / 删除三态 seg；删除是动作（二次确认），确认后不留选中态。 -->
                   <div class="src-state-wrap">
                     <span class="src-label">曲源状态</span>
@@ -946,10 +945,10 @@
                   </div>
                   <div class="src-mode-wrap">
                     <span class="src-label">曲源设置</span>
-                    <!-- v0.22.13：网易云 / 复制 / 移动三态分段（.seg 自身持状态）；网易云档强制复制、只加不删，说明只进 title / aria-label。 -->
+                    <!-- 加密曲库 / 复制 / 移动三态分段（.seg 自身持状态）；加密曲库档强制复制、只加不删，说明只进 title / aria-label。 -->
                     <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="曲源设置">
                       <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+                      <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
                       <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
                       <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
                     </div>
@@ -1071,7 +1070,7 @@
   <div class="modal-mask" id="sources-modal" hidden>
     <div class="modal source-add-modal">
       <h3 data-i18n="sources.add_title">添加曲源</h3>
-      <p class="modal-hint">选择一个本地歌曲目录，系统会自动检测它是否是网易云曲库。</p>
+      <p class="modal-hint">选择本地歌曲目录，自动识别曲库类型与加密文件。</p>
       <div class="src-field-row">
         <label class="src-label" for="add-src-name">名称</label>
         <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
@@ -1083,11 +1082,11 @@
           <button id="add-src-browse" class="md-btn" type="button">浏览…</button>
         </div>
       </div>
-      <div id="add-src-probe" class="ncm-status"></div>
-      <!-- v0.22.13：与详情表单同款三态分段（网易云 / 复制 / 移动）；说明只作悬浮提示。 -->
+      <div id="add-src-probe" class="conv-status"></div>
+      <!-- 与详情表单同款三态分段（加密曲库 / 复制 / 移动）；说明只作悬浮提示。 -->
       <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="曲源设置">
         <span class="seg-indicator" aria-hidden="true"></span>
-        <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+        <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
         <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
         <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
       </div>
@@ -1125,32 +1124,32 @@
     </div>
   </div>
 
-  <!-- 散落 .ncm 处理（扫描发现曲库内有 .ncm 文件时询问） -->
-  <div class="modal-mask" id="ncm-organize-modal" hidden>
-    <div class="modal ncm-organize-modal">
-      <div class="ncm-head">
-        <div class="ncm-head-icon" aria-hidden="true">
+  <!-- 散落加密文件处理（扫描发现曲库内有加密文件时询问） -->
+  <div class="modal-mask" id="enc-organize-modal" hidden>
+    <div class="modal enc-organize-modal">
+      <div class="enc-head">
+        <div class="enc-head-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
             <path d="M8 13h8m-3-3 3 3-3 3" />
           </svg>
         </div>
-        <div class="ncm-head-text">
-          <h3>发现散落的 .ncm 文件</h3>
+        <div class="enc-head-text">
+          <h3 id="enc-organize-title">发现散落的加密文件</h3>
         </div>
       </div>
 
-      <div class="ncm-body">
-        <p class="modal-hint ncm-hint">发现以下加密文件，原件保留在源目录：有工具时自动处理入库，无工具时跳过。</p>
-        <div class="ncm-list-wrap">
-          <div class="ncm-list-count" id="ncm-organize-count"></div>
-          <ul id="ncm-organize-list" class="ncm-list"></ul>
+      <div class="enc-body">
+        <p class="modal-hint enc-hint" id="enc-organize-hint">发现以下加密文件，原件保留在源目录：有对应转换工具时入库，无工具时跳过。</p>
+        <div class="enc-list-wrap">
+          <div class="enc-list-count" id="enc-organize-count"></div>
+          <ul id="enc-organize-list" class="enc-list"></ul>
         </div>
       </div>
 
-      <div class="modal-actions ncm-actions">
-        <button id="ncm-organize-cancel" class="md-btn" type="button">暂不处理</button>
-        <button id="ncm-organize-go" class="md-btn primary" type="button">整理并入库（推荐）</button>
+      <div class="modal-actions enc-actions">
+        <button id="enc-organize-cancel" class="md-btn" type="button">暂不处理</button>
+        <button id="enc-organize-go" class="md-btn primary" type="button">整理并入库（推荐）</button>
       </div>
     </div>
   </div>

@@ -11,11 +11,12 @@
 use crate::config::Config;
 use crate::db;
 use crate::duplicates::{self, Candidate, Disposition, FileMode, Origin};
-use crate::library::{convert_ncm, target_path};
+use crate::encrypted::{self, PlatformCounts, SourceKind};
+use crate::is_playable_audio;
+use crate::library::{convert_encrypted, target_path};
 use crate::lyrics;
 use crate::progress::{EntryStatus, ImportAction, ProgressTracker};
 use crate::Result;
-use crate::is_playable_audio;
 use anyhow::anyhow;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -32,8 +33,12 @@ pub enum ImportMode {
 pub struct ImportResult {
     pub imported: u32,
     pub skipped: u32,
-    /// v0.14.0：skipped 中因未配置 NCM 工具而跳过的加密文件数（留在源目录，不复制不暂存）。
-    pub ncm_skipped: u32,
+    /// skipped 中因未配置可用转换工具而跳过的加密文件数（留在源目录，不复制不暂存）。
+    #[serde(alias = "ncm_skipped")]
+    pub encrypted_skipped: u32,
+    /// 本批实际遇到的加密文件平台分布（探测漏报时用于回补）。
+    #[serde(default)]
+    pub platform_counts: PlatformCounts,
     pub failed: u32,
     /// FR-22：登记为「重复待决策」的文件数（挂起进 `.mt/pending-duplicates*`，等 GUI 批量对比）。
     pub held: u32,
@@ -57,7 +62,7 @@ pub struct ImportResult {
 pub struct FileOutcome {
     /// 源文件名（含扩展名），用于弱提示展示。
     pub fname: String,
-    /// 处置类别：imported / upgraded / restored / skipped / lower / intra / held / filtered / failed / ncm_skipped。
+    /// 处置类别：imported / upgraded / restored / skipped / lower / intra / held / filtered / failed / encrypted_skipped。
     pub status: String,
     /// 可播放曲目的 local_id：入库/升级/恢复=新曲目，跳过/低质/同源=库内命中曲目；无则 None。
     pub local_id: Option<i64>,
@@ -72,12 +77,6 @@ pub enum ImportOutcome {
     Skipped,
     /// 重复项已挂起，等待 GUI 批量对比决策（CLI 无 UI 时不就地默认保留第一个）。
     Held,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SourceKind {
-    Audio,
-    Ncm,
 }
 
 #[derive(Debug, Clone)]
@@ -157,7 +156,7 @@ fn fingerprints_match(current: &[db::DirCacheRow], saved: &[db::DirCacheRow]) ->
 /// 重试机会（修好标签、装上工具、改了筛选阈值也不会重新导入）。
 /// held（重复挂起）不在此列：用户处理挂起会写库改变 lib_rev，且纳入会导致每次重复弹窗。
 fn import_has_unfinished(imported: &ImportResult) -> bool {
-    imported.failed > 0 || imported.ncm_skipped > 0 || imported.filtered > 0
+    imported.failed > 0 || imported.encrypted_skipped > 0 || imported.filtered > 0
 }
 
 /// 从持久化的 last_result 判未完成项。用 Value 读，旧版 state 缺字段按 0 处理；
@@ -167,7 +166,8 @@ fn state_has_unfinished(last_result: &str) -> bool {
         return false;
     };
     let n = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
-    n("failed") > 0 || n("ncm_skipped") > 0 || n("filtered") > 0
+    let enc_skipped = n("encrypted_skipped") + n("ncm_skipped");
+    n("failed") > 0 || enc_skipped > 0 || n("filtered") > 0
 }
 
 // 只有「没有进入 candidates」的源文件需要阶段②单独结算进度；
@@ -239,7 +239,7 @@ pub fn import_paths(
         if !p.is_file() {
             continue;
         }
-        if is_playable_audio(&p) || is_ncm(&p) {
+        if is_playable_audio(&p) || encrypted::is_encrypted(&p) {
             audio_paths.push(p);
         } else if p
             .extension()
@@ -269,7 +269,7 @@ pub fn import_paths(
         .into_iter()
         .map(|path| {
             let fname = fname_of(&path).to_string_lossy().to_string();
-            let kind = if is_ncm(&path) { SourceKind::Ncm } else { SourceKind::Audio };
+            let kind = if encrypted::is_encrypted(&path) { SourceKind::Encrypted } else { SourceKind::Audio };
             let (size, mtime) = std::fs::metadata(&path)
                 .map(|md| (md.len() as i64, metadata_mtime_secs(&md)))
                 .unwrap_or((0, 0));
@@ -309,15 +309,15 @@ pub fn import_folder_with_progress_from_source_options(
 /// 实际入库仍须用户确认后走既有判重链路。
 /// v0.14.0：`.ncm` 不计入 found（无工具时只提示配置工具，不进入「新增歌曲」口径）。
 pub fn count_source_audio_files(dir: &Path) -> u32 {
-    count_source_audio_and_ncm(dir).0
+    count_source_audio_and_encrypted(dir).0
 }
 
 /// 同一次只读扫描分别返回（可导入音频数, `.ncm` 文件数）。
 /// `.ncm` 单列供前端提示「待配置 NCM 工具」，永不并入音频数、也不计入 check 的 total。
-pub fn count_source_audio_and_ncm(dir: &Path) -> (u32, u32) {
+pub fn count_source_audio_and_encrypted(dir: &Path) -> (u32, u32) {
     let items = collect_sources(dir);
     let audio = items.iter().filter(|i| matches!(i.kind, SourceKind::Audio)).count() as u32;
-    let ncm = items.iter().filter(|i| matches!(i.kind, SourceKind::Ncm)).count() as u32;
+    let ncm = items.iter().filter(|i| matches!(i.kind, SourceKind::Encrypted)).count() as u32;
     (audio, ncm)
 }
 
@@ -351,8 +351,8 @@ fn collect_sources_into(dir: &Path, out: &mut Vec<SourceItem>) {
         }
         let kind = if is_playable_audio(&path) {
             SourceKind::Audio
-        } else if is_ncm(&path) {
-            SourceKind::Ncm
+        } else if encrypted::is_encrypted(&path) {
+            SourceKind::Encrypted
         } else {
             continue;
         };
@@ -384,20 +384,29 @@ pub fn import_netease_library_with_progress(
     if dir.as_os_str().is_empty() || !dir.is_dir() {
         anyhow::bail!("未设置有效的「本地网易云音乐曲库目录」，请先在设置或初始化向导中指定");
     }
-    import_folder_with_progress(cfg, conn, dir, ImportMode::Copy, Origin::NeteaseSync, tracker)
+    import_folder_with_progress(cfg, conn, dir, ImportMode::Copy, Origin::ProtectedSync, tracker)
 }
 
 /// 探测遍历上限：只读、有短路，避免超大目录拖慢 UI。
 const PROBE_MAX_ENTRIES: usize = 2000;
 const PROBE_MAX_DEPTH: usize = 3;
 
-/// 来源目录的只读探测结果（自动判定网易云曲库 + 条件显示 NCM 引导）。
+/// 来源目录的只读探测结果（按平台统计加密文件 + 条件显示转换工具引导）。
+/// 探测只做预览提示，不参与导入准入；导入时按实际文件全量识别。
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SourceProbe {
-    /// 是否按网易云曲库处理：仅由 `.ncm` 探测信号得出，界面可手动勾选覆盖。
-    pub is_netease: bool,
-    /// 目录（含有限深度子目录）里是否存在 `.ncm` 文件。
-    pub ncm_found: bool,
+    /// 是否按受保护曲源处理（整源强制 Copy、只加不删），界面可手动覆盖。
+    #[serde(alias = "is_netease")]
+    pub protected_source: bool,
+    /// 已探测范围内是否存在加密文件。
+    #[serde(alias = "ncm_found")]
+    pub encrypted_found: bool,
+    /// 平台标识：unknown / netease / qq / kugou / kuwo / mixed。
+    pub detected_platform: String,
+    /// 各平台加密文件计数。
+    pub platform_counts: PlatformCounts,
+    /// 探测是否触达上限（条目数 / 深度 / 多平台提前短路），提示需注明抽样。
+    pub probe_truncated: bool,
     /// 建议的来源名称（默认取目录名）。
     pub suggested_name: String,
 }
@@ -412,10 +421,8 @@ fn probe_skip_dir(name: &str) -> bool {
 
 /// 只读探测来源目录（启发式，不联网、不写盘、不解析音频）。
 ///
-/// 判定依据：**仅**目录内出现 `.ncm` 文件才视为网易云强信号；目录名（哪怕含
-/// `cloudmusic` / `netease` / `网易云`）一律不作为判据，杜绝按名字误判。
-/// 用户仍可在界面手动勾选 / 取消 `is_netease` 覆盖探测结果；不联网、不写盘。
-/// 遍历有上限（约 2000 条目、3 层），命中 .ncm 后继续统计，不再按名字短路。
+/// 仅以实际加密文件扩展名为判据，目录名一律不作为依据；上限 2000 条目 / 3 层。
+/// 触达上限或凑齐两种平台即提前短路并置 `probe_truncated`，提示按抽样口径展示。
 pub fn probe_source(dir: &Path) -> SourceProbe {
     let mut probe = SourceProbe {
         suggested_name: dir
@@ -432,43 +439,61 @@ pub fn probe_source(dir: &Path) -> SourceProbe {
     let mut queue: std::collections::VecDeque<(PathBuf, usize)> = std::collections::VecDeque::new();
     queue.push_back((dir.to_path_buf(), 0));
     let mut visited = 0usize;
-    while let Some((cur, depth)) = queue.pop_front() {
+    let mut found: Vec<PathBuf> = Vec::new();
+    'outer: while let Some((cur, depth)) = queue.pop_front() {
         let Ok(rd) = std::fs::read_dir(&cur) else {
             continue;
         };
         for entry in rd.flatten() {
             visited += 1;
             if visited >= PROBE_MAX_ENTRIES {
-                probe.is_netease = probe.ncm_found;
-                return probe;
+                probe.probe_truncated = true;
+                break 'outer;
             }
             let name = entry.file_name().to_string_lossy().to_string();
             let lower = name.to_lowercase();
-            if lower.ends_with(".ncm") {
-                probe.ncm_found = true;
-            }
             let p = entry.path();
-            if p.is_dir() && depth < PROBE_MAX_DEPTH && !probe_skip_dir(&lower) {
+            if p.is_dir() {
+                if probe_skip_dir(&lower) {
+                    continue;
+                }
+                if depth >= PROBE_MAX_DEPTH {
+                    probe.probe_truncated = true;
+                    continue;
+                }
                 queue.push_back((p, depth + 1));
+                continue;
+            }
+            if encrypted::is_encrypted(&p) {
+                found.push(p);
+                let counts = encrypted::summarize_paths(&found);
+                if counts.kinds() >= 2 {
+                    // 多平台结论已成立，无需继续遍历；计数为抽样值。
+                    probe.probe_truncated = true;
+                    break 'outer;
+                }
             }
         }
     }
-    probe.is_netease = probe.ncm_found;
+    probe.platform_counts = encrypted::summarize_paths(&found);
+    probe.encrypted_found = probe.platform_counts.total() > 0;
+    probe.protected_source = probe.encrypted_found;
+    probe.detected_platform = probe.platform_counts.detected_platform().to_string();
     probe
 }
 
-/// 按来源执行导入：网易云来源沿用原逻辑（只加不删、强制复制、`Origin::NeteaseSync`），
-/// 普通来源按用户所选 `Copy` / `Move`（`Origin::Manual`）。
+/// 按来源执行导入：受保护曲源整源强制 Copy、只加不删（`Origin::ProtectedSync`）；
+/// 普通来源按用户所选 `Copy` / `Move`（`Origin::Manual`），加密文件一律 Copy 留源。
 pub fn import_source_with_progress(
     cfg: &Config,
     conn: &Connection,
     source_dir: &Path,
-    is_netease: bool,
+    protected_source: bool,
     mode: ImportMode,
     source_id: &str,
     tracker: &ProgressTracker,
 ) -> Result<ImportResult> {
-    import_source_with_progress_options(cfg, conn, source_dir, is_netease, mode, source_id, tracker, false)
+    import_source_with_progress_options(cfg, conn, source_dir, protected_source, mode, source_id, tracker, false)
 }
 
 /// v0.19.1：`force=true` 忽略曲源候选缓存、重新抽取并重写缓存。
@@ -476,7 +501,7 @@ pub fn import_source_with_progress_options(
     cfg: &Config,
     conn: &Connection,
     source_dir: &Path,
-    is_netease: bool,
+    protected_source: bool,
     mode: ImportMode,
     source_id: &str,
     tracker: &ProgressTracker,
@@ -506,13 +531,13 @@ pub fn import_source_with_progress_options(
             db::clear_source_state(conn, source_id)?;
         }
     }
-    let result = if is_netease {
+    let result = if protected_source {
         import_folder_with_progress_from_source_options(
             cfg,
             conn,
             source_dir,
             ImportMode::Copy,
-            Origin::NeteaseSync,
+            Origin::ProtectedSync,
             Some(source_id),
             tracker,
             force,
@@ -549,19 +574,19 @@ pub fn import_source_with_progress_options(
     result
 }
 
-/// 导入一个 .ncm 文件（单文件批次）：有工具则转换后入库、原件保留；无工具则跳过留源目录。
-pub fn import_ncm(
+/// 导入一个加密文件（单文件批次）：有可用工具则转换后入库、原件保留；无工具则跳过留源目录。
+pub fn import_encrypted(
     cfg: &Config,
     conn: &Connection,
     src: &Path,
     mode: ImportMode,
     origin: Origin,
 ) -> Result<ImportOutcome> {
-    import_ncm_with_progress(cfg, conn, src, mode, origin, &ProgressTracker::new())
+    import_encrypted_with_progress(cfg, conn, src, mode, origin, &ProgressTracker::new())
 }
 
-/// 带进度上报的单文件 ncm 导入（见 [`import_ncm`]）。
-pub fn import_ncm_with_progress(
+/// 带进度上报的单文件加密文件导入（见 [`import_encrypted`]）。
+pub fn import_encrypted_with_progress(
     cfg: &Config,
     conn: &Connection,
     src: &Path,
@@ -569,8 +594,8 @@ pub fn import_ncm_with_progress(
     origin: Origin,
     tracker: &ProgressTracker,
 ) -> Result<ImportOutcome> {
-    let kind = if is_ncm(src) {
-        SourceKind::Ncm
+    let kind = if encrypted::is_encrypted(src) {
+        SourceKind::Encrypted
     } else {
         SourceKind::Audio
     };
@@ -784,7 +809,8 @@ fn filter_reason(cfg: &Config, c: &Candidate) -> Option<String> {
 fn merge_result(dst: &mut ImportResult, s: ImportResult) {
     dst.imported += s.imported;
     dst.skipped += s.skipped;
-    dst.ncm_skipped += s.ncm_skipped;
+    dst.encrypted_skipped += s.encrypted_skipped;
+    dst.platform_counts.merge(&s.platform_counts);
     dst.failed += s.failed;
     dst.held += s.held;
     dst.filtered += s.filtered;
@@ -928,13 +954,20 @@ fn import_batch(
                     }),
                 }
             }
-            SourceKind::Ncm => {
-                if !cfg.ncm.tool_ready() {
+            SourceKind::Encrypted => {
+                if let Some(platform) = encrypted::platform_of(&item.path) {
+                    res.platform_counts.add(platform);
+                }
+                let tools = cfg.converter.installed_tools();
+                let converter_ready = encrypted::pick_converter_for_config(
+                    &item.path, &cfg.converter.tool_path, &tools,
+                ).is_some();
+                if !converter_ready {
                     tracker.set_action(ImportAction::Skip);
                     prepared = Some(Prepared::Skipped {
                         fname: item.fname.clone(),
                         action: ImportAction::Skip,
-                        reason: "未配置 NCM 工具，跳过加密文件（留在源目录）".to_string(),
+                        reason: "未配置可用转换工具，跳过加密文件（原件保留）".to_string(),
                     });
                 } else {
                     tracker.set_action(ImportAction::Convert);
@@ -950,7 +983,7 @@ fn import_batch(
                     // v0.17.8：短路改查独立缓存表 ncm_processed —— 不再依赖 download_records
                     // 的 ncm_origin 三列（旧库为 NULL，且判重 Skip 路径不会写那三列 → 死循环）。
                     let already = ncm_size.and_then(|sz| {
-                        match db::ncm_processed_exists(conn, &dedup_id, &item.fname, sz) {
+                        match db::encrypted_processed_exists(conn, &dedup_id, &item.fname, sz) {
                             Ok(v) => Some(v),
                             Err(e) => {
                                 eprintln!("NCM 转换判重查询失败（降级为不跳过）：{e}");
@@ -962,14 +995,14 @@ fn import_batch(
                         prepared = Some(Prepared::Skipped {
                             fname: item.fname.clone(),
                             action: ImportAction::Skip,
-                            reason: "该 .ncm 已转换入库（同名同大小），跳过".to_string(),
+                            reason: "该加密文件已转换入库（同名同大小），跳过".to_string(),
                         });
                     } else {
-                        match stage_ncm_audio(cfg, &item.path, tracker, &item.fname) {
+                        match stage_encrypted_audio(cfg, &item.path, tracker, &item.fname) {
                             Ok(audio_out) => {
                                 // 历史库该 (id,name) 的 size 为 NULL → 首次转换后回填（溯源用）。
                                 if let Some(sz) = ncm_size {
-                                    if let Err(e) = db::backfill_ncm_original_size(
+                                    if let Err(e) = db::backfill_encrypted_original_size(
                                         conn, &dedup_id, &item.fname, sz,
                                     ) {
                                         eprintln!("NCM 历史 size 回填失败（不影响本次入库）：{e}");
@@ -977,7 +1010,7 @@ fn import_batch(
                                     // v0.17.8：无条件写短路缓存 —— 关键！判重 Skip（曲库中已存在）
                                     // 不入库、不写 ncm_origin，但转换已发生，必须记一笔，
                                     // 否则下次同版本 .ncm 还会重新转换（283 转换/0 入库的死循环）。
-                                    if let Err(e) = db::mark_ncm_processed(
+                                    if let Err(e) = db::mark_encrypted_processed(
                                         conn, &dedup_id, &item.fname, sz,
                                     ) {
                                         eprintln!("NCM 短路缓存写入失败（不影响本次入库）：{e}");
@@ -1054,15 +1087,15 @@ fn import_batch(
             match p {
                 Prepared::Skipped { fname, action, reason } => {
                     res.skipped += 1;
-                    let ncm_no_tool = reason.starts_with("未配置 NCM 工具");
-                    if ncm_no_tool {
-                        res.ncm_skipped += 1;
+                    let no_tool = reason.starts_with("未配置可用转换工具");
+                    if no_tool {
+                        res.encrypted_skipped += 1;
                     }
                     tracker.log(action, &fname, EntryStatus::Skipped, &reason);
                     tracker.end_file(EntryStatus::Skipped);
-                    // v0.24.0：无 NCM 工具的 .ncm 单独标记，前端据此做弱提示 + 按歌名匹配播放。
+                    // 未装工具的加密文件单独标记，前端据此做弱提示 + 按歌名匹配播放。
                     res.outcomes.push(FileOutcome {
-                        status: if ncm_no_tool { "ncm_skipped".to_string() } else { "skipped".to_string() },
+                        status: if no_tool { "encrypted_skipped".to_string() } else { "skipped".to_string() },
                         fname,
                         local_id: None,
                         reason,
@@ -1119,10 +1152,6 @@ fn cleanup_temp(c: &Candidate, temp: bool) {
     }
 }
 
-fn is_ncm(p: &Path) -> bool {
-    p.extension().and_then(|e| e.to_str()) == Some("ncm")
-}
-
 /// 取文件名（含扩展名）为 PathBuf；缺失时返回空 PathBuf。
 fn fname_of(p: &Path) -> PathBuf {
     p.file_name()
@@ -1135,7 +1164,7 @@ fn fname_of(p: &Path) -> PathBuf {
 /// 清理中转副本，返回解出的音频路径（**不入库**，交给批次统一判定）。
 /// v0.17.3：原始 .ncm 一律不删不挪（Copy 模式，无论用户选复制/移动），留源曲源；
 /// 不再归档原始文件。同名 .lrc 只复制、不移动源文件。
-fn stage_ncm_audio(
+fn stage_encrypted_audio(
     cfg: &Config,
     src: &Path,
     tracker: &ProgressTracker,
@@ -1152,7 +1181,7 @@ fn stage_ncm_audio(
     if let Some(lrc) = &sidecar {
         let _ = std::fs::copy(lrc, &stage.with_extension("lrc"));
     }
-    let audio_out = convert_ncm(cfg, &stage)?;
+    let audio_out = convert_encrypted(cfg, &stage)?;
     // v0.24.2：阶段①转换成功 ≠ 已入库；Converted 状态 + 说明写明生成的新文件名，
     // 供进度面板三列表「说明」列展示（纯展示文案，不参与判重缓存）。
     let out_name = fname_of(&audio_out).to_string_lossy().into_owned();
@@ -1340,7 +1369,7 @@ mod import_ncm_tests {
         let res = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(res.imported, 1, "普通音频应入库 1");
         assert_eq!(res.skipped, 1, "无工具的 .ncm 应计为跳过");
-        assert_eq!(res.ncm_skipped, 1, "应精确统计跳过的加密文件");
+        assert_eq!(res.encrypted_skipped, 1, "应精确统计跳过的加密文件");
         assert_eq!(res.failed, 0);
         // 曲库正式位置有 1 个音频（普通 wav 已归位）。
         assert_eq!(count_library_audio(&root), 1, "曲库应有 1 个音频");
@@ -1379,8 +1408,8 @@ mod import_ncm_tests {
             sample.display()
         );
         std::fs::write(&tool_path, cmd).unwrap();
-        cfg.ncm.tool_path = tool_path.clone();
-        cfg.ncm.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+        cfg.converter.tool_path = tool_path.clone();
+        cfg.converter.command_template = r#"cmd /C "{tool}" "{input}""#.into();
 
         // 源文件夹：一个 ncm（有工具）。
         let src = std::env::temp_dir().join(format!("mt_imp_src_{}_b", std::process::id()));
@@ -1415,7 +1444,7 @@ mod import_ncm_tests {
         write_valid_wav(&src.join("a.wav"));
         std::fs::write(src.join("b.ncm"), b"FAKE_NCM_BYTES").unwrap();
 
-        let (found, ncm) = count_source_audio_and_ncm(&src);
+        let (found, ncm) = count_source_audio_and_encrypted(&src);
         assert_eq!(found, 1, ".ncm 不得计入可导入音频");
         assert_eq!(ncm, 1, ".ncm 应单列计数");
         assert_eq!(count_source_audio_files(&src), 1);
@@ -1442,8 +1471,8 @@ mod import_ncm_tests {
             format!("@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n", sample.display()),
         )
         .unwrap();
-        cfg.ncm.tool_path = tool_path;
-        cfg.ncm.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+        cfg.converter.tool_path = tool_path;
+        cfg.converter.command_template = r#"cmd /C "{tool}" "{input}""#.into();
 
         let src = std::env::temp_dir().join(format!("mt_imp_src_{}_dedup", std::process::id()));
         let _ = std::fs::remove_dir_all(&src);
@@ -1459,7 +1488,7 @@ mod import_ncm_tests {
         assert_eq!(first.imported, 1);
         assert!(src.join("trackD.ncm").is_file(), "Copy 模式源 ncm 应保留");
         // v0.17.8：短路缓存（独立于 ncm_origin 列）在转换后即写入。
-        assert!(db::ncm_processed_exists(
+        assert!(db::encrypted_processed_exists(
             &conn, "src-dedup", "trackD.ncm", ncm_bytes.len() as i64,
         ).unwrap());
 
@@ -1470,13 +1499,13 @@ mod import_ncm_tests {
         .unwrap();
         assert_eq!(second.imported, 0, "已转换 ncm 不应重复入库");
         assert_eq!(second.skipped, 0, "v0.19.4 整源跳过零计数");
-        assert_eq!(second.ncm_skipped, 0, "已转换短路不是未配置工具跳过");
+        assert_eq!(second.encrypted_skipped, 0, "已转换短路不是未配置工具跳过");
 
         // 同名 .ncm 被更高清版本覆盖（size 变大）：不得短路，重新转换入库。
         let hq_bytes = b"FAKE_NCM_BYTES_D_HIGHER_QUALITY_MUCH_LARGER";
         assert!(hq_bytes.len() > ncm_bytes.len());
         std::fs::write(src.join("trackD.ncm"), hq_bytes).unwrap();
-        assert!(!db::ncm_processed_exists(
+        assert!(!db::encrypted_processed_exists(
             &conn, "src-dedup", "trackD.ncm", hq_bytes.len() as i64,
         ).unwrap(), "高清版 size 不同，不应命中短路");
         // 原地改写 .ncm（目录结构未变）按既定口径只能靠 force 发现。
@@ -1488,7 +1517,7 @@ mod import_ncm_tests {
         // 但转换已实际发生，size 必须回填，使下次同版本扫描直接短路。
         assert_eq!(third.imported, 0, "等价音频不应重复入库");
         // 关键守护：判重 Skip（未入库）也必须写缓存 —— 否则下次还会重复转换（旧死循环）。
-        assert!(db::ncm_processed_exists(
+        assert!(db::encrypted_processed_exists(
             &conn, "src-dedup", "trackD.ncm", hq_bytes.len() as i64,
         ).unwrap(), "高清版判 Skip 后仍须写缓存，成为新短路键");
         // 第四次：同高清版再扫描 → 短路，无转换。
@@ -1524,8 +1553,8 @@ mod import_ncm_tests {
             format!("@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n", sample.display()),
         )
         .unwrap();
-        cfg.ncm.tool_path = tool_path;
-        cfg.ncm.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+        cfg.converter.tool_path = tool_path;
+        cfg.converter.command_template = r#"cmd /C "{tool}" "{input}""#.into();
 
         let src = std::env::temp_dir().join(format!("mt_imp_src_{}_nosid", std::process::id()));
         let _ = std::fs::remove_dir_all(&src);
@@ -1537,7 +1566,7 @@ mod import_ncm_tests {
         let first = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(first.imported, 1);
         let parent = src.to_string_lossy().to_string();
-        assert!(db::ncm_processed_exists(&conn, &parent, "trackE.ncm", bytes.len() as i64).unwrap());
+        assert!(db::encrypted_processed_exists(&conn, &parent, "trackE.ncm", bytes.len() as i64).unwrap());
 
         let second = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(second.imported, 0, "无 source_id 同目录同名同 size 应短路");
@@ -1548,7 +1577,7 @@ mod import_ncm_tests {
         std::fs::write(src.join("trackE.ncm"), hq).unwrap();
         let third = import_folder(&cfg, &conn, &src, ImportMode::Copy).unwrap();
         assert_eq!(third.imported, 0, "等价音频不重复入库");
-        assert!(db::ncm_processed_exists(&conn, &parent, "trackE.ncm", hq.len() as i64).unwrap(),
+        assert!(db::encrypted_processed_exists(&conn, &parent, "trackE.ncm", hq.len() as i64).unwrap(),
             "无 source_id 场景高清版判 Skip 后也应写缓存");
 
         let _ = std::fs::remove_dir_all(&src);
@@ -1658,16 +1687,49 @@ mod import_ncm_tests {
         std::fs::create_dir_all(&plain).unwrap();
         std::fs::write(plain.join("song.mp3"), b"FAKE_MP3").unwrap();
         let p1 = probe_source(&plain);
-        assert!(!p1.is_netease, "目录名带 CloudMusic 但无 .ncm 不应判网易云");
-        assert!(!p1.ncm_found, "无 .ncm 不应报 ncm_found");
+        assert!(!p1.protected_source, "目录名带 CloudMusic 但无 .ncm 不应判网易云");
+        assert!(!p1.encrypted_found, "无 .ncm 不应报 encrypted_found");
 
         // 目录名普通但含 .ncm：仅凭 .ncm 信号判为网易云强信号。
         let with_ncm = base.join("MySongs");
         std::fs::create_dir_all(&with_ncm).unwrap();
         std::fs::write(with_ncm.join("track.ncm"), b"FAKE_NCM").unwrap();
         let p2 = probe_source(&with_ncm);
-        assert!(p2.ncm_found && p2.is_netease, "仅 .ncm 应触发网易云判定");
+        assert!(p2.encrypted_found && p2.protected_source, "仅 .ncm 应触发受保护曲源判定");
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn probe_source_detects_mixed_platforms_and_marks_truncated() {
+        let base = std::env::temp_dir().join(format!("mt_probe_mixed_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("a.ncm"), b"FAKE").unwrap();
+        std::fs::write(base.join("b.qmcflac"), b"FAKE").unwrap();
+        let deep = base.join("1/2/3/4");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("c.kgm.flac"), b"FAKE").unwrap();
+        let p = probe_source(&base);
+        assert_eq!(p.platform_counts.netease, 1);
+        assert_eq!(p.platform_counts.qq, 1);
+        assert_eq!(p.detected_platform, "mixed");
+        assert!(p.probe_truncated, "多平台提前短路或超深度应标记抽样");
+        assert!(p.protected_source && p.encrypted_found);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn probe_source_marks_truncated_when_entries_exceed_limit() {
+        let base = std::env::temp_dir().join(format!("mt_probe_many_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        for i in 0..2010 {
+            std::fs::write(base.join(format!("f{i}.mp3")), b"FAKE").unwrap();
+        }
+        let p = probe_source(&base);
+        assert!(p.probe_truncated, "超过 2000 条上限应标记抽样");
+        assert!(!p.encrypted_found, "抽样未命中加密文件不代表不存在（准入不依赖探测）");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
@@ -1758,7 +1820,8 @@ mod source_state_tests {
     #[test]
     fn state_has_unfinished_covers_all_unfinished_kinds_and_tolerates_legacy_json() {
         assert!(state_has_unfinished(r#"{"failed":1}"#));
-        assert!(state_has_unfinished(r#"{"ncm_skipped":2}"#));
+        assert!(state_has_unfinished(r#"{"encrypted_skipped":2}"#));
+        assert!(state_has_unfinished(r#"{"ncm_skipped":2}"#), "兼容旧 state 的 ncm_skipped 键");
         assert!(state_has_unfinished(r#"{"filtered":3}"#));
         assert!(state_has_unfinished(r#"{"failed":0,"ncm_skipped":0,"filtered":1}"#));
         // held 不纳入：用户处理挂起会写库改变 lib_rev，且纳入会重复弹窗。

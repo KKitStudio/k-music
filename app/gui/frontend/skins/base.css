@@ -1211,7 +1211,7 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 .source-add-modal label:not(.copy-opt):not(.imp-option) { display: block; margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
 .source-add-modal label.copy-opt { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--text); }
 .source-add-modal .scheme-options { margin-top: 12px; }
-.source-add-modal .ncm-status:empty { display: none; }
+.source-add-modal .conv-status:empty { display: none; }
 /* 目录输入框：提升为全局统一（原先只覆盖 library-dir / settings，初始化向导 4 个输入框漏样式）。
    更具体的 #settings-modal / .import-modal 规则在后面，优先级更高，仍各自生效。 */
 .directory-picker { display: flex; align-items: center; gap: 8px; }
@@ -1383,22 +1383,22 @@ input[type="radio"], input[type="checkbox"] {
 .config-conflict code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
 /* v0.14.6：配置文件分区正常态只留一行摘要，紧凑、无边框。 */
 .cfg-summary { margin: 0; }
-.ncm-status { font-size: 13px; color: var(--text-soft); margin-bottom: 8px; }
+.conv-status { font-size: 13px; color: var(--text-soft); margin-bottom: 8px; }
 .modal-hint.warn { color: var(--warn-text); background: var(--warn-bg); padding: 9px 11px; border-radius: 8px; }
 
 /* ---------- 散落 .ncm 列表 ---------- */
-.ncm-list-wrap { max-height: 46vh; overflow-y: auto; border: 1px solid var(--divider); border-radius: 10px; }
-.ncm-list-count { padding: 9px 12px; font-size: 13px; color: var(--text-soft); background: var(--th-bg); border-bottom: 1px solid var(--divider); position: sticky; top: 0; backdrop-filter: blur(6px); }
-.ncm-list { list-style: none; margin: 0; padding: 0; }
-.ncm-list li {
+.enc-list-wrap { max-height: 46vh; overflow-y: auto; border: 1px solid var(--divider); border-radius: 10px; }
+.enc-list-count { padding: 9px 12px; font-size: 13px; color: var(--text-soft); background: var(--th-bg); border-bottom: 1px solid var(--divider); position: sticky; top: 0; backdrop-filter: blur(6px); }
+.enc-list { list-style: none; margin: 0; padding: 0; }
+.enc-list li {
   display: grid; grid-template-columns: 28px 1fr; grid-template-rows: auto auto;
   gap: 0 10px; padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--divider) 60%, transparent);
 }
-.ncm-list li:last-child { border-bottom: none; }
-.ncm-list li:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
-.ncm-list .ncm-idx { grid-row: 1 / span 2; align-self: center; text-align: center; color: var(--text-soft); font-size: 13px; }
-.ncm-list .ncm-name { font-size: 14px; font-weight: 500; word-break: break-all; }
-.ncm-list .ncm-path { grid-column: 2; font-size: 12px; color: var(--text-soft); word-break: break-all; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+.enc-list li:last-child { border-bottom: none; }
+.enc-list li:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
+.enc-list .enc-idx { grid-row: 1 / span 2; align-self: center; text-align: center; color: var(--text-soft); font-size: 13px; }
+.enc-list .enc-name { font-size: 14px; font-weight: 500; word-break: break-all; }
+.enc-list .enc-path { grid-column: 2; font-size: 12px; color: var(--text-soft); word-break: break-all; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
 
 /* ---------- 歌曲列表显示项配置（v0.21.31：融合列宽比例，握把拖拽调序 + 占比条） ---------- */
 .col-config-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--divider); border-radius: 10px; overflow: hidden; }
@@ -1787,41 +1787,41 @@ html.has-accent {
    ============================================================ */
 
 /* ---------- 重点：发现散落的 .ncm 文件 ---------- */
-#ncm-organize-modal .ncm-organize-modal {
+#enc-organize-modal .enc-organize-modal {
   width: min(520px, calc(100vw - 32px));
   max-height: calc(100vh - 40px);
   padding: 0; overflow: hidden; text-align: left;
   display: flex; flex-direction: column;
 }
-#ncm-organize-modal .ncm-head {
+#enc-organize-modal .enc-head {
   flex: none; display: flex; align-items: center; gap: 12px;
   padding: 18px 22px 16px; border-bottom: 1px solid var(--divider);
   background: var(--surface-2);
 }
-#ncm-organize-modal .ncm-head-icon {
+#enc-organize-modal .enc-head-icon {
   flex: none; width: 38px; height: 38px; border-radius: 11px;
   display: flex; align-items: center; justify-content: center;
   color: var(--primary);
   background: color-mix(in srgb, var(--primary) 13%, transparent);
 }
-#ncm-organize-modal .ncm-head-icon svg { width: 21px; height: 21px; }
-#ncm-organize-modal .ncm-head-text { flex: 1; min-width: 0; }
-#ncm-organize-modal .ncm-head h3 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
+#enc-organize-modal .enc-head-icon svg { width: 21px; height: 21px; }
+#enc-organize-modal .enc-head-text { flex: 1; min-width: 0; }
+#enc-organize-modal .enc-head h3 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
 /* 内容区独立滚动：头部与动作栏始终可见，列表再长也不把按钮顶出边界 */
-#ncm-organize-modal .ncm-body {
+#enc-organize-modal .enc-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto;
   padding: 18px 22px 20px;
 }
-#ncm-organize-modal .ncm-hint { margin: 0 0 14px; line-height: 1.7; }
-#ncm-organize-modal .ncm-list-wrap { max-height: none; }
-#ncm-organize-modal .ncm-list li { padding: 10px 12px; }
-#ncm-organize-modal .modal-actions.ncm-actions {
+#enc-organize-modal .enc-hint { margin: 0 0 14px; line-height: 1.7; }
+#enc-organize-modal .enc-list-wrap { max-height: none; }
+#enc-organize-modal .enc-list li { padding: 10px 12px; }
+#enc-organize-modal .modal-actions.enc-actions {
   flex: none; margin: 0; padding: 14px 22px;
   border-top: 1px solid var(--divider); background: var(--surface-2);
   justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap;
 }
 /* 长按钮允许换行并自动撑高，避免文字被固定 38px 高度裁切 */
-#ncm-organize-modal .ncm-actions .md-btn {
+#enc-organize-modal .enc-actions .md-btn {
   height: auto; min-height: 38px; padding: 8px 18px;
   font-size: 13px; line-height: 1.4; white-space: normal;
   max-width: 100%; text-align: center;
@@ -1835,10 +1835,10 @@ html.has-accent {
   font-size: 13px; font-weight: 600; color: var(--text-soft);
 }
 /* 向导状态提示：纯说明文字，不套类编辑框卡片；与输入框、勾选项保持呼吸感，空态不占位 */
-.init-wizard .ncm-status:not(:empty) { margin: 8px 0 0; }
+.init-wizard .conv-status:not(:empty) { margin: 8px 0 0; }
 /* 向导第 4 步：插件状态与安装按钮同行，按钮靠右（v0.17.1 纯布局微调，不缩按钮档位） */
-.init-wizard .wiz-ncm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
-.init-wizard .wiz-ncm-row .ncm-status { margin: 0; }
+.init-wizard .wiz-converter-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.init-wizard .wiz-converter-row .conv-status { margin: 0; }
 /* 导入方式说明：跟随底部双按钮语义，常驻浅色小字 */
 .init-wizard .wiz-mode-note { margin: 6px 0 0; font-size: 12px; color: var(--text-soft); line-height: 1.6; }
 

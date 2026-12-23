@@ -35,7 +35,8 @@ pub struct Config {
     pub last_library_dir: Option<PathBuf>,
     pub paths: PathsConfig,
     pub netease: NeteaseConfig,
-    pub ncm: NcmConfig,
+    #[serde(rename = "ncm")]
+    pub converter: ConverterConfig,
     pub scanner: ScannerConfig,
     pub import: ImportConfig,
     pub library: LibraryConfig,
@@ -97,8 +98,9 @@ pub struct NeteaseConfig {
 
 /// 曲库来源（歌曲更新源）的一条记录，持久化于曲库级配置的 `[[sources]]` 数组（随库切换，存 <库>/.mt/config.toml）。
 ///
-/// `is_netease` 由选定目录后的只读探测自动得出，允许用户在界面上覆盖误判；
-/// 命中网易云曲库时导入强制走 `Copy`（只加不删），`mode` 仅作为该来源的展示回退值。
+/// `protected_source` 由选定目录后的只读探测自动得出，允许用户在界面上覆盖误判；
+/// 命中加密曲库时整源强制走 `Copy`（只加不删），`mode` 仅作为该来源的展示回退值。
+/// 落盘键名保留 `is_netease` 以兼容旧配置文件（serde rename）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SourceEntry {
     /// 稳定标识（新增时由后端生成，改名 / 改路径不变）。
@@ -109,9 +111,9 @@ pub struct SourceEntry {
     /// 来源目录（字符串存储，便于 API 与 TOML 双向传递）。
     #[serde(default)]
     pub path: String,
-    #[serde(default)]
-    pub is_netease: bool,
-    /// `copy` / `move`；网易云来源强制 `copy`。
+    #[serde(default, rename = "is_netease", alias = "is_protected")]
+    pub protected_source: bool,
+    /// `copy` / `move`；受保护曲源强制 `copy`。
     #[serde(default = "default_source_mode")]
     pub mode: String,
     #[serde(default = "default_source_enabled")]
@@ -133,8 +135,8 @@ fn default_source_enabled() -> bool {
 /// 旧版单值 `[netease].library_dir` 迁移成来源时使用的固定 id。
 pub const LEGACY_NETEASE_SOURCE_ID: &str = "legacy-netease";
 
-/// 规范化一条来源：限制长度、修掉非法导入方式、网易云来源强制复制。
-/// 前后端写入前统一调用，避免「网易云 + 移动」这种危险组合落盘。
+/// 规范化一条来源：限制长度、修掉非法导入方式、受保护曲源强制复制。
+/// 前后端写入前统一调用，避免「受保护曲源 + 移动」这种危险组合落盘。
 pub fn normalize_source(s: &mut SourceEntry) {
     s.id = s.id.trim().to_string();
     s.name = s.name.trim().chars().take(120).collect();
@@ -142,13 +144,13 @@ pub fn normalize_source(s: &mut SourceEntry) {
     if s.mode != "move" {
         s.mode = "copy".to_string();
     }
-    if s.is_netease {
+    if s.protected_source {
         s.mode = "copy".to_string();
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NcmConfig {
+pub struct ConverterConfig {
     /// NCM 插件启用开关。禁用时工具文件保留在 plugin 目录，随时可再开启。
     /// `#[serde(default = "default_enabled")]`：老配置无此键时默认启用，升级不静默失效。
     #[serde(default = "default_enabled")]
@@ -170,7 +172,7 @@ fn default_command_template() -> String {
     r#"{tool} "{input}""#.to_string()
 }
 
-impl Default for NcmConfig {
+impl Default for ConverterConfig {
     fn default() -> Self {
         Self {
             enabled: true,
@@ -180,10 +182,28 @@ impl Default for NcmConfig {
     }
 }
 
-impl NcmConfig {
-    /// NCM 转换的唯一开关：插件启用且工具文件存在才视为就绪。
+impl ConverterConfig {
+    /// 转换工具就绪：插件启用、工具文件存在且对应规格式已实现调用。
     pub fn tool_ready(&self) -> bool {
-        self.enabled && self.tool_path.is_file()
+        self.enabled
+            && self.tool_path.is_file()
+            && crate::encrypted::spec_for_tool(&self.tool_path)
+                .map(|s| s.callable)
+                .unwrap_or(true)
+    }
+
+    /// 参与转换路由的全部可用工具（配置路径 + plugin 目录探测，去重）。
+    pub fn installed_tools(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        if self.enabled && self.tool_path.is_file() {
+            out.push(self.tool_path.clone());
+        }
+        for p in detect_all_converter_tools() {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
 }
 
@@ -1325,8 +1345,8 @@ pub struct AppSettings {
     pub meta: ConfigMeta,
     #[serde(default)]
     pub netease: NeteaseConfig,
-    #[serde(default)]
-    pub ncm: NcmConfig,
+    #[serde(default, rename = "ncm")]
+    pub converter: ConverterConfig,
     #[serde(default)]
     pub scanner: ScannerConfig,
     #[serde(default)]
@@ -1445,7 +1465,7 @@ pub fn default_app_settings() -> AppSettings {
         netease: NeteaseConfig {
             library_dir: PathBuf::new(), // 未设置（向导或设置页指定后才写入）
         },
-        ncm: NcmConfig {
+        converter: ConverterConfig {
             enabled: true,
             tool_path: PathBuf::new(), // 未安装（安装后写入 <exe目录>/plugin/ 下工具路径）
             command_template: r#"{tool} "{input}""#.into(),
@@ -1575,7 +1595,7 @@ impl Config {
             recent_libraries: app.recent_libraries.clone(),
             paths,
             netease: app.netease.clone(),
-            ncm: app.ncm.clone(),
+            converter: app.converter.clone(),
             scanner: app.scanner.clone(),
             import,
             library: lib.library.clone(),
@@ -1600,7 +1620,7 @@ impl Config {
                 recent_libraries: self.recent_libraries.clone(),
                 meta: ConfigMeta::default(),
                 netease: self.netease.clone(),
-                ncm: self.ncm.clone(),
+                converter: self.converter.clone(),
                 scanner: self.scanner.clone(),
                 import: self.import.clone(),
                 server: self.server.clone(),
@@ -2179,7 +2199,7 @@ pub fn upsert_sources_section(text: &str, sources: &[SourceEntry]) -> String {
         out.push(format!("id = {}", toml::Value::String(s.id.clone())));
         out.push(format!("name = {}", toml::Value::String(s.name.clone())));
         out.push(format!("path = {}", toml::Value::String(s.path.clone())));
-        out.push(format!("is_netease = {}", s.is_netease));
+        out.push(format!("is_netease = {}", s.protected_source));
         out.push(format!("mode = {}", toml::Value::String(s.mode.clone())));
         out.push(format!("enabled = {}", s.enabled));
         out.push(format!("watch = {}", s.watch));
@@ -2465,7 +2485,7 @@ pub fn migrate_legacy_netease_source(app: &AppSettings, lib: &mut LibrarySetting
         id: LEGACY_NETEASE_SOURCE_ID.to_string(),
         name: "本地网易云音乐曲库".to_string(),
         path: app.netease.library_dir.to_string_lossy().to_string(),
-        is_netease: true,
+        protected_source: true,
         mode: "copy".to_string(),
         enabled: true,
         watch: false,
@@ -2520,7 +2540,7 @@ fn salvage_app_settings(text: &str) -> AppSettings {
                 .and_then(|x| x.as_str())
             {
                 if !p.is_empty() {
-                    app.ncm.tool_path = PathBuf::from(p);
+                    app.converter.tool_path = PathBuf::from(p);
                 }
             }
         }
@@ -2540,7 +2560,7 @@ fn salvage_app_settings(text: &str) -> AppSettings {
             }
             if let Some(p) = salvage_text_scalar(text, Some("ncm"), "tool_path") {
                 if !p.is_empty() {
-                    app.ncm.tool_path = PathBuf::from(p);
+                    app.converter.tool_path = PathBuf::from(p);
                 }
             }
         }
@@ -2726,7 +2746,8 @@ struct LegacyFullConfig {
     #[serde(default)]
     netease: Option<NeteaseConfig>,
     #[serde(default)]
-    ncm: Option<NcmConfig>,
+    #[serde(rename = "ncm")]
+    converter: Option<ConverterConfig>,
     #[serde(default)]
     scanner: Option<ScannerConfig>,
     #[serde(default)]
@@ -2811,8 +2832,8 @@ pub fn load_startup() -> Result<LoadedConfig> {
                 if let Some(v) = legacy.netease {
                     app.netease = v;
                 }
-                if let Some(v) = legacy.ncm {
-                    app.ncm = v;
+                if let Some(v) = legacy.converter {
+                    app.converter = v;
                 }
                 if let Some(v) = legacy.scanner {
                     app.scanner = v;
@@ -3052,7 +3073,7 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
         lib.library.name = fallback_library_name(library_dir);
     }
     // NCM 开关 = tool_ready()：plugin/ 下检测到工具则用其路径；否则置空（未安装，.ncm 跳过留源目录）。
-    let detected = detect_ncm_tool().unwrap_or_else(PathBuf::new);
+    let detected = detect_converter_tool().unwrap_or_else(PathBuf::new);
 
     // 合并：app 级沿用当前 app 配置（保留 NCM 工具 / 界面偏好等），曲级沿用目标库配置（含曲源）。
     // 用兼容感知加载：坏配置不再静默清空，而是先备份原文件再重建。
@@ -3066,8 +3087,8 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
             bak.map(|b| format!("（备份：{}）", b.display())).unwrap_or_default()
         );
     }
-    if !detected.as_os_str().is_empty() && !app.ncm.tool_ready() {
-        app.ncm.tool_path = detected;
+    if !detected.as_os_str().is_empty() && !app.converter.tool_ready() {
+        app.converter.tool_path = detected;
     }
     // v0.19.7：切库时把旧库与目标库都记入最近曲库（旧库在前，目标库置顶）。
     // 历史只是 app 级入口记录；曲库文件夹与曲库级配置均不改动。
@@ -3114,21 +3135,31 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
     } else {
         trimmed.chars().take(120).collect()
     };
-    cfg.ncm.tool_path = detect_ncm_tool().unwrap_or_else(PathBuf::new);
+    cfg.converter.tool_path = detect_converter_tool().unwrap_or_else(PathBuf::new);
     cfg
 }
 
-/// 在 `<exe目录>/plugin/` 下检测 ncm 解密工具（候选名）。找到返回其路径。
-pub fn detect_ncm_tool() -> Option<PathBuf> {
+/// 在 `<exe目录>/plugin/` 下检测全部已登记的转换工具（按能力表优先级排列）。
+pub fn detect_all_converter_tools() -> Vec<PathBuf> {
     let dir = plugin_dir();
-    const CANDIDATES: &[&str] = &["ncmdump.exe", "ncmdump", "ncmpy.exe"];
-    for name in CANDIDATES {
-        let p = dir.join(name);
-        if p.is_file() {
-            return Some(p);
+    let mut found = Vec::new();
+    for spec in crate::encrypted::CONVERTERS {
+        for name in spec.tool_names {
+            let p = dir.join(name);
+            if p.is_file() {
+                found.push(p);
+                break;
+            }
         }
     }
-    None
+    found
+}
+
+/// 检测最高优先级的已实现调用工具（单一路径配置兼容入口）。
+pub fn detect_converter_tool() -> Option<PathBuf> {
+    detect_all_converter_tools()
+        .into_iter()
+        .find(|p| crate::encrypted::spec_for_tool(p).map(|s| s.callable).unwrap_or(false))
 }
 
 /// 把 .mt 设为隐藏目录（Windows 用 attrib；其他平台忽略）。best-effort。
@@ -3313,12 +3344,12 @@ mod config_tests {
         // 合并 → 拆分 → 合并应完全等价，且 app/曲库两段各自独立。
         let mut cfg = default_config();
         cfg.library.name = "曲库A".into();
-        cfg.ncm.tool_path = PathBuf::from("C:/tools/ncmdump.exe");
+        cfg.converter.tool_path = PathBuf::from("C:/tools/ncmdump.exe");
         cfg.netease.library_dir = PathBuf::from("D:/Music");
         cfg.last_library_dir = Some(PathBuf::from("E:/Lib"));
 
         let (app, lib) = cfg.split();
-        assert_eq!(app.ncm.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
+        assert_eq!(app.converter.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
         assert_eq!(app.netease.library_dir, PathBuf::from("D:/Music"));
         assert_eq!(app.last_library_dir, Some(PathBuf::from("E:/Lib")));
         assert_eq!(lib.library.name, "曲库A");
@@ -3326,7 +3357,7 @@ mod config_tests {
 
         let merged = Config::merge(&app, &lib);
         assert_eq!(merged.library.name, "曲库A");
-        assert_eq!(merged.ncm.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
+        assert_eq!(merged.converter.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
         assert_eq!(merged.last_library_dir, Some(PathBuf::from("E:/Lib")));
     }
 
@@ -3369,7 +3400,7 @@ mod config_tests {
         "#;
         let legacy: LegacyFullConfig = toml::from_str(toml).expect("旧配置应能解析出 app 级段落");
         assert_eq!(legacy.netease.unwrap().library_dir, PathBuf::from("D:/Music"));
-        assert_eq!(legacy.ncm.unwrap().tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
+        assert_eq!(legacy.converter.unwrap().tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
         assert_eq!(legacy.ui.unwrap().track_columns, vec!["name", "artist"]);
     }
 
@@ -3495,7 +3526,7 @@ level = "info"
         let parsed: AppSettings = toml::from_str(txt).expect("残缺配置应能容错解析");
         assert_eq!(parsed.netease.library_dir, PathBuf::from("D:/NetEase/music"));
         // 缺失的段回退默认
-        assert_eq!(parsed.ncm.command_template, default_command_template());
+        assert_eq!(parsed.converter.command_template, default_command_template());
         assert_eq!(parsed.import.default_mode, "copy");
         assert_eq!(parsed.server.host, "127.0.0.1");
         // 旧 [logging] level 仍能容错解析（level 字段已删除，未知键由 serde 忽略）
@@ -3536,7 +3567,7 @@ track_columns = ["name", "artist"]
         let s = salvage_app_settings(txt);
         assert_eq!(s.last_library_dir, Some(PathBuf::from("D:\\music\\lib")));
         assert_eq!(s.netease.library_dir, PathBuf::from("D:/NetEase/music"));
-        assert_eq!(s.ncm.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
+        assert_eq!(s.converter.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
         // 语义可能变化的复杂结构不抢救（回到默认）。
         assert_eq!(s.ui.track_columns, default_track_columns());
     }
@@ -4107,7 +4138,7 @@ my_custom = "keep me"
             id: "src-1".into(),
             name: "本地曲库".into(),
             path: "D:/CloudMusic".into(),
-            is_netease: true,
+            protected_source: true,
             mode: "copy".into(),
             enabled: true,
             watch: true,
@@ -4163,7 +4194,7 @@ enabled = false
             id: " x ".into(),
             name: "  N  ".into(),
             path: " D:/x ".into(),
-            is_netease: true,
+            protected_source: true,
             mode: "move".into(),
             enabled: true,
             watch: false,
@@ -4172,7 +4203,24 @@ enabled = false
         assert_eq!(s.id, "x");
         assert_eq!(s.name, "N");
         assert_eq!(s.path, "D:/x");
-        assert_eq!(s.mode, "copy", "网易云来源必须强制复制");
+        assert_eq!(s.mode, "copy", "受保护曲源必须强制复制");
+    }
+
+    #[test]
+    fn legacy_is_netease_toml_reads_as_protected_source_and_writes_back_compatibly() {
+        let toml = r#"[[sources]]
+id = "s1"
+name = "QQ 曲库"
+path = "D:/QQ"
+is_netease = true
+mode = "copy"
+enabled = true
+"#;
+        let lib: LibrarySettings = toml::from_str(toml).unwrap();
+        assert!(lib.sources[0].protected_source, "旧 is_netease 键应可读入 protected_source");
+        let out = upsert_sources_section("", &lib.sources);
+        assert!(out.contains("is_netease = true"), "落盘仍写旧键以兼容旧 exe");
+        assert!(!out.contains("protected_source"), "不写新键避免旧配置漂移");
     }
 
     #[test]
@@ -4188,7 +4236,7 @@ enabled = false
             id: "src-1".into(),
             name: "测试来源".into(),
             path: "D:/CloudMusic".into(),
-            is_netease: true,
+            protected_source: true,
             mode: "move".into(),
             enabled: false,
             watch: false,
@@ -4222,7 +4270,7 @@ library_dir = "D:/CloudMusic"
             id: "src-a".into(),
             name: "来源 A".into(),
             path: "D:/A".into(),
-            is_netease: false,
+            protected_source: false,
             mode: "copy".into(),
             enabled: true,
             watch: false,
@@ -4258,7 +4306,7 @@ library_dir = "D:/CloudMusic"
         let mut lib_a = default_library_settings(Path::new("A"));
         lib_a.sources.push(SourceEntry {
             id: "src-a".into(), name: "A库源".into(), path: "D:/A".into(),
-            is_netease: false, mode: "copy".into(), enabled: true, watch: false,
+            protected_source: false, mode: "copy".into(), enabled: true, watch: false,
         });
         let lib_b = default_library_settings(Path::new("B"));
         let cfg_a = Config::merge(&app, &lib_a);
@@ -4412,7 +4460,7 @@ path = "E:/Music/Penny"
             "坏配置也必须救回当前曲库路径"
         );
         assert_eq!(saved.netease.library_dir, PathBuf::from("D:/CloudMusic"));
-        assert_eq!(saved.ncm.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
+        assert_eq!(saved.converter.tool_path, PathBuf::from("C:/tools/ncmdump.exe"));
     }
 
     #[test]

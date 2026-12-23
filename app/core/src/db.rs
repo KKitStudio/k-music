@@ -57,9 +57,9 @@ pub struct ScanStats {
     pub recovered: u32,
     /// FR-22：本次扫描登记为「重复待决策」的文件数（P1① 静默登记，启动不弹窗）。
     pub held: u32,
-    /// 扫描发现的散落 .ncm 文件（不在旧 ing/ncm 暂存目录 / .mt 内）。
+    /// 扫描发现的散落加密文件（不在旧 ing/ncm 暂存目录 / .mt 内）。
     /// 由前端弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库、无工具跳过）。
-    pub loose_ncm: Vec<String>,
+    pub loose_encrypted: Vec<String>,
 }
 
 /// 扫描时一次读入内存的文件级增量清单（供增量门控判断是否需重新抽取音质元数据）。
@@ -567,7 +567,7 @@ pub fn upsert_local_record_with_source(
 /// 带 size 是为了同名 .ncm 被更高清版本覆盖时（size 变大）不误跳过、让高清版正常入库。
 /// 历史记录 size 为 NULL → `ncm_original_size=?3` 不匹配 → 降级为「不跳过」（宁可多转不丢歌）。
 /// 查询走 idx_dr_ncm_origin_size 联合索引；查询失败由调用方降级为「不跳过」。
-pub fn ncm_conversion_exists(
+pub fn encrypted_conversion_exists(
     conn: &Connection,
     source_id: &str,
     original_name: &str,
@@ -593,7 +593,7 @@ pub fn ncm_conversion_exists(
 /// - 同名 .ncm 被新版覆盖且判重为等价/更差（不触发 upsert）→ 更新为新 size，
 ///   避免每次扫描都重复转换再跳过。
 /// 库内同一 (id,name) 只有一条归位记录（upsert 按路径），不存在多版本共存，故可覆盖。
-pub fn backfill_ncm_original_size(
+pub fn backfill_encrypted_original_size(
     conn: &Connection,
     source_id: &str,
     original_name: &str,
@@ -610,7 +610,7 @@ pub fn backfill_ncm_original_size(
 /// v0.17.8：NCM 转换是否已处理过（短路查询，基于独立缓存表）。
 /// 与 download_records 的 ncm_origin 三列无关 —— 旧库那三列为 NULL 时本表依然能命中。
 /// 三元组 (来源标识, 原始 .ncm 文件名, 源字节数) 全等才算已处理；同名高清版 size 变大不命中。
-pub fn ncm_processed_exists(
+pub fn encrypted_processed_exists(
     conn: &Connection,
     source_key: &str,
     ncm_name: &str,
@@ -630,7 +630,7 @@ pub fn ncm_processed_exists(
 
 /// v0.17.8：记录一次 NCM 转换已处理（转换成功后**无条件**调用，不管后续判重是入库还是跳过）。
 /// INSERT OR REPLACE：同三元组重复调用幂等；processed_at 取最新。
-pub fn mark_ncm_processed(
+pub fn mark_encrypted_processed(
     conn: &Connection,
     source_key: &str,
     ncm_name: &str,
@@ -2228,7 +2228,7 @@ mod ncm_tests {
     }
 
     #[test]
-    fn ncm_conversion_exists_matches_exact_source_name_and_size() {
+    fn encrypted_conversion_exists_matches_exact_source_name_and_size() {
         let c = Connection::open_in_memory().unwrap();
         init_schema(&c).unwrap();
         c.execute(
@@ -2238,24 +2238,24 @@ mod ncm_tests {
             [],
         )
         .unwrap();
-        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
+        assert!(encrypted_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
         // 同名但更高清（size 变大）→ 不命中，让高清版正常转换入库。
-        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 51200).unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-2", "song.ncm", 1024).unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-1", "other.ncm", 1024).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "song.ncm", 51200).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-2", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "other.ncm", 1024).unwrap());
         // 历史 size=NULL → 不命中（降级为多转一次）。
         c.execute(
             "UPDATE download_records SET ncm_original_size=NULL WHERE local_id=1",
             [],
         )
         .unwrap();
-        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
         // 回填后命中；再回填新版本 size 会覆盖（等价/更差判重不落库时避免重复转换）。
-        assert_eq!(backfill_ncm_original_size(&c, "src-1", "song.ncm", 2048).unwrap(), 1);
-        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
-        assert_eq!(backfill_ncm_original_size(&c, "src-1", "song.ncm", 9999).unwrap(), 1);
-        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 9999).unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
+        assert_eq!(backfill_encrypted_original_size(&c, "src-1", "song.ncm", 2048).unwrap(), 1);
+        assert!(encrypted_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
+        assert_eq!(backfill_encrypted_original_size(&c, "src-1", "song.ncm", 9999).unwrap(), 1);
+        assert!(encrypted_conversion_exists(&c, "src-1", "song.ncm", 9999).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
     }
 
     #[test]
@@ -2264,20 +2264,20 @@ mod ncm_tests {
         let c = Connection::open_in_memory().unwrap();
         init_schema(&c).unwrap();
         // 故意不插入任何 download_records 记录（模拟旧库无 ncm_origin 信息）。
-        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
         // 转换成功后无条件记一笔（哪怕后续判重 Skip 不入库）。
-        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
-        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        mark_encrypted_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        assert!(encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
         // 三元组任一不同都不命中：来源不同 / 名字不同 / size 不同（高清版）。
-        assert!(!ncm_processed_exists(&c, "other-source", "song.ncm", 1024).unwrap());
-        assert!(!ncm_processed_exists(&c, "CloudMusic", "other.ncm", 1024).unwrap());
-        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        assert!(!encrypted_processed_exists(&c, "other-source", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_processed_exists(&c, "CloudMusic", "other.ncm", 1024).unwrap());
+        assert!(!encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
         // 同名高清版转换后另记一条，旧 size 仍在（各自独立短路）。
-        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 51200).unwrap();
-        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
-        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        mark_encrypted_processed(&c, "CloudMusic", "song.ncm", 51200).unwrap();
+        assert!(encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        assert!(encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
         // 同三元组重复写幂等（主键约束）。
-        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        mark_encrypted_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
         let cnt: i64 = c.query_row(
             "SELECT COUNT(*) FROM ncm_processed WHERE source_key='CloudMusic' AND ncm_name='song.ncm'",
             [], |r| r.get(0),

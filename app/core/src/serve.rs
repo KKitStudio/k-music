@@ -68,7 +68,7 @@ struct AppState {
     config_status: Arc<Mutex<crate::config::ConfigStatus>>,
     /// 最近一次扫描（含启动自动扫描）发现的散落 .ncm 文件路径。
     /// status 返回给前端弹窗询问；organize 处理后清空。
-    last_ncm_found: Arc<Mutex<Vec<String>>>,
+    last_encrypted_found: Arc<Mutex<Vec<String>>>,
     /// 导入进度（共享状态）：导入在 blocking 线程执行，前端轮询 /api/import-progress 拉取。
     import_progress: crate::progress::ProgressTracker,
     /// v0.19.0：音频特征分析队列（独立状态，绝不复用导入进度 tracker）。
@@ -150,7 +150,7 @@ where
 /// 失败仅告警，不阻断服务启动。散落 .ncm 结果写入共享列表，供前端加载时弹窗询问。
 fn spawn_boot_scan(
     cfg: Config,
-    ncm_found: Arc<Mutex<Vec<String>>>,
+    encrypted_found: Arc<Mutex<Vec<String>>>,
     tracker: crate::progress::ProgressTracker,
     scan_cancel: Arc<AtomicBool>,
 ) {
@@ -187,7 +187,7 @@ fn spawn_boot_scan(
                     if auto_mode { tracker.finish(); }
                     return;
                 }
-                *ncm_found.lock().unwrap() = stats.loose_ncm;
+                *encrypted_found.lock().unwrap() = stats.loose_encrypted;
                 if auto_mode {
                     for s in auto_sources {
                         if scan_cancel.load(Ordering::Relaxed) || tracker.is_cancelled() {
@@ -196,8 +196,8 @@ fn spawn_boot_scan(
                         let name = s.name.clone();
                         let c_cfg = cfg.clone();
                         let path = PathBuf::from(&s.path);
-                        let is_netease = s.is_netease;
-                        let mode = if s.mode == "move" && !s.is_netease {
+                        let protected_source = s.protected_source;
+                        let mode = if s.mode == "move" && !s.protected_source {
                             ImportMode::Move
                         } else {
                             ImportMode::Copy
@@ -208,7 +208,7 @@ fn spawn_boot_scan(
                         match blocking(move || {
                             let c = db::open(&c_cfg)?;
                             import::import_source_with_progress(
-                                &c_cfg, &c, &path, is_netease, mode, &source_id, &t,
+                                &c_cfg, &c, &path, protected_source, mode, &source_id, &t,
                             )
                         })
                         .await
@@ -597,7 +597,7 @@ fn build_router(
     // v0.24.0：拖入专用曲源固定 id，缺则补一条并就地落盘（不随内置 local_scan 走）。
     let mut cfg = cfg;
     ensure_drop_source(&mut cfg, &config_path);
-    let last_ncm_found = Arc::new(Mutex::new(Vec::<String>::new()));
+    let last_encrypted_found = Arc::new(Mutex::new(Vec::<String>::new()));
     let import_progress = crate::progress::ProgressTracker::new();
     let eq_analysis = Arc::new(crate::eq_features::EqAnalysisQueue::default());
     let scan_cancel = Arc::new(AtomicBool::new(false));
@@ -625,7 +625,7 @@ fn build_router(
     // v0.19.9：扫描使用独立 DB 连接，不再占用 st.conn 写锁，创建播放列表等写请求无需排队。
     spawn_boot_scan(
         cfg.clone(),
-        last_ncm_found.clone(),
+        last_encrypted_found.clone(),
         import_progress.clone(),
         scan_cancel.clone(),
     );
@@ -638,7 +638,7 @@ fn build_router(
         config_path: Arc::new(Mutex::new(config_path)),
         app_config_path: Arc::new(Mutex::new(app_config_path)),
         config_status: Arc::new(Mutex::new(config_status)),
-        last_ncm_found,
+        last_encrypted_found,
         import_progress,
         eq_analysis: eq_analysis.clone(),
         scan_cancel,
@@ -716,9 +716,8 @@ fn build_router(
         .route("/api/library-history/remove", post(library_history_remove_handler))
         .route("/api/library-name", post(library_name_handler))
         .route("/api/pick-folder", post(pick_folder_handler))
-        .route("/api/pick-ncm-tool", post(pick_ncm_tool_handler))
         .route("/api/ncm-tool", post(ncm_tool_handler))
-        .route("/api/ncm/organize", post(ncm_organize_handler))
+        .route("/api/ncm/organize", post(encrypted_organize_handler))
         // 插件（L1 伪插件：当前仅 NCM 转换器一项）
         .route("/api/plugins", get(plugins_list_handler))
         .route("/api/plugins/install", post(plugin_install_handler))
@@ -843,7 +842,7 @@ mod boot_appearance_tests {
     fn find_source_by_path_matches_normalized_path() {
         let mk = |id: &str, path: &str| SourceEntry {
             id: id.into(), name: "CloudMusic".into(), path: path.into(),
-            is_netease: true, mode: "copy".into(), enabled: true, watch: false,
+            protected_source: true, mode: "copy".into(), enabled: true, watch: false,
         };
         let list = vec![mk("src-a", r"E:\CloudMusic"), mk("src-b", r"D:\Other")];
         assert_eq!(find_source_by_path(&list, "e:/cloudmusic/").unwrap().id, "src-a");
@@ -1231,15 +1230,15 @@ async fn eq_analysis_reanalyze_track_handler(
 
 async fn status_handler(State(st): State<AppState>) -> Response {
     let library_configured = *st.library_configured.lock().unwrap();
-    let loose_ncm = st.last_ncm_found.lock().unwrap().clone();
+    let loose_encrypted = st.last_encrypted_found.lock().unwrap().clone();
     let cfg_guard = st.cfg.lock().unwrap();
     let library_dir = cfg_guard.paths.download_root.to_string_lossy().to_string();
     let file_scheme = cfg_guard.library.file_scheme.clone();
     let library_name = cfg_guard.library.name.clone();
     // NCM 开关 = tool_ready()（插件启用且工具文件存在才自动转换）。
-    let ncm_ready = cfg_guard.ncm.tool_ready();
-    let ncm_enabled = cfg_guard.ncm.enabled;
-    let ncm_tool = cfg_guard.ncm.tool_path.to_string_lossy().to_string();
+    let ncm_ready = cfg_guard.converter.tool_ready();
+    let ncm_enabled = cfg_guard.converter.enabled;
+    let ncm_tool = cfg_guard.converter.tool_path.to_string_lossy().to_string();
     let min_size_kb = cfg_guard.import.min_size_kb;
     let min_duration_sec = cfg_guard.import.min_duration_sec;
     let auto_update_sources_on_start = cfg_guard.import.auto_update_sources_on_start;
@@ -1319,9 +1318,13 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "netease_library_dir": netease_library_dir,
             "file_scheme": file_scheme,
             "ncm_ready": ncm_ready,
+            "converter_ready": ncm_ready,
             "ncm_enabled": ncm_enabled,
+            "plugin_enabled": ncm_enabled,
             "ncm_tool": ncm_tool,
-            "loose_ncm": loose_ncm,
+            "plugin_tool": ncm_tool,
+            "loose_ncm": loose_encrypted,
+            "loose_encrypted": loose_encrypted,
             "pending_duplicates": pending_duplicates,
             "pending_duplicates_dir": pending_duplicates_dir,
             "track_columns": track_columns,
@@ -2144,7 +2147,7 @@ async fn scan_handler(
     match res {
         Ok(stats) => {
             // 散落 .ncm 更新共享列表（覆盖旧值），供 status/前端弹窗使用。
-            *st.last_ncm_found.lock().unwrap() = stats.loose_ncm.clone();
+            *st.last_encrypted_found.lock().unwrap() = stats.loose_encrypted.clone();
             enqueue_missing_eq_features(&st, None);
             axum::Json(serde_json::json!({
                 "ok": true, "scanned": stats.scanned,
@@ -2152,7 +2155,9 @@ async fn scan_handler(
                 "marked": stats.marked, "recovered": stats.recovered,
                 "held": stats.held,
                 "pending_duplicates": duplicates::pending_count(&cfg_for_count),
-                "ncm_found": stats.loose_ncm
+                "ncm_found": stats.loose_encrypted,
+                "encrypted_found": stats.loose_encrypted,
+                "encrypted_found": stats.loose_encrypted
             }))
             .into_response()
         }
@@ -2266,7 +2271,7 @@ async fn library_directory_handler(
     st.import_progress.request_cancel();
     st.eq_analysis.reset(Vec::new());
     st.scan_cancel.store(true, Ordering::Relaxed);
-    st.last_ncm_found.lock().unwrap().clear();
+    st.last_encrypted_found.lock().unwrap().clear();
     // v1.0.0：协作取消后等待在途长任务退出（最多 30s），避免旧任务写进新库。
     // 用轮询而非 Notify::notified 注册，规避「通知先于注册」的竞态。
     let drain_deadline = Instant::now() + std::time::Duration::from_secs(30);
@@ -2371,7 +2376,7 @@ async fn ncm_tool_handler(
     };
 
     let mut cfg = st.cfg.lock().unwrap().clone();
-    cfg.ncm.tool_path = final_path.clone();
+    cfg.converter.tool_path = final_path.clone();
     // NCM 工具属 app 级设置 → 写 app 配置文件（kqk-app.toml），不写曲库配置。
     let app_cp = st.app_config_path.lock().unwrap().clone();
     if let Err(e) = cfg.save_app(&app_cp) {
@@ -2387,38 +2392,6 @@ async fn ncm_tool_handler(
         "tool_ready": true
     }))
     .into_response()
-}
-
-/// 原生文件选择：选 NCM 工具（.exe），返回绝对路径供前端再决定是否复制。
-async fn pick_ncm_tool_handler(State(st): State<AppState>) -> Response {
-    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
-    let init_dir: PathBuf = st
-        .config_path
-        .lock()
-        .unwrap()
-        .clone()
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|p| p.to_path_buf())
-        .unwrap_or_default();
-    let resp = match blocking(move || {
-        rfd::FileDialog::new()
-            .set_title("选择 NCM 解密工具（ncmdump.exe）")
-            .set_directory(init_dir)
-            .add_filter("可执行文件", &["exe"])
-            .pick_file()
-    })
-    .await
-    {
-        Some(p) => axum::Json(serde_json::json!({
-            "ok": true,
-            "path": p.to_string_lossy()
-        }))
-        .into_response(),
-        None => axum::Json(serde_json::json!({ "ok": true, "canceled": true })).into_response(),
-    };
-    restore_focus_after_dialog();
-    resp
 }
 
 /// 插件静态描述表（轻量通用化）。新增插件只需在此登记一项，并在下方 `plugin_*` 分支补配置读写。
@@ -2448,29 +2421,29 @@ fn find_plugin(id: &str) -> Option<&'static PluginDescriptor> {
 
 // 插件配置读写按 id 分派（轻量通用化：当前仅 ncm 分支；不改配置结构、无迁移）。
 fn plugin_path(cfg: &Config, id: &str) -> Option<PathBuf> {
-    match id { "ncm" => Some(cfg.ncm.tool_path.clone()), _ => None }
+    match id { "ncm" => Some(cfg.converter.tool_path.clone()), _ => None }
 }
 fn plugin_enabled(cfg: &Config, id: &str) -> Option<bool> {
-    match id { "ncm" => Some(cfg.ncm.enabled), _ => None }
+    match id { "ncm" => Some(cfg.converter.enabled), _ => None }
 }
 fn plugin_apply_install(cfg: &mut Config, id: &str, path: &Path) -> bool {
     match id {
-        "ncm" => { cfg.ncm.tool_path = path.to_path_buf(); cfg.ncm.enabled = true; true }
+        "ncm" => { cfg.converter.tool_path = path.to_path_buf(); cfg.converter.enabled = true; true }
         _ => false,
     }
 }
 fn plugin_apply_enabled(cfg: &mut Config, id: &str, enabled: bool) -> bool {
-    match id { "ncm" => { cfg.ncm.enabled = enabled; true }, _ => false }
+    match id { "ncm" => { cfg.converter.enabled = enabled; true }, _ => false }
 }
 fn plugin_apply_remove(cfg: &mut Config, id: &str) -> bool {
-    match id { "ncm" => { cfg.ncm.tool_path = PathBuf::new(); true }, _ => false }
+    match id { "ncm" => { cfg.converter.tool_path = PathBuf::new(); true }, _ => false }
 }
 
 /// 重扫命中的工具路径写回配置（仅路径，不碰 enabled，避免重新打开用户手动关闭的插件）。
 /// 返回是否实际写入，供调用方决定是否落盘。
 fn plugin_apply_detected(cfg: &mut Config, id: &str, path: &Path) -> bool {
     match id {
-        "ncm" if cfg.ncm.tool_path != path => { cfg.ncm.tool_path = path.to_path_buf(); true }
+        "ncm" if cfg.converter.tool_path != path => { cfg.converter.tool_path = path.to_path_buf(); true }
         _ => false,
     }
 }
@@ -2501,7 +2474,7 @@ async fn plugins_list_handler(State(st): State<AppState>) -> Response {
     let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let mut cfg = st.cfg.lock().unwrap().clone();
     let dir = crate::config::plugin_dir();
-    if let Some(ref found) = crate::config::detect_ncm_tool() {
+    if let Some(ref found) = crate::config::detect_converter_tool() {
         if plugin_apply_detected(&mut cfg, "ncm", found) {
             let app_cp = st.app_config_path.lock().unwrap().clone();
             if let Err(e) = cfg.save_app(&app_cp) {
@@ -2516,13 +2489,18 @@ async fn plugins_list_handler(State(st): State<AppState>) -> Response {
             let tool = plugin_path(&cfg, spec.id).unwrap_or_default();
             let installed = tool.is_file() && plugin_file_in_dir(&tool, &dir);
             let enabled = plugin_enabled(&cfg, spec.id).unwrap_or(false);
+            let caps = crate::encrypted::CONVERTERS.iter().find(|c| c.id == spec.id);
+            let callable = caps.map(|c| c.callable).unwrap_or(false);
             serde_json::json!({
                 "id": spec.id,
                 "name": spec.name,
                 "description": spec.description,
+                "formats": caps.map(|c| c.formats).unwrap_or(&[]),
+                "priority": caps.map(|c| c.priority).unwrap_or(0),
+                "callable": callable,
                 "installed": installed,
                 "enabled": enabled,
-                "ready": installed && enabled,
+                "ready": installed && enabled && callable,
                 "version": plugin_version_from_path(&tool),
                 "path": tool.to_string_lossy(),
                 "dir": crate::config::plugin_dir().to_string_lossy(),
@@ -2693,27 +2671,27 @@ async fn plugin_install_handler(
 }
 
 #[derive(Deserialize)]
-struct NcmOrganizeRequest {
+struct EncryptedOrganizeRequest {
     /// 要处理的散落 .ncm 绝对路径列表（前端把扫描结果原样传回）。
     #[serde(default)]
     paths: Vec<String>,
 }
 
-/// 处理扫描发现的散落 .ncm（v0.17.3 新语义）：原始 .ncm 一律不删不挪。
+/// 处理扫描发现的散落加密文件：原始文件一律不删不挪。
 /// 有工具：复制一份到 .mt/convert 转换 → 音频按结构归位入库 → 清理中转副本，原件留原地；
 /// 无工具：跳过、原件留原地。处理完成后清空共享散件列表；失败文件下次扫描会再次发现。
-async fn ncm_organize_handler(
+async fn encrypted_organize_handler(
     State(st): State<AppState>,
-    axum::Json(body): axum::Json<NcmOrganizeRequest>,
+    axum::Json(body): axum::Json<EncryptedOrganizeRequest>,
 ) -> Response {
     if body.paths.is_empty() {
-        return err_json("未指定要处理的 .ncm 文件");
+        return err_json("未指定要处理的加密文件");
     }
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
     let paths = body.paths.clone();
     let tracker = st.import_progress.clone();
-    if !tracker.try_start("散落 .ncm 整理", "panel") {
+    if !tracker.try_start("散落加密文件整理", "panel") {
         return err_json("已有导入或整理任务在进行中");
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
@@ -2723,22 +2701,25 @@ async fn ncm_organize_handler(
         let mut r = import::ImportResult::default();
         for p in &paths {
             let pb = PathBuf::from(p);
-            if !pb.is_file() || pb.extension().and_then(|e| e.to_str()) != Some("ncm") {
-                r.skipped += 1; // 已被移动/非 ncm：跳过（下次扫描自然消失）
+            if !pb.is_file() || !crate::encrypted::is_encrypted(&pb) {
+                r.skipped += 1; // 已被移动/非加密文件：跳过（下次扫描自然消失）
                 continue;
+            }
+            if let Some(platform) = crate::encrypted::platform_of(&pb) {
+                r.platform_counts.add(platform);
             }
             let fname = pb
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
             t.begin_file(&fname);
-            // v0.17.3：Copy 强制不删挪原始 .ncm（用户规则：原件留源曲源）。
-            match import::import_ncm_with_progress(
+            // Copy 强制不删挪原始加密文件（原件留源曲源）。
+            match import::import_encrypted_with_progress(
                 &cfg,
                 &c,
                 &pb,
                 import::ImportMode::Copy,
-                Origin::NcmBackfill,
+                Origin::EncryptedBackfill,
                 &t,
             ) {
                 Ok(import::ImportOutcome::Imported) => {
@@ -2767,7 +2748,7 @@ async fn ncm_organize_handler(
                     t.end_file(crate::progress::EntryStatus::Held);
                 }
                 Err(e) => {
-                    eprintln!("散落 ncm 处理失败 {}: {}", pb.display(), e);
+                    eprintln!("散落加密文件处理失败 {}: {}", pb.display(), e);
                     r.failed += 1;
                     t.log(
                         crate::progress::ImportAction::Convert,
@@ -2784,13 +2765,15 @@ async fn ncm_organize_handler(
     .await;
     tracker.finish();
     // 清空共享散件列表：已处理的自然消失；失败/用户遗留的由下次扫描重新发现。
-    st.last_ncm_found.lock().unwrap().clear();
+    st.last_encrypted_found.lock().unwrap().clear();
     enqueue_eq_for_import(&st, &res.outcomes); // v0.24.2：只排本次入库曲目，不扫全库
     axum::Json(serde_json::json!({
         "ok": true,
         "imported": res.imported,
         "skipped": res.skipped,
-        "ncm_skipped": res.ncm_skipped,
+        "ncm_skipped": res.encrypted_skipped,
+        "encrypted_skipped": res.encrypted_skipped,
+        "platform_counts": res.platform_counts,
         "failed": res.failed,
         "held": res.held,
         "outcomes": res.outcomes
@@ -3743,7 +3726,9 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "ok": true,
             "imported": r.imported,
             "skipped": r.skipped,
-            "ncm_skipped": r.ncm_skipped,
+            "ncm_skipped": r.encrypted_skipped,
+            "encrypted_skipped": r.encrypted_skipped,
+            "platform_counts": r.platform_counts,
             "failed": r.failed,
             "held": r.held,
             "filtered": r.filtered,
@@ -3808,7 +3793,8 @@ fn source_json(s: &config::SourceEntry) -> serde_json::Value {
         "id": s.id,
         "name": s.name,
         "path": s.path,
-        "is_netease": s.is_netease,
+        "is_netease": s.protected_source,
+        "protected_source": s.protected_source,
         "mode": s.mode,
         "enabled": s.enabled,
         "watch": s.watch
@@ -3875,7 +3861,7 @@ fn ensure_drop_source(cfg: &mut Config, config_path: &Path) {
         id: db::DROP_SOURCE_ID.to_string(),
         name: "拖入收纳".to_string(),
         path: String::new(),
-        is_netease: false,
+        protected_source: false,
         mode: "copy".to_string(),
         enabled: true,
         watch: false,
@@ -3894,7 +3880,7 @@ async fn sources_get_handler(State(st): State<AppState>) -> Response {
         let g = st.cfg.lock().unwrap();
         (
             g.sources.clone(),
-            g.ncm.tool_ready(),
+            g.converter.tool_ready(),
             duplicates::pending_count(&*g),
         )
     };
@@ -3902,6 +3888,7 @@ async fn sources_get_handler(State(st): State<AppState>) -> Response {
         "ok": true,
         "sources": sources.iter().map(source_json).collect::<Vec<_>>(),
         "ncm_ready": ncm_ready,
+        "converter_ready": ncm_ready,
         "pending_duplicates": pending_duplicates
     }))
     .into_response()
@@ -3923,8 +3910,13 @@ async fn sources_probe_handler(axum::Json(body): axum::Json<serde_json::Value>) 
     let probe = blocking(move || import::probe_source(&p)).await;
     axum::Json(serde_json::json!({
         "ok": true,
-        "is_netease": probe.is_netease,
-        "ncm_found": probe.ncm_found,
+        "is_netease": probe.protected_source,
+        "protected_source": probe.protected_source,
+        "ncm_found": probe.encrypted_found,
+        "encrypted_found": probe.encrypted_found,
+        "detected_platform": probe.detected_platform,
+        "platform_counts": probe.platform_counts,
+        "probe_truncated": probe.probe_truncated,
         "suggested_name": probe.suggested_name,
         "exists": Path::new(&path).is_dir()
     }))
@@ -3958,10 +3950,11 @@ async fn sources_create_handler(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| probe.suggested_name.clone());
-    let is_netease = body
-        .get("is_netease")
+    let protected_source = body
+        .get("protected_source")
+        .or_else(|| body.get("is_netease"))
         .and_then(|v| v.as_bool())
-        .unwrap_or(probe.is_netease);
+        .unwrap_or(probe.protected_source);
     let mode = body
         .get("mode")
         .and_then(|v| v.as_str())
@@ -3980,7 +3973,11 @@ async fn sources_create_handler(
             "duplicated": true,
             "source": source_json(existing),
             "sources": current.iter().map(source_json).collect::<Vec<_>>(),
-            "ncm_found": probe.ncm_found
+            "ncm_found": probe.encrypted_found,
+            "encrypted_found": probe.encrypted_found,
+            "detected_platform": probe.detected_platform,
+            "platform_counts": probe.platform_counts,
+            "probe_truncated": probe.probe_truncated
         }))
         .into_response();
     }
@@ -3992,7 +3989,7 @@ async fn sources_create_handler(
         id: new_source_id(&current),
         name,
         path,
-        is_netease,
+        protected_source,
         mode,
         enabled,
         watch,
@@ -4007,7 +4004,11 @@ async fn sources_create_handler(
             "duplicated": false,
             "source": source_json(&entry),
             "sources": list.iter().map(source_json).collect::<Vec<_>>(),
-            "ncm_found": probe.ncm_found
+            "ncm_found": probe.encrypted_found,
+            "encrypted_found": probe.encrypted_found,
+            "detected_platform": probe.detected_platform,
+            "platform_counts": probe.platform_counts,
+            "probe_truncated": probe.probe_truncated
         }))
         .into_response(),
         Err(e) => sources_error(e),
@@ -4061,11 +4062,11 @@ async fn sources_update_handler(
     if let Some(n) = body.get("name").and_then(|v| v.as_str()) {
         entry.name = n.to_string();
     }
-    if let Some(v) = body.get("is_netease").and_then(|v| v.as_bool()) {
-        entry.is_netease = v; // 用户手动覆盖误判
+    if let Some(v) = body.get("protected_source").or_else(|| body.get("is_netease")).and_then(|v| v.as_bool()) {
+        entry.protected_source = v; // 用户手动覆盖误判
     } else if path_changed {
         let p = PathBuf::from(&entry.path);
-        entry.is_netease = blocking(move || import::probe_source(&p)).await.is_netease;
+        entry.protected_source = blocking(move || import::probe_source(&p)).await.protected_source;
     }
     if let Some(m) = body.get("mode").and_then(|v| v.as_str()) {
         entry.mode = m.to_string();
@@ -4151,7 +4152,7 @@ async fn sources_import_handler(
     if !s.enabled {
         return err_json("该来源已停用，请先启用");
     }
-    let mode = if s.mode == "move" && !s.is_netease {
+    let mode = if s.mode == "move" && !s.protected_source {
         ImportMode::Move
     } else {
         ImportMode::Copy
@@ -4164,31 +4165,47 @@ async fn sources_import_handler(
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
     let path = PathBuf::from(&s.path);
-    let is_netease = s.is_netease;
+    let protected_source = s.protected_source;
     // 曲源稳定 id 沿导入链路落到 download_records.source_kind，改名不会让归属失效。
     let source_id = s.id.clone();
+    let source_id_for_task = source_id.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
         import::import_source_with_progress_options(
-            &cfg, &c, &path, is_netease, mode, &source_id, &t, query.force,
+            &cfg, &c, &path, protected_source, mode, &source_id_for_task, &t, query.force,
         )
     })
     .await;
     tracker.finish();
     match res {
-        Ok(r) => axum::Json(serde_json::json!({
+        Ok(r) => {
+            // 探测漏报的兜底：实际导入发现加密文件后，保护标志只增不减（不回写平台标签）。
+            if !protected_source && r.platform_counts.total() > 0 {
+                let mut next = st.cfg.lock().unwrap().sources.clone();
+                if let Some(item) = next.iter_mut().find(|x| x.id == source_id) {
+                    item.protected_source = true;
+                    config::normalize_source(item);
+                    if let Err(e) = persist_sources(&st, &next) {
+                        eprintln!("曲源保护标志回写失败：{e}");
+                    }
+                }
+            }
+            axum::Json(serde_json::json!({
             "ok": true,
             "imported": r.imported,
             "skipped": r.skipped,
-            "ncm_skipped": r.ncm_skipped,
+            "ncm_skipped": r.encrypted_skipped,
+            "encrypted_skipped": r.encrypted_skipped,
+            "platform_counts": r.platform_counts,
             "failed": r.failed,
             "held": r.held,
             "filtered": r.filtered,
             "intra_source_skipped": r.intra_source_skipped,
             "upgraded": r.upgraded,
             "lower_quality_ignored": r.lower_quality_ignored
-        }))
-        .into_response(),
+            }))
+            .into_response()
+        }
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
             .into_response(),
     }
@@ -4254,7 +4271,7 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
         let mut total = 0u32;
         for s in &watched {
             let (found, ncm_pending_tool) =
-                import::count_source_audio_and_ncm(Path::new(&s.path));
+                import::count_source_audio_and_encrypted(Path::new(&s.path));
             let in_library = counts
                 .iter()
                 .find(|(k, _)| k == &s.id)
@@ -4325,7 +4342,8 @@ async fn sources_groups_handler(State(st): State<AppState>) -> Response {
                 "count": n,
                 "enabled": s.enabled,
                 "path": s.path,
-                "is_netease": s.is_netease,
+                "is_netease": s.protected_source,
+        "protected_source": s.protected_source,
                 "mode": s.mode,
                 "watch": s.watch
             })
@@ -4449,7 +4467,7 @@ async fn import_files_handler(
     let conn = st.conn.clone();
     let tracker = st.import_progress.clone();
     let sid_for_import = source_id.clone();
-    let ncm_ready = cfg.ncm.tool_ready();
+    let ncm_ready = cfg.converter.tool_ready();
     let label = format!("拖入 {} 个文件", paths.len());
     if !tracker.try_start(&label, "panel") {
         return err_json("已有导入或整理任务在进行中");
@@ -4480,7 +4498,8 @@ async fn import_files_handler(
                 "failed": r.failed, "held": r.held,
                 "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
                 "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored,
-                "ncm_skipped": r.ncm_skipped, "restored": r.restored,
+                "ncm_skipped": r.encrypted_skipped, "encrypted_skipped": r.encrypted_skipped,
+                "platform_counts": r.platform_counts, "restored": r.restored,
                 "ncm_ready": ncm_ready,
                 "outcomes": r.outcomes,
                 "source_id": source_id

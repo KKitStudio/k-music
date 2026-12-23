@@ -8,6 +8,7 @@ pub mod audio_meta;
 pub mod config;
 pub mod db;
 pub mod duplicates;
+pub mod encrypted;
 pub mod eq_features;
 pub mod import;
 pub mod library;
@@ -23,11 +24,12 @@ pub type Result<T> = anyhow::Result<T>;
 
 /// 支持的可播放音频扩展名（用于扫描/导入/播放范围判定）。
 pub const PLAYABLE_EXTS: &[&str] = &["mp3", "flac", "m4a", "wav", "ogg", "opus", "aac"];
-/// NCM 加密文件扩展名（未转换前不可直接播放）。
-pub const NCM_EXT: &str = "ncm";
-
 /// 判断路径扩展名是否可播放音频。
+/// 加密文件（含 `.kgm.flac` 等多段后缀）一律不算可播放音频。
 pub fn is_playable_audio(path: &std::path::Path) -> bool {
+    if encrypted::is_encrypted(path) {
+        return false;
+    }
     match path.extension().and_then(|e| e.to_str()) {
         Some(ext) => PLAYABLE_EXTS.contains(&ext.to_ascii_lowercase().as_str()),
         None => false,

@@ -35,9 +35,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[serde(rename_all = "kebab-case")]
 pub enum Origin {
     /// GUI `/api/import-netease` + CLI `import-netease`：整目录 Copy 增量合并。
-    NeteaseSync,
-    /// 散落 .ncm 整理 / 历史回补（v0.17.3：原件不删不挪，有工具转换入库、无工具跳过）。
-    NcmBackfill,
+    #[serde(rename = "netease-sync", alias = "protected-sync")]
+    ProtectedSync,
+    /// 散落加密文件整理 / 历史回补（原件不删不挪，有工具转换入库、无工具跳过）。
+    #[serde(rename = "ncm-backfill", alias = "encrypted-backfill")]
+    EncryptedBackfill,
     /// GUI `/api/import` + CLI `import`（Copy / Move 均算）。
     Manual,
     /// boot scan / 手动「扫描曲库」。
@@ -47,12 +49,12 @@ pub enum Origin {
 impl Origin {
     /// 周期性同步：保留「同大小静默跳过」快速通道（P2）。
     pub fn is_periodic(self) -> bool {
-        matches!(self, Origin::NeteaseSync | Origin::NcmBackfill)
+        matches!(self, Origin::ProtectedSync | Origin::EncryptedBackfill)
     }
     pub fn as_str(self) -> &'static str {
         match self {
-            Origin::NeteaseSync => "netease-sync",
-            Origin::NcmBackfill => "ncm-backfill",
+            Origin::ProtectedSync => "netease-sync",
+            Origin::EncryptedBackfill => "ncm-backfill",
             Origin::Manual => "manual",
             Origin::Scan => "scan",
         }
@@ -1722,11 +1724,11 @@ mod tests {
 
     #[test]
     fn origin_periodic_channel_is_only_for_sync_sources() {
-        assert!(Origin::NeteaseSync.is_periodic());
-        assert!(Origin::NcmBackfill.is_periodic());
+        assert!(Origin::ProtectedSync.is_periodic());
+        assert!(Origin::EncryptedBackfill.is_periodic());
         assert!(!Origin::Manual.is_periodic());
         assert!(!Origin::Scan.is_periodic());
-        assert_eq!(Origin::NeteaseSync.as_str(), "netease-sync");
+        assert_eq!(Origin::ProtectedSync.as_str(), "netease-sync");
         assert_eq!(Origin::Manual.as_str(), "manual");
     }
 

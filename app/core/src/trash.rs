@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! v0.25.0 b 级「歌曲回收站」：可恢复删除与自动清理。
 //!
 //! - 删除歌曲时把文件 rename 进 `<曲库>/.mt/trash/`，同时把该行完整元数据、
@@ -262,6 +262,12 @@ pub fn list(cfg: &Config) -> Vec<TrashEntry> {
     let mut m = read_manifest(cfg);
     m.entries.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at));
     m.entries
+}
+
+/// 回收站条目试听路径：只按 manifest id 查回收站文件，不接受请求方传入任意路径。
+pub fn preview_path(cfg: &Config, id: &str) -> Option<PathBuf> {
+    let p = trash_dir(cfg).join(list(cfg).into_iter().find(|e| e.id == id)?.stored_name);
+    if p.is_file() && crate::is_playable_audio(&p) { Some(p) } else { None }
 }
 
 /// 彻底删除单条：删回收站文件 + manifest 条目 + 条件清理 EQ 特征。
@@ -529,7 +535,7 @@ mod tests {
     #[test]
     fn delete_forever_removes_file_and_entry() {
         let (cfg, base) = test_cfg("forever");
-        let (conn, id) = insert_track(&cfg, "SongB", "local_scan");
+        let (conn, _id) = insert_track(&cfg, "SongB", "local_scan");
         let src = cfg.paths.download_root.join("SongB.flac");
         std::fs::write(&src, b"audio").unwrap();
         let stored = "SongB.flac".to_string();
@@ -547,12 +553,11 @@ mod tests {
     #[test]
     fn auto_clean_only_removes_entries_older_than_30_days() {
         let (cfg, base) = test_cfg("autoclean");
-        let (conn, id) = insert_track(&cfg, "Old", "local_scan");
+        let (conn, _id) = insert_track(&cfg, "Old", "local_scan");
         let src = cfg.paths.download_root.join("Old.flac");
         std::fs::write(&src, b"audio").unwrap();
         let stored = "Old.flac".to_string();
         register_auto(&cfg, &src, stored.clone(), "Old".to_string(), Some("Artist".to_string()), Some(200000), "local_scan".to_string()).unwrap();
-        let idstr = list(&cfg)[0].id.clone();
         std::fs::rename(&src, trash_dir(&cfg).join(&stored)).unwrap();
         // 手动把该条目的 deleted_at 改成 31 天前。
         let mp = manifest_path(&cfg);

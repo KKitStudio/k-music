@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! 启动早期单实例锁（Windows）。
 //!
 //! ## 为什么不用 `tauri-plugin-single-instance`

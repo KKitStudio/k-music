@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 fn main() {
     // 编译期读取当前 git 短 hash，注入到 /api/about 的 commit 字段（与 exe 二进制绑定）。
     // 改了源码但没重编 exe 时 hash 仍是旧值，便于用户辨认「跑的是不是刚重建的那版」。

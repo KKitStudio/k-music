@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! 音频元数据采集（lofty，纯 Rust）。对应 docs/03 §5。
 //! 抽取采样率/位深/码率/声道/时长，并尽力提取内嵌专辑封面。
 use crate::Result;
@@ -60,7 +60,11 @@ fn file_type_ext(ft: &FileType, fallback_ext: &str) -> String {
     ext.to_ascii_lowercase()
 }
 
-/// 读取音频容器与标签；坏标签不阻断整首歌。
+/// 读取音频容器与标签；按文件内容识别真实容器，坏标签不阻断整首歌。
+///
+/// `Probe::open` 只按扩展名猜容器类型，遇到「后缀是 .mp3、内容其实是 FLAC」的文件
+/// 会拿 MPEG 解析器读 FLAC，报 `Mpeg: File contains an invalid frame`。
+/// 因此两次探测都先 `guess_file_type()` 按魔数识别（识别不出时仍回退扩展名）。
 ///
 /// lofty 0.21 解析 ID3v2 文本帧时不按终止符截断，标签里奇数长度的 UTF-16 帧
 /// （FFmpeg 写入的 `Lavf…` 尾部多一个 00 即属此类）会让整次 `read()` 失败，
@@ -69,6 +73,8 @@ fn file_type_ext(ft: &FileType, fallback_ext: &str) -> String {
 fn read_tagged_lenient(path: &Path) -> Result<(TaggedFile, bool)> {
     let first_err = match Probe::open(path)
         .map_err(|e| anyhow::anyhow!("lofty open: {e}"))?
+        .guess_file_type()
+        .map_err(|e| anyhow::anyhow!("lofty guess: {e}"))?
         .read()
     {
         Ok(tagged) => return Ok((tagged, false)),
@@ -76,6 +82,8 @@ fn read_tagged_lenient(path: &Path) -> Result<(TaggedFile, bool)> {
     };
     let props_only = Probe::open(path)
         .map_err(|e| anyhow::anyhow!("lofty open: {e}"))?
+        .guess_file_type()
+        .map_err(|e| anyhow::anyhow!("lofty guess: {e}"))?
         .options(ParseOptions::new().read_tags(false))
         .read()
         .map_err(|e| anyhow::anyhow!("lofty read (properties only): {e}"))?;
@@ -272,6 +280,43 @@ mod tests {
         assert_eq!(tier("mp3", Some(44100), None, Some(128)), "higher");
         assert_eq!(tier("mp3", Some(44100), None, Some(96)), "standard");
         assert_eq!(tier("ogg", Some(44100), None, None), "standard");
+    }
+
+    #[test]
+    fn flac_content_with_mp3_extension_is_detected_by_magic() {
+        // 复现「后缀 .mp3、内容 fLaC」：Probe::open 按扩展名会当 MPEG 解析并报
+        // "Mpeg: File contains an invalid frame"，按魔数探测后应正常识别为 FLAC。
+        let mut bytes = b"fLaC".to_vec();
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x22]); // STREAMINFO, 34 字节
+        let mut si = [0u8; 34];
+        si[0..2].copy_from_slice(&4096u16.to_be_bytes());
+        si[2..4].copy_from_slice(&4096u16.to_be_bytes());
+        // 44.1kHz / 2ch / 16bit / 总采样数 0
+        let packed = (44100u64 << 44) | (1u64 << 41) | (15u64 << 36);
+        si[10..18].copy_from_slice(&packed.to_be_bytes());
+        bytes.extend_from_slice(&si);
+        let mut vc = Vec::new();
+        vc.extend_from_slice(&4u32.to_le_bytes());
+        vc.extend_from_slice(b"test");
+        vc.extend_from_slice(&1u32.to_le_bytes());
+        let comment = "TITLE=飞行日记".as_bytes();
+        vc.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+        vc.extend_from_slice(comment);
+        bytes.push(0x84); // VORBIS_COMMENT，最后一块
+        bytes.extend_from_slice(&(vc.len() as u32).to_be_bytes()[1..4]);
+        bytes.extend_from_slice(&vc);
+
+        let dir = std::env::temp_dir().join(format!("mt-flac-as-mp3-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("mislabeled.mp3");
+        std::fs::write(&path, &bytes).unwrap();
+        let meta = super::extract(&path).expect("FLAC 内容不应因 .mp3 后缀失败");
+        assert_eq!(meta.format, "flac");
+        assert_eq!(meta.real_format.as_deref(), Some("flac"));
+        assert_eq!(meta.sample_rate, Some(44100));
+        assert_eq!(meta.title.as_deref(), Some("飞行日记"));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]

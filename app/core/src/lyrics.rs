@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! 歌词获取：同名 `.lrc` 文件（主路径）+ 音频文件内嵌歌词。
 //!
 //! - **同名 .lrc**：与歌曲同目录、同名（stem 相同、扩展名为 `.lrc`，大小写不敏感）。
@@ -11,7 +11,10 @@
 //! 文本编码：UTF-8 / UTF-16(BOM) / GBK-GB18030（中文 lrc 常见），见 `decode_bytes`。
 use lofty::prelude::*;
 use lofty::probe::Probe;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// 歌词来源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,40 +46,114 @@ pub struct Lyrics {
     pub timed: bool,
 }
 
+/// v1.3.11：按目录缓存 `.lrc` 清单（stem 小写 → 路径），消除每首无侧车歌曲都
+/// `read_dir(dir)` 一遍导致的 O(N²) 目录枚举。目录 mtime（新增/删除侧车必变）+ 3s TTL 失效。
+struct DirLrcCache {
+    mtime_key: u128,
+    built_at: Instant,
+    map: Arc<HashMap<String, PathBuf>>,
+}
+
+static LRC_DIR_CACHE: OnceLock<Mutex<HashMap<PathBuf, DirLrcCache>>> = OnceLock::new();
+const LRC_DIR_TTL: Duration = Duration::from_secs(3);
+
+fn dir_mtime_key(dir: &Path) -> Option<u128> {
+    std::fs::metadata(dir)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+}
+
+fn cached_lrc_map(dir: &Path) -> Option<Arc<HashMap<String, PathBuf>>> {
+    let mtime = dir_mtime_key(dir)?;
+    let cache = LRC_DIR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let guard = cache.lock().ok()?;
+    let entry = guard.get(dir)?;
+    if entry.mtime_key == mtime && entry.built_at.elapsed() <= LRC_DIR_TTL {
+        Some(Arc::clone(&entry.map))
+    } else {
+        None
+    }
+}
+
+fn scan_lrc_dir(dir: &Path) -> HashMap<String, PathBuf> {
+    let mut map = HashMap::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_lrc = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("lrc"))
+                .unwrap_or(false);
+            if is_lrc {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    map.insert(stem.to_lowercase(), p);
+                }
+            }
+        }
+    }
+    map
+}
+
+fn put_lrc_cache(dir: &Path, mtime_key: u128, map: HashMap<String, PathBuf>) {
+    let cache = LRC_DIR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(
+            dir.to_path_buf(),
+            DirLrcCache {
+                mtime_key,
+                built_at: Instant::now(),
+                map: Arc::new(map),
+            },
+        );
+        if guard.len() > 256 {
+            guard.clear();
+        }
+    }
+}
+
+/// 切库 / 批量整理后清空侧车清单缓存，避免短时复用旧目录内容。
+pub fn clear_cache() {
+    if let Some(cache) = LRC_DIR_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.clear();
+        }
+    }
+}
+
 /// 查找歌曲同目录同名的 `.lrc` 文件。
 ///
-/// 先精确匹配 `<stem>.lrc`；再在同目录做大小写不敏感匹配（Windows 上不敏感，
-/// 但从其他平台拷贝过来的曲库可能出现大小写不一致）。
+/// 先走目录清单缓存；缓存未命中时精确匹配 `<stem>.lrc`，再扫描目录做
+/// 大小写不敏感匹配（Windows 上不敏感，但从其他平台拷贝过来的曲库可能出现大小写不一致）。
 pub fn find_sidecar(audio_path: &Path) -> Option<PathBuf> {
     let dir = audio_path.parent()?;
     let stem = audio_path.file_stem()?.to_str()?;
-
+    let lower = stem.to_lowercase();
+    if let Some(map) = cached_lrc_map(dir) {
+        return map.get(&lower).cloned();
+    }
     let exact = dir.join(format!("{stem}.lrc"));
     if exact.is_file() {
         return Some(exact);
     }
-    let lower = stem.to_lowercase();
-    for entry in std::fs::read_dir(dir).ok()? {
-        let Ok(entry) = entry else { continue };
-        let p = entry.path();
-        let is_lrc = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("lrc"))
-            .unwrap_or(false);
-        if !is_lrc {
-            continue;
-        }
-        let same_stem = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_lowercase() == lower)
-            .unwrap_or(false);
-        if same_stem {
-            return Some(p);
+    let mtime = dir_mtime_key(dir).unwrap_or(0);
+    let map = scan_lrc_dir(dir);
+    let hit = map.get(&lower).cloned();
+    put_lrc_cache(dir, mtime, map);
+    hit
+}
+
+/// v1.3.11：DB `has_lyrics` 缓存计算入口，与 `get_lyrics` 完全同源
+/// （侧车文本非空或存在内嵌歌词即 true），用于入库/变更/老库回填；列表读取不再走磁盘。
+pub fn has_lyrics_fast(audio_path: &Path) -> bool {
+    if let Some(lrc) = find_sidecar(audio_path) {
+        if read_text_file(&lrc).is_some() {
+            return true;
         }
     }
-    None
+    extract_embedded(audio_path).is_some()
 }
 
 /// 读取歌词文本文件（自动处理 BOM / UTF-8 / GBK）。

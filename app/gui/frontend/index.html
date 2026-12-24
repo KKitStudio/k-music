@@ -211,6 +211,11 @@
       <div class="pp-log-head" id="pp-log-head" aria-hidden="true"><span>歌名</span><span>状态</span><span>说明</span></div>
       <ul class="pp-log" id="pp-log"></ul>
     </div>
+    <!-- 失败明细：独立于滚动日志常驻，不被大量跳过/入库行冲没，与日志共用 10 行总预算；完成态自动收口后由胶囊提供回看入口 -->
+    <div class="pp-failures" id="pp-failures" hidden>
+      <div class="pp-failures-head" id="pp-failures-head"></div>
+      <ul class="pp-log pp-failures-list" id="pp-failures-list"></ul>
+    </div>
     <!-- v0.24.2：底部两行统计——上次行结果分布（次），下主行状态点 + N/M（主），与胶囊同构 -->
     <div class="pp-summary" id="pp-summary"></div>
     <div class="pp-primary" id="pp-primary">
@@ -333,7 +338,7 @@
         <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
-        <div class="pl-main-head" id="al-main-head">
+        <div class="pl-main-head">
           <span id="al-title">专辑内容</span>
         </div>
         <div id="al-content" class="pl-content">
@@ -356,7 +361,7 @@
         <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
-        <div class="pl-main-head" id="ar-main-head">
+        <div class="pl-main-head">
           <span id="ar-title">歌手内容</span>
         </div>
         <div id="ar-content" class="pl-content">
@@ -388,29 +393,7 @@
       </div>
     </div>
 
-    <!-- v0.25.0：歌曲回收站视图（与曲库/专辑等平级的一级 pane，由 rail 回收站图标进入） -->
-    <div class="trash-pane" id="trash-pane" hidden>
-      <div class="trash-toolbar">
-        <div class="trash-toolbar-head">
-          <h3>歌曲回收站</h3>
-          <span class="trash-count" id="trash-count">共 0 首</span>
-        </div>
-        <div class="trash-toolbar-actions">
-          <span class="trash-tip" id="trash-tip"></span>
-          <button class="filter-chip switch-chip" id="trash-auto-chip" type="button" aria-pressed="true" title="回收站内的歌曲超过 30 天将自动彻底删除（不可恢复）；关闭则一直保留">30天自动清理</button>
-          <button class="md-btn icon-btn" id="trash-restore-all" type="button" title="全部恢复" aria-label="全部恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
-          <button class="md-btn icon-btn danger" id="trash-empty" type="button" title="清空回收站（不可恢复）" aria-label="清空回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
-        </div>
-      </div>
-      <div class="trash-scroll" id="trash-scroll">
-        <table class="track-table trash-table" id="trash-table">
-          <thead><tr id="trash-head"></tr></thead>
-          <tbody id="trash-body"></tbody>
-        </table>
-        <div class="trash-empty" id="trash-empty-state" hidden>回收站是空的</div>
-      </div>
-    </div>
-
+    <!-- v1.3.17：歌曲回收站已改为弹窗，DOM 移至 #duplicates-modal 附近 -->
     <!-- v0.21.0：右侧常驻歌曲信息栏已下线，歌曲信息改由悬停 / 键盘焦点触发的浮窗按需呈现。 -->
   </main>
 
@@ -522,7 +505,7 @@
   </div>
 
   <!-- 初始化向导（首次启动 / 曲库被移除时）
-       NCM 工具是条件步骤：仅当所选来源/曲库被判为网易云曲库、或探测到 .ncm 文件时才进入
+       转换工具是条件步骤：仅当所选来源/曲库探测到加密文件时才进入
        （由 renderWizStep 动态编排步骤，故步骤标题不再写死编号）。 -->
   <div class="modal-mask" id="init-wizard" hidden>
     <div class="modal init-wizard">
@@ -554,31 +537,30 @@
         </div>
       </div>
 
-      <!-- 通用曲源目录（可选）：不再是专门「导入网易云曲库」的界面，选完由后端自动检测类型 -->
+      <!-- 通用曲源目录（可选）：选完由后端自动检测曲库类型与加密文件 -->
       <div class="wizard-step" data-step="3" hidden>
         <h4>曲源目录（可选）</h4>
         <p class="modal-hint">可选填本地歌曲目录作导入源，自动检测类型；留空则只建曲库。</p>
         <div class="directory-picker">
-          <input id="wiz-netease-input" type="text" autocomplete="off" placeholder="曲源目录（可选）" />
-          <button id="wiz-netease-browse" class="md-btn" type="button">浏览…</button>
+          <input id="wiz-source-input" type="text" autocomplete="off" placeholder="曲源目录（可选）" />
+          <button id="wiz-source-browse" class="md-btn" type="button">浏览…</button>
         </div>
-        <div id="wiz-netease-status" class="ncm-status" aria-live="polite"></div>
+        <div id="wiz-source-status" class="conv-status" aria-live="polite"></div>
         <div class="seg wiz-mode-options" id="wiz-mode-options" role="group" aria-label="导入方式">
           <span class="seg-indicator" aria-hidden="true"></span>
-          <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+          <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
           <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留源文件，只把副本加入曲库">复制</button>
           <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="源文件移入曲库，原位置不再保留。">移动</button>
         </div>
       </div>
 
-      <!-- 条件步骤：仅当探测命中网易云曲库或 .ncm 文件时才出现。可直接在本步安装插件，无需跳到设置页。 -->
-      <div class="wizard-step" data-step="4" hidden id="wiz-ncm-step">
-        <h4>NCM 转换器插件（可选）</h4>
-        <p class="modal-hint">检测到网易云曲库或加密文件，可在此安装自定义插件，也可稍后到「设置 → 插件」补装。</p>
-        <p class="modal-hint">正常音频与同名 .lrc 入库；加密文件未装插件时跳过（下次更新会重扫），装插件后音频入库、原件归档。</p>
-        <div class="wiz-ncm-row">
-          <div id="wiz-ncm-status" class="ncm-status">插件状态：未安装</div>
-          <button id="wiz-ncm-install" class="md-btn primary" type="button">安装插件</button>
+      <!-- 条件步骤：仅当探测命中加密文件时才出现。可直接在本步安装转换工具，无需跳到设置页。 -->
+      <div class="wizard-step" data-step="4" hidden id="wiz-converter-step">
+        <h4><span id="wiz-converter-platform">加密曲库</span>转换工具（可选）</h4>
+        <p class="modal-hint" id="wiz-converter-hint">检测到加密文件，可在此安装对应转换工具；未安装时跳过并保留原件。</p>
+        <div class="wiz-converter-row">
+          <div id="wiz-converter-status" class="conv-status">转换工具：未安装</div>
+          <button id="wiz-converter-install" class="md-btn primary" type="button">安装转换工具</button>
         </div>
         <details class="hint-detail">
           <summary><svg class="hint-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>版权提示</summary>
@@ -718,7 +700,7 @@
 
       <!-- v0.21.31：播放/更新/关于子页行式统一为界面页同款两列网格（标签列 200px 左、控件右）。 -->
       <!-- v0.21.33：块间距统一为 appearance-block 口径（细线 + 12px padding），删外层 section 叠加大间距。 -->
-      <div id="autoplay-on-start-section">
+      <div>
         <div class="appearance-block">
           <div class="ap-label"><span id="set-auto-play-on-start-label">启动后自动播放</span></div>
           <div class="seg spin-seg" id="set-auto-play-on-start-seg" role="group" aria-labelledby="set-auto-play-on-start-label">
@@ -797,7 +779,7 @@
         </div>
       </div>
 
-      <div class="settings-section lib-block" id="set-scheme-section">
+      <div class="settings-section lib-block">
         <div class="lib-info-row lib-head-row">
           <div class="lib-info-main"><h4>曲库文件结构</h4></div>
           <div class="lib-info-actions">
@@ -861,7 +843,7 @@
       </div>
           </div><!-- /pane: library -->
 
-          <!-- v0.12.11：设置 → 曲源总览，不再弹独立窗口。B2 四块单栏纵向堆叠；C2 右侧详情直接可编辑 -->
+          <!-- 设置 → 曲源总览：曲源统计 / 列表与详情 / 筛选 / 待处理重复轻量入口 -->
           <div class="settings-pane src-pane" data-pane="import">
 
             <!-- v0.21.24：曲源总览 + 曲源列表同框（共享一张卡片，中间分隔线），两 block id 与 .src-split 锚点保留。 -->
@@ -928,7 +910,7 @@
                       <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
                     </div>
                   </div>
-                  <div id="src-probe" class="ncm-status"></div>
+                  <div id="src-probe" class="conv-status"></div>
                   <!-- v0.22.11：启用 / 停用 / 删除三态 seg；删除是动作（二次确认），确认后不留选中态。 -->
                   <div class="src-state-wrap">
                     <span class="src-label">曲源状态</span>
@@ -941,10 +923,10 @@
                   </div>
                   <div class="src-mode-wrap">
                     <span class="src-label">曲源设置</span>
-                    <!-- v0.22.13：网易云 / 复制 / 移动三态分段（.seg 自身持状态）；网易云档强制复制、只加不删，说明只进 title / aria-label。 -->
+                    <!-- 加密曲库 / 复制 / 移动三态分段（.seg 自身持状态）；加密曲库档强制复制、只加不删，说明只进 title / aria-label。 -->
                     <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="曲源设置">
                       <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+                      <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
                       <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
                       <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
                     </div>
@@ -954,19 +936,14 @@
             </div>
             </div><!-- /src-workbench -->
 
-            <!-- 3. 待处理重复（v0.22.1 由「导入状态」改名并正名；空态整块隐藏，有组才出现） -->
-            <div class="settings-section src-pane-block src-block" id="src-dup-section" hidden>
+            <!-- 3. 重复文件处理：设置页常显轻量入口，逐组对比与决策统一走 #duplicates-modal 独立弹窗；角标 0 表示无未决组 -->
+            <div class="settings-section src-pane-block src-block" id="src-dup-section">
               <div class="src-block-main">
-                <h4><span>待处理重复</span>
-                  <i id="sources-nav-badge" class="dup-badge" hidden>0</i></h4>
-                <p class="modal-hint" id="sources-dup-sub">逐组选择要保留的版本；「本次跳过」不改动任何文件。</p>
-                <div class="dup-count" id="src-dup-count"></div>
-                <div class="dup-path" id="src-dup-path"></div>
-                <div id="src-dup-groups" class="dup-groups"></div>
+                <h4><span>重复文件处理</span>
+                  <i id="sources-nav-badge" class="dup-badge is-zero">0</i></h4>
               </div>
               <div class="src-block-actions">
-                <button id="src-dup-later" class="md-btn" type="button">本次跳过</button>
-                <button id="src-dup-apply" class="md-btn" type="button">应用所选</button>
+                <button id="src-dup-open" class="md-btn" type="button">打开处理窗口</button>
               </div>
             </div>
 
@@ -1066,7 +1043,7 @@
   <div class="modal-mask" id="sources-modal" hidden>
     <div class="modal source-add-modal">
       <h3 data-i18n="sources.add_title">添加曲源</h3>
-      <p class="modal-hint">选择一个本地歌曲目录，系统会自动检测它是否是网易云曲库。</p>
+      <p class="modal-hint">选择本地歌曲目录，自动识别曲库类型与加密文件。</p>
       <div class="src-field-row">
         <label class="src-label" for="add-src-name">名称</label>
         <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
@@ -1078,11 +1055,11 @@
           <button id="add-src-browse" class="md-btn" type="button">浏览…</button>
         </div>
       </div>
-      <div id="add-src-probe" class="ncm-status"></div>
-      <!-- v0.22.13：与详情表单同款三态分段（网易云 / 复制 / 移动）；说明只作悬浮提示。 -->
+      <div id="add-src-probe" class="conv-status"></div>
+      <!-- 与详情表单同款三态分段（加密曲库 / 复制 / 移动）；说明只作悬浮提示。 -->
       <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="曲源设置">
         <span class="seg-indicator" aria-hidden="true"></span>
-        <button class="seg-btn" type="button" data-mode="netease" aria-pressed="false" title="网易云曲库：识别加密文件，只加不删，强制复制。" aria-label="网易云曲库：识别加密文件，只加不删，强制复制。">网易云</button>
+        <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
         <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
         <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
       </div>
@@ -1120,33 +1097,81 @@
     </div>
   </div>
 
-  <!-- 散落 .ncm 处理（扫描发现曲库内有 .ncm 文件时询问） -->
-  <div class="modal-mask" id="ncm-organize-modal" hidden>
-    <div class="modal ncm-organize-modal">
-      <div class="ncm-head">
-        <div class="ncm-head-icon" aria-hidden="true">
+  <!-- 散落加密文件处理（扫描发现曲库内有加密文件时询问） -->
+  <div class="modal-mask" id="enc-organize-modal" hidden>
+    <div class="modal enc-organize-modal">
+      <div class="enc-head">
+        <div class="enc-head-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
             <path d="M8 13h8m-3-3 3 3-3 3" />
           </svg>
         </div>
-        <div class="ncm-head-text">
-          <h3>发现散落的 .ncm 文件</h3>
+        <div class="enc-head-text">
+          <h3>发现散落的加密文件</h3>
         </div>
       </div>
 
-      <div class="ncm-body">
-        <p class="modal-hint ncm-hint">发现以下加密文件，原件保留在源目录：有工具时自动处理入库，无工具时跳过。</p>
-        <div class="ncm-list-wrap">
-          <div class="ncm-list-count" id="ncm-organize-count"></div>
-          <ul id="ncm-organize-list" class="ncm-list"></ul>
+      <div class="enc-body">
+        <p class="modal-hint enc-hint">发现以下加密文件，原件保留在源目录：有对应转换工具时入库，无工具时跳过。</p>
+        <div class="enc-list-wrap">
+          <div class="enc-list-count" id="enc-organize-count"></div>
+          <ul id="enc-organize-list" class="enc-list"></ul>
         </div>
       </div>
 
-      <div class="modal-actions ncm-actions">
-        <button id="ncm-organize-cancel" class="md-btn" type="button">暂不处理</button>
-        <button id="ncm-organize-go" class="md-btn primary" type="button">整理并入库（推荐）</button>
+      <div class="modal-actions enc-actions">
+        <button id="enc-organize-cancel" class="md-btn" type="button">暂不处理</button>
+        <button id="enc-organize-go" class="md-btn primary" type="button">整理并入库（推荐）</button>
       </div>
+    </div>
+  </div>
+
+  <!-- v1.3.17：歌曲回收站弹窗（与重复文件处理同构：头部 + 滚动列表 + 底部试听条） -->
+  <div class="modal-mask" id="trash-modal" hidden>
+    <div class="modal trash-modal" id="trash-pane">
+      <div class="trash-toolbar">
+        <div class="trash-toolbar-head">
+          <h3>歌曲回收站</h3>
+          <span class="trash-count" id="trash-count">共 0 首</span>
+          <button class="filter-chip switch-chip" id="trash-select-all" type="button" aria-pressed="false" disabled title="全选或取消全选回收站内的歌曲">全选</button>
+          <button class="filter-chip switch-chip" id="trash-restore-selected" type="button" disabled title="恢复已选定的歌曲（自动替换的旧版本不支持恢复）">恢复选定</button>
+          <button class="filter-chip switch-chip trash-del-chip" id="trash-delete-selected" type="button" disabled title="彻底删除已选定的歌曲（不可恢复）">删除选定</button>
+          <button class="md-btn icon-btn" id="trash-restore-all" type="button" title="全部恢复" aria-label="全部恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+          <button class="md-btn icon-btn danger" id="trash-empty" type="button" title="清空回收站（不可恢复）" aria-label="清空回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
+        </div>
+        <div class="trash-toolbar-actions">
+          <span class="trash-tip" id="trash-tip"></span>
+          <button class="filter-chip switch-chip" id="trash-auto-chip" type="button" aria-pressed="true" title="回收站内的歌曲超过 30 天将自动彻底删除（不可恢复）；关闭则一直保留">30天自动清理</button>
+          <button class="dup-preview-icon" id="trash-close" type="button" title="关闭回收站（Esc）" aria-label="关闭回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+        </div>
+      </div>
+      <div class="trash-scroll" id="trash-scroll">
+        <table class="track-table trash-table" id="trash-table">
+          <thead><tr id="trash-head">
+            <th class="trash-check-col" scope="col" aria-label="选择"></th>
+            <th class="trash-name" scope="col" data-trash-col="name">歌曲</th>
+            <th class="trash-artist-col" scope="col" data-trash-col="artist">歌手</th>
+            <th class="trash-source-col" scope="col" data-trash-col="source">来源</th>
+            <th class="trash-reason-col" scope="col" data-trash-col="reason">删除原因</th>
+            <th class="trash-time-col" scope="col" data-trash-col="time">删除时间</th>
+            <th class="trash-op-col" scope="col" data-trash-col="op">操作</th>
+          </tr></thead>
+          <tbody id="trash-body"></tbody>
+        </table>
+        <div class="trash-empty" id="trash-empty-state" hidden>回收站是空的</div>
+      </div>
+      <!-- 回收站私有试听：独立 <audio> + 弹窗底部试听条，主播放器队列 / 自动EQ / 歌词 / 封面全不介入 -->
+      <div class="modal-actions trash-modal-actions" id="trash-preview-bar-wrap">
+        <div class="trash-preview-bar dup-preview-bar" id="trash-preview-bar">
+          <button id="trash-preview-toggle" class="dup-preview-icon" type="button" aria-label="暂停试听" title="暂停试听"></button>
+          <input id="trash-preview-seek" class="dup-preview-seek trash-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" disabled />
+          <span id="trash-preview-time" class="dup-preview-time">0:00 / 0:00</span>
+          <span class="trash-preview-name" id="trash-preview-name"></span>
+          <button id="trash-preview-stop" class="dup-preview-icon" type="button" title="关闭试听" aria-label="关闭试听"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+        </div>
+      </div>
+      <audio id="trash-preview-audio" preload="none"></audio>
     </div>
   </div>
 
@@ -1155,19 +1180,33 @@
     <div class="modal dup-modal">
       <div class="dup-head">
         <div class="dup-head-text">
-          <h3>发现重复文件</h3>
-          <p class="modal-hint">逐组选保留版本，可试听对比；「稍后处理」不改文件。</p>
+          <h3>重复文件处理</h3>
         </div>
       </div>
       <div class="dup-body">
-        <div class="dup-count" id="dup-count"></div>
+        <div class="dup-count-row">
+          <div class="dup-count" id="dup-count"></div>
+          <button id="set-dup-clear-history" class="md-btn danger dup-clear-pill" type="button" title="清除后可重新对比同一首歌">清除历史</button>
+        </div>
         <div class="dup-path" id="dup-path"></div>
         <div id="dup-groups" class="dup-groups"></div>
       </div>
       <div class="modal-actions dup-actions">
-        <button id="set-dup-clear-history" class="md-btn danger" type="button" title="清除后可重新对比同一首歌">清除历史</button>
-        <button id="dup-later" class="md-btn" type="button">稍后处理</button>
-        <button id="dup-apply" class="md-btn primary" type="button">应用所选</button>
+        <div class="dup-preview-bar" id="dup-preview-bar">
+          <button id="dup-preview-toggle" class="dup-preview-icon" type="button" aria-label="试听" title="试听" disabled></button>
+          <input id="dup-preview-seek" class="dup-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" disabled />
+          <span id="dup-preview-time" class="dup-preview-time">0:00 / 0:00</span>
+        </div>
+        <div class="dup-action-btns">
+          <div class="seg dup-bulk-seg" id="dup-bulk-seg" role="group" aria-label="批量选择模式">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-bulk="quality" aria-pressed="false" title="逐组勾选音质最高的版本，只改选择">选音质</button>
+            <button class="seg-btn active" type="button" data-bulk="custom" aria-pressed="true" title="手动逐组选择">自定义</button>
+            <button class="seg-btn" type="button" data-bulk="size" aria-pressed="false" title="逐组勾选体积最大的版本，只改选择">选体积</button>
+          </div>
+          <button id="dup-later" class="md-btn" type="button">稍后处理</button>
+          <button id="dup-apply" class="md-btn primary" type="button">应用所选</button>
+        </div>
       </div>
       <audio id="dup-preview-audio" preload="none"></audio>
     </div>
@@ -1236,6 +1275,11 @@
   <div class="ctx-menu" id="track-context-menu" hidden>
     <div class="ctx-menu-head" id="ctx-track-name"></div>
     <div class="ctx-menu-items" id="ctx-menu-items"></div>
+  </div>
+  <!-- 歌曲回收站右键菜单：独立轻量菜单，仅播放 / 恢复 / 彻底删除 -->
+  <div class="ctx-menu" id="trash-context-menu" hidden>
+    <div class="ctx-menu-head" id="trash-ctx-name"></div>
+    <div class="ctx-menu-items" id="trash-ctx-items"></div>
   </div>
 
   <!-- 多语言骨架：字典 + t() 同步加载，必须早于 core.js（否则 boot 内 applyI18n 无运行时） -->

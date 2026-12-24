@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! 曲库扫描与文件整理入库。
 //! - scan_library：遍历 download_root，抽取音质元数据并入库（本地文件 song_id 为 NULL）。
 //! - 内部工具：derive_names / target_path / convert_ncm 同时供 import 模块复用。
@@ -54,7 +54,7 @@ pub fn scan_library_with_cancel(
         marked: 0,
         recovered: 0,
         held: 0,
-        loose_ncm: Vec::new(),
+        loose_encrypted: Vec::new(),
     };
     let index = db::load_scan_index(conn)?;
     let mut paths_by_dir: HashMap<String, Vec<(String, i64)>> = HashMap::new();
@@ -340,12 +340,10 @@ fn scan_dir(
             audio_count += 1;
             let file_md = entry.metadata()?;
             scan_file(&path, ctx, &file_md, stats, batch)?;
-        } else if ft.is_file()
-            && path.extension().and_then(|e| e.to_str()) == Some("ncm")
-        {
-            // 散落 .ncm（不在旧 ing/ncm 暂存目录内）：不作为音频入库，仅记录路径，
+        } else if ft.is_file() && crate::encrypted::is_encrypted(&path) {
+            // 散落加密文件（不在旧 ing/ncm 暂存目录内）：不作为音频入库，仅记录路径，
             // 由前端扫描完成后弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库）。
-            stats.loose_ncm.push(path.to_string_lossy().to_string());
+            stats.loose_encrypted.push(path.to_string_lossy().to_string());
         }
     }
     if ctx.fast {
@@ -537,17 +535,20 @@ pub fn derive_names(path: &Path, meta: &AudioMeta) -> (String, Option<String>, O
     (name, artist, album)
 }
 
-/// 调用 ncm 工具转换：在 `input` 同目录产出解码后的音频文件，返回其路径。
-/// 通过 config.ncm.command_template 替换 {tool}/{input} 执行（默认 `{tool} "{input}"`）。
-/// 提取为 pub 供 import 模块复用（导入 ncm 分支）。
-pub fn convert_ncm(cfg: &Config, input: &Path) -> Result<PathBuf> {
-    let tool = cfg.ncm.tool_path.to_string_lossy().to_string();
-    let input_s = input.to_string_lossy().to_string();
-    let cmd = cfg
-        .ncm
-        .command_template
-        .replace("{tool}", &tool)
-        .replace("{input}", &input_s);
+/// 调用加密文件转换工具：在 `input` 同目录产出解码后的音频文件，返回其路径。
+/// 按文件后缀与已安装工具经 `encrypted::pick_converter` 选择能力规格，
+/// 模板支持 `{tool}` / `{input}` / `{input_dir}`；用户自定义模板优先于规格默认模板。
+/// 提取为 pub 供 import 模块复用（导入加密文件分支）。
+pub fn convert_encrypted(cfg: &Config, input: &Path) -> Result<PathBuf> {
+    let tools = cfg.converter.installed_tools();
+    let (spec, tool) = crate::encrypted::pick_converter_for_config(input, &cfg.converter.tool_path, &tools)
+        .ok_or_else(|| anyhow::anyhow!("未配置可用于该加密文件的转换工具"))?;
+    let template = if cfg.converter.command_template != crate::encrypted::CONVERTERS[0].template {
+        cfg.converter.command_template.as_str()
+    } else {
+        spec.template
+    };
+    let cmd = crate::encrypted::expand_template(template, &tool, input);
     let parts = shell_split(&cmd);
     if parts.is_empty() {
         return Err(anyhow::anyhow!("ncm 命令模板为空"));
@@ -568,14 +569,14 @@ pub fn convert_ncm(cfg: &Config, input: &Path) -> Result<PathBuf> {
     // 配合 silent_command 的 CREATE_NO_WINDOW，转换过程中不会反复弹出控制台窗口。
     let output = command
         .output()
-        .map_err(|e| anyhow::anyhow!("执行 ncm 工具失败：{e}"))?;
+        .map_err(|e| anyhow::anyhow!("执行转换工具失败：{e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.trim();
         return Err(if detail.is_empty() {
-            anyhow::anyhow!("ncm 工具返回非零退出码：{}", output.status)
+            anyhow::anyhow!("转换工具返回非零退出码：{}", output.status)
         } else {
-            anyhow::anyhow!("ncm 工具返回非零退出码：{}（{}）", output.status, detail)
+            anyhow::anyhow!("转换工具返回非零退出码：{}（{}）", output.status, detail)
         });
     }
     // 找新出现的音频文件（非 input 本身）。
@@ -590,7 +591,7 @@ pub fn convert_ncm(cfg: &Config, input: &Path) -> Result<PathBuf> {
             return Ok(p.clone());
         }
     }
-    Err(anyhow::anyhow!("ncm 转换后未找到产出音频文件"))
+    Err(anyhow::anyhow!("转换后未找到产出音频文件"))
 }
 
 /// 极简命令行切分：按空白分割，支持双引号包裹的整段（可含空白）。

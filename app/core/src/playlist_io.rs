@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! 播放列表导入导出（FR-20，格式方案 A）。
 //!
 //! **DB 是运行时唯一权威**，文件只在导入 / 导出时存在，不做双写：
@@ -79,7 +79,8 @@ pub fn safe_file_stem(name: &str) -> String {
             }
         })
         .collect();
-    let s = s.trim().trim_end_matches('.').trim().to_string();
+    // Windows 会规整路径组件尾部的句点与空格，与 config::sanitize_component 同口径。
+    let s = s.trim().trim_end_matches(['.', ' ']).to_string();
     if s.is_empty() {
         "playlist".to_string()
     } else {
@@ -545,6 +546,8 @@ mod tests {
         assert_eq!(safe_file_stem("我的/歌单:?"), "我的_歌单__");
         assert_eq!(safe_file_stem("..."), "playlist");
         assert_eq!(safe_file_stem("  A B  "), "A B");
+        assert_eq!(safe_file_stem("A Tribute. "), "A Tribute");
+        assert_eq!(safe_file_stem(" . . "), "playlist");
     }
 
     #[test]

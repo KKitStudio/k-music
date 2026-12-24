@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! SQLite 存储（rusqlite，bundled）。对应 docs/03 §2 的表结构草案。
 use crate::audio_meta::quality_tier_from_parts;
 use crate::config::Config;
@@ -57,9 +57,9 @@ pub struct ScanStats {
     pub recovered: u32,
     /// FR-22：本次扫描登记为「重复待决策」的文件数（P1① 静默登记，启动不弹窗）。
     pub held: u32,
-    /// 扫描发现的散落 .ncm 文件（不在旧 ing/ncm 暂存目录 / .mt 内）。
+    /// 扫描发现的散落加密文件（不在旧 ing/ncm 暂存目录 / .mt 内）。
     /// 由前端弹窗询问是否处理（v0.17.3：原件不删不挪，有工具才转换入库、无工具跳过）。
-    pub loose_ncm: Vec<String>,
+    pub loose_encrypted: Vec<String>,
 }
 
 /// 扫描时一次读入内存的文件级增量清单（供增量门控判断是否需重新抽取音质元数据）。
@@ -186,7 +186,8 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ncm_original_name TEXT,              -- v0.14.0：NCM 转换产物的原始 .ncm 文件名（不含路径）
             ncm_original_size INTEGER,           -- v0.17.5：原始 .ncm 文件大小（字节），短路键第三部分
             unavailable INTEGER DEFAULT 0,       -- v0.17.7：文件当前不可访问标记（0=可访问，1=不可访问）
-            unavailable_at INTEGER               -- v0.17.7：首次标记为不可访问的时刻（UNIX 毫秒）
+            unavailable_at INTEGER,              -- v0.17.7：首次标记为不可访问的时刻（UNIX 毫秒）
+            has_lyrics INTEGER                   -- v1.3.11：歌词存在性缓存（NULL=待计算，0/1=已算）；列表零磁盘 IO
         );
         CREATE TABLE IF NOT EXISTS playlists (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -346,6 +347,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
         ("ncm_original_size", "INTEGER"),
         ("unavailable", "INTEGER DEFAULT 0"),
         ("unavailable_at", "INTEGER"),
+        ("has_lyrics", "INTEGER"),
     ] {
         let has_col: bool = conn
             .query_row(
@@ -518,6 +520,9 @@ pub fn upsert_local_record_with_source(
         Some((id, name)) => (Some(id), Some(name)),
         None => (None, None),
     };
+    // v1.3.11：每次入库 / 文件变更时算一次歌词存在性并固化，列表/详情视图从此零文件 IO。
+    // 仅发生在新增或元数据更新的记录上，未变文件的启动扫描完全不触发。
+    let has_lyrics_val = crate::lyrics::has_lyrics_fast(std::path::Path::new(file_path));
     let existing: Option<i64> = conn
         .query_row(
             "SELECT local_id FROM download_records WHERE file_path=?1 AND status='downloaded'",
@@ -534,12 +539,12 @@ pub fn upsert_local_record_with_source(
                 file_size=?11,file_mtime=?12,created_at=?13,genre=COALESCE(?14,''),year=?15,
                 source_kind=COALESCE(?16,source_kind),
                 ncm_origin_id=COALESCE(?18,ncm_origin_id),ncm_original_name=COALESCE(?19,ncm_original_name),
-                ncm_original_size=COALESCE(?20,ncm_original_size)
+                ncm_original_size=COALESCE(?20,ncm_original_size),has_lyrics=?21
              WHERE local_id=?17",
             params![
                 name, artist, album, duration_ms, format, sample_rate, bit_depth, bitrate,
                 channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
-                source_id, rec_id, ncm_id, ncm_name, ncm_size
+                source_id, rec_id, ncm_id, ncm_name, ncm_size, has_lyrics_val as i64
             ],
         )?;
         Ok(false)
@@ -549,13 +554,13 @@ pub fn upsert_local_record_with_source(
             "INSERT INTO download_records(song_id,source_kind,status,name,artist,album,duration_ms,
                 file_path,format,sample_rate,bit_depth,bitrate,channels,quality_tier,file_size,
                 file_mtime,imported_at,created_at,downloaded_at,genre,year,ncm_origin_id,ncm_original_name,
-                ncm_original_size)
+                ncm_original_size,has_lyrics)
              VALUES(NULL,COALESCE(?17,'local_scan'),'downloaded',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,
-                    CAST(strftime('%s','now') AS INTEGER)*1000,?14,datetime('now'),COALESCE(?15,''),?16,?18,?19,?20)",
+                    CAST(strftime('%s','now') AS INTEGER)*1000,?14,datetime('now'),COALESCE(?15,''),?16,?18,?19,?20,?21)",
             params![
                 name, artist, album, duration_ms, file_path, format, sample_rate, bit_depth,
                 bitrate, channels, quality_tier, file_size, file_mtime, created_at_ms, genre, year,
-                source_id, ncm_id, ncm_name, ncm_size
+                source_id, ncm_id, ncm_name, ncm_size, has_lyrics_val as i64
             ],
         )?;
         Ok(true)
@@ -567,7 +572,7 @@ pub fn upsert_local_record_with_source(
 /// 带 size 是为了同名 .ncm 被更高清版本覆盖时（size 变大）不误跳过、让高清版正常入库。
 /// 历史记录 size 为 NULL → `ncm_original_size=?3` 不匹配 → 降级为「不跳过」（宁可多转不丢歌）。
 /// 查询走 idx_dr_ncm_origin_size 联合索引；查询失败由调用方降级为「不跳过」。
-pub fn ncm_conversion_exists(
+pub fn encrypted_conversion_exists(
     conn: &Connection,
     source_id: &str,
     original_name: &str,
@@ -593,7 +598,7 @@ pub fn ncm_conversion_exists(
 /// - 同名 .ncm 被新版覆盖且判重为等价/更差（不触发 upsert）→ 更新为新 size，
 ///   避免每次扫描都重复转换再跳过。
 /// 库内同一 (id,name) 只有一条归位记录（upsert 按路径），不存在多版本共存，故可覆盖。
-pub fn backfill_ncm_original_size(
+pub fn backfill_encrypted_original_size(
     conn: &Connection,
     source_id: &str,
     original_name: &str,
@@ -610,7 +615,7 @@ pub fn backfill_ncm_original_size(
 /// v0.17.8：NCM 转换是否已处理过（短路查询，基于独立缓存表）。
 /// 与 download_records 的 ncm_origin 三列无关 —— 旧库那三列为 NULL 时本表依然能命中。
 /// 三元组 (来源标识, 原始 .ncm 文件名, 源字节数) 全等才算已处理；同名高清版 size 变大不命中。
-pub fn ncm_processed_exists(
+pub fn encrypted_processed_exists(
     conn: &Connection,
     source_key: &str,
     ncm_name: &str,
@@ -630,7 +635,7 @@ pub fn ncm_processed_exists(
 
 /// v0.17.8：记录一次 NCM 转换已处理（转换成功后**无条件**调用，不管后续判重是入库还是跳过）。
 /// INSERT OR REPLACE：同三元组重复调用幂等；processed_at 取最新。
-pub fn mark_ncm_processed(
+pub fn mark_encrypted_processed(
     conn: &Connection,
     source_key: &str,
     ncm_name: &str,
@@ -657,15 +662,8 @@ pub fn update_file_path(conn: &Connection, local_id: i64, file_path: &str) -> Re
     Ok(())
 }
 
-/// 判断曲目是否「有歌词」：复用 `lyrics::get_lyrics`，与详情页 / 全屏歌词完全同源。
-// 同名 `.lrc` 侧车存在即命中（仅目录存在性检查，廉价）；否则读取音频内嵌歌词
-// （ID3v2 USLT / Vorbis Comment），保证内嵌歌词的曲目也能在列表显示标记。
-// 判定结果列表加载时逐曲计算一次，不产生额外网络请求。
-fn track_has_lyrics(file_path: &str) -> bool {
-    crate::lyrics::get_lyrics(std::path::Path::new(file_path)).is_some()
-}
-
 // 行 → TrackView 映射（多个查询复用，保证列序一致，避免各查询各自维护字段顺序）。
+// v1.3.11：has_lyrics 只读 DB 缓存列，行映射彻底零文件 IO；真源计算见 lyrics::has_lyrics_fast。
 fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<TrackView> {
     Ok(TrackView {
         local_id: row.get(0)?,
@@ -687,7 +685,7 @@ fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<TrackView> {
         favorite: row.get::<_, i64>(16)? != 0,
         genre: row.get(17)?,
         year: row.get(18)?,
-        has_lyrics: track_has_lyrics(&row.get::<_, String>(13)?),
+        has_lyrics: row.get::<_, Option<i64>>(20)?.unwrap_or(0) != 0,
         unavailable: row.get::<_, i64>(19)? != 0,
     })
 }
@@ -704,7 +702,7 @@ pub fn list_tracks(
 ) -> Result<Vec<TrackView>> {
     let mut sql = String::from(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable, dr.has_lyrics
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL",
     );
@@ -757,7 +755,10 @@ pub fn list_tracks(
         sql.push_str(" AND ");
         sql.push_str(c);
     }
-    sql.push_str(" ORDER BY dr.artist, dr.name LIMIT 2000");
+    // v1.3.11：去掉历史 LIMIT 2000 硬顶——go 去逐行歌词 IO 后全量查询为纯内存读，
+    // 且 EQ 分析 / 重组 / 播放查表原先都只能覆盖前 2000 首，大曲库会静默截断。
+    sql.push_str(" ORDER BY dr.artist, dr.name");
+
 
     let mut args: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(text_vals.len() + 1);
     for v in &text_vals {
@@ -775,6 +776,58 @@ pub fn list_tracks(
         out.push(r?);
     }
     Ok(out)
+}
+
+/// EQ 批量入队等内部任务用的轻量曲目行（不取 TrackView 展示字段，不读任何文件）。
+#[derive(Debug, Clone)]
+pub struct TrackMinimal {
+    pub local_id: i64,
+    pub artist: Option<String>,
+    pub name: String,
+    pub duration_ms: Option<i64>,
+    pub file_path: String,
+    pub format: Option<String>,
+}
+
+/// 全量轻量曲目查询：供 build_eq_jobs 使用，零文件 IO、无条数上限。
+pub fn list_tracks_minimal(conn: &Connection) -> Result<Vec<TrackMinimal>> {
+    let mut stmt = conn.prepare(
+        "SELECT dr.local_id, dr.artist, dr.name, dr.duration_ms, dr.file_path, dr.format
+         FROM download_records dr
+         WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND dr.unavailable = 0
+         ORDER BY dr.local_id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(TrackMinimal {
+            local_id: r.get(0)?,
+            artist: r.get(1)?,
+            name: r.get(2)?,
+            duration_ms: r.get(3)?,
+            file_path: r.get(4)?,
+            format: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// 写入单曲歌词缓存（0/1）。由扫描补算 / 按需回填调用。
+pub fn set_has_lyrics(conn: &Connection, local_id: i64, has: bool) -> Result<()> {
+    conn.execute(
+        "UPDATE download_records SET has_lyrics=?1 WHERE local_id=?2",
+        params![has as i64, local_id],
+    )?;
+    Ok(())
+}
+
+/// 取待补算歌词缓存的曲目（has_lyrics IS NULL），按批返回供首屏后分批回填。
+pub fn list_has_lyrics_pending(conn: &Connection, limit: i64) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT local_id, file_path FROM download_records
+         WHERE status='downloaded' AND file_path IS NOT NULL AND has_lyrics IS NULL
+         ORDER BY local_id LIMIT ?1",
+    )?;
+    let rows = stmt.query_map(params![limit], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// 取某本地记录的当前可播放文件路径（播放/封面服务用，按 local_id）。
@@ -813,7 +866,7 @@ pub fn get_track_by_local_id(conn: &Connection, local_id: i64) -> Result<Option<
     let opt: Option<TrackView> = conn
         .query_row(
             "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
+                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable, dr.has_lyrics
              FROM download_records dr
              WHERE dr.local_id=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
              ORDER BY dr.local_id DESC LIMIT 1",
@@ -830,7 +883,7 @@ pub fn get_track_by_path(conn: &Connection, file_path: &str) -> Result<Option<Tr
     let opt: Option<TrackView> = conn
         .query_row(
             "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
+                    dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable, dr.has_lyrics
              FROM download_records dr
              WHERE dr.file_path=?1 AND dr.status='downloaded' AND dr.file_path IS NOT NULL
              ORDER BY dr.local_id DESC LIMIT 1",
@@ -1334,7 +1387,7 @@ pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<()> {
 pub fn get_playlist_tracks(conn: &Connection, playlist_id: i64) -> Result<Vec<PlaylistItemView>> {
     let mut stmt = conn.prepare(
         "SELECT pi.position, dr.local_id, dr.name, dr.artist, dr.album, dr.format,
-                dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year
+                dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.has_lyrics
          FROM playlist_items pi
          JOIN download_records dr ON dr.local_id = pi.local_id
          WHERE pi.playlist_id=?1
@@ -1357,7 +1410,7 @@ pub fn get_playlist_tracks(conn: &Connection, playlist_id: i64) -> Result<Vec<Pl
             favorite: r.get::<_, i64>(12)? != 0,
             genre: r.get(13)?,
             year: r.get(14)?,
-            has_lyrics: track_has_lyrics(&r.get::<_, String>(9)?),
+            has_lyrics: r.get::<_, Option<i64>>(15)?.unwrap_or(0) != 0,
         })
     })?;
     let mut out = Vec::new();
@@ -1521,7 +1574,7 @@ pub fn list_artists(conn: &Connection) -> Result<Vec<GroupView>> {
 pub fn get_tracks_by_album(conn: &Connection, album: &str) -> Result<Vec<TrackView>> {
     let mut stmt = conn.prepare(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable, dr.has_lyrics
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL
            AND COALESCE(NULLIF(dr.album,''),'未知专辑')=?1
@@ -1535,7 +1588,7 @@ pub fn get_tracks_by_album(conn: &Connection, album: &str) -> Result<Vec<TrackVi
 pub fn get_tracks_by_artist(conn: &Connection, artist: &str) -> Result<Vec<TrackView>> {
     let mut stmt = conn.prepare(
         "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable, dr.has_lyrics
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL
            AND COALESCE(NULLIF(dr.artist,''),'未知艺人')=?1
@@ -1574,7 +1627,7 @@ pub fn get_tracks_by_source(
     known_ids: &[String],
 ) -> Result<Vec<TrackView>> {
     let select = "SELECT dr.local_id, dr.song_id, dr.name, dr.artist, dr.album, dr.format, dr.sample_rate,
-                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable
+                dr.bit_depth, dr.bitrate, dr.channels, dr.duration_ms, dr.quality_tier, dr.file_size, dr.file_path, dr.imported_at, dr.created_at, dr.favorite, dr.genre, dr.year, dr.unavailable, dr.has_lyrics
          FROM download_records dr
          WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND ";
     if source_id != UNSPECIFIED_SOURCE {
@@ -2228,7 +2281,7 @@ mod ncm_tests {
     }
 
     #[test]
-    fn ncm_conversion_exists_matches_exact_source_name_and_size() {
+    fn encrypted_conversion_exists_matches_exact_source_name_and_size() {
         let c = Connection::open_in_memory().unwrap();
         init_schema(&c).unwrap();
         c.execute(
@@ -2238,24 +2291,24 @@ mod ncm_tests {
             [],
         )
         .unwrap();
-        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
+        assert!(encrypted_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
         // 同名但更高清（size 变大）→ 不命中，让高清版正常转换入库。
-        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 51200).unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-2", "song.ncm", 1024).unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-1", "other.ncm", 1024).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "song.ncm", 51200).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-2", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "other.ncm", 1024).unwrap());
         // 历史 size=NULL → 不命中（降级为多转一次）。
         c.execute(
             "UPDATE download_records SET ncm_original_size=NULL WHERE local_id=1",
             [],
         )
         .unwrap();
-        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "song.ncm", 1024).unwrap());
         // 回填后命中；再回填新版本 size 会覆盖（等价/更差判重不落库时避免重复转换）。
-        assert_eq!(backfill_ncm_original_size(&c, "src-1", "song.ncm", 2048).unwrap(), 1);
-        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
-        assert_eq!(backfill_ncm_original_size(&c, "src-1", "song.ncm", 9999).unwrap(), 1);
-        assert!(ncm_conversion_exists(&c, "src-1", "song.ncm", 9999).unwrap());
-        assert!(!ncm_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
+        assert_eq!(backfill_encrypted_original_size(&c, "src-1", "song.ncm", 2048).unwrap(), 1);
+        assert!(encrypted_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
+        assert_eq!(backfill_encrypted_original_size(&c, "src-1", "song.ncm", 9999).unwrap(), 1);
+        assert!(encrypted_conversion_exists(&c, "src-1", "song.ncm", 9999).unwrap());
+        assert!(!encrypted_conversion_exists(&c, "src-1", "song.ncm", 2048).unwrap());
     }
 
     #[test]
@@ -2264,20 +2317,20 @@ mod ncm_tests {
         let c = Connection::open_in_memory().unwrap();
         init_schema(&c).unwrap();
         // 故意不插入任何 download_records 记录（模拟旧库无 ncm_origin 信息）。
-        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
         // 转换成功后无条件记一笔（哪怕后续判重 Skip 不入库）。
-        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
-        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        mark_encrypted_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        assert!(encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
         // 三元组任一不同都不命中：来源不同 / 名字不同 / size 不同（高清版）。
-        assert!(!ncm_processed_exists(&c, "other-source", "song.ncm", 1024).unwrap());
-        assert!(!ncm_processed_exists(&c, "CloudMusic", "other.ncm", 1024).unwrap());
-        assert!(!ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        assert!(!encrypted_processed_exists(&c, "other-source", "song.ncm", 1024).unwrap());
+        assert!(!encrypted_processed_exists(&c, "CloudMusic", "other.ncm", 1024).unwrap());
+        assert!(!encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
         // 同名高清版转换后另记一条，旧 size 仍在（各自独立短路）。
-        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 51200).unwrap();
-        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
-        assert!(ncm_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
+        mark_encrypted_processed(&c, "CloudMusic", "song.ncm", 51200).unwrap();
+        assert!(encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 1024).unwrap());
+        assert!(encrypted_processed_exists(&c, "CloudMusic", "song.ncm", 51200).unwrap());
         // 同三元组重复写幂等（主键约束）。
-        mark_ncm_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
+        mark_encrypted_processed(&c, "CloudMusic", "song.ncm", 1024).unwrap();
         let cnt: i64 = c.query_row(
             "SELECT COUNT(*) FROM ncm_processed WHERE source_key='CloudMusic' AND ncm_name='song.ncm'",
             [], |r| r.get(0),
@@ -2318,4 +2371,69 @@ mod tier_backfill_tests {
         assert_eq!(backfill_quality_tiers(&c).unwrap(), 0, "标记后不再重复回填");
     }
 }
+#[cfg(test)]
+mod lyrics_cache_tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn test_conn() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        init_schema(&c).unwrap();
+        c
+    }
+
+    #[test]
+    fn list_tracks_has_no_2000_cap_and_reads_lyrics_from_cache() {
+        let c = test_conn();
+        let batch = (1..=2005)
+            .map(|i| format!(
+                "({i},NULL,'local_scan','downloaded','/x/{i}.flac','曲{i}','艺人','专辑',1000,0,NULL)"
+            ))
+            .collect::<Vec<_>>()
+            .join(",");
+        c.execute_batch(&format!(
+            "INSERT INTO download_records(local_id,song_id,source_kind,status,file_path,name,artist,album,file_size,file_mtime,has_lyrics) VALUES {batch};"
+        ))
+        .unwrap();
+        let rows = list_tracks(&c, None, None, false, false).unwrap();
+        assert_eq!(rows.len(), 2005, "列表不应再被 LIMIT 2000 截断");
+        assert_eq!(list_tracks_minimal(&c).unwrap().len(), 2005, "轻量查询也不应有上限");
+        assert!(rows.iter().all(|t| !t.has_lyrics), "缓存列为 NULL 时按 false 显示");
+
+        set_has_lyrics(&c, 2, false).unwrap();
+        let pending = list_has_lyrics_pending(&c, 100).unwrap();
+        assert_eq!(pending.len(), 100, "待回填应按批返回");
+        set_has_lyrics(&c, 1, true).unwrap();
+        assert!(get_track_by_local_id(&c, 1).unwrap().unwrap().has_lyrics);
+        assert!(!get_track_by_local_id(&c, 2).unwrap().unwrap().has_lyrics);
+
+        let pl = create_playlist(&c, "P").unwrap();
+        add_to_playlist(&c, pl, 1).unwrap();
+        assert!(get_playlist_tracks(&c, pl).unwrap()[0].has_lyrics, "播放列表视图同样读缓存列");
+    }
+
+    #[test]
+    fn legacy_schema_migrates_has_lyrics_column() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE download_records(local_id INTEGER PRIMARY KEY AUTOINCREMENT,
+             song_id INTEGER, source_kind TEXT NOT NULL, status TEXT NOT NULL, file_path TEXT,
+             name TEXT, artist TEXT, album TEXT, duration_ms INTEGER, format TEXT,
+             sample_rate INTEGER, bit_depth INTEGER, bitrate INTEGER, channels INTEGER,
+             quality_tier TEXT, file_size INTEGER, downloaded_at TEXT,
+             ncm_origin_id TEXT, ncm_original_name TEXT);",
+        )
+        .unwrap();
+        init_schema(&c).unwrap();
+        let has: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('download_records') WHERE name='has_lyrics'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has, 1, "旧库应无破坏补上 has_lyrics 列");
+    }
+}
+
 

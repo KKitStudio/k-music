@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! 应用元信息：名称、版本、作者与联系方式等。
 //!
 //! 这是**版本号与「关于」面板的唯一数据源**：窗口标题、顶栏品牌徽标、设置面板「关于」分区、
@@ -31,8 +31,8 @@ pub const APP_AUTHOR: &str = "KKitStudio";
 /// 项目主页（GitHub 仓库）。
 /// 仓库 slug 有意沿用历史名 `k-music`，以保持更新检查与下载链接稳定（不随品牌改名）。
 pub const APP_HOMEPAGE: &str = "https://github.com/KKitStudio/k-music";
-/// 开源许可证（GPL-3.0 或更新版本）。
-pub const APP_LICENSE: &str = "GPL-3.0-or-later";
+/// 开源许可证（GPL-3.0）。
+pub const APP_LICENSE: &str = "GPL-3.0";
 /// 一句话简介。
 pub const APP_DESCRIPTION: &str = "本地曲库管理 + 桌面播放器";
 /// 技术栈摘要（关于面板展示用）。

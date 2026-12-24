@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! musicMT 命令行入口。子命令：scan / import / serve / ncm-organize / import-netease。
 //! 说明：GUI 与 CLI 共享同一核心；CLI 主要用于 headless / 调试 / 定时任务。
 //! 网易云服务端登录/下载已于 2026-10-29 移除；本地导入源仅 `import-netease`（从本地网易云曲库目录增量合并）。
@@ -69,9 +69,9 @@ fn main() -> anyhow::Result<()> {
             if stats.held > 0 {
                 println!("有 {} 个重复文件已挂起等待决策，请在 GUI 中点顶栏角标处理（CLI 不自动取舍）", stats.held);
             }
-            if !stats.loose_ncm.is_empty() {
-                println!("发现曲库内散落的 .ncm 文件（不在 download 体系）：");
-                for p in &stats.loose_ncm {
+            if !stats.loose_encrypted.is_empty() {
+                println!("发现曲库内散落的加密文件（不在 download 体系）：");
+                for p in &stats.loose_encrypted {
                     println!("  - {}", p);
                 }
                 println!("（可在 GUI 扫描后选择「移入 download 并处理」，或运行 `mt-cli ncm-organize` 处理）");
@@ -138,9 +138,9 @@ fn main() -> anyhow::Result<()> {
         }
         "ncm-organize" => {
             // v0.17.3：处理曲库内散落的 .ncm（原件不删不挪，有工具转换入库、无工具跳过）。
-            let res = cli_ncm_organize(&cfg, &*conn)?;
+            let res = cli_encrypted_organize(&cfg, &*conn)?;
             println!(
-            "散落 .ncm 处理完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，失败 {}，重复挂起 {}",
+            "散落加密文件处理完成：入库 {}，跳过 {}，筛选过滤 {}，同源跳过 {}，失败 {}，重复挂起 {}",
             res.imported, res.skipped, res.filtered, res.intra_source_skipped, res.failed, res.held
         );
         }
@@ -174,6 +174,7 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
         for e in fresh {
             *cursor = e.seq;
             let verb = match e.action {
+                ImportAction::Inspect => "读取",
                 ImportAction::Copy => "复制",
                 ImportAction::Move => "移动",
                 ImportAction::Convert => "转换",
@@ -218,35 +219,38 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
     })
 }
 
-/// v0.17.3：处理曲库内散落的 .ncm，原始 .ncm 一律不删不挪。
+/// 处理曲库内散落的加密文件，原始文件一律不删不挪。
 /// - 有工具：复制到中转转换 → 音频按结构入库（song_id=NULL），原件留原地；
 /// - 无工具：跳过、原件留原地。
-fn cli_ncm_organize(
+fn cli_encrypted_organize(
     cfg: &config::Config,
     conn: &std::sync::Mutex<mt_core::db::SqliteConnection>,
 ) -> anyhow::Result<import::ImportResult> {
     let mut res = import::ImportResult::default();
     let c = conn.lock().unwrap();
-    let loose = library::scan_library(cfg, &c)?.loose_ncm;
+    let loose = library::scan_library(cfg, &c)?.loose_encrypted;
     for p in &loose {
         let pb = PathBuf::from(p);
-        if !pb.is_file() || pb.extension().and_then(|e| e.to_str()) != Some("ncm") {
+        if !pb.is_file() || !mt_core::encrypted::is_encrypted(&pb) {
             res.skipped += 1;
             continue;
         }
-        // Copy 强制保留原始 .ncm（用户规则）。
-        match import::import_ncm(
+        if let Some(platform) = mt_core::encrypted::platform_of(&pb) {
+            res.platform_counts.add(platform);
+        }
+        // Copy 强制保留原始加密文件（用户规则）。
+        match import::import_encrypted(
             cfg,
             &c,
             &pb,
             import::ImportMode::Copy,
-            mt_core::duplicates::Origin::NcmBackfill,
+            mt_core::duplicates::Origin::EncryptedBackfill,
         ) {
             Ok(import::ImportOutcome::Imported) => res.imported += 1,
             Ok(import::ImportOutcome::Skipped) => res.skipped += 1,
             Ok(import::ImportOutcome::Held) => res.held += 1,
             Err(e) => {
-                eprintln!("散落 ncm 处理失败 {}: {}", pb.display(), e);
+                eprintln!("散落加密文件处理失败 {}: {}", pb.display(), e);
                 res.failed += 1;
             }
         }

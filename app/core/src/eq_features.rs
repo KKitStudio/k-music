@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! v0.19.0 b 级：音频特征驱动的智能均衡器。
 //!
 //! 设计要点：
@@ -11,12 +11,12 @@ use anyhow::{anyhow, Result};
 use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::f32::consts::PI;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use symphonia::core::audio::{SampleBuffer, SignalSpec};
 use symphonia::core::codecs::DecoderOptions;
@@ -175,10 +175,6 @@ impl EqAnalysisQueue {
         self.inner.lock().unwrap().status.skipped = n;
     }
 
-    pub fn has_pending(&self) -> bool {
-        !self.inner.lock().unwrap().jobs.is_empty()
-    }
-
     pub fn begin(&self) -> Option<(EqAnalysisJob, u64)> {
         let mut inner = self.inner.lock().unwrap();
         if inner.status.running {
@@ -231,6 +227,75 @@ pub fn identity_hash(artist: &str, title: &str, duration_ms: Option<i64>) -> Str
     format!("{:016x}", hash)
 }
 
+/// v1.3.11：特征目录清单缓存——1 次目录枚举替代每首 2 次 `.bin`/`.failed` stat。
+/// 目录 mtime 在新增/重命名/删除特征文件时必变，据此自动失效；写路径也会显式失效。
+struct FeatureIndexCache {
+    root: PathBuf,
+    dir_mtime_secs: i64,
+    features: Arc<HashSet<String>>,
+    failures: Arc<HashSet<String>>,
+}
+
+static FEATURE_INDEX_CACHE: OnceLock<Mutex<Option<FeatureIndexCache>>> = OnceLock::new();
+
+fn eq_features_dir(library_root: &Path) -> PathBuf {
+    library_root.join(".mt").join("eq-features")
+}
+
+fn dir_mtime_secs(dir: &Path) -> i64 {
+    fs::metadata(dir)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// 返回当前已存在的特征身份集合与失败标记身份集合（按目录缓存）。
+pub fn feature_index(library_root: &Path) -> (Arc<HashSet<String>>, Arc<HashSet<String>>) {
+    let dir = eq_features_dir(library_root);
+    let mtime = dir_mtime_secs(&dir);
+    let cache = FEATURE_INDEX_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.root == library_root && entry.dir_mtime_secs == mtime {
+                return (Arc::clone(&entry.features), Arc::clone(&entry.failures));
+            }
+        }
+    }
+    let mut features = HashSet::new();
+    let mut failures = HashSet::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+            if let Some(id) = name.strip_suffix(".bin") {
+                features.insert(id.to_string());
+            } else if let Some(id) = name.strip_suffix(".failed") {
+                failures.insert(id.to_string());
+            }
+        }
+    }
+    let (features, failures) = (Arc::new(features), Arc::new(failures));
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(FeatureIndexCache {
+            root: library_root.to_path_buf(),
+            dir_mtime_secs: mtime,
+            features: Arc::clone(&features),
+            failures: Arc::clone(&failures),
+        });
+    }
+    (features, failures)
+}
+
+/// 写特征 / 写失败 / 重分析 / 切库后显式失效清单缓存。
+pub fn invalidate_feature_cache() {
+    if let Some(cache) = FEATURE_INDEX_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = None;
+        }
+    }
+}
+
 /// 特征文件路径：`<曲库>/.mt/eq-features/<hash>.bin`。
 pub fn feature_path(library_root: &Path, identity: &str) -> PathBuf {
     library_root.join(".mt").join("eq-features").join(format!("{}.bin", identity))
@@ -268,6 +333,7 @@ pub fn write_feature(library_root: &Path, identity: &str, feature: &EqFeatureFil
         f.sync_all()?;
     }
     fs::rename(&tmp, &target)?;
+    invalidate_feature_cache();
     let fail = failure_path(library_root, identity);
     if fail.exists() {
         let _ = fs::remove_file(fail);
@@ -305,12 +371,13 @@ pub fn read_feature(library_root: &Path, identity: &str) -> Result<EqFeatureFile
 
 /// 写失败标记（内容仅保留简短原因，最多 200 字节）。
 pub fn write_failure(library_root: &Path, identity: &str, reason: &str) {
-    let dir = library_root.join(".mt").join("eq-features");
+    let dir = eq_features_dir(library_root);
     if fs::create_dir_all(&dir).is_err() {
         return;
     }
     let truncated: String = reason.chars().take(200).collect();
     let _ = fs::write(failure_path(library_root, identity), truncated.as_bytes());
+    invalidate_feature_cache();
 }
 
 /// 由特征生成 10 段 EQ 增益。

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0
 //! FR-22：重复文件挂起与批量对比决策。
 //!
 //! 设计（见 `docs/01-需求分析.md` FR-22）：
@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 // ============================================================
@@ -35,9 +35,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[serde(rename_all = "kebab-case")]
 pub enum Origin {
     /// GUI `/api/import-netease` + CLI `import-netease`：整目录 Copy 增量合并。
-    NeteaseSync,
-    /// 散落 .ncm 整理 / 历史回补（v0.17.3：原件不删不挪，有工具转换入库、无工具跳过）。
-    NcmBackfill,
+    #[serde(rename = "netease-sync", alias = "protected-sync")]
+    ProtectedSync,
+    /// 散落加密文件整理 / 历史回补（原件不删不挪，有工具转换入库、无工具跳过）。
+    #[serde(rename = "ncm-backfill", alias = "encrypted-backfill")]
+    EncryptedBackfill,
     /// GUI `/api/import` + CLI `import`（Copy / Move 均算）。
     Manual,
     /// boot scan / 手动「扫描曲库」。
@@ -47,12 +49,12 @@ pub enum Origin {
 impl Origin {
     /// 周期性同步：保留「同大小静默跳过」快速通道（P2）。
     pub fn is_periodic(self) -> bool {
-        matches!(self, Origin::NeteaseSync | Origin::NcmBackfill)
+        matches!(self, Origin::ProtectedSync | Origin::EncryptedBackfill)
     }
     pub fn as_str(self) -> &'static str {
         match self {
-            Origin::NeteaseSync => "netease-sync",
-            Origin::NcmBackfill => "ncm-backfill",
+            Origin::ProtectedSync => "netease-sync",
+            Origin::EncryptedBackfill => "ncm-backfill",
             Origin::Manual => "manual",
             Origin::Scan => "scan",
         }
@@ -1552,7 +1554,100 @@ pub fn apply_decisions(
     Ok(out)
 }
 
+/// v1.3.13：带进度的决策提交（GUI 批量应用入口）。
+/// 与 `apply_decisions` 同语义（只处理传入组），但：
+/// - 每组 `begin_file` / `advance` / `end_file` 上报 `ProgressTracker`，前端复用统一进度面板；
+/// - 写连接 `conn` 只在最终 `upsert_chosen` 的一小段短暂持有，大文件复制/移动/回收站不堵其它写请求；
+/// - 每组写库前校验收藏代次，切库后不继续写旧库。
+pub fn apply_decisions_with_progress(
+    cfg: &Config,
+    conn: &Arc<Mutex<Connection>>,
+    inputs: &[DecisionInput],
+    tracker: &crate::progress::ProgressTracker,
+    epoch: &Arc<std::sync::atomic::AtomicU64>,
+    expected_epoch: u64,
+) -> Result<DecisionSummary> {
+    use crate::progress::{EntryStatus, ImportAction};
+    use std::sync::atomic::Ordering;
+
+    let mut store = read_store(cfg);
+    let mut out = DecisionSummary::default();
+    tracker.set_total(inputs.len() as u32);
+    for input in inputs {
+        let Some(pos) = store.groups.iter().position(|g| g.id == input.group_id) else {
+            tracker.begin_file(&input.group_id);
+            out.failed.push(format!("{}：重复组不存在或已处理", input.group_id));
+            tracker.advance();
+            tracker.end_file(EntryStatus::Failed);
+            continue;
+        };
+        let group = store.groups[pos].clone();
+        let label = format!("{} - {}", group.artist, group.title);
+        tracker.begin_file(&label);
+        let res = apply_one_files(cfg, &group, &input.choice).and_then(|maybe| {
+            if let Some((target, chosen)) = maybe {
+                if epoch.load(Ordering::Acquire) != expected_epoch {
+                    anyhow::bail!("曲库已切换，请重试当前操作");
+                }
+                let c = conn.lock().unwrap();
+                upsert_chosen(&c, &target, &chosen)?;
+            }
+            Ok(())
+        });
+        match res {
+            Ok(()) => {
+                store.groups.remove(pos);
+                out.applied += 1;
+                append_log(
+                    cfg,
+                    LogEntry {
+                        ts: now_ms(),
+                        origin: group.origin.as_str().to_string(),
+                        action: "decision".to_string(),
+                        result: "ok".to_string(),
+                        group_id: Some(group.id.clone()),
+                        group_key: Some(group.key.clone()),
+                        source: None,
+                        target: group.existing.as_ref().map(|e| e.file_path.clone()),
+                        artist: Some(group.artist.clone()),
+                        title: Some(group.title.clone()),
+                        format: Some(group.format.clone()),
+                        size: None,
+                        note: None,
+                        choice: Some(input.choice.clone()),
+                        existing_size: group.existing.as_ref().map(|e| e.file_size),
+                        existing_mtime: group.existing.as_ref().and_then(|e| e.file_mtime),
+                        candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
+                    },
+                );
+                tracker.advance();
+                tracker.end_file(EntryStatus::Imported);
+            }
+            Err(e) => {
+                out.failed.push(format!("{}：{e}", input.group_id));
+                tracker.log(ImportAction::Move, &label, EntryStatus::Failed, &e.to_string());
+                tracker.advance();
+                tracker.end_file(EntryStatus::Failed);
+            }
+        }
+    }
+    write_store(cfg, &store)?;
+    Ok(out)
+}
+
 fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &str) -> Result<()> {
+    match apply_one_files(cfg, group, choice)? {
+        Some((target, chosen)) => upsert_chosen(conn, &target, &chosen),
+        None => Ok(()),
+    }
+}
+
+/// 文件阶段：替换 / 归位 / 回收站 / .lrc，全部不碰 DB 连接。
+fn apply_one_files(
+    cfg: &Config,
+    group: &DuplicateGroup,
+    choice: &str,
+) -> Result<Option<(PathBuf, Candidate)>> {
     if choice == "existing" {
         // W1① / P3：manual 的 Copy / Move 源文件原位不动；scan / NCM 临时产物进 `.mt/trash/`。
         for c in &group.candidates {
@@ -1560,7 +1655,7 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
                 discard_candidate(cfg, c)?;
             }
         }
-        return Ok(());
+        return Ok(None);
     }
     let chosen = group
         .candidates
@@ -1640,10 +1735,14 @@ fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &s
             discard_candidate(cfg, c)?;
         }
     }
-    let md = std::fs::metadata(&target)?;
-    // C3①：复用旧 file_path 走 UPDATE，保留 local_id 与播放列表引用；同时把归属
-    // 改成新文件的曲源，前端重新分组即「从原列表删除、在新列表添加」。
-    // 旧 pending JSON 无来源信息时显式归「未指定来源」（不能传 None，那会保留旧归属）。
+    Ok(Some((target, chosen.clone())))
+}
+
+/// DB 阶段：复用旧 file_path 走 UPDATE，保留 local_id 与播放列表引用；同时把归属
+/// 改成新文件的曲源，前端重新分组即「从原列表删除、在新列表添加」。
+/// 旧 pending JSON 无来源信息时显式归「未指定来源」（不能传 None，那会保留旧归属）。
+fn upsert_chosen(conn: &Connection, target: &Path, chosen: &Candidate) -> Result<()> {
+    let md = std::fs::metadata(target)?;
     let source_id = chosen
         .source_id
         .as_deref()
@@ -1722,11 +1821,11 @@ mod tests {
 
     #[test]
     fn origin_periodic_channel_is_only_for_sync_sources() {
-        assert!(Origin::NeteaseSync.is_periodic());
-        assert!(Origin::NcmBackfill.is_periodic());
+        assert!(Origin::ProtectedSync.is_periodic());
+        assert!(Origin::EncryptedBackfill.is_periodic());
         assert!(!Origin::Manual.is_periodic());
         assert!(!Origin::Scan.is_periodic());
-        assert_eq!(Origin::NeteaseSync.as_str(), "netease-sync");
+        assert_eq!(Origin::ProtectedSync.as_str(), "netease-sync");
         assert_eq!(Origin::Manual.as_str(), "manual");
     }
 

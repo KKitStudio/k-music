@@ -31,6 +31,7 @@ const ICON = {
   copy: SVG_O + '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
   refresh: SVG_O + '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
   trash: SVG_O + '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg>',
+  ban: SVG_O + '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
   restore: SVG_O + '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
   grip: SVG_F + '<circle cx="9" cy="5" r="1.3"/><circle cx="15" cy="5" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="19" r="1.3"/><circle cx="15" cy="19" r="1.3"/></svg>',
   check: SVG_O + '<path d="m4 12 5 5L20 6"/></svg>',
@@ -43,7 +44,7 @@ function setPlayIcon(paused) {
   b.innerHTML = paused ? ICON.pause : ICON.play;
   b.dataset.icon = paused ? 'pause' : 'play';
   const label = paused ? '暂停' : '播放';
-  b.title = label; b.setAttribute('aria-label', label);
+  b.dataset.tip = label; b.setAttribute('aria-label', label);
 }
 function setMuteIcon(muted) {
   const b = $('btn-mute');
@@ -220,6 +221,9 @@ const state = {
   visible: new Set(DEFAULT_VISIBLE_COLUMN_KEYS),
   // 歌曲列表各列宽度占比（%），八列之和恒为 100（持久化在配置文件 [ui] 段）。
   columnWidths: { name: 24, artist: 16, album: 18, quality_tier: 6, duration_ms: 6, file_size: 8, imported_at: 11, created_at: 11 },
+  // 回收站列宽占比（%），与曲库 columnWidths 同口径、独立持久化在 [ui] 段（trash_column_widths）。
+  trashColumnWidths: { name: 45.05, artist: 12.09, source: 8.79, reason: 9.89, time: 14.29, op: 9.89 },
+  trashMode: 'trash',      // v1.4.0：弹窗内「回收站 / 黑名单」会话内切换（不落盘、不动顶栏）
   // 自动播放列表上限（由 /api/status 读回；设置 → 播放 可改）。
   autoPlaylistCount: 20,
   // v1.2.12：播放模式应用级偏好（[playback].play_mode，由 /api/status 读回；清空队列 / 重启不重置）。
@@ -262,9 +266,9 @@ const ICON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const ICON_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>';
 const ICON_EXPORT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
 const ICON_DELETE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-const PLAY_MARK_HTML = `<span class="play-mark" title="正在播放" aria-label="正在播放">${PLAY_MARK_SVG}</span>`;
+const PLAY_MARK_HTML = `<span class="play-mark" data-tip="正在播放" aria-label="正在播放">${PLAY_MARK_SVG}</span>`;
 // v0.17.7：文件不可访问标记（与正在播放 ♪ 同一位置、互斥；失效优先覆盖 ♪）。
-const UNAVAILABLE_MARK_HTML = `<span class="unavailable-mark" title="文件不可访问（双击尝试恢复）" aria-label="文件不可访问">${ICON.warning}</span>`;
+const UNAVAILABLE_MARK_HTML = `<span class="unavailable-mark" data-tip="文件不可访问（双击尝试恢复）" aria-label="文件不可访问">${ICON.warning}</span>`;
 // 当前播放曲目 id（queue 为空 / index 越界时为 null）。兼容 number / string。
 function currentPlayingId() {
   const pb = state.playback;
@@ -332,19 +336,19 @@ const COLUMN_DEFS = {
       `<div class="name-cell" data-local-id="${t.local_id}" data-unavailable="${t.unavailable ? 'true' : 'false'}">` +
       (t.unavailable ? UNAVAILABLE_MARK_HTML : (isPlayingTrack(t) ? PLAY_MARK_HTML : '')) +
       `<span class="name-text">${esc(t.name)}</span>` +
-      (t.has_lyrics ? '<span class="lyric-mark" title="有歌词">词</span>' : '') +
+      (t.has_lyrics ? '<span class="lyric-mark" data-tip="有歌词">词</span>' : '') +
       `</div>`,
   },
   artist: {
     label: '艺人',
     render: (t) => t.artist
-      ? `<span class="jump-text artist-text" data-jump="artist" data-value="${esc(t.artist)}" role="link" tabindex="0" title="双击查看这位歌手">${esc(t.artist)}</span>`
+      ? `<span class="jump-text artist-text" data-jump="artist" data-value="${esc(t.artist)}" role="link" tabindex="0" data-tip="双击查看这位歌手">${esc(t.artist)}</span>`
       : '',
   },
   album: {
     label: '专辑',
     render: (t) => t.album
-      ? `<span class="jump-text album-text" data-jump="album" data-value="${esc(t.album)}" role="link" tabindex="0" title="双击查看这张专辑">${esc(t.album)}</span>`
+      ? `<span class="jump-text album-text" data-jump="album" data-value="${esc(t.album)}" role="link" tabindex="0" data-tip="双击查看这张专辑">${esc(t.album)}</span>`
       : '',
   },
   quality_tier: {
@@ -352,7 +356,7 @@ const COLUMN_DEFS = {
     render: (t) => {
       const label = qualityLabel(t.quality_tier);
       return label
-        ? `<span class="quality-badge" title="${esc(label)}">${esc(label)}</span>`
+        ? `<span class="quality-badge" data-tip="${esc(label)}">${esc(label)}</span>`
         : '';
     },
   },
@@ -370,8 +374,13 @@ function trackHeadHtml(cols) {
   // 表头浮层化：列名裹进 .th-face（绝对定位、默认透明不占位），由 thead tr:hover 点亮。
   return cols.map((k) => `<th data-col-key="${k}"><span class="th-face">${esc(COLUMN_DEFS[k].label)}</span></th>`).join('');
 }
-function trackCellsHtml(t, cols) {
-  return cols.map((k) => `<td>${COLUMN_DEFS[k].render(t)}</td>`).join('');
+// v1.4.8：compactHide 仅用于主歌曲表，按 name 列在 cols 中的实际下标标记隐藏格，
+// 用户调换列序后仍与表头一一对应；回收站 / 播放列表表不传此参数，完全不受影响。
+function trackCellsHtml(t, cols, compactHide) {
+  const nameIdx = cols.indexOf('name');
+  return cols.map((k, i) =>
+    `<td${compactHide && i !== nameIdx ? ' data-compact-hide="1"' : ''}>${COLUMN_DEFS[k].render(t)}</td>`
+  ).join('');
 }
 // v1.1.4：收藏心形统一 SVG（同 path 改 fill，根治 ♥/♡ 字符基线跳动）；列表 / 播放栏 / 视图头共用。
 // 实心/空心只切 .active 控制 fill，path 与描边完全一致，点击零位移。
@@ -450,6 +459,19 @@ function t(key, params) {
     ? window.KQK.t(key, params || {}) : ((params && params._fallback) || '');
 }
 
+// v1.4.1：导入/曲源更新统一弱提示——黑名单拦截独立计数与歌名明细。
+function blacklistSkippedSuffix(data, sep) {
+  const n = Number(data && (data.blacklist_skipped ?? 0)) || 0;
+  if (!n) return '';
+  const titles = Array.isArray(data && data.blacklist_titles) ? data.blacklist_titles : [];
+  const detail = titles.length
+    ? '（' + titles.slice(0, 3).join('、') + (titles.length > 3 ? '等' : '') + '）' : '';
+  return (sep || '；') + t('blacklist.skipped_hint', {
+    count: n, titles: detail,
+    _fallback: `黑名单拦截 ${n} 首${detail}，未入库`,
+  });
+}
+
 // v1.3.0：加密曲库平台展示口径（与 app/core/src/encrypted.rs 的 PlatformCounts 对齐）。
 // 界面只说「{平台}曲库对应的转换工具」，不出现具体插件名。
 const CONV_PLATFORM_NAMES = {
@@ -513,7 +535,7 @@ function fmtDateTimeFull(ms) {
 function fmtDateTimeCell(ms) {
   const p = fmtDateTimeParts(ms);
   if (!p) return '';
-  return `<span class="dt-cell" title="${esc(p.full)}">${esc(p.short)}</span>`;
+  return `<span class="dt-cell" data-tip="${esc(p.full)}">${esc(p.short)}</span>`;
 }
 
 // ---------- 导入进度面板 ----------
@@ -612,8 +634,8 @@ function showProgressPanel(title, kind) {
   const stopBtn = $('pp-stop');
   if (stopBtn) {
     stopBtn.textContent = progressState.kind === 'reorg' ? '结束' : t('progress.stop', { _fallback: '停止' });
-    stopBtn.title = progressState.kind === 'reorg' ? '结束并回滚到原结构' : '停止导入';
-    stopBtn.setAttribute('aria-label', stopBtn.title);
+    stopBtn.dataset.tip = progressState.kind === 'reorg' ? '结束并回滚到原结构' : '停止导入';
+    stopBtn.setAttribute('aria-label', stopBtn.dataset.tip);
   }
   // v0.14.5：新一轮任务重置完成态 / 关闭态。
   progressState.finished = false;
@@ -636,7 +658,7 @@ function showProgressPanel(title, kind) {
   progressState.visible = true;
   progressState.logSeq = 0;
   $('pp-title').textContent = state.progressTitle;
-  $('pp-title').title = state.progressTitle;
+  $('pp-title').dataset.tip = state.progressTitle;
   $('pp-count').textContent = '';
   // 复位空积压模式隐藏的子元素与进度条状态。
   const bar = panel.querySelector('.pp-bar');
@@ -843,7 +865,7 @@ function renderProgress(p) {
       fullTitle = p.source + '：' + phase;
     }
     title.textContent = fullTitle;
-    title.title = fullTitle; // 超长时悬停可见全文
+    title.dataset.tip = fullTitle; // 超长时悬停可见全文
   }
 
   // 计数：主行 N/M（v0.24.2 从头部移到底部主行，样式与胶囊同构）。
@@ -922,7 +944,7 @@ function renderProgress(p) {
       const nameEl = curRow.querySelector('.pp-log-name');
       const stEl = curRow.querySelector('.pp-log-status');
       nameEl.textContent = p.current_file;
-      nameEl.title = p.current_file;
+      nameEl.dataset.tip = p.current_file;
       stEl.textContent = verb ? verb + '中' : '处理中';
     } else {
       curRow.hidden = true;
@@ -936,9 +958,9 @@ function renderProgress(p) {
         li.className = 'pp-log-item st-' + e.status;
         const st = STATUS_LABELS[e.status] || e.status;
         const note = progressNote(e.message);
-        li.innerHTML = `<span class="pp-log-name" title="${esc(e.name)}">${esc(e.name)}</span>` +
+        li.innerHTML = `<span class="pp-log-name" data-tip="${esc(e.name)}">${esc(e.name)}</span>` +
           `<span class="pp-log-status">${esc(st)}</span>` +
-          `<span class="pp-log-note" title="${esc(note)}">${esc(note)}</span>`;
+          `<span class="pp-log-note" data-tip="${esc(note)}">${esc(note)}</span>`;
         log.insertBefore(li, curRow.nextSibling);
         // 只保留最近 60 条 DOM 节点，避免长时间导入堆积。
         while (log.children.length > 60) log.removeChild(log.lastChild);
@@ -1017,8 +1039,8 @@ function renderProgressFailures(p, rowCap) {
     const li = document.createElement('li');
     li.className = 'pp-log-item st-failed';
     const note = progressNote(e.message);
-    li.innerHTML = `<span class="pp-log-name" title="${esc(e.name)}">${esc(e.name)}</span>` +
-      `<span class="pp-log-note" title="${esc(note)}">${esc(note)}</span>`;
+    li.innerHTML = `<span class="pp-log-name" data-tip="${esc(e.name)}">${esc(e.name)}</span>` +
+      `<span class="pp-log-note" data-tip="${esc(note)}">${esc(note)}</span>`;
     list.appendChild(li);
   }
   const h = n * 20;
@@ -1041,7 +1063,7 @@ function setProgressPillMode(mode, failed) {
   const pill = $('progress-pill');
   if (pill) {
     pill.className = 'progress-pill st-' + (hasFailed ? 'failed' : mode);
-    pill.title = hasFailed ? '点击查看本次导入进度与失败明细' : '点击查看本次导入进度';
+    pill.dataset.tip = hasFailed ? '点击查看本次导入进度与失败明细' : '点击查看本次导入进度';
   }
   const status = $('pill-status');
   if (status) status.textContent = hasFailed ? `已完成 · 失败 ${failed}` : progressPillLabel(mode);
@@ -1054,7 +1076,7 @@ function renderProgressPill(p) {
   if (count) count.textContent = p && p.total > 0 ? `${p.processed} / ${p.total}` : `${(p && p.processed) || 0}`;
   // v0.24.2：胶囊补来源（与面板主进度行同构），CSS 限宽省略防撑破。
   const src = $('pill-source');
-  if (src) { const text = (p && p.source) || ''; src.textContent = text; src.title = text; }
+  if (src) { const text = (p && p.source) || ''; src.textContent = text; src.dataset.tip = text; }
   if (p && p.cancelled) setProgressPillMode('stopped');
   showProgressPill();
 }
@@ -1434,6 +1456,13 @@ async function refreshStatus(prefetchedTracks) {
         if (isFinite(w) && w > 0) state.columnWidths[k] = w;
       });
     }
+    if (data.trash_column_widths && typeof data.trash_column_widths === 'object') {
+      Object.keys(state.trashColumnWidths).forEach((k) => {
+        const w = Number(data.trash_column_widths[k]);
+        if (isFinite(w) && w >= 4 && w <= 40) state.trashColumnWidths[k] = w;
+      });
+      normalizeTrashColWidths();
+    }
     // FR-24：读回侧栏宽度 / 收缩态 / 音量（app 级 [ui]，坏值由后端 sanitize 挡掉，这里再兜一层）。
     if (data.sidebar_width !== undefined) state.sidebarWidth = clampPaneWidth(Number(data.sidebar_width), 'sidebar');
     if (data.group_width !== undefined) state.groupWidth = clampPaneWidth(Number(data.group_width), 'group');
@@ -1563,13 +1592,13 @@ function updateLibraryName() {
   const name = displayLibraryName();
   if (name) {
     el.textContent = name;
-    el.title = (state.library_name ? '曲库名称：' : '曲库目录：') + name + '（点击 ✎ 切换曲库）';
+    el.dataset.tip = (state.library_name ? '曲库名称：' : '曲库目录：') + name + '（点击 ✎ 切换曲库）';
   } else if (state.library_configured) {
     el.textContent = '未命名曲库';
-    el.title = '未命名曲库（点击 ✎ 切换曲库）';
+    el.dataset.tip = '未命名曲库（点击 ✎ 切换曲库）';
   } else {
     el.textContent = '';
-    el.title = '';
+    el.dataset.tip = '';
   }
 }
 
@@ -2068,7 +2097,7 @@ function applyWindowMaximizeState(on) {
   windowMaximized = !!on;
   const label = windowMaximized ? '还原' : '最大化';
   btn.classList.toggle('is-maximized', windowMaximized);
-  if (btn.title !== label) btn.title = label;
+  if (btn.dataset.tip !== label) btn.dataset.tip = label;
   if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
 }
 
@@ -2103,7 +2132,7 @@ function applyMiniMode(on) {
   if (btn) {
     const label = miniMode ? '还原窗口' : '迷你窗口';
     btn.classList.toggle('is-mini', miniMode);
-    if (btn.title !== label) btn.title = label;
+    if (btn.dataset.tip !== label) btn.dataset.tip = label;
     if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
     btn.setAttribute('aria-pressed', miniMode ? 'true' : 'false');
   }
@@ -2192,7 +2221,7 @@ function applyMiniMode(on) {
     // v0.21.30 / v1.3.9：设置弹窗与重复处理弹窗的遮罩空白区也是拖动把手
     // （BG_BLOCK 后面会排除 .modal-mask，需先放行）。
     if (e.target instanceof Element &&
-        (e.target.id === 'settings-modal' || e.target.id === 'duplicates-modal')) {
+        (e.target.id === 'settings-modal' || e.target.id === 'duplicates-modal' || e.target.id === 'trash-modal')) {
       windowControl('drag');
       return;
     }
@@ -2533,9 +2562,13 @@ function locateCurrentTrack(scrollOnly, noScroll) {
   card.hidden = true;
   document.body.appendChild(card);
 
+  // v1.4.5：全站悬浮说明统一引擎——歌曲信息卡与纯文字 data-tip 共用同一张浮层、
+  // 同一套 200ms 延迟 / 视口翻转 / 收口事件，彻底脱离 WebView2 原生 title 的慢与偶发不出。
+  const TIP_DELAY = 200;
   let showTimer = null;
-  let hoverRow = null;
-  let describedRow = null;
+  let hoverTarget = null;
+  let hoverMode = null;
+  let describedEl = null;
 
   const clearTimer = () => {
     if (showTimer) { clearTimeout(showTimer); showTimer = null; }
@@ -2544,10 +2577,14 @@ function locateCurrentTrack(scrollOnly, noScroll) {
   window.hideTrackHoverCard = function hideTrackHoverCard() {
     clearTimer();
     card.hidden = true;
+    card.className = 'track-hover-card';
+    card.textContent = '';
     card.setAttribute('aria-hidden', 'true');
-    if (describedRow) { describedRow.removeAttribute('aria-describedby'); describedRow = null; }
-    hoverRow = null;
+    if (describedEl) { describedEl.removeAttribute('aria-describedby'); describedEl = null; }
+    hoverTarget = null;
+    hoverMode = null;
   };
+  window.hideAppTooltip = window.hideTrackHoverCard;
 
   // 表格由四个页面各自渲染，统一在这里给行补可聚焦语义；不改既有点击 / 双击 / 右键绑定。
   window.markHoverRows = function markHoverRows(root) {
@@ -2558,6 +2595,10 @@ function locateCurrentTrack(scrollOnly, noScroll) {
   };
 
   function trackOf(tr) {
+    // v1.3.26：回收站行复用同一张信息浮窗，数据直接取内存 trashEntries（按 manifest id 命中）。
+    if (tr.closest('#trash-body')) {
+      return (trashEntries || []).find((e) => String(e.id) === tr.dataset.id) || null;
+    }
     const pane = tr.closest('#track-table') ? 'library'
       : tr.closest('#pl-content') ? 'playlists'
       : tr.closest('#al-content') ? 'albums'
@@ -2581,8 +2622,11 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     const name = esc(t.name || ('#' + t.local_id));
     const meta = [t.artist, t.album].filter((v) => v && String(v).trim()).map(esc).join(' · ');
     // 无 local_id / 无封面时不显示「无封面」占位文字，直接不渲染封面区。
-    const cover = Number(t.local_id) > 0
-      ? '<div class="thc-cover"><img src="/api/cover/' + Number(t.local_id) + '" alt="" /></div>'
+    // v1.3.27：回收站条目按 manifest id 请求内嵌封面（无封面 204 时由 error 收口隐藏封面区）。
+    const coverSrc = Number(t.local_id) > 0 ? '/api/cover/' + Number(t.local_id)
+      : (t.reason ? '/api/trash/cover/' + encodeURIComponent(t.id) : null);
+    const cover = coverSrc
+      ? '<div class="thc-cover"><img src="' + coverSrc + '" alt="" /></div>'
       : '';
     const qLabel = qualityLabel(t.quality_tier);
     const quality = qLabel
@@ -2596,10 +2640,12 @@ function locateCurrentTrack(scrollOnly, noScroll) {
       specHtml('时长', t.duration_ms ? fmtTime(t.duration_ms) : null),
       specHtml('流派', t.genre),
       specHtml('年份', t.year),
+      specHtml('大小', t.file_size ? fmtSize(t.file_size) : null),
     ].filter(Boolean).join('');
     const imported = fmtDateTimeFull(t.imported_at);
-    const foot = imported
-      ? '<div class="thc-foot">导入时间 ' + esc(imported) + '</div>' : '';
+    const deleted = t.deleted_at ? trashTimeLabel(t.deleted_at) : null;
+    const footText = deleted ? '删除时间 ' + deleted : (imported ? '导入时间 ' + imported : '');
+    const foot = footText ? '<div class="thc-foot">' + esc(footText) + '</div>' : '';
     return cover +
       '<div class="thc-main">' +
         '<div class="thc-title">' + name + quality + '</div>' +
@@ -2609,67 +2655,109 @@ function locateCurrentTrack(scrollOnly, noScroll) {
       foot;
   }
 
-  function place(tr) {
-    const r = tr.getBoundingClientRect();
+  function place(anchor, mode) {
+    const r = anchor.getBoundingClientRect();
     const w = card.offsetWidth;
     const h = card.offsetHeight;
     const gap = 8;
-    // 默认贴在行的右上方；右侧空间不足时翻转到左侧，下方空间不足时改到行下方。
-    let left = r.right - w;
-    if (left < gap) left = gap;
-    if (left + w > window.innerWidth - gap) left = Math.max(gap, r.left - gap - w);
-    let top = r.top - h - gap;
-    if (top < gap) top = Math.min(window.innerHeight - h - gap, r.bottom + gap);
+    const vp = fixedViewportSize();
+    let left, top;
+    if (mode === 'tip') {
+      // 纯文字说明贴近锚点右下方（与原生 title「鼠标下方」一致）；下方放不下再翻上方。
+      left = r.left;
+      if (left + w > vp.w - gap) left = Math.max(gap, r.right - w);
+      top = r.bottom + gap;
+      if (top + h > vp.h - gap) top = Math.max(gap, r.top - h - gap);
+    } else {
+      // 歌曲信息卡较大，贴锚点右上方，避免盖住后续歌曲行与底部播放栏。
+      left = r.right - w;
+      if (left < gap) left = gap;
+      if (left + w > vp.w - gap) left = Math.max(gap, r.left - gap - w);
+      top = r.top - h - gap;
+      if (top < gap) top = Math.min(vp.h - h - gap, r.bottom + gap);
+    }
     card.style.left = Math.max(gap, left) + 'px';
     card.style.top = Math.max(gap, top) + 'px';
   }
 
-  function show(tr) {
+  function showCard(tr) {
     const t = trackOf(tr);
     if (!t) return;
+    card.className = 'track-hover-card';
     card.innerHTML = cardHtml(t);
+    card.classList.toggle('thc-no-cover', !card.querySelector('.thc-cover'));
     card.hidden = false;
     card.setAttribute('aria-hidden', 'false');
-    // 先显示再量尺寸，确保贴边翻转拿到真实宽高。
-    place(tr);
+    place(tr, 'card');
   }
 
-  function schedule(tr) {
-    if (hoverRow === tr && !card.hidden) return;
-    clearTimer();
-    hoverRow = tr;
-    showTimer = setTimeout(() => {
-      showTimer = null;
-      if (hoverRow === tr) show(tr);
-    }, 150);
+  function showTip(el) {
+    const text = (el.getAttribute('data-tip') || '').trim();
+    if (!text) return;
+    card.className = 'track-hover-card is-tip';
+    card.textContent = text;
+    card.hidden = false;
+    card.setAttribute('aria-hidden', 'false');
+    place(el, 'tip');
   }
 
   const rowOf = (target) => target && target.closest
     ? target.closest('.track-table tbody tr[data-id]') : null;
+  const tipOf = (target) => target && target.closest
+    ? target.closest('[data-tip]') : null;
+
+  // 优先级：操作栏图标只出文字说明；歌曲行出歌曲卡；其余 data-tip 出文字说明。
+  function resolve(target) {
+    if (!(target instanceof Element)) return null;
+    const tip = tipOf(target);
+    // .pane-handle / .src-tip 已有自己的即时 CSS data-tip 气泡，避免双浮层。
+    if (tip && tip.closest('.pane-handle, .src-tip')) return null;
+    const op = target.closest('.trash-op-col, [data-trash-act], [data-bl-act]');
+    if (op) return tip && op.contains(tip) ? { el: tip, mode: 'tip' } : null;
+    const tr = rowOf(target);
+    if (tr && trackOf(tr)) return { el: tr, mode: 'card' };
+    return tip ? { el: tip, mode: 'tip' } : null;
+  }
+
+  function schedule(r) {
+    if (hoverTarget === r.el && hoverMode === r.mode && !card.hidden) return;
+    window.hideTrackHoverCard();
+    hoverTarget = r.el;
+    hoverMode = r.mode;
+    showTimer = setTimeout(() => {
+      showTimer = null;
+      if (hoverTarget !== r.el || hoverMode !== r.mode) return;
+      if (r.mode === 'card') showCard(r.el); else showTip(r.el);
+    }, TIP_DELAY);
+  }
 
   document.addEventListener('pointerover', (e) => {
-    const tr = rowOf(e.target);
-    if (tr) schedule(tr);
+    const r = resolve(e.target);
+    if (r) schedule(r); else if (!card.hidden) window.hideTrackHoverCard();
   });
   document.addEventListener('pointerout', (e) => {
-    const tr = rowOf(e.target);
-    if (!tr || (e.relatedTarget && tr.contains(e.relatedTarget))) return;
-    if (hoverRow === tr) window.hideTrackHoverCard();
+    const from = resolve(e.target);
+    if (!from) return;
+    const to = resolve(e.relatedTarget);
+    if (to && to.el === from.el && to.mode === from.mode) return;
+    window.hideTrackHoverCard();
   });
   document.addEventListener('focusin', (e) => {
-    const tr = rowOf(e.target);
-    if (!tr) return;
-    if (describedRow && describedRow !== tr) describedRow.removeAttribute('aria-describedby');
-    describedRow = tr;
-    tr.setAttribute('aria-describedby', 'track-hover-card');
+    const r = resolve(e.target);
+    if (!r) return;
+    if (describedEl && describedEl !== r.el) describedEl.removeAttribute('aria-describedby');
+    describedEl = r.el;
+    r.el.setAttribute('aria-describedby', 'track-hover-card');
     clearTimer();
-    hoverRow = tr;
-    show(tr); // 键盘用户不等悬停延时
+    hoverTarget = r.el;
+    hoverMode = r.mode;
+    if (r.mode === 'card') showCard(r.el); else showTip(r.el); // 键盘用户不等延时
   });
   document.addEventListener('focusout', (e) => {
-    const tr = rowOf(e.target);
-    if (tr && hoverRow === tr) window.hideTrackHoverCard();
+    const r = resolve(e.target);
+    if (r && hoverTarget === r.el) window.hideTrackHoverCard();
   });
+  document.addEventListener('mousedown', () => window.hideTrackHoverCard());
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !card.hidden) {
       e.preventDefault();
@@ -2683,6 +2771,7 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     if (img && img.tagName === 'IMG' && img.closest('.track-hover-card .thc-cover')) {
       const cover = img.closest('.thc-cover');
       if (cover) cover.hidden = true; // 封面加载失败时整块消失，不留破图 / 占位文字
+      if (card.hidden === false) card.classList.add('thc-no-cover');
     }
   }, true);
 })();
@@ -2723,7 +2812,7 @@ function renderTracks() {
   const makeRow = (t, i) => {
     const tr = document.createElement('tr');
     tr.dataset.id = t.local_id;
-    tr.innerHTML = idxCellHtml(t, i) + trackCellsHtml(t, cols);
+    tr.innerHTML = idxCellHtml(t, i) + trackCellsHtml(t, cols, true);
     return tr;
   };
   const seen = new Set();
@@ -2824,14 +2913,20 @@ function applyWidthsToThs(cols, pcts, avail) {
 }
 
 // 按当前占比重新分配所有歌曲表格的列宽（窗口缩放 / 布局切换 / 数据刷新后调用）。
+// v1.4.6 极限紧凑态：CSS 只显示序号/收藏列 + 歌名，此处把全部 avail 给 name 列，
+// 不能仍按原始占比分配（否则歌名只拿到 ~34% 依旧被截断）；绝不改 state.visible。
 function applyColumnWidths(table) {
   if (!table) return;
-  const cols = Array.from(table.querySelectorAll('thead th[data-col-key]'));
+  // v1.4.8：紧凑列宽只作用于主歌曲表；回收站 / 播放列表表保持原占比分配。
+  const bare = table.id === 'track-table' && document.documentElement.classList.contains('compact-bare');
+  const cols = bare
+    ? Array.from(table.querySelectorAll('thead th[data-col-key="name"]'))
+    : Array.from(table.querySelectorAll('thead th[data-col-key]'));
   if (!cols.length) return;
   const avail = tableAvailWidth(table);
   if (!avail) return; // 面板隐藏（宽度为 0）→ 跳过，切回时再算
   const keys = cols.map((th) => th.dataset.colKey);
-  applyWidthsToThs(cols, normalizedColPcts(keys), avail);
+  applyWidthsToThs(cols, bare ? [100] : normalizedColPcts(keys), avail);
 }
 
 // 汇总调度：一次刷新所有可见表格的列宽（合并同一帧内的多次请求）。
@@ -2850,6 +2945,7 @@ function scheduleColumnWidths() {
 // 仅宽度变化才重排：纵向 resize 不改变列宽，避免滚动条出现/消失引发列宽反馈抖动。
 // 不加延迟，横向拉伸仍逐帧跟手。
 let lastResizeWidth = window.innerWidth;
+let lastResizeHeight = window.innerHeight;
 let resizeEndTimer = 0;
 window.addEventListener('resize', () => {
   // 拉伸期间冻结滚动条占位，松手 120ms 后再让浏览器一次性决定，避免竖向 resize 抖动。
@@ -2859,10 +2955,28 @@ window.addEventListener('resize', () => {
     document.documentElement.classList.remove('is-resizing');
   }, 120);
 
-  if (window.innerWidth === lastResizeWidth) return;
-  lastResizeWidth = window.innerWidth;
+  // v1.3.20：同宽变高 / 纯 DPI 变化也必须刷新列宽，不能只按宽度早退。
+  const vp = fixedViewportSize();
+  if (vp.w === lastResizeWidth && vp.h === lastResizeHeight) return;
+  lastResizeWidth = vp.w;
+  lastResizeHeight = vp.h;
   scheduleColumnWidths();
 });
+
+// v1.4.6 极限紧凑兜底：由 matchMedia 单点维护阈值，同步 <html> 类给 CSS 与列宽计算。
+// 与 CSS 中的 compact-bare / compact-ultra 规则同源；窗口恢复足够宽后自动复原，
+// 用户勾选的显示列与列宽占比全程不落盘、不受影响。
+const COMPACT_BARE_MQ = window.matchMedia ? window.matchMedia('(max-width: 859px)') : null;
+const COMPACT_ULTRA_MQ = window.matchMedia ? window.matchMedia('(max-width: 639px)') : null;
+function syncCompactClasses() {
+  const root = document.documentElement;
+  root.classList.toggle('compact-bare', !!(COMPACT_BARE_MQ && COMPACT_BARE_MQ.matches));
+  root.classList.toggle('compact-ultra', !!(COMPACT_ULTRA_MQ && COMPACT_ULTRA_MQ.matches));
+  scheduleColumnWidths();
+}
+if (COMPACT_BARE_MQ && COMPACT_BARE_MQ.addEventListener) COMPACT_BARE_MQ.addEventListener('change', syncCompactClasses);
+if (COMPACT_ULTRA_MQ && COMPACT_ULTRA_MQ.addEventListener) COMPACT_ULTRA_MQ.addEventListener('change', syncCompactClasses);
+syncCompactClasses();
 
 // 为业务列表头挂上拖拽手柄，并应用当前列宽。
 function setupColumnResize(table) {
@@ -2875,7 +2989,7 @@ function setupColumnResize(table) {
     th.classList.add('col-resizable');
     const handle = document.createElement('span');
     handle.className = 'col-resizer';
-    handle.title = '拖动调整列宽';
+    handle.dataset.tip = '拖动调整列宽';
     th.appendChild(handle);
     handle.addEventListener('mousedown', (e) => startColResize(e, table, cols, i));
   });
@@ -3298,7 +3412,7 @@ function renderEqValues() {
   if (btnEqMode) {
     btnEqMode.classList.toggle('eq-auto-on', autoOn);
     const label = autoOn ? '智能EQ（已开启）' : '智能均衡器';
-    btnEqMode.title = label;
+    btnEqMode.dataset.tip = label;
     btnEqMode.setAttribute('aria-label', label);
   }
 }
@@ -3794,7 +3908,7 @@ function updateMiniCoverTitle() {
   const cover = $('np-cover');
   if (!cover) return;
   if (!miniIsActive()) {
-    cover.title = '双击在列表中定位这首歌';
+    cover.dataset.tip = '双击在列表中定位这首歌';
     return;
   }
   const pb = state.playback || {};
@@ -3803,7 +3917,7 @@ function updateMiniCoverTitle() {
   const t = state.current || {};
   const parts = [meta.name || t.name || '未在播放', meta.artist || t.artist || '', t.album || '']
     .filter((v) => v && String(v).trim());
-  cover.title = parts.join(' · ');
+  cover.dataset.tip = parts.join(' · ');
 }
 // v1.1.10：播放栏歌词改「连续滚动带」——句子首尾相接一直流，滚动位置由播放绝对时间算出，
 // 换句不中断不回卷；DOM 只渲染可视窗口附近几句（歌词数据全量在内存）。曲名跑马灯保持原口径不动。
@@ -3823,7 +3937,8 @@ function setupNowPlayingMarquee(attempt) {
   const seq = ++npMarqueeSeq;
   const n = Number(attempt) || 0;
   const np = $('now-playing');
-  if (!np) return;
+  // v1.4.6：极限紧凑态隐藏了 .player-info，避免对隐藏元素空转重试。
+  if (!np || !np.offsetParent) return;
   // 精简态已切到歌词阶段：不再重建标题动画，避免 resize 把接力重置。
   if (miniLyricDone && miniIsActive()) {
     np.classList.remove('is-marquee');
@@ -3879,7 +3994,8 @@ window.addEventListener('resize', () => {
     lastPlayerMarqueeSize = sizeKey;
     setupNowPlayingMarquee();
     // 歌词带的每句渲染宽度与播放时长无关，resize 只影响可视窗口，重锚一帧即可（不重新测量）。
-    if (npLyricTrack) npLyricTick(true);
+    // v1.4.6：从极限紧凑态恢复宽度时，此前因隐藏而停掉的 rAF 需重新拉起。
+    if (npLyricTrack) { npLyricTick(true); npLyricStart(); }
   }, 100);
 });
 
@@ -3967,7 +4083,7 @@ function npLyricEnsureWindow(i0, i1, cur) {
 function npLyricTick(force) {
   const np = $('now-playing');
   const L = state.lyrics;
-  if (!np || !npLyricTrack || !L || !L.timed || !L.lines.length || !npLyricWidths.length) return false;
+  if (!np || !np.offsetParent || !npLyricTrack || !L || !L.timed || !L.lines.length || !npLyricWidths.length) return false;
   const t = audio.currentTime || 0;
   if (audio.paused && !force) return true; // 暂停冻结；seek 的 force 仍瞬时重锚。
   const x = npLyricScrollXAt(t);
@@ -3982,7 +4098,7 @@ function npLyricTick(force) {
   const lineEl = npLyricTrack.parentElement;
   if (lineEl) {
     const txt = L.lines[cur] ? (L.lines[cur].text || '') : '';
-    if (lineEl.title !== txt) lineEl.title = txt;
+    if (lineEl.dataset.tip !== txt) lineEl.dataset.tip = txt;
   }
   const n = L.lines.length;
   let i0 = 0;
@@ -4171,7 +4287,7 @@ async function applyTrackRefresh(id, t) {
     const badge = tr.querySelector('.quality-badge');
     if (badge) {
       const label = qualityLabel(t.quality_tier);
-      if (label) { badge.textContent = label; badge.title = label; badge.removeAttribute('hidden'); }
+      if (label) { badge.textContent = label; badge.dataset.tip = label; badge.removeAttribute('hidden'); }
       else badge.setAttribute('hidden', '');
     }
   });
@@ -4384,7 +4500,7 @@ function renderQueueUI() {
   if (modeBtn) {
     if (modeBtn.dataset.mode !== pb.mode) modeBtn.dataset.mode = pb.mode;
     const meta = MODE_META[pb.mode] || MODE_META.sequential;
-    if (modeBtn.title !== meta.hint) modeBtn.title = meta.hint;
+    if (modeBtn.dataset.tip !== meta.hint) modeBtn.dataset.tip = meta.hint;
     if (modeBtn.getAttribute('aria-label') !== meta.label) modeBtn.setAttribute('aria-label', meta.label);
   }
   // v1.2.12：「换一批」仅随机模式显示；队列无当前曲时禁用（避免重抽无锚点）。
@@ -4650,16 +4766,40 @@ function renderTrackContextMenu(lists, view) {
   html += ctxItem(ICON.folder, '打开文件所在位置', 'reveal') + ctxItem(ICON.copy, '复制歌曲信息', 'copy');
   // v0.21.32：单曲重建特征（分析/套用解耦——套用开关关着也可重建，特征落盘备用）。
   html += ctxItem(ICON.refresh, '重建歌曲特征', 'reanalyze-feature');
-  html += '<div class="ctx-sep"></div>' + ctxItem(ICON.trash, '删除歌曲', 'delete', '', true);
+  html += '<div class="ctx-sep"></div>' + ctxItem(ICON.ban, t('blacklist.ctx_add'), 'blacklist', '', true);
+  html += ctxItem(ICON.trash, '删除歌曲', 'delete', '', true);
   $('ctx-menu-items').innerHTML = html;
 }
 
-function positionTrackContextMenu(x, y) {
-  const menu = $('track-context-menu');
+// v1.3.20：fixed 浮层统一以布局视口（documentElement.clientWidth/Height，与
+// getBoundingClientRect 同源）为边界；跨屏 DPI / 分辨率切换时避免用旧 innerWidth 钳新坐标。
+function fixedViewportSize() {
+  const de = document.documentElement;
+  return {
+    w: (de && de.clientWidth) || window.innerWidth,
+    h: (de && de.clientHeight) || window.innerHeight
+  };
+}
+function positionTrackContextMenu(x, y, anchorEl, menu) {
+  menu = menu || (!$('track-context-menu').hidden ? $('track-context-menu') : $('trash-context-menu'));
+  if (!menu) return;
+  const gap = 8;
+  const vp = fixedViewportSize();
+  const r = anchorEl && anchorEl.isConnected && anchorEl.getBoundingClientRect
+    ? anchorEl.getBoundingClientRect() : null;
+  // 光标优先；仅当事件坐标有限、在视口内且落在被右键元素邻域内才采信。
+  // 跨屏缩放 / 分辨率切换导致 clientX/Y 与布局视口不同步、键盘 Shift+F10 给 0,0 时，
+  // 一律回退到锚点（行左侧 +24、行底沿），不再钉死窗口左上角。
+  const valid = Number.isFinite(x) && Number.isFinite(y) &&
+    x >= 0 && x <= vp.w && y >= 0 && y <= vp.h;
+  const nearAnchor = !!r && valid &&
+    x >= r.left - 24 && x <= r.right + 24 && y >= r.top - 24 && y <= r.bottom + 24;
+  let px = nearAnchor ? x : (r ? r.left + 24 : gap);
+  let py = nearAnchor ? y : (r ? r.bottom : gap);
   const w = menu.offsetWidth || 240;
   const h = menu.offsetHeight || 360;
-  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(y, window.innerHeight - h - 8)) + 'px';
+  menu.style.left = Math.round(Math.max(gap, Math.min(px, vp.w - w - gap))) + 'px';
+  menu.style.top = Math.round(Math.max(gap, Math.min(py, vp.h - h - gap))) + 'px';
 }
 
 function closeTrackContextMenu() {
@@ -4674,18 +4814,19 @@ async function openTrackContextMenu(e, t, view, tr) {
   e.preventDefault();
   e.stopPropagation();
   const id = Number(t.local_id);
-  ctxTrack = { id: id, track: t, view: view };
+  ctxTrack = { id: id, track: t, view: view, x: e.clientX, y: e.clientY, anchor: tr };
   // 右键即选中该行：菜单动作与当前选中上下文保持一致。
   selectTrack(t, tr);
   $('ctx-track-name').textContent = (t.name || '未命名') + (t.artist ? ' — ' + t.artist : '');
   renderTrackContextMenu([], view);
   $('track-context-menu').hidden = false;
-  positionTrackContextMenu(e.clientX, e.clientY);
+  positionTrackContextMenu(ctxTrack.x, ctxTrack.y, ctxTrack.anchor, $('track-context-menu'));
   const { data } = await api('/api/playlists');
   // 异步返回时菜单可能已关闭或已换目标，丢弃过期结果。
   if (!ctxTrack || ctxTrack.id !== id || $('track-context-menu').hidden) return;
   renderTrackContextMenu((data && data.playlists) || [], view);
-  positionTrackContextMenu(e.clientX, e.clientY);
+  // 重定位读 ctxTrack 里的当前坐标/锚点，避免快速连击时旧响应用旧坐标覆盖。
+  positionTrackContextMenu(ctxTrack.x, ctxTrack.y, ctxTrack.anchor, $('track-context-menu'));
 }
 
 function ctxPost(path, body) {
@@ -4782,44 +4923,49 @@ async function runTrackContextAction(act, btn) {
     return;
   }
 
-  if (act === 'delete') { await confirmDeleteTrack(id, t, view); }
+  if (act === 'blacklist') { await confirmDeleteTrack(id, t, view, true); }
+  if (act === 'delete') { await confirmDeleteTrack(id, t, view, false); }
 }
 
-async function confirmDeleteTrack(id, t, view) {
+async function confirmDeleteTrack(id, tr, view, blacklist) {
   const detail = await api('/api/track/' + id);
-  const trx = (detail.data && detail.data.track) || t;
+  const trx = (detail.data && detail.data.track) || tr;
   const path = trx.file_path || '';
-  const songName = t.name || '未命名';
+  const songName = tr.name || '未命名';
   // v0.25.0：A 版重排——标题即歌名，正文分区弱化；所有动态值经 esc 转义。
+  // v1.4.0：加入黑名单复用本确认框，正文补「同标记不再入库/播放」说明。
+  // 注意：局部参数不可命名 t，否则遮蔽全局 i18n 函数 t()。
   const html = '<div class="del-confirm">' +
-    '<div class="del-lead">即将删除歌曲文件</div>' +
-    (path ? '<div class="del-path-box" title="' + esc(path) + '">' + esc(path) + '</div>' : '') +
+    '<div class="del-lead">' + (blacklist ? t('blacklist.confirm_lead') : '即将删除歌曲文件') + '</div>' +
+    (path ? '<div class="del-path-box" data-tip="' + esc(path) + '">' + esc(path) + '</div>' : '') +
     '<div class="del-note">文件将移入曲库回收站</div>' +
+    (blacklist ? '<div class="del-note">' + t('blacklist.confirm_note') + '</div>' : '') +
     '<div class="del-note">同步删除播放列表引用</div>' +
     '</div>';
   const ok = await showDialog({
-    title: '删除歌曲：' + songName,
+    title: (blacklist ? t('blacklist.ctx_add') : '删除歌曲') + '：' + songName,
     titleAccent: true,
     html,
-    okText: '移入回收站',
+    okText: blacklist ? t('blacklist.ctx_add') : '移入回收站',
   });
   if (!ok) return;
-  const res = await ctxPost('/api/tracks/delete', { local_id: id });
+  const res = await ctxPost(blacklist ? '/api/tracks/blacklist' : '/api/tracks/delete', { local_id: id });
   if (!res.data || !res.data.ok) {
-    setHint((res.data && res.data.error) || '删除失败');
+    setHint((res.data && res.data.error) || (blacklist ? '加入黑名单失败' : '删除失败'));
     return;
   }
   dropFromPlaybackQueue(id);
   await refreshAfterTrackDelete(id, view);
   refreshTrashBadge();
-  setHintOk(`已删除「${t.name || '未命名'}」` +
-    (res.data.playlists_affected ? `，并从 ${res.data.playlists_affected} 个列表移除` : '') +
+  setHintOk((blacklist ? t('blacklist.added') : '已删除') + '「' + (tr.name || '未命名') + '」' +
+    (res.data.playlists_affected ? '，并从 ' + res.data.playlists_affected + ' 个列表移除' : '') +
     (res.data.trashed ? '；已移入回收站' : ''));
 }
 
 // ========== v0.25.0 歌曲回收站 ==========
-function trashReasonLabel(r) { return r === 'auto_replace' ? '自动替换' : '主动删除'; }
-function trashSourceLabel(s) {
+function trashReasonLabel(r) { return r === 'auto_replace' ? '自动替换' : (r === 'blacklist' ? t('trash.reason_blacklist') : '主动删除'); }
+function trashSourceLabel(s, label) {
+  if (label) return label;
   if (s === 'local_scan') return '本地曲库';
   if (s === 'drop_inbox') return '拖入';
   return s || '未指定来源';
@@ -4834,9 +4980,12 @@ function trashTimeLabel(ms) {
 function trashToast(msg) { if (msg) setHintOk(msg); }
 
 let trashEntries = [];
+let blacklistEntries = [];
+const isBlacklistMode = () => state.trashMode === 'blacklist';
 function renderTrash(entries) {
   const body = $('trash-body');
   if (!body) return;
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard(); // 行重建前收口，避免旧行浮窗残留
   trashEntries = entries || [];
   const empty = $('trash-empty-state');
   const count = $('trash-count');
@@ -4845,25 +4994,35 @@ function renderTrash(entries) {
   if (trashPreview && !trashEntries.some((e) => e.id === trashPreview.id)) stopTrashPreview();
   if (!trashEntries.length) { body.innerHTML = ''; syncTrashSelection(); syncTrashPreviewUI(); return; }
   const restoreSvg = ICON.restore;
+  const trashSourceCell = (e) => {
+    const label = trashSourceLabel(e.source_kind, e.source_label);
+    const title = (e.source_kind && e.source_kind !== label) ? label + '（' + e.source_kind + '）' : label;
+    return '<td data-tip="' + esc(title) + '">' + esc(label) + '</td>';
+  };
   const delSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6"/></svg>';
   body.innerHTML = trashEntries.map((e) => {
     const manual = e.reason !== 'auto_replace';
     const restoreBtn = manual
-      ? '<button class="md-btn icon-btn" type="button" data-trash-act="restore" data-id="' + esc(e.id) + '" title="恢复" aria-label="恢复">' + restoreSvg + '</button>'
-      : '<button class="md-btn icon-btn" type="button" data-trash-act="restore" data-id="' + esc(e.id) + '" disabled title="自动替换的旧版本不支持恢复" aria-label="不支持恢复">' + restoreSvg + '</button>';
+      ? '<button class="md-btn icon-btn" type="button" data-trash-act="restore" data-id="' + esc(e.id) + '" data-tip="恢复" aria-label="恢复">' + restoreSvg + '</button>'
+      : '<button class="md-btn icon-btn" type="button" data-trash-act="restore" data-id="' + esc(e.id) + '" disabled data-tip="自动替换的旧版本不支持恢复" aria-label="不支持恢复">' + restoreSvg + '</button>';
+    const unblockBtn = e.blacklisted
+      ? '<button class="md-btn icon-btn" type="button" data-trash-act="unblock" data-id="' + esc(e.id) + '" data-tip="' + esc(t('blacklist.unblock_tip')) + '" aria-label="' + esc(t('blacklist.unblock')) + '">' + ICON.ban + '</button>'
+      : '<button class="md-btn icon-btn" type="button" data-trash-act="unblock" data-id="' + esc(e.id) + '" disabled data-tip="' + esc(t('blacklist.not_in')) + '" aria-label="' + esc(t('blacklist.unblock')) + '">' + ICON.ban + '</button>';
     return '<tr data-id="' + esc(e.id) + '">' +
       '<td class="trash-check-col"><input type="checkbox" class="trash-row-check" aria-label="选择" /></td>' +
-      '<td class="trash-name" title="' + esc(e.name) + '">' + esc(e.name) + '</td>' +
-      '<td>' + esc(e.artist || '') + '</td>' +
-      '<td>' + esc(trashSourceLabel(e.source_kind)) + '</td>' +
-      '<td><span class="trash-reason ' + (manual ? 'manual' : 'auto') + '">' + trashReasonLabel(e.reason) + '</span></td>' +
+      '<td class="trash-name" data-tip="' + esc(e.name) + '">' + esc(e.name) + '</td>' +
+      '<td class="trash-artist-col" data-tip="' + esc(e.artist || '') + '">' + esc(e.artist || '') + '</td>' +
+      trashSourceCell(e) +
+      '<td><span class="trash-reason ' + (manual ? 'manual' : 'auto') + '" data-tip="' + esc(trashReasonLabel(e.reason)) + '">' + trashReasonLabel(e.reason) + '</span>' +
+      (e.blacklisted && e.reason !== 'blacklist' ? '<span class="trash-blacklisted-tag">' + esc(t('blacklist.tag')) + '</span>' : '') + '</td>' +
       '<td>' + esc(trashTimeLabel(e.deleted_at)) + '</td>' +
-      '<td class="trash-op-col">' + restoreBtn +
-      '<button class="md-btn icon-btn danger" type="button" data-trash-act="forever" data-id="' + esc(e.id) + '" title="彻底删除（不可恢复）" aria-label="彻底删除">' + delSvg + '</button>' +
+      '<td class="trash-op-col">' + restoreBtn + unblockBtn +
+      '<button class="md-btn icon-btn danger" type="button" data-trash-act="forever" data-id="' + esc(e.id) + '" data-tip="彻底删除（不可恢复）" aria-label="彻底删除">' + delSvg + '</button>' +
       '</td></tr>';
     }).join('');
   syncTrashSelection();
   syncTrashPreviewUI();
+  syncHoverRows(); // v1.3.26：回收站行补 tabindex=0，键盘焦点也能触发信息浮窗
 }
 
 // 选定态唯一真相：行内 checkbox；整行点击等价于切换勾选，胶囊与之一同同步。
@@ -4876,12 +5035,11 @@ function syncTrashSelection() {
   const all = Array.from(document.querySelectorAll('#trash-body .trash-row-check'));
   const checked = all.filter((c) => c.checked);
   const allOn = all.length > 0 && checked.length === all.length;
-  const selAll = $('trash-select-all');
-  if (selAll) {
-    selAll.disabled = all.length === 0;
-    selAll.classList.toggle('active', allOn);
-    selAll.setAttribute('aria-pressed', allOn ? 'true' : 'false');
-    selAll.textContent = allOn ? '取消全选' : '全选';
+  const checkAll = $('trash-check-all');
+  if (checkAll) {
+    checkAll.disabled = all.length === 0;
+    checkAll.checked = allOn;
+    checkAll.indeterminate = checked.length > 0 && !allOn;
   }
   const delSel = $('trash-delete-selected');
   if (delSel) {
@@ -4897,6 +5055,11 @@ function syncTrashSelection() {
     restSel.disabled = restorable === 0;
     restSel.textContent = restorable ? '恢复选定 (' + restorable + ')' : '恢复选定';
   }
+  const blSel = $('blacklist-remove-selected');
+  if (blSel) {
+    blSel.disabled = checked.length === 0;
+    blSel.textContent = checked.length ? t('blacklist.remove_selected') + ' (' + checked.length + ')' : t('blacklist.remove_selected');
+  }
 }
 
 // v1.3.17：回收站弹窗开关（rail 图标可再次点击关闭，Esc 同效）。
@@ -4904,26 +5067,119 @@ function openTrashModal() {
   if (!$('trash-modal').hidden) { closeTrashModal(); return; }
   closeTrackContextMenu();
   closeDuplicatesDialog();
+  setTrashMode('trash');
   $('trash-modal').hidden = false;
   applyTrashColWidths();
   loadTrash();
 }
+function setTrashMode(mode) {
+  state.trashMode = mode === 'blacklist' ? 'blacklist' : 'trash';
+  const bl = isBlacklistMode();
+  document.querySelectorAll('[data-trash-only]').forEach((el) => { el.hidden = bl; });
+  document.querySelectorAll('[data-blacklist-only]').forEach((el) => { el.hidden = !bl; });
+  document.querySelectorAll('[data-trash-mode]').forEach((btn) => {
+    const on = btn.dataset.trashMode === state.trashMode;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  $('trash-head').hidden = bl;
+  $('blacklist-head').hidden = !bl;
+  $('trash-table').classList.toggle('blacklist-mode', bl);
+  const tip = $('trash-tip');
+  if (tip) tip.textContent = bl ? t('blacklist.tip') : (state.trashAutoClean ? '超 30 天自动彻底删除' : '自动清理已关闭');
+  const empty = $('trash-empty-state');
+  if (empty) empty.textContent = bl ? t('blacklist.empty') : '回收站是空的';
+  const closeBtn = $('trash-close');
+  if (closeBtn) {
+    closeBtn.dataset.tip = bl ? '关闭黑名单（Esc）' : '关闭回收站（Esc）';
+    closeBtn.setAttribute('aria-label', bl ? '关闭黑名单' : '关闭回收站');
+  }
+  if (bl) {
+    $('trash-table').querySelectorAll('thead th[data-trash-col]').forEach((th) => { th.style.width = ''; });
+    stopTrashPreview();
+    renderBlacklist();
+  } else {
+    applyTrashColWidths();
+    renderTrash(trashEntries);
+  }
+}
+function renderBlacklist() {
+  const body = $('trash-body');
+  if (!body) return;
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard();
+  const count = $('trash-count');
+  const empty = $('trash-empty-state');
+  if (count) count.textContent = '共 ' + blacklistEntries.length + ' 条';
+  if (empty) empty.hidden = blacklistEntries.length > 0;
+  if (!blacklistEntries.length) { body.innerHTML = ''; syncTrashSelection(); syncTrashPreviewUI(); return; }
+  body.innerHTML = blacklistEntries.map((rule) => {
+    // 关联状态由后端同键匹配：存在可恢复的回收站条目才可「还原歌曲」。
+    const linked = trashEntries.find((e) => e.blacklist_key === rule.key && e.reason !== 'auto_replace');
+    const status = linked
+      ? '<span class="bl-status restorable" data-tip="' + esc(trashTimeLabel(linked.deleted_at)) + '">' + esc(t('blacklist.status_restorable')) + '</span>'
+      : '<span class="bl-status only-rule" data-tip="' + esc(t('blacklist.status_only_rule_tip')) + '">' + esc(t('blacklist.status_only_rule')) + '</span>';
+    const restoreBtn = linked
+      ? '<button class="md-btn icon-btn" type="button" data-bl-act="restore" data-id="' + esc(linked.id) + '" data-tip="' + esc(t('blacklist.restore')) + '" aria-label="' + esc(t('blacklist.restore')) + '">' + ICON.restore + '</button>'
+      : '<button class="md-btn icon-btn" type="button" data-bl-act="restore" disabled data-tip="' + esc(t('blacklist.status_only_rule_tip')) + '" aria-label="' + esc(t('blacklist.restore')) + '">' + ICON.restore + '</button>';
+    return '<tr data-key="' + esc(rule.key) + '">' +
+      '<td class="trash-check-col"><input type="checkbox" class="trash-row-check" aria-label="选择" /></td>' +
+      '<td class="trash-name" data-tip="' + esc(rule.name) + '">' + esc(rule.name) + '</td>' +
+      '<td class="trash-artist-col" data-tip="' + esc(rule.artist || '') + '">' + esc(rule.artist || '') + '</td>' +
+      '<td data-tip="' + esc(rule.album || '') + '">' + esc(rule.album || '') + '</td>' +
+      '<td>' + esc(trashTimeLabel(rule.created_at)) + '</td>' +
+      '<td>' + status + '</td>' +
+      '<td class="trash-op-col">' + restoreBtn +
+      '<button class="md-btn icon-btn" type="button" data-bl-act="unblock" data-key="' + esc(rule.key) + '" data-tip="' + esc(t('blacklist.unblock')) + '" aria-label="' + esc(t('blacklist.unblock')) + '">' + ICON.ban + '</button>' +
+      '</td></tr>';
+  }).join('');
+  syncTrashSelection();
+  syncTrashPreviewUI();
+  syncHoverRows();
+}
 function closeTrashModal() {
   $('trash-modal').hidden = true;
   closeTrashContextMenu();
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard();
   stopTrashPreview();
 }
 
-// 列宽拖拽：会话内有效，歌名列自动吃剩余（默认优先保障歌名），操作列锁死不可调。
-const trashColWidths = {};
+// 列宽拖拽：与曲库同口径的百分比 map，松手 POST /api/ui-prefs 持久化；操作列锁死不可调。
 const TRASH_COL_MIN = 48;
 function applyTrashColWidths() {
   const table = $('trash-table');
   if (!table) return;
   table.querySelectorAll('thead th[data-trash-col]').forEach((th) => {
-    const pct = trashColWidths[th.dataset.trashCol];
-    th.style.width = pct ? pct + '%' : '';
+    // 操作列固定 94px 容纳「恢复 / 解除黑名单 / 彻底删除」三枚图标，不随持久化百分比缩放。
+    if (th.dataset.trashCol === 'op') { th.style.width = ''; return; }
+    const pct = state.trashColumnWidths[th.dataset.trashCol];
+    if (pct) th.style.width = pct + '%';
   });
+}
+// 与后端 config::UiConfig::normalize_widths 同口径：单列 ≥ 4%，总和归一 100。
+function normalizeTrashColWidths() {
+  const keys = Object.keys(state.trashColumnWidths);
+  keys.forEach((k) => { if (!isFinite(state.trashColumnWidths[k]) || state.trashColumnWidths[k] < 4) state.trashColumnWidths[k] = 4; });
+  const sum = keys.reduce((a, k) => a + state.trashColumnWidths[k], 0);
+  if (sum > 0 && Math.abs(sum - 100) > 0.01) {
+    const scale = 100 / sum;
+    keys.forEach((k) => { state.trashColumnWidths[k] = Math.round(state.trashColumnWidths[k] * scale * 100) / 100; });
+  }
+  const deficit = keys.reduce((a, k) => a + Math.max(0, 4 - state.trashColumnWidths[k]), 0);
+  if (deficit > 0) {
+    keys.forEach((k) => { state.trashColumnWidths[k] = Math.max(4, state.trashColumnWidths[k]); });
+    const headroom = keys.reduce((a, k) => a + Math.max(0, state.trashColumnWidths[k] - 4), 0);
+    if (headroom > 0) keys.forEach((k) => {
+      state.trashColumnWidths[k] = Math.round((4 + Math.max(0, state.trashColumnWidths[k] - 4) * (headroom - deficit) / headroom) * 100) / 100;
+    });
+  }
+}
+async function saveTrashColumnWidths() {
+  const { data } = await api('/api/ui-prefs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trash_column_widths: state.trashColumnWidths }),
+  });
+  if (!data || !data.ok) setHint((data && data.error) || '保存回收站列宽失败');
 }
 function setupTrashColumnResize() {
   const table = $('trash-table');
@@ -4935,7 +5191,7 @@ function setupTrashColumnResize() {
     th.classList.add('col-resizable');
     const handle = document.createElement('span');
     handle.className = 'col-resizer';
-    handle.title = '拖动调整列宽';
+    handle.dataset.tip = '拖动调整列宽';
     th.appendChild(handle);
     handle.addEventListener('mousedown', (e) => startTrashColResize(e, table, cols, i));
   });
@@ -4965,14 +5221,17 @@ function startTrashColResize(e, table, cols, idx) {
     document.removeEventListener('mouseup', onUp);
     handle.classList.remove('active');
     document.body.classList.remove('col-resizing');
-    const total = table.getBoundingClientRect().width || 1;
-    [[a, startA], [b, startB]].forEach(([col, startW]) => {
+    const checkTh = table.querySelector('thead th.trash-check-col');
+    const checkW = checkTh ? checkTh.getBoundingClientRect().width : 0;
+    const total = Math.max(1, table.getBoundingClientRect().width - checkW);
+    [[a, startA], [b, startB]].forEach(([col]) => {
       const key = col.dataset.trashCol;
-      if (key === 'name' || key === 'op') return; // 歌名吃剩余、操作列锁死
       const pct = Math.round(col.getBoundingClientRect().width / total * 10000) / 100;
-      trashColWidths[key] = Math.max(4, Math.min(40, pct));
+      state.trashColumnWidths[key] = Math.max(4, Math.min(40, pct));
     });
+    normalizeTrashColWidths();
     applyTrashColWidths();
+    saveTrashColumnWidths();
   };
   document.addEventListener('mousemove', onMove);
   document.addEventListener('mouseup', onUp);
@@ -4986,14 +5245,71 @@ async function loadTrash() {
   const seq = ++trashReq;
   // v1.0.0：30 天清理改显式 POST（GET 纯读）；toast 只认 POST 的 cleaned。
   const clean = await api('/api/trash/auto-clean', { method: 'POST' }).catch(() => ({ data: null }));
-  const r = await api('/api/trash').catch(() => ({ data: null }));
+  const [r, b] = await Promise.all([
+    api('/api/trash').catch(() => ({ data: null })),
+    api('/api/blacklist').catch(() => ({ data: null })),
+  ]);
   if (seq !== trashReq) return;
   const d = r.data || {};
   if (clean && clean.data && clean.data.cleaned > 0) {
     trashToast('已自动清理 ' + clean.data.cleaned + ' 首超过 30 天的歌曲');
   }
-  renderTrash(d.entries || []);
+  trashEntries = d.entries || [];
+  blacklistEntries = (b.data && b.data.entries) || [];
+  if (isBlacklistMode()) renderBlacklist();
+  else renderTrash(trashEntries);
   refreshTrashBadge();
+}
+
+// v1.4.0：仅解除黑名单规则，回收站条目与文件保持不动。
+async function blacklistUnblock(key) {
+  const r = await ctxPost('/api/blacklist/remove', { key });
+  if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || t('blacklist.unblock_failed')); return; }
+  setHintOk(t('blacklist.unblocked'));
+  await loadTrash();
+}
+async function trashUnblock(id) {
+  const e = trashEntries.find((x) => x.id === id);
+  if (e && e.blacklist_key) await blacklistUnblock(e.blacklist_key);
+}
+async function trashAddBlacklist(entry) {
+  const r = await ctxPost('/api/blacklist/add', {
+    name: entry.name || '', artist: entry.artist || null, album: entry.album || null,
+  });
+  if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || t('blacklist.add_failed')); return; }
+  setHintOk(t('blacklist.added_trash'));
+  await loadTrash();
+}
+async function blacklistRemoveSelected() {
+  const keys = Array.from(document.querySelectorAll('#trash-body .trash-row-check:checked'))
+    .map((c) => { const tr = c.closest('tr[data-key]'); return tr ? tr.dataset.key : ''; })
+    .filter(Boolean);
+  if (!keys.length) return;
+  const ok = await showDialog({
+    title: t('blacklist.remove_selected'),
+    text: t('blacklist.remove_selected_text', { count: keys.length }),
+    okText: t('blacklist.unblock'),
+  });
+  if (!ok) return;
+  let removed = 0;
+  for (const key of keys) {
+    const r = await ctxPost('/api/blacklist/remove', { key });
+    if (r.data && r.data.ok) removed++;
+  }
+  if (removed > 0) setHintOk(t('blacklist.unblocked_count', { count: removed }));
+  await loadTrash();
+}
+async function blacklistClear() {
+  const ok = await showDialog({
+    title: t('blacklist.clear_title'),
+    text: t('blacklist.clear_text'),
+    okText: t('blacklist.clear_ok'),
+  });
+  if (!ok) return;
+  const r = await ctxPost('/api/blacklist/clear', {});
+  if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || t('blacklist.clear_failed')); return; }
+  if (r.data.removed > 0) setHintOk(t('blacklist.cleared', { count: r.data.removed }));
+  await loadTrash();
 }
 
 async function refreshTrashBadge() {
@@ -5006,9 +5322,10 @@ async function refreshTrashBadge() {
 }
 
 async function trashRestore(id) {
+  const wasBl = !!trashEntries.find((e) => e.id === id && e.blacklisted);
   const r = await ctxPost('/api/trash/restore', { id });
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || '恢复失败'); return; }
-  setHintOk('已恢复到曲库');
+  setHintOk(wasBl ? '已解除黑名单并恢复到曲库' : '已恢复到曲库');
   await loadTrash();
   reloadCurrentTracks();
 }
@@ -5095,17 +5412,24 @@ async function trashDeleteSelected() {
   await loadTrash();
 }
 
-// 行内操作事件委托（恢复 / 彻底删除）+ 整行勾选 + 全选/删除选定胶囊。
+// 行内操作事件委托（恢复 / 彻底删除）+ 整行勾选 + 表头全选复选框 / 删除选定胶囊。
 $('trash-body').addEventListener('click', (e) => {
+  const blBtn = e.target.closest('[data-bl-act]');
+  if (blBtn) {
+    if (blBtn.dataset.blAct === 'restore') trashRestore(blBtn.dataset.id);
+    else if (blBtn.dataset.blAct === 'unblock') blacklistUnblock(blBtn.dataset.key);
+    return;
+  }
   const btn = e.target.closest('[data-trash-act]');
   if (btn) {
     const id = btn.dataset.id;
     if (btn.dataset.trashAct === 'restore') trashRestore(id);
     else if (btn.dataset.trashAct === 'forever') trashDeleteForever(id);
+    else if (btn.dataset.trashAct === 'unblock') trashUnblock(id);
     return;
   }
   if (e.target.closest('input.trash-row-check')) return;
-  const tr = e.target.closest('tr[data-id]');
+  const tr = e.target.closest('tr[data-id], tr[data-key]');
   if (!tr) return;
   const cb = tr.querySelector('.trash-row-check');
   if (!cb) return;
@@ -5118,24 +5442,46 @@ $('trash-body').addEventListener('change', (e) => {
   syncTrashSelection();
 });
 $('trash-body').addEventListener('contextmenu', (e) => {
+  if (isBlacklistMode()) {
+    const tr = e.target.closest('tr[data-key]');
+    const rule = tr && blacklistEntries.find((x) => x.key === tr.dataset.key);
+    if (rule) openBlacklistContextMenu(e, rule);
+    return;
+  }
   const tr = e.target.closest('tr[data-id]');
   if (!tr) return;
   const entry = trashEntries.find((x) => x.id === tr.dataset.id);
   if (entry) openTrashContextMenu(e, entry);
 });
 $('trash-body').addEventListener('dblclick', (e) => {
-  if (e.target.closest('input, [data-trash-act]')) return;
+  if (e.target.closest('input, [data-trash-act], [data-bl-act]')) return;
+  if (isBlacklistMode()) {
+    const tr = e.target.closest('tr[data-key]');
+    const rule = tr && blacklistEntries.find((x) => x.key === tr.dataset.key);
+    const linked = rule && trashEntries.find((x) => x.blacklist_key === rule.key && x.reason !== 'auto_replace');
+    if (linked) trashPreviewEntry(linked);
+    return;
+  }
   const tr = e.target.closest('tr[data-id]');
   if (!tr) return;
   const entry = trashEntries.find((x) => x.id === tr.dataset.id);
   if (entry) trashPreviewEntry(entry);
 });
-$('trash-select-all').addEventListener('click', () => {
-  const all = Array.from(document.querySelectorAll('#trash-body .trash-row-check'));
-  const on = !(all.length > 0 && all.every((c) => c.checked));
-  all.forEach((c) => syncTrashRowCheck(c, on));
+$('trash-check-all').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  document.querySelectorAll('#trash-body .trash-row-check').forEach((c) => syncTrashRowCheck(c, on));
   syncTrashSelection();
 });
+$('blacklist-check-all').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  document.querySelectorAll('#trash-body .trash-row-check').forEach((c) => syncTrashRowCheck(c, on));
+  syncTrashSelection();
+});
+document.querySelectorAll('[data-trash-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => { setTrashMode(btn.dataset.trashMode); loadTrash(); });
+});
+$('blacklist-remove-selected').addEventListener('click', () => blacklistRemoveSelected());
+$('blacklist-clear').addEventListener('click', () => blacklistClear());
 $('trash-restore-selected').addEventListener('click', () => trashRestoreSelected());
 $('trash-delete-selected').addEventListener('click', () => trashDeleteSelected());
 $('trash-restore-all').addEventListener('click', () => trashRestoreAll());
@@ -5151,6 +5497,7 @@ function closeTrashContextMenu() {
 }
 function openTrashContextMenu(e, entry) {
   if (!entry) return;
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard();
   e.preventDefault();
   e.stopPropagation();
   closeTrackContextMenu();
@@ -5159,24 +5506,56 @@ function openTrashContextMenu(e, entry) {
   const manual = entry.reason !== 'auto_replace';
   let html = ctxItem(ICON.play, '播放', 'play');
   html += '<div class="ctx-sep"></div>';
-  html += ctxItem(ICON.restore, '恢复', 'restore', manual ? '' : 'disabled title="自动替换的旧版本不支持恢复"');
+  html += ctxItem(ICON.restore, '恢复', 'restore', manual ? '' : 'disabled data-tip="自动替换的旧版本不支持恢复"');
+  html += ctxItem(ICON.ban, entry.blacklisted ? t('blacklist.unblock') : t('blacklist.ctx_add'),
+    entry.blacklisted ? 'unblock' : 'blacklist-add',
+    entry.blacklisted ? '' : 'data-tip="' + esc(t('blacklist.ctx_add_tip')) + '"');
   html += ctxItem(ICON.trash, '彻底删除（不可恢复）', 'forever', '', true);
   $('trash-ctx-items').innerHTML = html;
   const menu = $('trash-context-menu');
   menu.hidden = false;
-  positionTrackContextMenu(e.clientX, e.clientY);
+  const row = e.target && e.target.closest ? e.target.closest('tr[data-id]') : null;
+  positionTrackContextMenu(e.clientX, e.clientY, row, menu);
 }
 $('trash-ctx-items').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-ctx-act]');
   if (!btn || btn.disabled || !trashCtxEntry) return;
   e.stopPropagation();
-  const entry = trashCtxEntry;
+  const ctx = trashCtxEntry;
   const act = btn.dataset.ctxAct;
   closeTrashContextMenu();
+  if (ctx.mode === 'blacklist') {
+    if (act === 'play' && ctx.linked) trashPreviewEntry(ctx.linked);
+    else if (act === 'restore' && ctx.linked) trashRestore(ctx.linked.id);
+    else if (act === 'unblock') blacklistUnblock(ctx.rule.key);
+    return;
+  }
+  const entry = ctx;
   if (act === 'play') trashPreviewEntry(entry);
   else if (act === 'restore') trashRestore(entry.id);
+  else if (act === 'blacklist-add') trashAddBlacklist(entry);
+  else if (act === 'unblock') trashUnblock(entry.id);
   else if (act === 'forever') trashDeleteForever(entry.id);
 });
+function openBlacklistContextMenu(e, rule) {
+  if (!rule) return;
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard();
+  e.preventDefault();
+  e.stopPropagation();
+  closeTrackContextMenu();
+  const linked = trashEntries.find((x) => x.blacklist_key === rule.key && x.reason !== 'auto_replace');
+  trashCtxEntry = { mode: 'blacklist', rule, linked };
+  $('trash-ctx-name').textContent = (rule.name || '未命名') + (rule.artist ? ' — ' + rule.artist : '');
+  let html = ctxItem(ICON.play, '播放', 'play', linked ? '' : 'disabled data-tip="' + esc(t('blacklist.status_only_rule_tip')) + '"');
+  html += '<div class="ctx-sep"></div>';
+  html += ctxItem(ICON.restore, t('blacklist.restore'), 'restore', linked ? '' : 'disabled data-tip="' + esc(t('blacklist.status_only_rule_tip')) + '"');
+  html += ctxItem(ICON.ban, t('blacklist.unblock'), 'unblock');
+  $('trash-ctx-items').innerHTML = html;
+  const menu = $('trash-context-menu');
+  menu.hidden = false;
+  const row = e.target && e.target.closest ? e.target.closest('tr[data-key]') : null;
+  positionTrackContextMenu(e.clientX, e.clientY, row, menu);
+}
 
 // 回收站私有试听：独立 <audio> + 底部试听条，主播放器队列 / 自动EQ / 歌词 / 封面全不介入。
 let trashPreview = null; // { id, name, artist, url }
@@ -5191,13 +5570,13 @@ function syncTrashPreviewUI() {
   const name = $('trash-preview-name');
   if (!a || !bar || !toggle || !seek || !time || !name) return;
   const active = !!trashPreview && a.dataset.url === trashPreview.url;
-  if (wrap) wrap.hidden = false;
+  if (wrap) wrap.hidden = isBlacklistMode(); // v1.4.1：黑名单模式不显示回收站私有试听条
   const playing = active && !a.paused;
   const dur = active && Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
   const cur = active && Number.isFinite(a.currentTime) ? a.currentTime : 0;
   toggle.disabled = !active;
   toggle.innerHTML = playing ? ICON.pause : ICON.play;
-  toggle.title = playing ? '暂停试听' : '试听';
+  toggle.dataset.tip = playing ? '暂停试听' : '试听';
   toggle.setAttribute('aria-label', playing ? '暂停试听' : '试听');
   seek.disabled = !active || !dur;
   const pct = dur ? Math.round(cur / dur * 1000) : 0;
@@ -5278,7 +5657,7 @@ function syncTrashAuto(on) {
     chip.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
   const tip = $('trash-tip');
-  if (tip) tip.textContent = on ? '超 30 天自动彻底删除' : '自动清理已关闭';
+  if (tip && !isBlacklistMode()) tip.textContent = on ? '超 30 天自动彻底删除' : '自动清理已关闭';
 }
 
 async function setTrashAuto(on) {
@@ -5363,6 +5742,26 @@ document.addEventListener('contextmenu', (e) => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTrackContextMenu(); });
 window.addEventListener('resize', closeTrackContextMenu);
+// v1.3.20：跨屏 DPI / 分辨率切换可能不触发 window.resize，补 visualViewport 与 resolution 监听。
+if (window.visualViewport && window.visualViewport.addEventListener) {
+  window.visualViewport.addEventListener('resize', closeTrackContextMenu);
+}
+let dpiScaleQuery = null;
+function onDisplayScaleChange() {
+  closeTrackContextMenu();
+  closeNavMenu();
+  if (window.hideTrackHoverCard) window.hideTrackHoverCard();
+  watchDisplayScale();
+}
+function watchDisplayScale() {
+  if (dpiScaleQuery && dpiScaleQuery.removeEventListener) {
+    dpiScaleQuery.removeEventListener('change', onDisplayScaleChange);
+  }
+  if (!window.matchMedia) return;
+  dpiScaleQuery = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+  if (dpiScaleQuery.addEventListener) dpiScaleQuery.addEventListener('change', onDisplayScaleChange);
+}
+watchDisplayScale();
 document.addEventListener('scroll', (e) => {
   // 菜单自身滚动（播放列表很多时）不能误关菜单。
   if (e.target === $('track-context-menu') ||
@@ -5424,7 +5823,7 @@ async function loadLyrics(localId) {
   // v1.1.10：切曲即停旧滚动带并清空句子节点（新曲歌词到达前不残留上一首）。
   // .np-lyric-scroll 结构保留，待新歌词到齐后由 setupNpLyricMarquee() 重测重建。
   const npSub0 = $('now-playing') && $('now-playing').querySelector('.np-lyric');
-  if (npSub0) npSub0.removeAttribute('title');
+  if (npSub0) npSub0.removeAttribute('data-tip');
   npLyricStop();
   if (npLyricTrack) { npLyricTrack.textContent = ''; npLyricWin = [-1, -1]; }
   const srcEl = $('lyrics-source');
@@ -5784,7 +6183,8 @@ if (playerEl) {
       '</span>';
     progressTip.hidden = false;
     const tw = progressTip.offsetWidth;
-    let left = e.clientX - r.left - tw / 2;
+    const cx = e.clientX - r.left;
+    let left = (Number.isFinite(cx) && cx >= 0 && cx <= r.width ? cx : r.width / 2) - tw / 2;
     left = Math.max(8, Math.min(left, r.width - tw - 8));
     progressTip.style.left = Math.round(left) + 'px';
   };
@@ -5955,7 +6355,7 @@ $('btn-rescan').addEventListener('click', async () => {
       if (enabled.length) {
         await updateAllEnabledSources();
         const ss = state.sourceSummary || {};
-        msg += `；曲源导入：已完成 ${ss.done || 0}/${ss.total || 0}，入库 ${ss.imported || 0}，跳过 ${ss.skipped || 0}，筛除 ${ss.filtered || 0}，同源跳过 ${ss.intra || 0}，升级 ${ss.upgraded || 0}，低质忽略 ${ss.low || 0}`;
+        msg += `；曲源导入：已完成 ${ss.done || 0}/${ss.total || 0}，入库 ${ss.imported || 0}，跳过 ${ss.skipped || 0}，筛除 ${ss.filtered || 0}，同源跳过 ${ss.intra || 0}，升级 ${ss.upgraded || 0}，低质忽略 ${ss.low || 0}${ss.blacklist ? `，黑名单拦截 ${ss.blacklist}` : ''}`;
       } else {
         msg += '；无启用的曲源';
       }
@@ -6033,20 +6433,24 @@ function dupBestMetrics(g) {
   return best;
 }
 
-/** 一行指标：来源 · 采样率 · 位深 · 码率 · 格式 · 大小；空值保留列位，胜出指标仅主色字。 */
+/** 一行六指标：来源 | 采样率 | 位深 | 码率 | 格式 | 大小；紧挨小竖线分隔，位深为空仍保留列位，胜出指标仅主色字。 */
 function dupAttrsHtml(m, best) {
   const origin = m.origin ? (DUP_ORIGIN_LABELS[m.origin] || m.origin) : '';
+  const sr = fmtSampleRate(m.sample_rate);
+  const bd = m.bit_depth ? m.bit_depth + ' bit' : '';
+  const br = fmtBitrate(m.bitrate);
+  const fmt = m.format ? String(m.format).toUpperCase() : '';
+  const size = (m.file_size || m.size) ? fmtSize(m.file_size || m.size) : '';
   const cells = [
-    ['origin', '来源', origin],
-    ['sample_rate', '采样率', fmtSampleRate(m.sample_rate)],
-    ['bit_depth', '位深', m.bit_depth ? m.bit_depth + ' bit' : ''],
-    ['bitrate', '码率', fmtBitrate(m.bitrate)],
-    ['format', '格式', m.format ? String(m.format).toUpperCase() : ''],
-    ['size', '大小', (m.file_size || m.size) ? fmtSize(m.file_size || m.size) : ''],
-  ].map(([key, label, val], i) => {
-    const isBest = !!best && best[key] && Number(m[key]) === best[key];
-    const sep = i ? '<span class="dup-sep" aria-hidden="true">·</span>' : '';
-    return sep + `<span class="dup-attr${isBest ? ' is-best' : ''}" title="${esc(label)}：${esc(val || '无')}">${esc(val)}</span>`;
+    ['origin', '来源', origin, false, '来源：' + (origin || '无')],
+    ['sample_rate', '采样率', sr, !!best && best.sample_rate && Number(m.sample_rate) === best.sample_rate, '采样率：' + (sr || '无')],
+    ['bit_depth', '位深', bd, !!best && best.bit_depth && Number(m.bit_depth) === best.bit_depth, '位深：' + (bd || '无')],
+    ['bitrate', '码率', br, !!best && best.bitrate && Number(m.bitrate) === best.bitrate, '码率：' + (br || '无')],
+    ['format', '格式', fmt, false, '格式：' + (fmt || '无')],
+    ['size', '大小', size, false, '大小：' + (size || '无')],
+  ].map(([key, label, val, isBest, title], i) => {
+    const sep = i ? '<span class="dup-sep" aria-hidden="true"></span>' : '';
+    return sep + `<span class="dup-attr${isBest ? ' is-best' : ''}" data-metric="${key}" data-tip="${esc(title)}">${esc(val)}</span>`;
   });
   return '<div class="dup-option-attrs"><div class="dup-attrs-row">' + cells.join('') + '</div></div>';
 }
@@ -6057,15 +6461,13 @@ function dupOptionHtml(g, choice, role, fullName, meta, previewUrl, checked, pre
   const path = meta.file_path || meta.source || '';
   const pillLabel = previewing ? '暂停' : '试听';
   return `<div class="dup-option${checked ? ' is-selected' : ''}${previewing ? ' is-previewing' : ''}" data-group-id="${gid}" data-choice="${ch}">` +
+    `<button type="button" class="dup-preview-icon-btn${previewing ? ' is-previewing' : ''}" data-preview-url="${esc(previewUrl)}" data-group-id="${gid}" data-choice="${ch}" data-full-name="${esc(fullName)}" aria-label="${pillLabel} ${esc(fullName)}" data-tip="${pillLabel}">${previewing ? ICON.pause : ICON.play}</button>` +
     `<div class="dup-option-head"><label class="dup-option-label">` +
       `<input type="radio" name="dup-${gid}" value="${ch}" data-group-id="${gid}"${checked ? ' checked' : ''} />` +
-      `<span class="dup-option-name" title="${esc(fullName)}">${esc(role)}</span>` +
+      `<span class="dup-option-name" data-tip="${esc(fullName)}">${esc(role)}</span>` +
     `</label></div>` +
     dupAttrsHtml(Object.assign({}, meta, { origin }), best) +
-    `<div class="dup-option-foot">` +
-      `<button type="button" class="dup-preview-pill${previewing ? ' is-previewing' : ''}" data-preview-url="${esc(previewUrl)}" data-group-id="${gid}" data-choice="${ch}" data-full-name="${esc(fullName)}" aria-label="${pillLabel} ${esc(fullName)}" title="${pillLabel}">${previewing ? ICON.pause : ICON.play}<span>${pillLabel}</span></button>` +
-      `<div class="dup-option-path" title="${esc(path)}">${esc(path)}</div>` +
-    `</div>` +
+    `<div class="dup-option-path" data-tip="${esc(path)}"><span>${esc(path)}</span></div>` +
   `</div>`;
 }
 
@@ -6230,7 +6632,7 @@ function syncDupPreviewUI() {
   const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
   const cur = active && Number.isFinite(a.currentTime) ? a.currentTime : 0;
   toggle.innerHTML = playing ? ICON.pause : ICON.play;
-  toggle.title = playing ? '暂停试听' : '试听';
+  toggle.dataset.tip = playing ? '暂停试听' : '试听';
   toggle.setAttribute('aria-label', playing ? '暂停试听' : '试听');
   toggle.disabled = !active;
   seek.disabled = !active || !dur;
@@ -6241,12 +6643,12 @@ function syncDupPreviewUI() {
   document.querySelectorAll('#dup-groups .dup-option').forEach((el) => {
     const on = active && el.dataset.groupId === dupPreview.groupId && el.dataset.choice === dupPreview.choice;
     el.classList.toggle('is-previewing', on);
-    const btn = el.querySelector('.dup-preview-pill');
+    const btn = el.querySelector('.dup-preview-icon-btn');
     if (!btn) return;
     const label = on && playing ? '暂停' : '试听';
     btn.classList.toggle('is-previewing', on);
-    btn.innerHTML = (on && playing ? ICON.pause : ICON.play) + '<span>' + label + '</span>';
-    btn.title = label;
+    btn.innerHTML = on && playing ? ICON.pause : ICON.play;
+    btn.dataset.tip = label;
     btn.setAttribute('aria-label', label + ' ' + (btn.dataset.fullName || ''));
   });
 }
@@ -6379,6 +6781,7 @@ $('dup-bulk-seg').addEventListener('click', (e) => {
   else applyDupBulkChoice(mode);
 });
 $('dup-apply').addEventListener('click', () => submitDuplicateDecisions());
+$('dup-close').addEventListener('click', closeDuplicatesDialog);
 $('src-dup-open').addEventListener('click', openDuplicatesDialog);
 
 /** change / click 事件委托：弹窗重复容器（整行选中 + 高亮块滑动 + 试听）。 */
@@ -6416,6 +6819,21 @@ function bindDuplicateGroups(box) {
     if (!input || input.checked) return;
     input.checked = true;
     input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  // v1.3.22：路径静态渲染完整字符串（占满剩余宽度），仅在真实溢出且鼠标悬停时滚动，完整路径另见 title；零新增读盘 / 常驻定时器。
+  box.addEventListener('mouseover', (e) => {
+    const p = e.target.closest && e.target.closest('.dup-option-path');
+    if (!p || p.classList.contains('is-scrolling')) return;
+    const span = p.firstElementChild;
+    if (!span) return;
+    const shift = Math.max(0, span.scrollWidth - p.clientWidth);
+    if (shift <= 4) return;
+    p.style.setProperty('--dup-path-shift', shift + 'px');
+    p.classList.add('is-scrolling');
+  });
+  box.addEventListener('mouseout', (e) => {
+    const p = e.target.closest && e.target.closest('.dup-option-path');
+    if (p && !p.contains(e.relatedTarget)) p.classList.remove('is-scrolling');
   });
 }
 bindDuplicateGroups($('dup-groups'));
@@ -6525,6 +6943,7 @@ $('enc-organize-go').addEventListener('click', async () => {
   if (encSkipped) parts.push(`跳过 ${encSkipped} 个加密文件（无对应转换工具）`);
   if (data.skipped) parts.push(`跳过 ${data.skipped}`);
   if (data.failed) parts.push(`失败 ${data.failed}`);
+  if (Number(data.blacklist_skipped) || 0) parts.push(`黑名单拦截 ${data.blacklist_skipped} 首，未入库`);
   setHintOk(parts.length ? `加密文件整理完成：${parts.join('、')}` : '加密文件整理完成：无可处理文件');
   await refreshStatus();
   reloadCurrentTracks();
@@ -6694,8 +7113,11 @@ function openNavMenu(dir) {
   menu.hidden = false;
   if (anchor) {
     const r = anchor.getBoundingClientRect();
-    menu.style.top = (r.bottom + 6) + 'px';
-    menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
+    const vp = fixedViewportSize();
+    const w = menu.offsetWidth;
+    const h = menu.offsetHeight;
+    menu.style.top = Math.round(Math.max(8, Math.min(r.bottom + 6, vp.h - h - 8))) + 'px';
+    menu.style.left = Math.round(Math.max(8, Math.min(r.right - w, vp.w - w - 8))) + 'px';
   }
 }
 function closeNavMenu() { const m = $('nav-history-menu'); if (m) m.hidden = true; }
@@ -7042,9 +7464,9 @@ function renderGroupCards(listId, items, emptyText, selectedKey) {
 function playlistRowActions(pl) {
   const n = esc(pl.name);
   return [
-    `<button class="md-btn" type="button" data-act="rename" title="重命名「${n}」" aria-label="重命名「${n}」">${ICON_EDIT}</button>`,
-    `<button class="md-btn" type="button" data-act="export" title="导出「${n}」" aria-label="导出「${n}」">${ICON_EXPORT}</button>`,
-    `<button class="md-btn pl-act-delete" type="button" data-act="delete" title="删除「${n}」" aria-label="删除「${n}」">${ICON_DELETE}</button>`,
+    `<button class="md-btn" type="button" data-act="rename" data-tip="重命名「${n}」" aria-label="重命名「${n}」">${ICON_EDIT}</button>`,
+    `<button class="md-btn" type="button" data-act="export" data-tip="导出「${n}」" aria-label="导出「${n}」">${ICON_EXPORT}</button>`,
+    `<button class="md-btn pl-act-delete" type="button" data-act="delete" data-tip="删除「${n}」" aria-label="删除「${n}」">${ICON_DELETE}</button>`,
   ];
 }
 
@@ -7157,9 +7579,9 @@ function renderPlaylistTracks() {
       idxCellHtml(t, i) +
       trackCellsHtml(t, cols) +
       `<td class="pl-remove">` +
-        `<button class="md-btn sm" type="button" data-act="up" title="上移" aria-label="上移">${ICON_UP}</button>` +
-        `<button class="md-btn sm" type="button" data-act="down" title="下移" aria-label="下移">${ICON_DOWN}</button>` +
-        `<button class="md-btn sm" type="button" data-act="remove" title="从本播放列表移除" aria-label="从本播放列表移除">${ICON_DELETE}</button>` +
+        `<button class="md-btn sm" type="button" data-act="up" data-tip="上移" aria-label="上移">${ICON_UP}</button>` +
+        `<button class="md-btn sm" type="button" data-act="down" data-tip="下移" aria-label="下移">${ICON_DOWN}</button>` +
+        `<button class="md-btn sm" type="button" data-act="remove" data-tip="从本播放列表移除" aria-label="从本播放列表移除">${ICON_DELETE}</button>` +
       `</td>` +
       `</tr>`;
   });
@@ -7538,15 +7960,29 @@ $('settings-close').addEventListener('click', () => {
   $('settings-modal').hidden = true;
 });
 /**
- * v0.19.7：渲染最近曲库。
- * allowRemove=true（设置页）时非当前项带「×」；弹窗内只读选择、不显示移除。
+ * v1.4.4：渲染最近曲库（当前库 + 最近 3 条历史，共 4 条；设置页与切库弹窗同口径）。
+ * allowRemove=true（设置页）：.is-current 表示后端当前库，非当前项带「×」；
+ * allowRemove=false（弹窗）：只读选择、不显示移除，.is-current / aria-pressed 表示当前选中候选，
+ * 以 #library-dir-input 的回填值为准，点选 / 浏览 / 手输均同步，不重建 DOM 以免键盘失焦。
  */
+const LIBRARY_HISTORY_LIMIT = 4;
+function syncLibraryHistorySelection() {
+  const container = $('library-dir-history-list');
+  if (!container) return;
+  const picked = ($('library-dir-input').value || '').trim();
+  container.querySelectorAll('.library-history-item').forEach((item) => {
+    const on = !!picked && item.dataset.path === picked;
+    item.classList.toggle('is-current', on);
+    item.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+$('library-dir-input').addEventListener('input', syncLibraryHistorySelection);
+
 function renderLibraryHistory(container, allowRemove) {
   if (!container) return;
   container.replaceChildren();
-  // v0.22.5：最多展示 2 条（当前库 + 1 条历史）。后端写入侧已 truncate(2)；
-  // 这里对历史配置里残留的旧条目做展示层兜底，升级后无需切库即只显示最近 2 条。
-  const list = (Array.isArray(state.recent_libraries) ? state.recent_libraries : []).slice(0, 2);
+  // 后端写入侧已 truncate(4)；这里对历史配置里残留的旧条目做展示层兜底。
+  const list = (Array.isArray(state.recent_libraries) ? state.recent_libraries : []).slice(0, LIBRARY_HISTORY_LIMIT);
   if (!list.length) {
     const empty = document.createElement('span');
     empty.className = 'library-history-empty';
@@ -7558,11 +7994,15 @@ function renderLibraryHistory(container, allowRemove) {
     const path = entry.path || '';
     if (!path) continue;
     const item = document.createElement('div');
-    item.className = 'library-history-item' + (entry.current ? ' is-current' : '');
+    const selected = allowRemove
+      ? !!entry.current
+      : ($('library-dir-input').value || '').trim() === path;
+    item.className = 'library-history-item' + (selected ? ' is-current' : '');
     item.setAttribute('role', 'button');
+    item.setAttribute('aria-pressed', selected ? 'true' : 'false');
     item.tabIndex = 0;
     item.dataset.path = path;
-    item.title = path;
+    item.dataset.tip = path;
     const name = document.createElement('span');
     name.className = 'library-history-name';
     name.textContent = entry.name || path.split(/[\\/]/).pop() || '曲库';
@@ -7574,6 +8014,7 @@ function renderLibraryHistory(container, allowRemove) {
     item.addEventListener('click', () => {
       $('library-dir-input').value = path;
       $('library-dir-modal').hidden = false;
+      syncLibraryHistorySelection();
       $('library-dir-input').focus();
     });
     item.addEventListener('keydown', (e) => {
@@ -7583,7 +8024,7 @@ function renderLibraryHistory(container, allowRemove) {
       const rm = document.createElement('button');
       rm.type = 'button';
       rm.className = 'library-history-remove';
-      rm.title = '仅从列表移除，不删除曲库文件夹';
+      rm.dataset.tip = '仅从列表移除，不删除曲库文件夹';
       rm.innerHTML = ICON.close;
       rm.addEventListener('click', (ev) => { ev.stopPropagation(); removeLibraryHistory(path); });
       item.appendChild(rm);
@@ -7851,7 +8292,7 @@ function renderColConfig() {
     li.dataset.key = key;
     li.classList.toggle('is-hidden-col', !state.visible.has(key));
     li.innerHTML =
-      `<span class="col-drag" data-act="drag" title="拖动调整列顺序（键盘 Alt+↑/↓）" tabindex="0" role="button" aria-label="拖动调整「${esc(def.label)}」列顺序">${ICON.grip}</span>` +
+      `<span class="col-drag" data-act="drag" data-tip="拖动调整列顺序（键盘 Alt+↑/↓）" tabindex="0" role="button" aria-label="拖动调整「${esc(def.label)}」列顺序">${ICON.grip}</span>` +
       `<input class="col-vis" type="checkbox" ${state.visible.has(key) ? 'checked' : ''} data-act="vis" aria-label="显示「${esc(def.label)}」列" />` +
       `<span class="col-label">${esc(def.label)}</span>`;
     ul.appendChild(li);
@@ -8044,6 +8485,7 @@ async function browseLibraryDirectory() {
   button.disabled = false;
   if (data && data.ok && !data.canceled && data.path) {
     $('library-dir-input').value = data.path;
+    syncLibraryHistorySelection();
   } else if (!data || !data.ok) {
     setHint((data && data.error) || '打开目录选择窗口失败');
   }
@@ -8168,7 +8610,7 @@ $('import-run').addEventListener('click', async () => {
   });
   finishProgressTask();
   setHint(data && data.ok
-    ? `导入完成：新增 ${data.imported}，跳过 ${data.skipped}${(data.encrypted_skipped ?? data.ncm_skipped) ? `（含 ${data.encrypted_skipped ?? data.ncm_skipped} 个加密文件，无对应转换工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`
+    ? `导入完成：新增 ${data.imported}，跳过 ${data.skipped}${(data.encrypted_skipped ?? data.ncm_skipped) ? `（含 ${data.encrypted_skipped ?? data.ncm_skipped} 个加密文件，无对应转换工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}` + blacklistSkippedSuffix(data, '；')
     : (data && data.error) || '导入失败');
   // FR-22 P4：批量结束后一起弹对比选择窗（全部未决组一次展示）。
   await refreshDuplicateBadge();
@@ -8413,7 +8855,7 @@ function syncRescanButtonTitle() {
   // v0.24.3：拖入收纳不参与曲源更新，不计入「有启用曲源」判定。
   const hasEnabled = (state.sources || []).some((s) => s.enabled && !isDropSource(s.id));
   const label = hasEnabled ? '更新曲库和曲源' : '更新曲库';
-  btn.title = label;
+  btn.dataset.tip = label;
   btn.setAttribute('aria-label', label);
 }
 
@@ -8459,10 +8901,10 @@ function renderSourcesList() {
     const name = s.name || s.path || '未命名曲源';
     const path = s.path || '未设置目录';
     const info = sourceCapsuleInfo(s);
-    btn.title = `${name}\n${path}\n${s.protected_source ?? s.is_netease ? L.typeProtected : L.typeLocal}`
+    btn.dataset.tip = `${name}\n${path}\n${s.protected_source ?? s.is_netease ? L.typeProtected : L.typeLocal}`
       + `${s.mode === 'move' ? L.modeMove : L.modeCopy}，${s.enabled ? L.enabled : L.disabled}`;
     const stateHtml = isDropSource(s.id) ? ''
-      : `<span class="src-state st-${esc(info.key)}" data-icon="${esc(info.key)}" role="img" title="${esc(info.text)}" aria-label="${esc(info.text)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon(info.key)}</span></span>`;
+      : `<span class="src-state st-${esc(info.key)}" data-icon="${esc(info.key)}" role="img" data-tip="${esc(info.text)}" aria-label="${esc(info.text)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon(info.key)}</span></span>`;
     btn.innerHTML = `<span class="src-row"><span class="src-no">${i + 2}.</span><strong>${esc(name)}</strong>`
       + stateHtml
       + '</span>';
@@ -8482,10 +8924,10 @@ function renderSourcesList() {
     + (state.sourcesCurrentId === LOCAL_LIBRARY_ID ? ' active' : '');
   builtin.dataset.sourceId = LOCAL_LIBRARY_ID;
   builtin.dataset.builtin = '1';
-  builtin.title = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
+  builtin.dataset.tip = `${L.localLibrary}\n${state.library_dir || '（未设置曲库目录）'}\n`
     + `${L.typeLibrary}，${L.builtinMeta}`;
   builtin.innerHTML = `<span class="src-row"><span class="src-no">1.</span><strong>${esc(L.localLibrary)}</strong>`
-    + `<span class="src-state st-enabled" data-icon="enabled" role="img" title="${esc(L.stEnabled)}" aria-label="${esc(L.stEnabled)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon('enabled')}</span></span></span>`;
+    + `<span class="src-state st-enabled" data-icon="enabled" role="img" data-tip="${esc(L.stEnabled)}" aria-label="${esc(L.stEnabled)}"><span class="src-state-icon" aria-hidden="true">${sourceStateIcon('enabled')}</span></span></span>`;
   builtin.addEventListener('click', () => {
     state.sourcesCurrentId = state.sourcesCurrentId === LOCAL_LIBRARY_ID ? '' : LOCAL_LIBRARY_ID;
     renderSourcesList();
@@ -8554,7 +8996,8 @@ function renderSourceSummary(settle) {
     done: s.done, total: s.total, imported: s.imported, skipped: s.skipped,
     filtered: s.filtered || 0, intra: s.intra || 0,
     upgraded: s.upgraded || 0, low: s.low || 0,
-    _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}，筛除 ${s.filtered || 0}，同源跳过 ${s.intra || 0}，升级 ${s.upgraded || 0}，低质忽略 ${s.low || 0}`,
+    blacklist: s.blacklist ? `，黑名单拦截 ${s.blacklist}` : '',
+    _fallback: `已完成 ${s.done}/${s.total}，入库 ${s.imported}，跳过 ${s.skipped}，筛除 ${s.filtered || 0}，同源跳过 ${s.intra || 0}，升级 ${s.upgraded || 0}，低质忽略 ${s.low || 0}${s.blacklist ? `，黑名单拦截 ${s.blacklist}` : ''}`,
   });
   el.hidden = false;
   if (sourceSummaryHideTimer) { clearTimeout(sourceSummaryHideTimer); sourceSummaryHideTimer = null; }
@@ -8572,7 +9015,7 @@ async function updateAllEnabledSources() {
   // v0.24.3：拖入收纳没有上游目录，不参与「全部更新」（后端端点本就会拒绝，前端不再发无效请求）。
   const enabled = (state.sources || []).filter((s) => s.enabled && !isDropSource(s.id));
   state.sourceUpdatingAll = true;
-  state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0, filtered: 0, intra: 0, upgraded: 0, low: 0 };
+  state.sourceSummary = { done: 0, total: enabled.length, imported: 0, skipped: 0, filtered: 0, intra: 0, upgraded: 0, low: 0, blacklist: 0 };
   renderSourceSummary();
   const btn = $('ov-update-all');
   if (btn) btn.disabled = true;
@@ -8587,6 +9030,7 @@ async function updateAllEnabledSources() {
         state.sourceSummary.intra += r.intra_source_skipped || 0;
         state.sourceSummary.upgraded += r.upgraded || 0;
         state.sourceSummary.low += r.lower_quality_ignored || 0;
+        state.sourceSummary.blacklist += r.blacklist_skipped || 0;
       }
       renderSourceSummary();
     }
@@ -8698,8 +9142,8 @@ function renderSourceForm() {
     detailStatus.hidden = !info;
     detailStatus.className = 'src-detail-status' + (info ? ' st-' + info.key : '');
     detailStatus.textContent = info ? info.text : '';
-    if (info && info.key === 'error') detailStatus.title = '可点击「更新曲源」重试';
-    else detailStatus.removeAttribute('title');
+    if (info && info.key === 'error') detailStatus.dataset.tip = '可点击「更新曲源」重试';
+    else detailStatus.removeAttribute('data-tip');
   }
   const isDrop = !builtin && s && isDropSource(s.id);
   $('src-name').value = builtin ? L.localLibrary : (s.name || '');
@@ -9019,10 +9463,12 @@ async function importSource(id, opts) {
       done: 1, total: 1, imported: data.imported || 0, skipped: data.skipped || 0,
       filtered: data.filtered || 0, intra: data.intra_source_skipped || 0,
       upgraded: data.upgraded || 0, low: data.lower_quality_ignored || 0,
+      blacklist: Number(data.blacklist_skipped) || 0,
     };
     renderSourceSummary(true);
     setHintOk(`曲源导入完成：入库 ${data.imported}，跳过 ${data.skipped}，筛除 ${data.filtered || 0}，同源跳过 ${data.intra_source_skipped || 0}，升级 ${data.upgraded || 0}，低质忽略 ${data.lower_quality_ignored || 0}` +
-      `${(data.encrypted_skipped ?? data.ncm_skipped) ? `（含 ${data.encrypted_skipped ?? data.ncm_skipped} 个加密文件，无对应转换工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}`);
+      `${(data.encrypted_skipped ?? data.ncm_skipped) ? `（含 ${data.encrypted_skipped ?? data.ncm_skipped} 个加密文件，无对应转换工具）` : ''}${data.held ? `，重复挂起 ${data.held}` : ''}，失败 ${data.failed}` +
+      blacklistSkippedSuffix(data, '；'));
   }
   await refreshDuplicateBadge();
   if (data.held && (!opts || !opts.silent)) {
@@ -9039,6 +9485,8 @@ async function importSource(id, opts) {
     pending: Number(data.pending) || 0,
     held: Number(data.held) || 0,
     failed: Number(data.failed) || 0,
+    blacklist_skipped: Number(data.blacklist_skipped) || 0,
+    blacklist_titles: Array.isArray(data.blacklist_titles) ? data.blacklist_titles : [],
   };
 }
 
@@ -9150,7 +9598,7 @@ function renderWizStep() {
   // v0.21.24：底栏常驻上一步/下一步，最后一步「下一步」改「完成」；导入方式由第 3 步单选卡片决定。
   const atFinish = (wizStep >= max);
   $('wiz-next').textContent = atFinish ? '完成' : '下一步';
-  $('wiz-next').title = atFinish
+  $('wiz-next').dataset.tip = atFinish
     ? sourceModeValue('wiz') === 'move'
       ? '源文件移入曲库，原位置不再保留' : '保留源文件，只把副本加入曲库'
     : '';
@@ -9907,7 +10355,7 @@ function applyAppearance() {
   const btn = $('btn-theme');
   if (btn) {
     btn.innerHTML = eff === 'dark' ? SUN_SVG : MOON_SVG;
-    btn.title = a.theme === 'system' ? '切换明暗主题（当前：跟随系统）' : '切换明暗主题';
+    btn.dataset.tip = a.theme === 'system' ? '切换明暗主题（当前：跟随系统）' : '切换明暗主题';
   }
 
   // 标题栏与顶栏同色：读当前计算出的 --primary（含各皮肤默认色），避免写死品牌蓝。
@@ -9991,7 +10439,7 @@ function renderAppearanceUI() {
   if (sw && !sw.children.length) {
     ACCENT_PRESETS.forEach((p) => {
       const el = document.createElement('button');
-      el.className = 'swatch'; el.type = 'button'; el.title = p.name;
+      el.className = 'swatch'; el.type = 'button'; el.dataset.tip = p.name;
       el.innerHTML = ICON.check; // v1.2.14：勾选改内联 SVG，不再用伪元素字符 ✓。
       el.style.background = p.hex;
       el.dataset.hex = p.hex;
@@ -10870,10 +11318,11 @@ async function applyDropResult(data, dropSeq) {
   const heldN = byStatus.held || 0;
   const failedN = byStatus.failed || 0;
   const filteredN = byStatus.filtered || 0;
-  const hasDisposition = !!(importedN || upgradedN || restoredN || skipTotal || heldN || failedN || filteredN || encryptedSkipped);
+  const blacklistN = byStatus.blacklist_skipped || 0;
+  const hasDisposition = !!(importedN || upgradedN || restoredN || skipTotal || heldN || failedN || filteredN || encryptedSkipped || blacklistN);
 
-  // 单曲 + 已播放：合并为一句，歌名只出现一次。
-  if (outcomes.length === 1 && playedName && hasDisposition) {
+  // 单曲 + 已播放：合并为一句，歌名只出现一次；黑名单拦截不播库内版本，走下方明细。
+  if (outcomes.length === 1 && playedName && hasDisposition && !blacklistN) {
     const status = outcomes[0].status;
     let one;
     if (status === 'imported') {
@@ -10897,6 +11346,7 @@ async function applyDropResult(data, dropSeq) {
   if (heldN) parts.push(t('drop.held', { _fallback: `挂起 ${heldN} 首待决策`, n: heldN }));
   if (failedN) parts.push(t('drop.failed_count', { _fallback: `失败 ${failedN} 首`, n: failedN }));
   if (filteredN) parts.push(t('drop.filtered', { _fallback: `过滤 ${filteredN} 首`, n: filteredN }));
+  if (blacklistN) parts.push(t('blacklist.skipped_hint', { count: blacklistN, titles: '', _fallback: `黑名单拦截 ${blacklistN} 首，未入库` }));
   if (encryptedSkipped) {
     parts.push((data.converter_ready ?? data.ncm_ready)
       ? t('drop.encrypted_skip', { _fallback: `跳过 ${encryptedSkipped} 个加密文件`, n: encryptedSkipped })

@@ -136,6 +136,16 @@ pub struct TrashOutcome {
 ///   且扫描端必须跳过 `.mt`（见 `is_excluded_dir`）。
 /// - 路径必须落在当前曲库根内，防止 DB 里的 file_path 被篡改成指向任意位置的文件。
 pub fn trash_track(cfg: &Config, conn: &Connection, local_id: i64) -> Result<TrashOutcome> {
+    trash_track_with_reason(cfg, conn, local_id, crate::trash::REASON_MANUAL)
+}
+
+/// 同 `trash_track`，但可指定回收站原因（v1.4.0：加入黑名单时登记 REASON_BLACKLIST）。
+pub fn trash_track_with_reason(
+    cfg: &Config,
+    conn: &Connection,
+    local_id: i64,
+    reason: &str,
+) -> Result<TrashOutcome> {
     let row: Option<(Option<String>, Option<String>)> = conn
         .query_row(
             "SELECT name, file_path FROM download_records WHERE local_id=?1",
@@ -171,7 +181,7 @@ pub fn trash_track(cfg: &Config, conn: &Connection, local_id: i64) -> Result<Tra
         // v0.25.0：在删索引之前登记 manifest（此时 DB 记录还在，可无损读曲源/元数据/列表引用）。
         // 登记失败 → 文件移回原位，保证「文件在回收站 ⟺ manifest 有条目」不失衡。
         let stored = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
-        match crate::trash::register_manual(cfg, conn, local_id, &src, stored, name.clone()) {
+        match crate::trash::register_manual_with_reason(cfg, conn, local_id, &src, stored, name.clone(), reason) {
             Ok(id) => {
                 trash_id = Some(id);
                 moved = Some(dest);
@@ -197,6 +207,31 @@ pub fn trash_track(cfg: &Config, conn: &Connection, local_id: i64) -> Result<Tra
             }
             if let Some(id) = &trash_id {
                 let _ = crate::trash::delete_forever(cfg, id);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// v1.4.0：右键「加入黑名单」= 建立曲库级黑名单规则 + 把曲目移入回收站（reason=blacklist）。
+/// 规则先写、删除后做；若删除失败则撤销本次新建的规则（幂等语义下保留原有规则）。
+pub fn blacklist_track(cfg: &Config, conn: &Connection, local_id: i64) -> Result<TrashOutcome> {
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT name, artist, album FROM download_records WHERE local_id=?1",
+            [local_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let (name, artist, album) = row.ok_or_else(|| anyhow!("曲目不存在或已被删除"))?;
+    let name = name.unwrap_or_default();
+    let had_rule = crate::blacklist::contains(cfg, &name, artist.as_deref(), album.as_deref());
+    let entry = crate::blacklist::add(cfg, &name, artist.as_deref(), album.as_deref())?;
+    match trash_track_with_reason(cfg, conn, local_id, crate::trash::REASON_BLACKLIST) {
+        Ok(out) => Ok(out),
+        Err(e) => {
+            if !had_rule {
+                let _ = crate::blacklist::remove(cfg, &entry.key);
             }
             Err(e)
         }

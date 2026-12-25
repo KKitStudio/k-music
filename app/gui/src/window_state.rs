@@ -7,21 +7,24 @@
 //! `kqk-window.state`（exe 目录）既消除竞态，也不改变「配置双文件」结构。
 //!
 //! 一律使用**物理像素**：Tauri 的 `outer_position()` / `inner_size()` 返回物理值，
-//! 而 `WebviewWindowBuilder::position()` / `inner_size()` 接受逻辑值。若在 builder
-//! 阶段直接把物理值当逻辑值传入，高 DPI（125% / 150%）下窗口会明显偏移，
+//! 而 `WebviewWindowBuilder::position()` / `inner_size()` / `min_inner_size()` 接受逻辑值。
+//! 若在 builder 阶段直接把物理值当逻辑值传入，高 DPI（125% / 150%）下窗口会明显偏移，
 //! 因此统一在窗口创建后用 `set_position(Position::Physical)` /
-//! `set_size(Size::Physical)` 恢复。
+//! `set_size(Size::Physical)` / `set_min_size(Size::Physical)` 恢复与约束。
+//! v1.4.6：下限按当前 DPI 换算成物理值后被工作区封顶，避免 Windows 因
+//! `min > 工作区` 无视 ptMinTrackSize 强制压缩窗口。
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{Monitor, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow, WindowEvent};
 
 use mt_core::{config, serve};
 
 pub const STATE_FILE: &str = "kqk-window.state";
-/// 与 `WebviewWindowBuilder::min_inner_size(1080, 720)` 保持一致。
-/// v0.21.0 移除右侧 240px 详情栏后，列表获得完整宽度；默认 / 硬下限收窄到
-/// 「能完整显示」的 1080x720，更小的窗口会让播放栏控件与列表列被挤出。
+/// 设计下限（**逻辑 CSS 像素**口径）：v0.21.0 移除右侧 240px 详情栏后，
+/// 列表获得完整宽度；默认 / 硬下限收窄到「能完整显示」的 1080x720，
+/// 更小的窗口会让播放栏控件与列表列被挤出。
+/// 运行期按 scale_factor 换算成物理像素，并被当前显示器工作区封顶（见 effective_floor_physical）。
 pub const MIN_W: u32 = 1080;
 pub const MIN_H: u32 = 720;
 /// v1.2.0：精简界面（迷你播放器）几何。小于硬下限，进入时临时下调 min_inner_size 才放得下；
@@ -135,6 +138,107 @@ pub fn default_geometry_on(rect: Rect) -> Geometry {
     Geometry { x: x as i32, y: y as i32, w: DEFAULT_W, h: DEFAULT_H, maximized: false }
 }
 
+/// 当前可用工作区矩形列表（物理像素，来自 `available_monitors`，已排除任务栏）。
+pub fn work_rects(win: &WebviewWindow) -> Vec<Rect> {
+    win.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            (p.x as i64, p.y as i64, p.x as i64 + s.width as i64, p.y as i64 + s.height as i64)
+        })
+        .collect()
+}
+
+/// 有效物理下限：设计下限（MIN_W×MIN_H 按 DPI 换算成物理）被当前工作区封顶。
+/// 工作区不足时留 16px 边距，保证 `ptMinTrackSize` 永远在工作区内，
+/// 系统不会静默把窗口压得比下限还小；真正的窄屏降级由前端 compact-bare 兜底。
+pub fn effective_floor_physical(work_rect: Rect, scale: f64) -> (u32, u32) {
+    const PAD: u32 = 16;
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let want_w = (MIN_W as f64 * s).round() as u32;
+    let want_h = (MIN_H as f64 * s).round() as u32;
+    let avail_w = (work_rect.2 - work_rect.0).max(0) as u32;
+    let avail_h = (work_rect.3 - work_rect.1).max(0) as u32;
+    let cap_w = avail_w.saturating_sub(PAD).max(MINI_W);
+    let cap_h = avail_h.saturating_sub(PAD).max(MINI_H);
+    (want_w.min(cap_w), want_h.min(cap_h))
+}
+
+/// 取离几何中心最近的工作区，用于把旧坐标 clamp 进当前显示器（含多屏负坐标）。
+pub fn work_rect_for_geometry(g: &Geometry, rects: &[Rect]) -> Option<Rect> {
+    let center = (g.x as i64 + g.w as i64 / 2, g.y as i64 + g.h as i64 / 2);
+    rect_containing_point(center, rects).or_else(|| {
+        rects.iter().copied().min_by_key(|&(rx1, ry1, rx2, ry2)| {
+            let cx = rx1.max(rx2.min(center.0));
+            let cy = ry1.max(ry2.min(center.1));
+            (center.0 - cx).abs() + (center.1 - cy).abs()
+        })
+    })
+}
+
+/// 把几何（物理像素）clamp 进指定工作区：四边留 8px、尺寸不超过工作区且不低于有效下限。
+pub fn clamp_geometry_to_rect(g: Geometry, rect: Rect, floor: (u32, u32)) -> Geometry {
+    const PAD: i64 = 8;
+    let (rx1, ry1, rx2, ry2) = rect;
+    let avail_w = (rx2 - rx1).max(0) as u32;
+    let avail_h = (ry2 - ry1).max(0) as u32;
+    let w = g.w.min(avail_w.saturating_sub(PAD as u32)).max(floor.0);
+    let h = g.h.min(avail_h.saturating_sub(PAD as u32)).max(floor.1);
+    let max_x = (rx2 - PAD - w as i64).max(rx1 + PAD);
+    let max_y = (ry2 - PAD - h as i64).max(rx1 + PAD);
+    Geometry {
+        x: (g.x as i64).clamp(rx1 + PAD, max_x) as i32,
+        y: (g.y as i64).clamp(rx1 + PAD, max_y) as i32,
+        w,
+        h,
+        ..g
+    }
+}
+
+/// 按当前窗口所在屏与 DPI 计算有效物理下限，并写入窗口（运行期统一物理口径）。
+pub fn apply_floor(win: &WebviewWindow, rects: &[Rect]) -> (u32, u32) {
+    let rect = work_rect_for_geometry(&current_geometry(win), rects)
+        .or_else(|| rects.first().copied())
+        .unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
+    let floor = effective_floor_physical(rect, win.scale_factor().unwrap_or(1.0));
+    let _ = win.set_min_size(Some(Size::Physical(PhysicalSize::new(floor.0, floor.1))));
+    floor
+}
+
+/// 跨屏移动 / DPI 变更后重算有效物理下限；下限无变化时不触碰窗口，避免拖动抖动。
+fn refresh_floor(
+    win: &WebviewWindow,
+    floor_atomic: &AtomicU64,
+    scale: f64,
+    pos_hint: Option<(i32, i32)>,
+) -> (u32, u32) {
+    let rects = work_rects(win);
+    let mut g = current_geometry(win);
+    if let Some((x, y)) = pos_hint {
+        g.x = x;
+        g.y = y;
+    }
+    let rect = work_rect_for_geometry(&g, &rects)
+        .or_else(|| rects.first().copied())
+        .unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
+    let new_floor = effective_floor_physical(rect, scale);
+    let packed = ((new_floor.0 as u64) << 32) | u64::from(new_floor.1);
+    if floor_atomic.swap(packed, Ordering::Relaxed) == packed {
+        return new_floor;
+    }
+    let _ = win.set_min_size(Some(Size::Physical(PhysicalSize::new(new_floor.0, new_floor.1))));
+    let cur = current_geometry(win);
+    if !cur.maximized && (cur.w < new_floor.0 || cur.h < new_floor.1) {
+        let _ = win.set_size(Size::Physical(PhysicalSize::new(
+            cur.w.max(new_floor.0),
+            cur.h.max(new_floor.1),
+        )));
+    }
+    new_floor
+}
+
 /// 状态文件路径：exe 所在目录（双击运行时 CWD 不可靠），取不到时退回当前目录。
 pub fn state_path(exe_dir: Option<&Path>) -> PathBuf {
     let base = exe_dir
@@ -146,7 +250,14 @@ pub fn state_path(exe_dir: Option<&Path>) -> PathBuf {
 
 /// 解析极简 `key=value` 文本。任一必需字段缺失 / 非法 / 越界都判为无效，
 /// 由调用方回退到默认几何——绝不把窗口恢复到屏幕外的坐标。
+#[cfg(test)]
 pub fn parse(text: &str) -> Option<Geometry> {
+    parse_with_floor(text, (MIN_W, MIN_H))
+}
+
+/// 按当前工作区的有效物理下限解析状态文件：小屏下保存的几何可能低于设计下限
+/// （如 720p 工作区净高 704 < 720），不能用固定的 MIN_W/MIN_H 判废导致每次重启回退默认。
+pub fn parse_with_floor(text: &str, floor: (u32, u32)) -> Option<Geometry> {
     let (mut x, mut y, mut w, mut h) = (None, None, None, None);
     let mut maximized = false;
     for line in text.lines() {
@@ -174,14 +285,19 @@ pub fn parse(text: &str) -> Option<Geometry> {
         h: h?,
         maximized,
     };
-    if !(MIN_W..=MAX_W).contains(&g.w) || !(MIN_H..=MAX_H).contains(&g.h) {
+    if !(floor.0..=MAX_W).contains(&g.w) || !(floor.1..=MAX_H).contains(&g.h) {
         return None;
     }
     Some(g)
 }
 
+#[cfg(test)]
 pub fn load(path: &Path) -> Option<Geometry> {
     parse(&std::fs::read_to_string(path).ok()?)
+}
+
+pub fn load_with_floor(path: &Path, floor: (u32, u32)) -> Option<Geometry> {
+    parse_with_floor(&std::fs::read_to_string(path).ok()?, floor)
 }
 
 /// 原子替换（临时文件 + rename），避免关闭瞬间被打断留下半截状态文件。
@@ -263,8 +379,15 @@ pub fn track(
     path: PathBuf,
     tray_available: Arc<AtomicBool>,
     app_cfg_path: PathBuf,
+    floor: (u32, u32),
+    initial_rects: Vec<Rect>,
 ) {
-    let loaded = load(&path);
+    let loaded = load_with_floor(&path, floor).map(|g| {
+        let rect = work_rect_for_geometry(&g, &initial_rects)
+            .or_else(|| initial_rects.first().copied())
+            .unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
+        clamp_geometry_to_rect(g, rect, floor)
+    });
     let dirty = loaded.is_some();
     let state: SharedGeometry =
         Arc::new(Mutex::new((loaded.unwrap_or_else(|| current_geometry(win)), dirty)));
@@ -272,6 +395,10 @@ pub fn track(
     let event_win = win.clone();
     let (s_moved, s_resized, s_close, s_destroy) =
         (state.clone(), state.clone(), state.clone(), state.clone());
+    // 运行期下限可被跨屏 / DPI 变更更新，供 Resized 与 ScaleFactorChanged 共用同一权威值。
+    let floor_atomic = Arc::new(AtomicU64::new(((floor.0 as u64) << 32) | u64::from(floor.1)));
+    let (s_floor_moved, s_floor_resized, s_floor_scale) =
+        (floor_atomic.clone(), floor_atomic.clone(), floor_atomic.clone());
     let (p_close, p_destroy) = (path.clone(), path.clone());
     let (w_close, w_destroy) = (event_win.clone(), event_win.clone());
 
@@ -280,6 +407,13 @@ pub fn track(
             if event_win.is_maximized().unwrap_or(false) {
                 return;
             }
+            // v1.4.8：同 DPI 跨屏拖动也会切换工作区，需同步重算有效下限。
+            refresh_floor(
+                &event_win,
+                &s_floor_moved,
+                event_win.scale_factor().unwrap_or(1.0),
+                Some((p.x, p.y)),
+            );
             let mut guard = s_moved.lock().unwrap();
             guard.0.x = p.x;
             guard.0.y = p.y;
@@ -293,12 +427,18 @@ pub fn track(
             if event_win.is_maximized().unwrap_or(false) {
                 return;
             }
+            let raw = s_floor_resized.load(Ordering::Relaxed);
+            let (fw, fh) = ((raw >> 32) as u32, raw as u32);
             let mut guard = s_resized.lock().unwrap();
-            if s.width >= MIN_W && s.height >= MIN_H {
+            if s.width >= fw && s.height >= fh {
                 guard.0.w = s.width;
                 guard.0.h = s.height;
                 guard.1 = true;
             }
+        }
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            // v1.4.6：改系统缩放后重算有效物理下限，避免旧下限再次被系统强压。
+            refresh_floor(&event_win, &s_floor_scale, *scale_factor, None);
         }
         WindowEvent::CloseRequested { api, .. } => {
             // v1.1.6：先拦下关闭，等非阻塞取到当前播放态并落盘后再 hide / destroy。
@@ -410,6 +550,52 @@ mod tests {
         assert_eq!(DEFAULT_W, MIN_W);
         assert_eq!(DEFAULT_H, MIN_H);
         assert!(parse(&format!("x=0\ny=0\nw={}\nh={}\nmaximized=0\n", DEFAULT_W, DEFAULT_H)).is_some());
+    }
+
+    #[test]
+    fn effective_floor_caps_to_work_area_and_scales_with_dpi() {
+        let wide = (0, 0, 1920, 1080);
+        assert_eq!(effective_floor_physical(wide, 1.0), (MIN_W, MIN_H));
+        assert_eq!(effective_floor_physical(wide, 1.25), (1350, 900));
+        // 小屏高 DPI：工作区 1080×711 物理，实际下限被封顶到工作区 - 16。
+        assert_eq!(effective_floor_physical((0, 0, 1080, 711), 4.0 / 3.0), (1064, 695));
+        // 极端小工作区：封顶到工作区 - 16，且不低于迷你窗下限。
+        let tiny = effective_floor_physical((0, 0, 100, 100), 1.0);
+        assert_eq!(tiny, (MINI_W, 84));
+        assert!(tiny.0 >= MINI_W && tiny.1 >= MINI_H);
+    }
+
+    #[test]
+    fn clamp_geometry_fits_work_area_and_picks_nearest_rect() {
+        let rects = [(0, 0, 1920, 1080), (-1920, 0, 0, 1080)];
+        let g = Geometry { x: -1700, y: 50, w: 1280, h: 800, maximized: false };
+        assert_eq!(work_rect_for_geometry(&g, &rects), Some(rects[1]));
+        let c = clamp_geometry_to_rect(g, rects[1], (MIN_W, MIN_H));
+        assert!(c.x >= -1920 + 8 && c.x + c.w as i32 <= -8);
+        assert!(c.y >= 8 && c.y + c.h as i32 <= 1080 - 8);
+        let c2 = clamp_geometry_to_rect(
+            Geometry { x: 500, y: 400, w: 1400, h: 900, maximized: false },
+            rects[0],
+            (MIN_W, MIN_H),
+        );
+        assert_eq!((c2.w, c2.h), (1400, 900));
+        assert!(c2.x as i64 + c2.w as i64 <= 1920 - 8);
+        assert_eq!(c2.y as i64 + c2.h as i64, 1080 - 8);
+    }
+
+    #[test]
+    fn parse_with_floor_accepts_small_screen_geometry_but_rejects_mini() {
+        assert_eq!(
+            parse_with_floor("x=0\ny=0\nw=1064\nh=695\nmaximized=0\n", (1064, 695))
+                .unwrap()
+                .w,
+            1064
+        );
+        assert!(parse_with_floor(
+            &format!("x=0\ny=0\nw={}\nh={}\nmaximized=0\n", MINI_W, MINI_H),
+            (1064, 695),
+        )
+        .is_none());
     }
 
     fn sample() -> Geometry {

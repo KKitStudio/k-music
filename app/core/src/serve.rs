@@ -774,6 +774,11 @@ fn build_router(
         .route("/api/tracks/:id/verify", post(track_verify_handler))
         .route("/api/tracks/:id/refresh", post(track_refresh_handler))
         .route("/api/tracks/delete", post(track_delete_handler))
+        .route("/api/tracks/blacklist", post(track_blacklist_handler))
+        // v1.4.0 曲库级歌曲黑名单
+        .route("/api/blacklist", get(blacklist_list_handler).post(blacklist_add_handler))
+        .route("/api/blacklist/remove", post(blacklist_remove_handler))
+        .route("/api/blacklist/clear", post(blacklist_clear_handler))
         .route("/api/tracks/reveal", post(track_reveal_handler))
         // v0.25.0 歌曲回收站
         .route("/api/trash", get(trash_list_handler))
@@ -782,6 +787,7 @@ fn build_router(
         .route("/api/trash/delete-forever", post(trash_delete_forever_handler))
         .route("/api/trash/empty", post(trash_empty_handler))
         .route("/api/trash/preview/:id", get(trash_preview_handler))
+        .route("/api/trash/cover/:id", get(trash_cover_handler))
         .route("/api/track/:id", get(track_handler))
         .route("/api/lyrics/:id", get(lyrics_handler))
         .route("/api/audio/:id", get(audio_handler))
@@ -1345,6 +1351,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
     let track_columns_saved = cfg_guard.ui.track_columns_saved;
     // 歌曲列表列宽占比（%）。布局风格字段已于 v0.21.3 删除。
     let column_widths = cfg_guard.ui.widths_map();
+    let trash_column_widths = cfg_guard.ui.trash_widths_map();
     let auto_playlist_count = cfg_guard.ui.auto_playlist_count;
     // FR-24：侧栏宽度 / 收缩态 / 播放器音量（app 级 [ui]，不随曲库切换）。
     let sidebar_width = cfg_guard.ui.sidebar_width;
@@ -1432,6 +1439,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "auto_update_sources_on_start": auto_update_sources_on_start,
             "fast_scan": fast_scan,
             "column_widths": column_widths,
+            "trash_column_widths": trash_column_widths,
             "appearance": appearance,
             "auto_playlist_count": auto_playlist_count,
             "sidebar_width": sidebar_width,
@@ -1877,16 +1885,139 @@ async fn track_delete_handler(
     }
 }
 
+// ========== v1.4.0 曲库级歌曲黑名单端点 ==========
+
+/// 右键「加入黑名单」：建立规则 + 把曲目移入回收站（reason=blacklist）。
+async fn track_blacklist_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<TrackActionReq>,
+) -> Response {
+    if body.local_id <= 0 {
+        return err_json("local_id 无效");
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
+        library::blacklist_track(&cfg, &c, body.local_id)
+    })
+    .await;
+    match res {
+        Ok(o) => axum::Json(serde_json::json!({
+            "ok": true,
+            "name": o.name,
+            "trashed": o.trashed_path,
+            "playlists_affected": o.playlists_affected,
+            "trash_id": o.trash_id,
+        }))
+        .into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+async fn blacklist_list_handler(State(st): State<AppState>) -> Response {
+    let entries = crate::blacklist::list(&st.cfg.lock().unwrap());
+    axum::Json(serde_json::json!({ "ok": true, "entries": entries })).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct BlacklistAddReq {
+    name: String,
+    artist: Option<String>,
+    album: Option<String>,
+}
+
+/// 幂等加入黑名单规则（回收站条目右键「加入黑名单」时调用，文件不动）。
+async fn blacklist_add_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<BlacklistAddReq>,
+) -> Response {
+    if body.name.trim().is_empty() {
+        return err_json("歌名不能为空");
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
+        crate::blacklist::add(&cfg, &body.name, body.artist.as_deref(), body.album.as_deref())
+    })
+    .await;
+    match res {
+        Ok(entry) => axum::Json(serde_json::json!({ "ok": true, "entry": entry })).into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct BlacklistKeyReq {
+    key: String,
+}
+
+async fn blacklist_remove_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<BlacklistKeyReq>,
+) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
+        crate::blacklist::remove(&cfg, &body.key)
+    })
+    .await;
+    match res {
+        Ok(removed) => axum::Json(serde_json::json!({ "ok": true, "removed": removed })).into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+async fn blacklist_clear_handler(State(st): State<AppState>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
+        crate::blacklist::clear(&cfg)
+    })
+    .await;
+    match res {
+        Ok(removed) => axum::Json(serde_json::json!({ "ok": true, "removed": removed })).into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
 // ========== v0.25.0 歌曲回收站端点 ==========
 
 /// 列出回收站条目。若自动清理开关开启，先清理超过 30 天的条目（返回 cleaned 数供前端按结果弹 toast）。
 async fn trash_list_handler(State(st): State<AppState>) -> Response {
     // v1.0.0：GET 改为纯读——清理迁到 POST /api/trash/auto-clean + 启动/每日定时。
     // cleaned 字段保留恒 0，兼容旧前端读取；新前端从 POST 拿结果弹 toast。
-    let entries = crate::trash::list(&st.cfg.lock().unwrap());
+    let cfg = st.cfg.lock().unwrap();
+    let entries = crate::trash::list(&cfg);
+    // v1.3.27：source_kind 在 manifest 里是曲源 id（如 src-18ed…），此处翻译成曲源展示名，
+    // 不依赖前端懒加载的 state.sources，历史条目同样生效。
+    let source_names: std::collections::HashMap<&str, &str> = cfg.sources.iter()
+        .map(|s| (s.id.as_str(), s.name.as_str()))
+        .collect();
     let items: Vec<serde_json::Value> = entries
         .iter()
-        .filter_map(|e| serde_json::to_value(e).ok())
+        .filter_map(|e| {
+            let mut v = serde_json::to_value(e).ok()?;
+            // v1.4.0：blacklisted / blacklist_key 是运行时派生字段（serde skip），显式补进 API 响应。
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("blacklisted".into(), serde_json::json!(e.blacklisted));
+                obj.insert("blacklist_key".into(), serde_json::json!(e.blacklist_key));
+            }
+            let label = source_names.get(e.source_kind.as_str()).map(|s| (*s).to_string());
+            if let (Some(label), Some(obj)) = (label, v.as_object_mut()) {
+                obj.insert("source_label".to_string(), serde_json::Value::String(label));
+            }
+            Some(v)
+        })
         .collect();
     axum::Json(serde_json::json!({
         "ok": true,
@@ -2176,10 +2307,15 @@ async fn audio_handler(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
+    let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.read_conn.clone();
     let result = blocking(move || -> Option<AudioChunk> {
         let c = conn.lock().unwrap();
-        let path = db::lookup_path_by_local_id(&c, local_id).ok().flatten()?;
+        let (path, name, artist, album) = db::lookup_audio_identity_by_local_id(&c, local_id).ok().flatten()?;
+        // v1.4.0：主播放器硬拒绝黑名单曲目；回收站/重复处理私有试听走独立端点，不受影响。
+        if crate::blacklist::contains(&cfg, &name, artist.as_deref(), album.as_deref()) {
+            return None;
+        }
         drop(c);
         read_audio_range(Path::new(&path), range.as_deref())
     })
@@ -2348,6 +2484,28 @@ async fn trash_preview_handler(
     })
     .await;
     audio_chunk_response(result)
+}
+
+/// 回收站条目的内嵌封面：按 manifest id 查回收站文件并提取音频标签封面，无封面返回 204。
+async fn trash_cover_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
+    let cfg = st.cfg.lock().unwrap().clone();
+    let data = blocking(move || crate::trash::cover_data(&cfg, &id)).await;
+    match data {
+        Some(data) => {
+            let ct = if data.len() > 3 && &data[..3] == b"\xff\xd8\xff" {
+                "image/jpeg"
+            } else {
+                "image/png"
+            };
+            let mut resp = Response::new(axum::body::Body::from(data));
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                header::HeaderValue::from_static(ct),
+            );
+            resp
+        }
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
 }
 
 /// 设置面板「清除同步/导入历史」：清空独立的 sync-import.jsonl（决策预选随之失效）。
@@ -2830,6 +2988,8 @@ async fn encrypted_organize_handler(
         "ok": true,
         "imported": res.imported,
         "skipped": res.skipped,
+        "blacklist_skipped": res.blacklist_skipped,
+        "blacklist_titles": res.blacklist_titles,
         "ncm_skipped": res.encrypted_skipped,
         "encrypted_skipped": res.encrypted_skipped,
         "platform_counts": res.platform_counts,
@@ -3167,6 +3327,7 @@ async fn ui_prefs_get_handler(State(st): State<AppState>) -> Response {
     axum::Json(serde_json::json!({
         "ok": true,
         "column_widths": ui.widths_map(),
+        "trash_column_widths": ui.trash_widths_map(),
         "appearance": appearance_json(&ui),
         "auto_playlist_count": ui.auto_playlist_count,
         "sidebar_width": ui.sidebar_width,
@@ -3239,11 +3400,18 @@ async fn ui_prefs_post_handler(
     let mut g = st.cfg.lock().unwrap();
     let mut ui = g.ui.clone();
 
-    // 列宽占比
+    // 列宽占比（曲库 / 回收站两套独立 map，同口径归一化）
     if let Some(obj) = body.get("column_widths").and_then(|v| v.as_object()) {
         for (key, val) in obj {
             if let Some(w) = val.as_f64() {
                 ui.set_width(key, w);
+            }
+        }
+    }
+    if let Some(obj) = body.get("trash_column_widths").and_then(|v| v.as_object()) {
+        for (key, val) in obj {
+            if let Some(w) = val.as_f64() {
+                ui.set_trash_width(key, w);
             }
         }
     }
@@ -3383,6 +3551,7 @@ async fn ui_prefs_post_handler(
     axum::Json(serde_json::json!({
         "ok": true,
         "column_widths": ui.widths_map(),
+        "trash_column_widths": ui.trash_widths_map(),
         "appearance": appearance_json(&ui),
         "auto_playlist_count": ui.auto_playlist_count,
         "sidebar_width": ui.sidebar_width,
@@ -3785,6 +3954,8 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "ok": true,
             "imported": r.imported,
             "skipped": r.skipped,
+            "blacklist_skipped": r.blacklist_skipped,
+            "blacklist_titles": r.blacklist_titles,
             "ncm_skipped": r.encrypted_skipped,
             "encrypted_skipped": r.encrypted_skipped,
             "platform_counts": r.platform_counts,
@@ -4253,6 +4424,8 @@ async fn sources_import_handler(
             "ok": true,
             "imported": r.imported,
             "skipped": r.skipped,
+            "blacklist_skipped": r.blacklist_skipped,
+            "blacklist_titles": r.blacklist_titles,
             "ncm_skipped": r.encrypted_skipped,
             "encrypted_skipped": r.encrypted_skipped,
             "platform_counts": r.platform_counts,
@@ -4488,6 +4661,7 @@ async fn import_handler(
             enqueue_eq_for_import(&st, &r.outcomes); // v0.24.2：只排本次新入库曲目，不扫全库
             axum::Json(serde_json::json!({
                 "ok": true, "imported": r.imported, "skipped": r.skipped,
+                "blacklist_skipped": r.blacklist_skipped, "blacklist_titles": r.blacklist_titles,
                 "failed": r.failed, "held": r.held,
                 "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
                 "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored

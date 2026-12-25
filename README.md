@@ -69,7 +69,7 @@
 |---|---|
 | ![全屏歌词](screenshots/lyrics-full.png) | ![设置面板](screenshots/settings.png) |
 
-![歌曲回收站](screenshots/trash.png)
+![回收站](screenshots/trash.png)
 
 ## 许可证与作者
 

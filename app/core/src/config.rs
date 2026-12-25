@@ -727,6 +727,19 @@ pub struct UiConfig {
     /// 最小化主窗口时隐藏到托盘（任务栏按钮消失）而非仅最小化。默认 false。
     #[serde(default)]
     pub minimize_to_tray: bool,
+    // ---- v1.3.24：歌曲回收站列宽占比（%），与曲库 width_* 同口径、同归一化规则 ----
+    #[serde(default = "default_trash_width_name")]
+    pub trash_width_name: f64,
+    #[serde(default = "default_trash_width_artist")]
+    pub trash_width_artist: f64,
+    #[serde(default = "default_trash_width_source")]
+    pub trash_width_source: f64,
+    #[serde(default = "default_trash_width_reason")]
+    pub trash_width_reason: f64,
+    #[serde(default = "default_trash_width_time")]
+    pub trash_width_time: f64,
+    #[serde(default = "default_trash_width_op")]
+    pub trash_width_op: f64,
 }
 
 impl Default for UiConfig {
@@ -768,6 +781,12 @@ impl Default for UiConfig {
             minimize_to_tray: false,
             trash_auto_clean: true,
             browse_group_expanded: true,
+            trash_width_name: default_trash_width_name(),
+            trash_width_artist: default_trash_width_artist(),
+            trash_width_source: default_trash_width_source(),
+            trash_width_reason: default_trash_width_reason(),
+            trash_width_time: default_trash_width_time(),
+            trash_width_op: default_trash_width_op(),
         }
     }
 }
@@ -817,6 +836,84 @@ impl UiConfig {
         m
     }
 
+    /// 回收站列宽占比（%）；与曲库 width_for 同口径，未知列返回 0。
+    pub fn trash_width_for(&self, key: &str) -> f64 {
+        match key {
+            "name" => self.trash_width_name,
+            "artist" => self.trash_width_artist,
+            "source" => self.trash_width_source,
+            "reason" => self.trash_width_reason,
+            "time" => self.trash_width_time,
+            "op" => self.trash_width_op,
+            _ => 0.0,
+        }
+    }
+    pub fn set_trash_width(&mut self, key: &str, w: f64) -> bool {
+        if !w.is_finite() || w <= 0.0 {
+            return false;
+        }
+        match key {
+            "name" => self.trash_width_name = w,
+            "artist" => self.trash_width_artist = w,
+            "source" => self.trash_width_source = w,
+            "reason" => self.trash_width_reason = w,
+            "time" => self.trash_width_time = w,
+            "op" => self.trash_width_op = w,
+            _ => return false,
+        }
+        true
+    }
+    pub fn trash_widths_map(&self) -> std::collections::BTreeMap<String, f64> {
+        let mut m = std::collections::BTreeMap::new();
+        for k in all_trash_column_keys() {
+            let w = self.trash_width_for(&k);
+            m.insert(k, w);
+        }
+        m
+    }
+
+    /// 列宽占比归一化：单列 ≥ MIN_COLUMN_WIDTH_PCT 且总和 = 100（曲库 / 回收站共用）。
+    fn normalize_widths(
+        &mut self,
+        keys: &[String],
+        get: fn(&UiConfig, &str) -> f64,
+        set: fn(&mut UiConfig, &str, f64) -> bool,
+        default_for: fn(&str) -> f64,
+    ) {
+        for k in keys {
+            let v = get(self, k);
+            if !v.is_finite() || v < MIN_COLUMN_WIDTH_PCT {
+                let _ = set(self, k, default_for(k));
+            }
+        }
+        let sum: f64 = keys.iter().map(|k| get(self, k)).sum();
+        if sum > 0.0 && (sum - 100.0).abs() > 0.01 {
+            let scale = 100.0 / sum;
+            for k in keys {
+                set(self, k, get(self, k) * scale);
+            }
+        }
+        // 二次校正：缩放后贴近下限的列抬回下限，再从富余列按占比扣回。
+        let min = MIN_COLUMN_WIDTH_PCT;
+        let mut deficit = 0.0;
+        for k in keys {
+            let v = get(self, k);
+            if v < min {
+                deficit += min - v;
+                set(self, k, min);
+            }
+        }
+        if deficit > 0.0 {
+            let headroom: f64 = keys.iter().map(|k| (get(self, k) - min).max(0.0)).sum();
+            if headroom > 0.0 {
+                let factor = ((headroom - deficit) / headroom).max(0.0);
+                for k in keys {
+                    set(self, k, min + (get(self, k) - min).max(0.0) * factor);
+                }
+            }
+        }
+    }
+
     /// 归一化：列宽占比限定在 [MIN, MAX] 且总和归一到 100。
     ///
     /// 用户手改配置文件可能写出越界值（如占比和为 0 或 500），这里统一修正，
@@ -837,47 +934,8 @@ impl UiConfig {
             self.track_columns.retain(|k| k != "created_at"
                 && k != "imported_at" && k != "file_size");
         }
-        let keys = all_track_column_keys();
-        for k in &keys {
-            let v = self.width_for(k);
-            if !v.is_finite() || v < MIN_COLUMN_WIDTH_PCT {
-                self.set_width(k, default_width_for(k));
-            }
-        }
-        let sum: f64 = keys.iter().map(|k| self.width_for(k)).sum();
-        if sum > 0.0 && (sum - 100.0).abs() > 0.01 {
-            let scale = 100.0 / sum;
-            for k in &keys {
-                let v = self.width_for(k) * scale;
-                self.set_width(k, v);
-            }
-        }
-        // 按比例缩放后，原本贴近下限的列可能又被压到下限以下（列数越多越明显）。
-        // 二次校正：把不足下限的列抬到下限，再从其余列的「富余量」里按占比扣回，
-        // 保证「每列 ≥ 下限」与「总和 = 100」同时成立。
-        let min = MIN_COLUMN_WIDTH_PCT;
-        let mut deficit = 0.0;
-        for k in &keys {
-            let v = self.width_for(k);
-            if v < min {
-                deficit += min - v;
-                self.set_width(k, min);
-            }
-        }
-        if deficit > 0.0 {
-            let headroom: f64 = keys
-                .iter()
-                .map(|k| (self.width_for(k) - min).max(0.0))
-                .sum();
-            // 合法配置恒有 100 > 列数 × 下限，headroom - deficit > 0。
-            if headroom > 0.0 {
-                let factor = ((headroom - deficit) / headroom).max(0.0);
-                for k in &keys {
-                    let extra = (self.width_for(k) - min).max(0.0) * factor;
-                    self.set_width(k, min + extra);
-                }
-            }
-        }
+        self.normalize_widths(&all_track_column_keys(), UiConfig::width_for, UiConfig::set_width, default_width_for);
+        self.normalize_widths(&all_trash_column_keys(), UiConfig::trash_width_for, UiConfig::set_trash_width, default_trash_width_for);
         // 外观偏好：非法主题回退 light（default_theme）；颜色必须是 #RGB / #RRGGBB；
         // 皮肤类型只认 ""/preset/custom，且非预设皮肤不留 preset id、无皮肤不留派生色。
         if !THEME_MODES.contains(&self.theme.as_str()) {
@@ -1231,6 +1289,31 @@ fn default_width_for(key: &str) -> f64 {
         "created_at" => default_width_created_at(),
         _ => 10.0,
     }
+}
+
+fn default_trash_width_name() -> f64 { 45.05 }
+fn default_trash_width_artist() -> f64 { 12.09 }
+fn default_trash_width_source() -> f64 { 8.79 }
+fn default_trash_width_reason() -> f64 { 9.89 }
+fn default_trash_width_time() -> f64 { 14.29 }
+fn default_trash_width_op() -> f64 { 9.89 }
+fn default_trash_width_for(key: &str) -> f64 {
+    match key {
+        "name" => default_trash_width_name(),
+        "artist" => default_trash_width_artist(),
+        "source" => default_trash_width_source(),
+        "reason" => default_trash_width_reason(),
+        "time" => default_trash_width_time(),
+        "op" => default_trash_width_op(),
+        _ => 10.0,
+    }
+}
+/// 回收站可持久化的全部列 key（勾选列固定 32px，不参与百分比）。
+pub fn all_trash_column_keys() -> Vec<String> {
+    vec![
+        "name".into(), "artist".into(), "source".into(),
+        "reason".into(), "time".into(), "op".into(),
+    ]
 }
 
 /// 歌曲列表可用的全部列 key（顺序即默认显示顺序）。
@@ -1820,7 +1903,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 36] = [
+pub const UI_FIELD_ORDER: [&str; 42] = [
     "track_columns",
     "track_columns_saved",
     "width_name",
@@ -1865,6 +1948,9 @@ pub const UI_FIELD_ORDER: [&str; 36] = [
     "trash_auto_clean",
     // v1.1.2：左侧栏「分类浏览」分组展开态（追加到段尾，保持既有键序不变）。
     "browse_group_expanded",
+    // v1.3.24：歌曲回收站列宽占比（追加到段尾，保持既有键序不变）。
+    "trash_width_name", "trash_width_artist", "trash_width_source",
+    "trash_width_reason", "trash_width_time", "trash_width_op",
 ];
 
 /// 仅读取 `[ui]` 段中的托盘开关（供关闭 / 最小化时实时决策）。
@@ -2219,7 +2305,7 @@ pub fn save_sources_in_place(path: &Path, sources: &[SourceEntry]) -> Result<()>
 }
 
 /// v0.19.7：把一次切库涉及的**旧库 + 新库**记入最近曲库（去重、最新在前）。
-/// v0.22.5：上限 10→2——设置页只展示当前库 + 1 条历史，更久以前的自动移除。
+/// v1.4.4：上限 2→4——当前库 + 最近 3 条历史，弹窗与设置页同口径展示，更久以前的自动移除。
 fn record_recent_library(
     mut list: Vec<LibraryHistoryEntry>,
     dir: &Path,
@@ -2242,7 +2328,7 @@ fn record_recent_library(
             last_used: now,
         },
     );
-    list.truncate(2);
+    list.truncate(4);
     list
 }
 
@@ -3730,8 +3816,10 @@ track_columns = ["name", "artist"]
         };
         assert_eq!(back.auto_playlist_count, 33);
         // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36；
-        // v1.1.2 加 browse_group_expanded → 37；v1.2.8 删除 bg_alpha → 36。
-        assert_eq!(UI_FIELD_ORDER.len(), 36);
+        // v1.1.2 加 browse_group_expanded → 37；v1.2.8 删除 bg_alpha → 36；v1.3.24 加 7 个 trash_width_* → 43；v1.3.26 去 trash_width_album → 42。
+        assert_eq!(UI_FIELD_ORDER.len(), 42);
+        assert_eq!(UI_FIELD_ORDER[36], "trash_width_name");
+        assert_eq!(UI_FIELD_ORDER[41], "trash_width_op");
         assert_eq!(UI_FIELD_ORDER[34], "trash_auto_clean");
         assert_eq!(UI_FIELD_ORDER[35], "browse_group_expanded");
         assert_eq!(UI_FIELD_ORDER[16], "auto_playlist_count");
@@ -4026,6 +4114,32 @@ my_own_key = 42
         assert!(back.width_for("album") > 18.0, "专辑列应比默认更宽：{}", back.width_for("album"));
         let sum: f64 = all_track_column_keys().iter().map(|k| back.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "落盘后占比之和应为 100，实为 {sum}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_column_widths_persist_and_normalize() {
+        let mut ui = UiConfig::default();
+        let def: f64 = all_trash_column_keys().iter().map(|k| ui.trash_width_for(k)).sum();
+        assert!((def - 100.0).abs() < 0.01, "回收站默认列宽占比和应为 100：{def}");
+        assert!(ui.set_trash_width("source", 20.0));
+        assert!(!ui.set_trash_width("unknown", 10.0));
+        assert!(!ui.set_trash_width("album", 10.0)); // v1.3.26 回收站专辑列已下线
+        ui.sanitize();
+        let sum: f64 = all_trash_column_keys().iter().map(|k| ui.trash_width_for(k)).sum();
+        assert!((sum - 100.0).abs() < 0.01, "归一化后总和应为 100：{sum}");
+        assert!(ui.trash_width_for("source") > default_trash_width_source());
+        let dir = std::env::temp_dir().join(format!("kqk_trash_widths_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("应能建临时目录");
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, "[ui]\ntheme = \"dark\"\n").expect("应能写初始文件");
+        save_ui_in_place(&path, &ui).expect("保存应成功");
+        let text = std::fs::read_to_string(&path).expect("应能读回");
+        let doc: toml::Table = toml::from_str(&text).expect("落盘文件应能解析");
+        let back: UiConfig = doc["ui"].clone().try_into().expect("[ui] 表应能转成 UiConfig");
+        assert!(back.trash_width_for("source") > default_trash_width_source());
+        assert!((back.trash_width_for("name") - ui.trash_width_for("name")).abs() < 0.05);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4428,7 +4542,7 @@ library_dir = "D:/CloudMusic"
     }
 
     #[test]
-    fn record_recent_library_dedups_moves_to_front_and_caps_at_two() {
+    fn record_recent_library_dedups_moves_to_front_and_caps_at_four() {
         let mut list: Vec<LibraryHistoryEntry> = (0..5)
             .map(|i| LibraryHistoryEntry {
                 path: PathBuf::from(format!("D:/lib{i}")),
@@ -4436,12 +4550,14 @@ library_dir = "D:/CloudMusic"
                 last_used: i as u64,
             })
             .collect();
-        // v0.22.5：上限 2 —— 命中已存在的 lib4 去重置顶后，lib0..lib3（更久以前）被移除。
+        // v1.4.4：上限 4 —— 命中已存在的 lib4 去重置顶后，只保留当前库 + 最近 3 条历史（lib0..lib2）。
         list = record_recent_library(list, Path::new("D:/lib4"), "库4-改");
-        assert_eq!(list.len(), 2, "上限 2：更久以前的条目被移除");
+        assert_eq!(list.len(), 4, "上限 4：更久以前的条目被移除");
         assert_eq!(list[0].path, PathBuf::from("D:/lib4"));
         assert_eq!(list[0].name, "库4-改");
         assert_eq!(list[1].path, PathBuf::from("D:/lib0"));
+        assert_eq!(list[2].path, PathBuf::from("D:/lib1"));
+        assert_eq!(list[3].path, PathBuf::from("D:/lib2"));
         assert_eq!(list.iter().filter(|e| e.path == PathBuf::from("D:/lib4")).count(), 1);
         let before = list.len();
         assert_eq!(record_recent_library(list, Path::new(""), "x").len(), before);

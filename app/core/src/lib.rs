@@ -5,6 +5,7 @@
 #![recursion_limit = "256"]
 pub mod app;
 pub mod audio_meta;
+pub mod blacklist;
 pub mod config;
 pub mod db;
 pub mod duplicates;

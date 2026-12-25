@@ -182,6 +182,15 @@ def check_preview():
     record("run_preview.py (3 sizes)", ok, detail)
 
 
+def check_compact_bare():
+    """真视口 <860px / <640px 紧凑回归（v1.4.8）：验证作用域不误伤回收站 / 播放列表。"""
+    rc, out = run([sys.executable, str(ROOT / "demo/tools/check_compact_bare.py")])
+    npass = out.count("PASS |")
+    nfail = out.count("FAIL |")
+    ok = rc == 0 and npass > 0 and nfail == 0 and "ALL PASS" in out
+    record("check_compact_bare.py (real viewports)", ok, f"{npass} PASS / {nfail} FAIL")
+
+
 def check_md5():
     src = ROOT / "app/gui/frontend"
     dst = ROOT / "dist/frontend"
@@ -242,6 +251,7 @@ def main():
     check_i18n()
     check_demo()
     check_preview()
+    check_compact_bare()
     check_assert_refs()
     check_md5()
     CR.auto_clean(keep=2)

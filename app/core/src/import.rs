@@ -33,6 +33,12 @@ pub enum ImportMode {
 pub struct ImportResult {
     pub imported: u32,
     pub skipped: u32,
+    /// v1.4.1：skipped 中命中曲库级黑名单而被拦截的曲目数（永不入库）。
+    #[serde(default)]
+    pub blacklist_skipped: u32,
+    /// v1.4.1：被黑名单拦截的歌名明细（去重，供弱提示展示）。
+    #[serde(default)]
+    pub blacklist_titles: Vec<String>,
     /// skipped 中因未配置可用转换工具而跳过的加密文件数（留在源目录，不复制不暂存）。
     #[serde(alias = "ncm_skipped")]
     pub encrypted_skipped: u32,
@@ -676,6 +682,21 @@ impl duplicates::BatchHook for ImportHook<'_> {
                 self.tracker.log(m.action, &m.fname, EntryStatus::Imported, "");
                 EntryStatus::Imported
             }
+            Disposition::Blacklisted => {
+                res.skipped += 1;
+                res.blacklist_skipped += 1;
+                if !res.blacklist_titles.contains(&c.name) {
+                    res.blacklist_titles.push(c.name.clone());
+                }
+                cleanup_temp(c, m.temp);
+                self.tracker.log(
+                    ImportAction::Skip,
+                    &m.fname,
+                    EntryStatus::Skipped,
+                    "命中黑名单，不入库",
+                );
+                EntryStatus::Skipped
+            }
             Disposition::Skipped => {
                 res.skipped += 1;
                 cleanup_temp(c, m.temp);
@@ -753,6 +774,7 @@ impl duplicates::BatchHook for ImportHook<'_> {
         // v0.24.0：逐条处置结果（拖入导入据此联动播放 / 弱提示）。不改动上面的计数与日志口径。
         let (outcome_status, reason) = match disposition {
             Disposition::Imported | Disposition::Updated => ("imported", ""),
+            Disposition::Blacklisted => ("blacklist_skipped", "命中黑名单，不入库"),
             Disposition::Skipped => ("skipped", "曲库中已存在"),
             Disposition::IntraSourceSkipped => ("intra", "同源质量等价，已自动选优"),
             Disposition::Upgraded => ("upgraded", "质量更好，已自动替换旧版本"),
@@ -809,6 +831,12 @@ fn filter_reason(cfg: &Config, c: &Candidate) -> Option<String> {
 fn merge_result(dst: &mut ImportResult, s: ImportResult) {
     dst.imported += s.imported;
     dst.skipped += s.skipped;
+    dst.blacklist_skipped += s.blacklist_skipped;
+    for title in s.blacklist_titles {
+        if !dst.blacklist_titles.contains(&title) {
+            dst.blacklist_titles.push(title);
+        }
+    }
     dst.encrypted_skipped += s.encrypted_skipped;
     dst.platform_counts.merge(&s.platform_counts);
     dst.failed += s.failed;

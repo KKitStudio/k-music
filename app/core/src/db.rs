@@ -843,6 +843,23 @@ pub fn lookup_path_by_local_id(conn: &Connection, local_id: i64) -> Result<Optio
     Ok(p)
 }
 
+/// v1.4.0：播放服务取 (路径, 歌名, 歌手, 专辑)，用于黑名单硬拒绝。
+pub fn lookup_audio_identity_by_local_id(
+    conn: &Connection,
+    local_id: i64,
+) -> Result<Option<(String, String, Option<String>, Option<String>)>> {
+    let row = conn
+        .query_row(
+            "SELECT file_path, name, artist, album FROM download_records
+             WHERE local_id=?1 AND status='downloaded' AND file_path IS NOT NULL
+             ORDER BY local_id DESC LIMIT 1",
+            params![local_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    Ok(row)
+}
+
 /// v0.23.17：取单曲增量门控所需的 (路径, 大小, 修改时间秒)。
 /// 供切歌自动刷新按 local_id 比对磁盘与库内记录；无记录返回 None。
 pub fn lookup_track_stat_by_local_id(

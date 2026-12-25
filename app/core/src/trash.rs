@@ -25,6 +25,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// 删除原因：手动删除可恢复；自动替换的旧版本只可彻底删除。
 pub const REASON_MANUAL: &str = "manual_delete";
 pub const REASON_AUTO: &str = "auto_replace";
+/// v1.4.0：右键「加入黑名单」触发的删除（可恢复；还原时顺带解除黑名单）。
+pub const REASON_BLACKLIST: &str = "blacklist";
 /// 自动清理期限（天，固定）。
 pub const AUTO_CLEAN_DAYS: i64 = 30;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -61,6 +63,12 @@ pub struct TrashEntry {
     pub playlist_ids: Vec<i64>,
     /// EQ 特征身份（artist+name+duration 哈希），彻底删除时防误伤清理。
     pub eq_identity: String,
+    /// v1.4.0：运行时派生字段，不落 manifest；供前端显示「已拉黑」徽标与解除图标。
+    #[serde(skip, default)]
+    pub blacklisted: bool,
+    /// v1.4.0：运行时派生的归一化黑名单键，供前端与黑名单规则关联。
+    #[serde(skip, default)]
+    pub blacklist_key: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -191,6 +199,8 @@ fn entry_from_row(
         source_kind,
         playlist_ids: playlist_ids_for(conn, local_id),
         eq_identity,
+        blacklisted: false,
+        blacklist_key: String::new(),
     })
 }
 
@@ -203,55 +213,87 @@ pub fn register_manual(
     stored_name: String,
     name: String,
 ) -> Result<String> {
+    register_manual_with_reason(cfg, conn, local_id, original_abs, stored_name, name, REASON_MANUAL)
+}
+
+/// 同上，但可指定删除原因（v1.4.0：加入黑名单时登记 REASON_BLACKLIST）。
+pub fn register_manual_with_reason(
+    cfg: &Config,
+    conn: &Connection,
+    local_id: i64,
+    original_abs: &Path,
+    stored_name: String,
+    name: String,
+    reason: &str,
+) -> Result<String> {
     let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
     let id = next_id(&m);
     let entry = entry_from_row(
-        cfg, conn, local_id, id.clone(), REASON_MANUAL, original_abs, stored_name, name,
+        cfg, conn, local_id, id.clone(), reason, original_abs, stored_name, name,
     )?;
     m.entries.push(entry);
     write_manifest(cfg, &m)?;
     Ok(id)
 }
 
+/// 自动替换旧版本的元数据快照（由重复决策的库内 existing 提供）。
+/// v1.3.25：与此前「只存歌名/歌手/时长」不同，现在完整落盘专辑与音质指标，
+/// 与手动删除条目在回收站表格里的展示口径一致（此前的空值是 bug）。
+#[derive(Debug, Clone, Default)]
+pub struct AutoMeta {
+    pub name: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub format: Option<String>,
+    pub sample_rate: Option<i64>,
+    pub bit_depth: Option<i64>,
+    pub bitrate: Option<i64>,
+    pub channels: Option<i64>,
+    pub quality_tier: Option<String>,
+    pub file_size: i64,
+    pub source_kind: String,
+}
+
 /// 登记一个自动替换的旧版本条目（只可彻底删除，不提供恢复）。
-/// 由重复决策「采用新版本 → 旧文件进回收站」调用；只记录展示与 EQ 清理所需的最小信息。
-#[allow(clippy::too_many_arguments)]
+/// 由重复决策「采用新版本 → 旧文件进回收站」调用；元数据来自库内 existing 快照。
 pub fn register_auto(
     cfg: &Config,
     original_abs: &Path,
     stored_name: String,
-    name: String,
-    artist: Option<String>,
-    duration_ms: Option<i64>,
-    source_kind: String,
+    meta: AutoMeta,
 ) -> Result<()> {
     let _guard = manifest_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut m = read_manifest(cfg);
-    let eq_identity = eq_features::identity_hash(artist.as_deref().unwrap_or(""), &name, duration_ms);
+    let eq_identity = eq_features::identity_hash(
+        meta.artist.as_deref().unwrap_or(""), &meta.name, meta.duration_ms,
+    );
     let entry = TrashEntry {
         id: next_id(&m),
         reason: REASON_AUTO.to_string(),
         deleted_at: now_ms(),
         original_rel: relative_to_root(cfg, original_abs),
         stored_name,
-        name,
-        artist,
-        album: None,
-        duration_ms,
-        format: None,
-        sample_rate: None,
-        bit_depth: None,
-        bitrate: None,
-        channels: None,
-        quality_tier: None,
-        file_size: 0,
+        name: meta.name,
+        artist: meta.artist,
+        album: meta.album,
+        duration_ms: meta.duration_ms,
+        format: meta.format,
+        sample_rate: meta.sample_rate,
+        bit_depth: meta.bit_depth,
+        bitrate: meta.bitrate,
+        channels: meta.channels,
+        quality_tier: meta.quality_tier,
+        file_size: meta.file_size,
         created_at: None,
         genre: None,
         year: None,
-        source_kind,
+        source_kind: meta.source_kind,
         playlist_ids: Vec::new(),
         eq_identity,
+        blacklisted: false,
+        blacklist_key: String::new(),
     };
     m.entries.push(entry);
     write_manifest(cfg, &m)
@@ -260,6 +302,12 @@ pub fn register_auto(
 /// 列出回收站条目（前端表格数据源），按删除时间倒序。
 pub fn list(cfg: &Config) -> Vec<TrashEntry> {
     let mut m = read_manifest(cfg);
+    let rules = crate::blacklist::list(cfg);
+    for e in &mut m.entries {
+        let k = crate::blacklist::key(&e.name, e.artist.as_deref(), e.album.as_deref());
+        e.blacklisted = rules.iter().any(|r| r.key == k);
+        e.blacklist_key = k;
+    }
     m.entries.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at));
     m.entries
 }
@@ -268,6 +316,13 @@ pub fn list(cfg: &Config) -> Vec<TrashEntry> {
 pub fn preview_path(cfg: &Config, id: &str) -> Option<PathBuf> {
     let p = trash_dir(cfg).join(list(cfg).into_iter().find(|e| e.id == id)?.stored_name);
     if p.is_file() && crate::is_playable_audio(&p) { Some(p) } else { None }
+}
+
+/// 回收站条目内嵌封面：与试听同口径按 manifest id 定位，实时从音频标签提取，
+/// 文件本体仍在回收站目录，无需回填 manifest；无内嵌封面返回 None。
+pub fn cover_data(cfg: &Config, id: &str) -> Option<Vec<u8>> {
+    let p = preview_path(cfg, id)?;
+    crate::audio_meta::extract_cover(&p)
 }
 
 /// 彻底删除单条：删回收站文件 + manifest 条目 + 条件清理 EQ 特征。
@@ -341,7 +396,7 @@ pub fn restore(cfg: &Config, conn: &Connection, id: &str) -> Result<i64> {
         return Err(anyhow::anyhow!("回收站条目不存在"));
     };
     let entry = m.entries[pos].clone();
-    if entry.reason != REASON_MANUAL {
+    if entry.reason == REASON_AUTO {
         return Err(anyhow::anyhow!("自动替换的旧版本不支持恢复"));
     }
     let src = trash_dir(cfg).join(&entry.stored_name);
@@ -406,6 +461,8 @@ pub fn restore(cfg: &Config, conn: &Connection, id: &str) -> Result<i64> {
     }
     m.entries.remove(pos);
     write_manifest(cfg, &m)?;
+    // v1.4.0：还原即放行——无论条目是否因「加入黑名单」进站，都顺带解除同键黑名单规则。
+    crate::blacklist::remove_for_trash(cfg, &entry)?;
     Ok(new_id)
 }
 
@@ -539,7 +596,10 @@ mod tests {
         let src = cfg.paths.download_root.join("SongB.flac");
         std::fs::write(&src, b"audio").unwrap();
         let stored = "SongB.flac".to_string();
-        register_auto(&cfg, &src, stored.clone(), "SongB".to_string(), Some("Artist".to_string()), Some(200000), "local_scan".to_string()).unwrap();
+        register_auto(&cfg, &src, stored.clone(), AutoMeta {
+            name: "SongB".into(), artist: Some("Artist".into()), duration_ms: Some(200000),
+            source_kind: "local_scan".into(), ..AutoMeta::default()
+        }).unwrap();
         let idstr = list(&cfg)[0].id.clone();
         std::fs::rename(&src, trash_dir(&cfg).join(&stored)).unwrap();
         let removed = delete_forever(&cfg, &idstr).unwrap();
@@ -551,13 +611,49 @@ mod tests {
     }
 
     #[test]
+    fn auto_replace_preserves_album_and_audio_meta() {
+        let (cfg, base) = test_cfg("auto_meta");
+        let src = cfg.paths.download_root.join("Old.flac");
+        std::fs::write(&src, b"audio").unwrap();
+        register_auto(&cfg, &src, "Old.flac".into(), AutoMeta {
+            name: "Song".into(),
+            artist: Some("Artist".into()),
+            album: Some("Album".into()),
+            duration_ms: Some(200000),
+            format: Some("flac".into()),
+            sample_rate: Some(96000),
+            bit_depth: Some(24),
+            bitrate: Some(1411000),
+            channels: Some(2),
+            quality_tier: Some("hires".into()),
+            file_size: 123456,
+            source_kind: "local_scan".into(),
+        }).unwrap();
+        let entry = &list(&cfg)[0];
+        assert_eq!(entry.reason, REASON_AUTO);
+        assert_eq!(entry.album.as_deref(), Some("Album"));
+        assert_eq!(entry.format.as_deref(), Some("flac"));
+        assert_eq!(entry.sample_rate, Some(96000));
+        assert_eq!(entry.bit_depth, Some(24));
+        assert_eq!(entry.bitrate, Some(1411000));
+        assert_eq!(entry.channels, Some(2));
+        assert_eq!(entry.quality_tier.as_deref(), Some("hires"));
+        assert_eq!(entry.file_size, 123456);
+        drop(src);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn auto_clean_only_removes_entries_older_than_30_days() {
         let (cfg, base) = test_cfg("autoclean");
         let (conn, _id) = insert_track(&cfg, "Old", "local_scan");
         let src = cfg.paths.download_root.join("Old.flac");
         std::fs::write(&src, b"audio").unwrap();
         let stored = "Old.flac".to_string();
-        register_auto(&cfg, &src, stored.clone(), "Old".to_string(), Some("Artist".to_string()), Some(200000), "local_scan".to_string()).unwrap();
+        register_auto(&cfg, &src, stored.clone(), AutoMeta {
+            name: "Old".into(), artist: Some("Artist".into()), duration_ms: Some(200000),
+            source_kind: "local_scan".into(), ..AutoMeta::default()
+        }).unwrap();
         std::fs::rename(&src, trash_dir(&cfg).join(&stored)).unwrap();
         // 手动把该条目的 deleted_at 改成 31 天前。
         let mp = manifest_path(&cfg);
@@ -568,6 +664,29 @@ mod tests {
         assert_eq!(removed, 1);
         assert_eq!(list(&cfg).len(), 0);
         drop(conn);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn blacklist_reason_restores_and_unblocks() {
+        let (cfg, base) = test_cfg("blacklist_restore");
+        let (conn, id) = insert_track(&cfg, "Banned", "local_scan");
+        let src = cfg.paths.download_root.join("Banned.flac");
+        std::fs::write(&src, b"audio").unwrap();
+        let stored = "Banned.flac".to_string();
+        crate::blacklist::add(&cfg, "Banned", Some("Artist"), Some("Album")).unwrap();
+        let tid = register_manual_with_reason(
+            &cfg, &conn, id, &src, stored.clone(), "Banned".into(), REASON_BLACKLIST,
+        ).unwrap();
+        db::delete_track(&conn, id).unwrap();
+        std::fs::rename(&src, trash_dir(&cfg).join(&stored)).unwrap();
+        let entry = &list(&cfg)[0];
+        assert_eq!(entry.reason, REASON_BLACKLIST);
+        assert!(entry.blacklisted);
+        assert!(!entry.blacklist_key.is_empty());
+        restore(&cfg, &conn, &tid).unwrap();
+        assert!(!crate::blacklist::contains(&cfg, "Banned", Some("Artist"), Some("Album")));
+        assert!(list(&cfg).is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

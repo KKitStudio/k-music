@@ -9,7 +9,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size};
 
 mod single_instance;
 mod window_state;
@@ -64,21 +64,6 @@ static APP_CFG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 /// v0.20.5：启动埋点日志路径（setup 存入，show 回调写延迟 show 触发点）。
 static BOOT_LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
-/// 当前所有显示器的物理矩形，转成 window_state 的纯数值 Rect。
-/// 取不到时返回空 Vec（保护函数对空列表放行，不擅自否决坐标）。
-fn monitor_rects(win: &tauri::WebviewWindow) -> Vec<window_state::Rect> {
-    win.available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(|m| {
-            let p = m.position();
-            let s = m.size();
-            (p.x as i64, p.y as i64,
-             p.x as i64 + s.width as i64, p.y as i64 + s.height as i64)
-        })
-        .collect()
-}
-
 fn window_control(action: &'static str) {
     let Some(app) = APP_HANDLE.get() else { return };
     let Some(win) = app.get_webview_window("main") else { return };
@@ -105,28 +90,30 @@ fn window_control(action: &'static str) {
         }
         "drag" => { let _ = win.start_dragging(); }
         // v1.2.0：精简界面（迷你播放器）。详细几何只在会话内由 window_state 持有；
-        // 迷你尺寸低于硬下限，必须先下调 min_inner_size 才能 set_size 成功。
+        // 迷你尺寸低于有效下限，必须先下调 set_min_size 才能 set_size 成功。
+        // v1.4.6：下限与迷你尺寸统一走物理口径，与 window_state 全模块一致。
         "mini-enter" => {
+            let rects = window_state::work_rects(&win);
+            let primary = rects.first().copied().unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
+            let scale = win.scale_factor().unwrap_or(1.0);
             let snap = window_state::current_geometry(&win);
+            // v1.4.8：按当前所在屏算下限，副屏异 DPI 不误用主屏矩形。
+            let snap_rect = window_state::work_rect_for_geometry(&snap, &rects).unwrap_or(primary);
+            let floor = window_state::effective_floor_physical(snap_rect, scale);
             if snap.maximized {
                 // 最大化时 inner_size 是全屏矩形，不能当详细尺寸：沿用记下的正常几何，只保留最大化态。
                 let mut normal = window_state::take_detailed();
                 normal.maximized = true;
                 window_state::remember_detailed(normal);
                 let _ = win.unmaximize();
-            } else {
-                let scale = win.scale_factor().unwrap_or(1.0);
-                let logical: LogicalSize<f64> = PhysicalSize::new(snap.w, snap.h).to_logical(scale);
-                if logical.width >= window_state::MIN_W as f64 && logical.height >= window_state::MIN_H as f64 {
-                    // 快照存物理像素，与 kqk-window.state / restore() 同口径。
-                    window_state::remember_detailed(snap);
-                }
+            } else if snap.w >= floor.0 && snap.h >= floor.1 {
+                // 快照存物理像素，与 kqk-window.state / restore() 同口径。
+                window_state::remember_detailed(snap);
             }
             let detailed = window_state::take_detailed();
-            let mut m = window_state::mini_geometry_from(detailed, win.scale_factor().unwrap_or(1.0));
+            let mut m = window_state::mini_geometry_from(detailed, scale);
             // v1.2.4：迷你窗「找不到」保护——派生坐标（详细窗右下角）若落在屏外，
             // clamp 到详细窗所在显示器（找不到则主屏）工作区内，留边距。
-            let rects = monitor_rects(&win);
             if !window_state::mini_visible_on_any(&m, &rects) {
                 let center = (detailed.x as i64 + detailed.w as i64 / 2,
                               detailed.y as i64 + detailed.h as i64 / 2);
@@ -136,18 +123,25 @@ fn window_control(action: &'static str) {
                     m = window_state::clamp_mini_to_rect(m, rect);
                 }
             }
-            let mini = Size::Logical(LogicalSize::new(window_state::MINI_W as f64, window_state::MINI_H as f64));
+            let mini = Size::Physical(PhysicalSize::new(m.w, m.h));
             let _ = win.set_min_size(Some(mini));
             let _ = win.set_size(mini);
             // v1.2.3：迷你窗右下角贴合缩小前详细窗右下角（屏外时已被 clamp）。
             let _ = win.set_position(Position::Physical(PhysicalPosition::new(m.x, m.y)));
         }
         "mini-exit" => {
-            let g = window_state::take_detailed();
-            // 严格按进入前快照还原位置 + 尺寸 + 最大化态，不沿用迷你窗当前位置。
+            let rects = window_state::work_rects(&win);
+            let primary = rects.first().copied().unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
+            let raw = window_state::take_detailed();
+            let restore_rect = window_state::work_rect_for_geometry(&raw, &rects).unwrap_or(primary);
+            let floor = window_state::effective_floor_physical(
+                restore_rect,
+                win.scale_factor().unwrap_or(1.0),
+            );
+            // 迷你期间工作区 / DPI 可能变化：还原快照先 clamp 进所在屏工作区，再按有效下限恢复。
+            let g = window_state::clamp_geometry_to_rect(raw, restore_rect, floor);
+            let _ = win.set_min_size(Some(Size::Physical(PhysicalSize::new(floor.0, floor.1))));
             let _ = win.set_size(Size::Physical(PhysicalSize::new(g.w, g.h)));
-            let floor = Size::Logical(LogicalSize::new(window_state::MIN_W as f64, window_state::MIN_H as f64));
-            let _ = win.set_min_size(Some(floor));
             let _ = win.set_position(Position::Physical(PhysicalPosition::new(g.x, g.y)));
             if g.maximized {
                 let _ = win.maximize();
@@ -441,8 +435,8 @@ pub fn run() {
     // 第二个实例在此直接退出（并唤起已有窗口），不会产生第二份 DB 写入与重复扫描。
     let mut instance_guard = single_instance::acquire(exe_dir.as_deref());
     // 主窗口几何状态（独立于配置双文件，理由见 window_state 模块头注释）。
+    // 解析延后到 setup：需先按当前工作区与 DPI 算出有效下限再判读存档尺寸。
     let window_state_path = window_state::state_path(exe_dir.as_deref());
-    let saved_geometry = window_state::load(&window_state_path);
     // 加载两份配置：app 级（exe 目录 kqk-app.toml，含当前曲库路径）+ 曲库级（<曲库>/.mt/config.toml）。
     let loaded = match config::load_startup() {
         Ok(l) => l,
@@ -542,29 +536,50 @@ pub fn run() {
             let _ = APP_CFG_PATH.set(app_cfg_path.clone());
             serve::set_window_control_sink(window_control);
             let uri = tauri::Url::parse(&url).expect("无效的服务地址");
-            // 恢复上次窗口位置：先校验坐标仍落在当前某台显示器上（外接屏拔掉 /
-            // 改分辨率后旧坐标会跑到屏幕外），不通过则回退系统默认居中。
+            // v1.4.6：先按当前主屏工作区与 DPI 算出有效物理下限，再判读存档几何。
+            // builder 的 inner_size / min_inner_size 为逻辑像素，故换算回逻辑值传入；
+            // 窗口创建后立即用 set_min_size(Size::Physical) 锁成物理口径，与 window_state 一致。
             let monitors = app.available_monitors().unwrap_or_default();
-            let geom = saved_geometry.filter(|g| window_state::visible_on_any_monitor(g, &monitors));
+            let work_rects: Vec<window_state::Rect> = monitors.iter().map(|m| {
+                let p = m.position();
+                let s = m.size();
+                (p.x as i64, p.y as i64, p.x as i64 + s.width as i64, p.y as i64 + s.height as i64)
+            }).collect();
+            let primary_rect = app.primary_monitor().ok().flatten().map(|m| {
+                let p = m.position();
+                let s = m.size();
+                (p.x as i64, p.y as i64, p.x as i64 + s.width as i64, p.y as i64 + s.height as i64)
+            }).unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
+            let scale = app.primary_monitor().ok().flatten()
+                .map(|m| m.scale_factor())
+                .unwrap_or(1.0);
+            let floor = window_state::effective_floor_physical(primary_rect, scale);
+            // 恢复上次窗口位置：校验坐标仍落在当前某台显示器上，并把尺寸 / 位置 clamp 进工作区。
+            let geom = window_state::load_with_floor(&window_state_path, floor)
+                .filter(|g| window_state::visible_on_any_monitor(g, &monitors))
+                .map(|g| {
+                    let rect = window_state::work_rect_for_geometry(&g, &work_rects)
+                        .unwrap_or(primary_rect);
+                    window_state::clamp_geometry_to_rect(g, rect, floor)
+                });
             // v1.2.4：精简态详细几何快照启动时必须有合理值——存档有效用存档，
             // 否则用主屏居中默认，绝不留在「原点 1080×720」这个不代表实际位置的初值，
             // 从根上避免迷你窗派生沿用到屏外坐标。
             if let Some(g) = geom {
                 window_state::remember_detailed(g);
-            } else if let Ok(Some(pm)) = app.primary_monitor() {
-                let p = pm.position();
-                let s = pm.size();
-                let rect = (p.x as i64, p.y as i64,
-                            p.x as i64 + s.width as i64, p.y as i64 + s.height as i64);
-                window_state::remember_detailed(window_state::default_geometry_on(rect));
+            } else {
+                let fallback = window_state::default_geometry_on(primary_rect);
+                window_state::remember_detailed(window_state::clamp_geometry_to_rect(fallback, primary_rect, floor));
             }
+            let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+            let init_logical = (floor.0 as f64 / s, floor.1 as f64 / s);
             let win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(uri))
                 .title(mt_core::app::title())
                 // v0.18.10：允许「启动后自动播放」在无用户手势时开始播放。
                 // 自定义参数会覆盖 wry 默认禁用段，必须原样保留后再追加。
                 .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required")
-                // #33：默认几何必须等于「能显示全」的硬下限，别再硬编码 1100（< MIN_W）。
-                .inner_size(window_state::DEFAULT_W as f64, window_state::DEFAULT_H as f64)
+                // 默认几何与有效下限同源：小屏 / 高 DPI 下不超出工作区，避免创建即被系统压缩。
+                .inner_size(init_logical.0, init_logical.1)
                 // #32：隐藏 Windows 原生标题栏（与 modern 深色 rail / 米色 stage 割裂），
                 // 拖动与最小化 / 最大化 / 关闭改由前端自绘控制条经 REST 驱动。
                 .decorations(false)
@@ -575,12 +590,12 @@ pub fn run() {
                 // v0.20.11：wry 在 transparent 时自动把 WebView2 背景设为全透明
                 // （webview2/mod.rs:473 SetDefaultBackgroundColor(0,0,0,0)），
                 // 无需也无法通过 .background_color() 覆盖（该调用在 transparent 分支被忽略）。
-                // v0.21.0：去掉详情栏后硬下限收窄到 1080x720，仍统一取 window_state 常量。
-                .min_inner_size(window_state::MIN_W as f64, window_state::MIN_H as f64)
+                .min_inner_size(init_logical.0, init_logical.1)
                 // 先隐藏：定位 / 恢复尺寸 / 最大化完成后再显示，避免位置跳变被看见。
                 .visible(false)
                 .build()?;
             log::event(&boot_log_cfg, "gui-boot", &format!("webview built +{}ms", boot_t0.elapsed().as_millis()));
+            let _ = window_state::apply_floor(&win, &work_rects);
             if let Some(g) = geom {
                 window_state::restore(&win, &g);
             } else {
@@ -594,7 +609,7 @@ pub fn run() {
             // 关闭行为按「开关 + 托盘可用性」决策（R1：托盘失败则开关强制 false）。
             let tray_atomic = Arc::new(AtomicBool::new(false));
             let _ = TRAY_AVAILABLE.set(tray_atomic.clone());
-            window_state::track(&win, window_state_path.clone(), tray_atomic.clone(), app_cfg_path.clone());
+            window_state::track(&win, window_state_path.clone(), tray_atomic.clone(), app_cfg_path.clone(), floor, work_rects);
             let tray_ok = create_tray(app.handle());
             tray_atomic.store(tray_ok, Ordering::Relaxed);
             serve::set_tray_available(tray_ok);

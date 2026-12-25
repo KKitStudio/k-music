@@ -110,21 +110,21 @@
         </svg>
       </span>
       <span class="brand-name"><span class="brand-cn src-tip" data-tip="空谷 · Kmusic" tabindex="0" aria-describedby="brand-tip-desc">空谷</span><span class="tip-sr" id="brand-tip-desc" role="tooltip">空谷 · Kmusic</span></span>
-      <button type="button" class="brand-version" id="brand-version" title="查看关于页" aria-label="查看关于页"></button>
+      <button type="button" class="brand-version" id="brand-version" data-tip="查看关于页" aria-label="查看关于页"></button>
       <div class="win-controls" id="win-controls">
-        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" title="最小化">
+        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" data-tip="最小化">
           <svg class="win-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10h13"/></svg>
         </button>
         <!-- v1.2.2：四键统一 14px SVG；迷你键画中画=进入、双窗叠放=还原；最大化键在精简态隐藏。 -->
-        <button id="win-mini" class="win-btn mini-btn" type="button" aria-label="迷你窗口" title="迷你窗口" aria-pressed="false">
+        <button id="win-mini" class="win-btn mini-btn" type="button" aria-label="迷你窗口" data-tip="迷你窗口" aria-pressed="false">
           <svg class="win-svg mini-icon mini-icon-enter" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><rect x="9.5" y="9" width="6" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
           <svg class="win-svg mini-icon mini-icon-exit" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6" width="11" height="10" rx="1.5"/><path d="M13 6V4.5A1.5 1.5 0 0 0 11.5 3H4.5A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13H6.5"/></svg>
         </button>
-        <button id="win-maximize" class="win-btn max-btn" type="button" aria-label="最大化" title="最大化">
+        <button id="win-maximize" class="win-btn max-btn" type="button" aria-label="最大化" data-tip="最大化">
           <svg class="win-svg max-icon max-icon-max" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/></svg>
           <svg class="win-svg max-icon max-icon-restore" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 6.5V5A1.5 1.5 0 0 0 12 3.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/><rect x="6.5" y="6.5" width="10" height="10" rx="1.5"/></svg>
         </button>
-        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" title="关闭">
+        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" data-tip="关闭">
           <svg class="win-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 4.5l11 11M15.5 4.5l-11 11"/></svg>
         </button>
       </div>
@@ -136,10 +136,10 @@
       <input id="search" type="search" placeholder="搜索曲名 / 艺人 / 专辑" aria-label="搜索曲名 / 艺人 / 专辑" />
     </div>
     <div class="nav-history" id="nav-history">
-      <button id="nav-back" class="nav-history-btn" type="button" title="后退（Alt+←，长按看历史）" aria-label="后退" disabled>
+      <button id="nav-back" class="nav-history-btn" type="button" data-tip="后退（Alt+←，长按看历史）" aria-label="后退" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
       </button>
-      <button id="nav-forward" class="nav-history-btn" type="button" title="前进（Alt+→，长按看历史）" aria-label="前进" disabled>
+      <button id="nav-forward" class="nav-history-btn" type="button" data-tip="前进（Alt+→，长按看历史）" aria-label="前进" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
       </button>
       <div class="ctx-menu nav-history-menu" id="nav-history-menu" role="menu" hidden></div>
@@ -149,22 +149,22 @@
     </div>
     <div class="status" id="status">
       <div class="status-lib-row">
-        <span class="library-name" id="library-name" title="曲库名称"></span>
+        <span class="library-name" id="library-name" data-tip="曲库名称"></span>
       </div>
       <div class="status-text" id="status-text">加载中…</div>
     </div>
     <div class="actions">
-      <button id="btn-rescan" class="md-btn icon-btn" type="button" title="重新扫描曲库" aria-label="重新扫描曲库">
+      <button id="btn-rescan" class="md-btn icon-btn" type="button" data-tip="重新扫描曲库" aria-label="重新扫描曲库">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
       </button>
       <!-- v0.25.0：回收站入口（带数量角标），顺序=刷新→回收站→主题→设置 -->
-      <button id="btn-trash" class="md-btn icon-btn has-badge" type="button" title="歌曲回收站" aria-label="歌曲回收站">
+      <button id="btn-trash" class="md-btn icon-btn has-badge" type="button" data-tip="回收站" aria-label="回收站">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg>
         <i id="trash-badge" class="trash-badge" hidden>0</i>
       </button>
-      <button id="btn-theme" class="md-btn icon-btn" type="button" title="切换明暗主题" aria-label="切换主题"></button>
+      <button id="btn-theme" class="md-btn icon-btn" type="button" data-tip="切换明暗主题" aria-label="切换主题"></button>
       <!-- FR-30：设置按钮红点为「持久已读」未读标记，点一次消失，仅检测到更高版本才重新亮。 -->
-      <button id="btn-settings" class="md-btn icon-btn has-dot" type="button" title="设置" aria-label="设置">
+      <button id="btn-settings" class="md-btn icon-btn has-dot" type="button" data-tip="设置" aria-label="设置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         <i id="update-dot-settings" class="update-dot" hidden></i>
       </button>
@@ -177,7 +177,7 @@
 
   <div class="hint-wrap" id="hint-wrap" hidden>
     <div id="hint" class="hint-bar"></div>
-    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" title="关闭提示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" data-tip="关闭提示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
   </div>
 
   <!-- FR-30：主界面非阻塞更新提示条。仅「下载链接」由用户自行点击，程序绝不下载 / 安装 / 写盘。
@@ -199,9 +199,9 @@
               aria-label="暂停导入">暂停</button>
       <button class="pp-btn pp-btn-danger" id="pp-stop" type="button" data-i18n="progress.stop"
               aria-label="停止导入，保留已入库">停止</button>
-      <button class="pp-close pp-minimize" id="pp-minimize" type="button" title="最小化到浮动图标"
+      <button class="pp-close pp-minimize" id="pp-minimize" type="button" data-tip="最小化到浮动图标"
               aria-label="最小化到浮动图标"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-      <button class="pp-close" id="pp-close" type="button" title="关闭进度面板"
+      <button class="pp-close" id="pp-close" type="button" data-tip="关闭进度面板"
               aria-label="关闭进度面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
     </div>
     <div class="pp-bar"><div class="pp-bar-fill" id="pp-bar-fill"></div></div>
@@ -236,27 +236,27 @@
     <nav class="sidebar" id="sidebar">
       <span class="tab-indicator" aria-hidden="true"></span>
       <!-- v0.23.18：6 个一级 Tab 悬浮提示统一「双击播放」；aria-label 保持与可见文字一致。 -->
-      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪" title="双击播放"><span>全部</span></button>
+      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪" data-tip="双击播放"><span>全部</span></button>
       <!-- v0.21.0：喜爱紧随「全部曲库」，高频入口优先；无二级栏，双击整组播放。 -->
       <button class="tab-btn" id="btn-favorites" type="button" data-icon="♥"
-              title="双击播放" aria-label="喜爱">
+              data-tip="双击播放" aria-label="喜爱">
         <span>喜爱</span><span class="fav-entry-count" id="fav-count">0</span>
       </button>
-      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰" title="双击播放"><span>播放列表</span></button>
+      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰" data-tip="双击播放"><span>播放列表</span></button>
       <!-- v1.1.2：分类浏览分组头——弱化标题 + chevron，非 .tab-btn（不进 A3 一级顺序断言、不可被 active 高亮）；
            点击折叠/展开其下三个子项，展开态持久化到 [ui].browse_group_expanded。子项保留 .sidebar > .tab-btn 直接子关系。 -->
       <button class="nav-group-head" id="nav-browse-head" type="button" aria-expanded="true" aria-controls="tab-albums tab-artists tab-sources"
-              title="展开 / 收起分类浏览"><svg class="nav-group-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>分类浏览</span></button>
-      <button class="tab-btn tab-sub" id="tab-albums" type="button" data-icon="◉" title="双击播放"><span>专辑</span></button>
-      <button class="tab-btn tab-sub" id="tab-artists" type="button" data-icon="♫" title="双击播放"><span>歌手</span></button>
+              data-tip="展开 / 收起分类浏览"><svg class="nav-group-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>分类浏览</span></button>
+      <button class="tab-btn tab-sub" id="tab-albums" type="button" data-icon="◉" data-tip="双击播放"><span>专辑</span></button>
+      <button class="tab-btn tab-sub" id="tab-artists" type="button" data-icon="♫" data-tip="双击播放"><span>歌手</span></button>
       <!-- v0.12.7：一级 Tab「曲源」，与专辑/歌手同构的二级列表 + 三级歌曲表 -->
       <button class="tab-btn tab-sub" id="tab-sources" type="button" data-icon="⇥"
-              title="双击播放" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
+              data-tip="双击播放" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
       <!-- v1.1.2：搜索结果 Tab——默认 hidden，仅当有查询词时显示（顶栏输入即切入、清空回来源 tab）。
            纯文字（data-icon 为历史死属性不渲染）；固定末尾，显示/隐藏不影响上方 tab 与指示条。 -->
-      <button class="tab-btn" id="tab-search" type="button" title="双击播放" hidden><span>搜索结果</span></button>
+      <button class="tab-btn" id="tab-search" type="button" data-tip="双击播放" hidden><span>搜索结果</span></button>
       <button class="pane-handle" id="handle-sidebar" data-dir="left" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
-      <div class="pane-resizer" data-resize="sidebar" title="拖动调整一级菜单宽度"></div>
+      <div class="pane-resizer" data-resize="sidebar" data-tip="拖动调整一级菜单宽度"></div>
     </nav>
 
     <div class="list-pane" id="library-pane">
@@ -304,13 +304,13 @@
         </ul>
         <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></div>
-        <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
+        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
         <div class="pl-main-head" id="pl-main-head">
           <span id="pl-title">播放列表内容</span>
           <div class="pl-head-actions">
-            <button id="pl-add-current" class="md-btn primary" type="button" hidden title="将正在播放的歌曲加入当前打开的列表" aria-label="将正在播放的歌曲加入当前打开的列表">加入当前列表</button>
+            <button id="pl-add-current" class="md-btn primary" type="button" hidden data-tip="将正在播放的歌曲加入当前打开的列表" aria-label="将正在播放的歌曲加入当前打开的列表">加入当前列表</button>
           </div>
         </div>
         <div id="pl-content" class="pl-content">
@@ -326,8 +326,8 @@
           <span>专辑</span>
           <!-- #27：专辑集合的网格 / 列表视图切换（只改二级列表呈现，曲目表格与列宽不变） -->
           <div class="group-view-seg" id="al-view-seg" role="group" aria-label="专辑视图切换">
-            <button type="button" data-view="grid" aria-label="网格视图" aria-pressed="false" title="网格视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
-            <button type="button" class="on" data-view="list" aria-label="列表视图" aria-pressed="true" title="列表视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+            <button type="button" data-view="grid" aria-label="网格视图" aria-pressed="false" data-tip="网格视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
+            <button type="button" class="on" data-view="list" aria-label="列表视图" aria-pressed="true" data-tip="列表视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           </div>
         </div>
         <ul id="al-list" class="pl-list">
@@ -335,7 +335,7 @@
         </ul>
         <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg></div>
-        <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
+        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
         <div class="pl-main-head">
@@ -358,7 +358,7 @@
         </ul>
         <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
-        <div class="pane-resizer" data-resize="group" title="拖动调整二级列表宽度"></div>
+        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度"></div>
       </div>
       <div class="pl-main">
         <div class="pl-main-head">
@@ -402,34 +402,34 @@
   <footer class="player">
     <div class="player-info">
       <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
-      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></div>
+      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" data-tip="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></div>
       <!-- v1.1.10：首行 .np-title 供曲名跑马灯（口径不变），第二行 .np-lyric > .np-lyric-scroll 是歌词连续滚动带容器，句子节点由 core.js 按可视窗口动态挂入。收藏心形在右侧工具组。 -->
-      <div class="now-playing" id="now-playing" tabindex="0" role="button" title="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"></span></span></div>
+      <div class="now-playing" id="now-playing" tabindex="0" role="button" data-tip="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"></span></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">
         <!-- v0.21.2：模式键移到上一首左侧、队列键移到下一首右侧（参考网易云）。 -->
-        <button id="btn-mode" class="md-btn sm mode-btn" type="button" data-mode="sequential" title="顺序播放：到末尾停止" aria-label="顺序播放">
+        <button id="btn-mode" class="md-btn sm mode-btn" type="button" data-mode="sequential" data-tip="顺序播放：到末尾停止" aria-label="顺序播放">
           <svg class="mode-icon mode-seq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h15m-4-4 4 4-4 4M21 5v14"/></svg>
           <svg class="mode-icon mode-loop-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
           <svg class="mode-icon mode-loop-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><text x="12" y="16" font-size="10" font-family="sans-serif" text-anchor="middle" fill="currentColor" stroke="none">1</text></svg>
           <svg class="mode-icon mode-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="M18 2l4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="M18 14l4 4-4 4"/></svg>
         </button>
-        <button id="btn-prev" class="md-btn round sm" type="button" title="上一首" aria-label="上一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><rect x="3" y="5" width="2.2" height="14" rx="1"/><path d="M7 12 14 5v14z"/><path d="M14 12 21 5v14z"/></svg></button>
-        <button id="btn-play" class="md-btn round" type="button" title="播放" aria-label="播放"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
-        <button id="btn-next" class="md-btn round sm" type="button" title="下一首" aria-label="下一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M3 5l7 7-7 7z"/><path d="M10 5l7 7-7 7z"/><rect x="18.8" y="5" width="2.2" height="14" rx="1"/></svg></button>
-        <button id="btn-queue" class="md-btn sm queue-btn" type="button" title="播放列表" aria-label="播放列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        <button id="btn-prev" class="md-btn round sm" type="button" data-tip="上一首" aria-label="上一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><rect x="3" y="5" width="2.2" height="14" rx="1"/><path d="M7 12 14 5v14z"/><path d="M14 12 21 5v14z"/></svg></button>
+        <button id="btn-play" class="md-btn round" type="button" data-tip="播放" aria-label="播放"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
+        <button id="btn-next" class="md-btn round sm" type="button" data-tip="下一首" aria-label="下一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M3 5l7 7-7 7z"/><path d="M10 5l7 7-7 7z"/><rect x="18.8" y="5" width="2.2" height="14" rx="1"/></svg></button>
+        <button id="btn-queue" class="md-btn sm queue-btn" type="button" data-tip="播放列表" aria-label="播放列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </div>
     </div>
     <div class="player-extras">
       <!-- v1.1.4：收藏心形移到工具组首位（喜爱 / 全屏 / 歌词 / EQ / 静音 / 音量）；无曲目时隐藏。 -->
-      <button id="btn-fav" class="fav-btn np-fav md-btn sm" type="button" title="收藏" aria-label="收藏" aria-pressed="false" hidden><svg class="fav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+      <button id="btn-fav" class="fav-btn np-fav md-btn sm" type="button" data-tip="收藏" aria-label="收藏" aria-pressed="false" hidden><svg class="fav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
       <!-- #29：全屏「正在播放 / 歌词」覆盖层入口；抽屉「词」按钮保持原行为不变。 -->
-      <button id="btn-now-view" class="md-btn sm" type="button" title="全屏歌词" aria-label="全屏歌词"><svg viewBox="0 0 14 14"><path d="M5 2H2v3M9 2h3v3M5 12H2V9M9 12h3V9"/></svg></button>
-      <button id="btn-lyrics" class="md-btn sm" type="button" title="显示歌词" aria-label="显示歌词"><span class="ch">词</span></button>
-      <button id="btn-eq" class="md-btn sm" type="button" title="均衡器" aria-label="均衡器"><span class="ch">EQ</span></button>
-      <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" title="静音 / 恢复" aria-label="静音 / 恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5.5a9 9 0 0 1 0 13"/></svg></button>
-      <input id="volume" type="range" min="0" max="100" value="100" title="音量" aria-label="音量" />
+      <button id="btn-now-view" class="md-btn sm" type="button" data-tip="全屏歌词" aria-label="全屏歌词"><svg viewBox="0 0 14 14"><path d="M5 2H2v3M9 2h3v3M5 12H2V9M9 12h3V9"/></svg></button>
+      <button id="btn-lyrics" class="md-btn sm" type="button" data-tip="显示歌词" aria-label="显示歌词"><span class="ch">词</span></button>
+      <button id="btn-eq" class="md-btn sm" type="button" data-tip="均衡器" aria-label="均衡器"><span class="ch">EQ</span></button>
+      <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" data-tip="静音 / 恢复" aria-label="静音 / 恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5.5a9 9 0 0 1 0 13"/></svg></button>
+      <input id="volume" type="range" min="0" max="100" value="100" data-tip="音量" aria-label="音量" />
     </div>
     <audio id="audio"></audio>
     <!-- v0.21.10：顶部进度线悬停浮层（位置时间 / 总时长 + 对应歌词），绝对定位不参与 grid。 -->
@@ -471,7 +471,7 @@
       <div class="eq-quick-body">
         <div class="eq-switches">
           <div class="eq-quick-left">
-            <button class="filter-chip switch-chip" id="eq-quick-auto" type="button" aria-pressed="false" title="按当前歌曲音频特征智能适配">智能EQ</button>
+            <button class="filter-chip switch-chip" id="eq-quick-auto" type="button" aria-pressed="false" data-tip="按当前歌曲音频特征智能适配">智能EQ</button>
             <div class="eq-preset-row" id="eq-quick-preset-row">
               <label for="eq-quick-preset">预设</label>
               <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
@@ -548,9 +548,9 @@
         <div id="wiz-source-status" class="conv-status" aria-live="polite"></div>
         <div class="seg wiz-mode-options" id="wiz-mode-options" role="group" aria-label="导入方式">
           <span class="seg-indicator" aria-hidden="true"></span>
-          <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
-          <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留源文件，只把副本加入曲库">复制</button>
-          <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="源文件移入曲库，原位置不再保留。">移动</button>
+          <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
+          <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留源文件，只把副本加入曲库">复制</button>
+          <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="源文件移入曲库，原位置不再保留。">移动</button>
         </div>
       </div>
 
@@ -584,37 +584,37 @@
         <div class="settings-head-text">
           <h3>设置</h3>
         </div>
-        <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" title="关闭">关闭</button>
+        <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" data-tip="关闭">关闭</button>
       </div>
 
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="设置分类">
-          <button class="settings-tab active" type="button" data-tab="appearance" title="界面">
+          <button class="settings-tab active" type="button" data-tab="appearance" data-tip="界面">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
             <span><strong>界面</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="playback" title="播放">
+          <button class="settings-tab" type="button" data-tab="playback" data-tip="播放">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
             <span><strong>播放</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="columns" title="列表">
+          <button class="settings-tab" type="button" data-tab="columns" data-tip="列表">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
             <span><strong>列表</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="library" title="曲库">
+          <button class="settings-tab" type="button" data-tab="library" data-tip="曲库">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
             <span><strong>曲库</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="import" title="曲源">
+          <button class="settings-tab" type="button" data-tab="import" data-tip="曲源">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
             <span><strong data-i18n="sources.title">曲源</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="plugins" title="插件">
+          <button class="settings-tab" type="button" data-tab="plugins" data-tip="插件">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
             <span><strong>插件</strong></span>
           </button>
           <!-- v0.21.33：独立「更新」页并入关于（唯一开关=关于页「每天检测更新」复选框）；左导航七项。 -->
-          <button class="settings-tab has-dot" type="button" data-tab="about" title="关于">
+          <button class="settings-tab has-dot" type="button" data-tab="about" data-tip="关于">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
             <span><strong>关于</strong></span>
             <!-- FR-30：关于红点常驻（有更新且未升级就一直在），点开页面不熄灭。 -->
@@ -631,7 +631,7 @@
           <div class="seg" id="ap-theme-seg">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-theme="light">浅色</button>
-            <button class="seg-btn" type="button" data-theme="system" title="随 Windows 系统的浅色/深色模式自动切换">跟随系统</button>
+            <button class="seg-btn" type="button" data-theme="system" data-tip="随 Windows 系统的浅色/深色模式自动切换">跟随系统</button>
             <button class="seg-btn" type="button" data-theme="dark">深色</button>
           </div>
         </div>
@@ -640,9 +640,9 @@
           <div class="ap-label">主题风格</div>
           <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false" title="实底不透明">回声</button>
-            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true" title="渐变铺陈，光线柔和">薄暮</button>
-            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false" title="桌面模糊，玻璃光泽">泛音</button>
+            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false" data-tip="实底不透明">回声</button>
+            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true" data-tip="渐变铺陈，光线柔和">薄暮</button>
+            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false" data-tip="桌面模糊，玻璃光泽">泛音</button>
           </div>
         </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
@@ -721,7 +721,7 @@
         <!-- v0.21.34：EQ 两列行式；自动开启时「预设」行整行灰显（标签+下拉）。 -->
         <div class="appearance-block">
           <div class="ap-label">智能均衡器</div>
-          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="智能均衡器" title="自动分析歌曲特征并适用">
+          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="智能均衡器" data-tip="自动分析歌曲特征并适用">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
             <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
@@ -734,7 +734,7 @@
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
           <label for="eq-preamp">前级</label>
-          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" title="前级增益" />
+          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" data-tip="前级增益" />
           <span id="eq-preamp-value">0 dB</span>
         </div>
       </div>
@@ -783,7 +783,7 @@
         <div class="lib-info-row lib-head-row">
           <div class="lib-info-main"><h4>曲库文件结构</h4></div>
           <div class="lib-info-actions">
-            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案" title="切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚">
+            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案" data-tip="切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚">
               <option value="artist_album">艺人 / 专辑 / 曲目</option>
               <option value="album">专辑 / 曲目</option>
               <option value="artist">艺人 / 曲目</option>
@@ -795,7 +795,7 @@
         <div class="lib-info-row">
           <div class="lib-info-main"><span class="lib-info-label">同步曲库文件改动</span></div>
           <div class="lib-info-actions">
-            <button id="ov-full-scan" class="md-btn" type="button" title="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
+            <button id="ov-full-scan" class="md-btn" type="button" data-tip="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
           </div>
         </div>
       <!-- v0.25.0：回收站 30 天自动清理开关（app 级，与回收站界面胶囊同源） -->
@@ -907,7 +907,7 @@
                     <label class="src-label" for="src-path">曲源目录</label>
                     <div class="directory-picker">
                       <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
-                      <button id="src-browse" class="src-pick-btn" type="button" title="选择曲源目录" aria-label="选择曲源目录">…</button>
+                      <button id="src-browse" class="src-pick-btn" type="button" data-tip="选择曲源目录" aria-label="选择曲源目录">…</button>
                     </div>
                   </div>
                   <div id="src-probe" class="conv-status"></div>
@@ -916,9 +916,9 @@
                     <span class="src-label">曲源状态</span>
                     <div class="seg src-state-seg" id="src-enabled-seg" role="group" aria-label="曲源状态">
                       <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn active" type="button" data-enabled="on" aria-pressed="true" title="参与曲库同步与更新">启用</button>
-                      <button class="seg-btn" type="button" data-enabled="off" aria-pressed="false" title="保留曲源但不参与更新">停用</button>
-                      <button class="seg-btn" type="button" data-enabled="delete" aria-pressed="false" title="移除曲源记录，不删除文件或歌曲">删除</button>
+                      <button class="seg-btn active" type="button" data-enabled="on" aria-pressed="true" data-tip="参与曲库同步与更新">启用</button>
+                      <button class="seg-btn" type="button" data-enabled="off" aria-pressed="false" data-tip="保留曲源但不参与更新">停用</button>
+                      <button class="seg-btn" type="button" data-enabled="delete" aria-pressed="false" data-tip="移除曲源记录，不删除文件或歌曲">删除</button>
                     </div>
                   </div>
                   <div class="src-mode-wrap">
@@ -926,9 +926,9 @@
                     <!-- 加密曲库 / 复制 / 移动三态分段（.seg 自身持状态）；加密曲库档强制复制、只加不删，说明只进 title / aria-label。 -->
                     <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="曲源设置">
                       <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
-                      <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
-                      <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
+                      <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
+                      <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
+                      <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
                     </div>
                   </div>
                 </div>
@@ -987,7 +987,7 @@
         <h4>关于</h4>
         <dl class="about-list">
           <div class="about-row"><dt>应用名称</dt><dd id="about-name">—</dd></div>
-          <div class="about-row"><dt>版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" title="点击检查更新（后台每天自动检测一次）">—</button><span id="net-check-hint" class="net-check-hint" aria-live="polite" hidden></span></dd></div>
+          <div class="about-row"><dt>版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" data-tip="点击检查更新（后台每天自动检测一次）">—</button><span id="net-check-hint" class="net-check-hint" aria-live="polite" hidden></span></dd></div>
           <div class="about-row"><dt>作者</dt><dd id="about-author">—</dd></div>
           <div class="about-row"><dt>项目主页</dt><dd><a id="about-homepage" href="https://github.com/KKitStudio/k-music" target="_blank" rel="noopener">—</a></dd></div>
           <div class="about-row"><dt>开源许可证</dt><dd id="about-license">—</dd></div>
@@ -1059,9 +1059,9 @@
       <!-- 与详情表单同款三态分段（加密曲库 / 复制 / 移动）；说明只作悬浮提示。 -->
       <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="曲源设置">
         <span class="seg-indicator" aria-hidden="true"></span>
-        <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" title="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
-        <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" title="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
-        <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" title="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
+        <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
+        <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
+        <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
       </div>
       <div class="modal-actions">
         <button id="add-src-cancel" class="md-btn" type="button">取消</button>
@@ -1075,7 +1075,7 @@
     <div class="queue-drawer-head">
       <span class="queue-drawer-title" id="queue-drawer-title">播放列表</span>
       <span id="queue-count" class="queue-count"></span>
-      <button id="queue-shuffle-batch" class="md-btn sm" type="button" hidden title="保持当前歌曲继续播放，重新抽取其余歌曲">换一批</button>
+      <button id="queue-shuffle-batch" class="md-btn sm" type="button" hidden data-tip="保持当前歌曲继续播放，重新抽取其余歌曲">换一批</button>
       <button id="queue-clear" class="md-btn sm" type="button">清空队列</button>
     </div>
     <ul class="queue-list" id="queue-list"></ul>
@@ -1132,30 +1132,44 @@
     <div class="modal trash-modal" id="trash-pane">
       <div class="trash-toolbar">
         <div class="trash-toolbar-head">
-          <h3>歌曲回收站</h3>
+          <div class="trash-mode-switch" role="tablist" aria-label="回收站与黑名单切换">
+            <button class="filter-chip switch-chip is-active" id="trash-mode-btn" type="button" role="tab" aria-selected="true" data-trash-mode="trash" data-tip="查看歌曲回收站">回收站</button>
+            <button class="filter-chip switch-chip" id="blacklist-mode-btn" type="button" role="tab" aria-selected="false" data-trash-mode="blacklist" data-tip="查看曲库级黑名单规则">黑名单</button>
+          </div>
+          <span class="trash-drag-handle" aria-hidden="true"></span>
           <span class="trash-count" id="trash-count">共 0 首</span>
-          <button class="filter-chip switch-chip" id="trash-select-all" type="button" aria-pressed="false" disabled title="全选或取消全选回收站内的歌曲">全选</button>
-          <button class="filter-chip switch-chip" id="trash-restore-selected" type="button" disabled title="恢复已选定的歌曲（自动替换的旧版本不支持恢复）">恢复选定</button>
-          <button class="filter-chip switch-chip trash-del-chip" id="trash-delete-selected" type="button" disabled title="彻底删除已选定的歌曲（不可恢复）">删除选定</button>
-          <button class="md-btn icon-btn" id="trash-restore-all" type="button" title="全部恢复" aria-label="全部恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
-          <button class="md-btn icon-btn danger" id="trash-empty" type="button" title="清空回收站（不可恢复）" aria-label="清空回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
+          <button class="filter-chip switch-chip" id="trash-restore-selected" type="button" data-trash-only disabled data-tip="恢复已选定的歌曲（自动替换的旧版本不支持恢复）">恢复选定</button>
+          <button class="filter-chip switch-chip trash-del-chip" id="trash-delete-selected" type="button" data-trash-only disabled data-tip="彻底删除已选定的歌曲（不可恢复）">删除选定</button>
+          <button class="md-btn icon-btn" id="trash-restore-all" type="button" data-trash-only data-tip="全部恢复" aria-label="全部恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+          <button class="md-btn icon-btn danger" id="trash-empty" type="button" data-trash-only data-tip="清空回收站（不可恢复）" aria-label="清空回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
+          <button class="filter-chip switch-chip" id="blacklist-remove-selected" type="button" data-blacklist-only hidden disabled data-tip="解除已选定的黑名单规则">解除选定</button>
+          <button class="md-btn icon-btn danger" id="blacklist-clear" type="button" data-blacklist-only hidden data-tip="清空黑名单规则（不删除回收站文件）" aria-label="清空黑名单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
         </div>
         <div class="trash-toolbar-actions">
           <span class="trash-tip" id="trash-tip"></span>
-          <button class="filter-chip switch-chip" id="trash-auto-chip" type="button" aria-pressed="true" title="回收站内的歌曲超过 30 天将自动彻底删除（不可恢复）；关闭则一直保留">30天自动清理</button>
-          <button class="dup-preview-icon" id="trash-close" type="button" title="关闭回收站（Esc）" aria-label="关闭回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+          <button class="filter-chip switch-chip" id="trash-auto-chip" type="button" data-trash-only aria-pressed="true" data-tip="回收站内的歌曲超过 30 天将自动彻底删除（不可恢复）；关闭则一直保留">30天自动清理</button>
+          <button class="dup-preview-icon" id="trash-close" type="button" data-tip="关闭回收站（Esc）" aria-label="关闭回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
         </div>
       </div>
       <div class="trash-scroll" id="trash-scroll">
         <table class="track-table trash-table" id="trash-table">
           <thead><tr id="trash-head">
-            <th class="trash-check-col" scope="col" aria-label="选择"></th>
+            <th class="trash-check-col" scope="col" aria-label="选择"><input type="checkbox" id="trash-check-all" class="trash-check-all" aria-label="全选或取消全选回收站内的歌曲" data-tip="全选 / 取消全选" /></th>
             <th class="trash-name" scope="col" data-trash-col="name">歌曲</th>
             <th class="trash-artist-col" scope="col" data-trash-col="artist">歌手</th>
             <th class="trash-source-col" scope="col" data-trash-col="source">来源</th>
             <th class="trash-reason-col" scope="col" data-trash-col="reason">删除原因</th>
             <th class="trash-time-col" scope="col" data-trash-col="time">删除时间</th>
             <th class="trash-op-col" scope="col" data-trash-col="op">操作</th>
+          </tr>
+          <tr id="blacklist-head" hidden>
+            <th class="trash-check-col" scope="col" aria-label="选择"><input type="checkbox" id="blacklist-check-all" class="trash-check-all" aria-label="全选或取消全选黑名单规则" data-tip="全选 / 取消全选" /></th>
+            <th class="bl-name" scope="col">歌曲</th>
+            <th class="bl-artist-col" scope="col">歌手</th>
+            <th class="bl-album-col" scope="col">专辑</th>
+            <th class="bl-time-col" scope="col">加入时间</th>
+            <th class="bl-status-col" scope="col">回收站状态</th>
+            <th class="bl-op-col" scope="col">操作</th>
           </tr></thead>
           <tbody id="trash-body"></tbody>
         </table>
@@ -1164,11 +1178,11 @@
       <!-- 回收站私有试听：独立 <audio> + 弹窗底部试听条，主播放器队列 / 自动EQ / 歌词 / 封面全不介入 -->
       <div class="modal-actions trash-modal-actions" id="trash-preview-bar-wrap">
         <div class="trash-preview-bar dup-preview-bar" id="trash-preview-bar">
-          <button id="trash-preview-toggle" class="dup-preview-icon" type="button" aria-label="暂停试听" title="暂停试听"></button>
+          <button id="trash-preview-toggle" class="dup-preview-icon" type="button" aria-label="暂停试听" data-tip="暂停试听"></button>
           <input id="trash-preview-seek" class="dup-preview-seek trash-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" disabled />
           <span id="trash-preview-time" class="dup-preview-time">0:00 / 0:00</span>
           <span class="trash-preview-name" id="trash-preview-name"></span>
-          <button id="trash-preview-stop" class="dup-preview-icon" type="button" title="关闭试听" aria-label="关闭试听"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+          <button id="trash-preview-stop" class="dup-preview-icon" type="button" data-tip="关闭试听" aria-label="关闭试听"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
         </div>
       </div>
       <audio id="trash-preview-audio" preload="none"></audio>
@@ -1182,27 +1196,28 @@
         <div class="dup-head-text">
           <h3>重复文件处理</h3>
         </div>
+        <button class="dup-preview-icon" id="dup-close" type="button" data-tip="关闭重复文件处理（Esc）" aria-label="关闭重复文件处理"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
       </div>
       <div class="dup-body">
         <div class="dup-count-row">
           <div class="dup-count" id="dup-count"></div>
-          <button id="set-dup-clear-history" class="md-btn danger dup-clear-pill" type="button" title="清除后可重新对比同一首歌">清除历史</button>
+          <button id="set-dup-clear-history" class="md-btn danger dup-clear-pill" type="button" data-tip="清除后可重新对比同一首歌">清除历史</button>
         </div>
         <div class="dup-path" id="dup-path"></div>
         <div id="dup-groups" class="dup-groups"></div>
       </div>
       <div class="modal-actions dup-actions">
         <div class="dup-preview-bar" id="dup-preview-bar">
-          <button id="dup-preview-toggle" class="dup-preview-icon" type="button" aria-label="试听" title="试听" disabled></button>
+          <button id="dup-preview-toggle" class="dup-preview-icon" type="button" aria-label="试听" data-tip="试听" disabled></button>
           <input id="dup-preview-seek" class="dup-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" disabled />
           <span id="dup-preview-time" class="dup-preview-time">0:00 / 0:00</span>
         </div>
         <div class="dup-action-btns">
           <div class="seg dup-bulk-seg" id="dup-bulk-seg" role="group" aria-label="批量选择模式">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-bulk="quality" aria-pressed="false" title="逐组勾选音质最高的版本，只改选择">选音质</button>
-            <button class="seg-btn active" type="button" data-bulk="custom" aria-pressed="true" title="手动逐组选择">自定义</button>
-            <button class="seg-btn" type="button" data-bulk="size" aria-pressed="false" title="逐组勾选体积最大的版本，只改选择">选体积</button>
+            <button class="seg-btn" type="button" data-bulk="quality" aria-pressed="false" data-tip="逐组勾选音质最高的版本，只改选择">选音质</button>
+            <button class="seg-btn active" type="button" data-bulk="custom" aria-pressed="true" data-tip="手动逐组选择">自定义</button>
+            <button class="seg-btn" type="button" data-bulk="size" aria-pressed="false" data-tip="逐组勾选体积最大的版本，只改选择">选体积</button>
           </div>
           <button id="dup-later" class="md-btn" type="button">稍后处理</button>
           <button id="dup-apply" class="md-btn primary" type="button">应用所选</button>

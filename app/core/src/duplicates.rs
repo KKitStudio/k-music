@@ -11,6 +11,7 @@
 //! - **独立同步 / 导入日志** `<曲库>/.mt/sync-import.jsonl`（不是 `app.log`），
 //!   记录全部 origin 的同步 / 导入 / 跳过 / 挂起 / 决策 / 失败事件；决策历史只用作弹窗默认预选（C 语义）。
 use crate::audio_meta::{extract, quality_tier_of};
+use crate::blacklist;
 use crate::config::Config;
 use crate::db;
 use crate::library::{derive_names, file_created_ms, target_path, unique_destination};
@@ -362,6 +363,8 @@ pub struct Existing {
     pub file_path: String,
     pub name: String,
     pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
     pub format: Option<String>,
     pub sample_rate: Option<i64>,
     pub bit_depth: Option<i64>,
@@ -396,7 +399,7 @@ impl IdentityIndex {
     pub fn load(conn: &Connection) -> Result<Self> {
         let mut stmt = conn.prepare(
             "SELECT local_id, name, artist, format, sample_rate, bit_depth, bitrate, channels,
-                    duration_ms, quality_tier, file_size, file_path, file_mtime, unavailable
+                    duration_ms, quality_tier, file_size, file_path, file_mtime, unavailable, album
              FROM download_records
              WHERE status='downloaded' AND file_path IS NOT NULL
              ORDER BY unavailable DESC, local_id ASC",
@@ -417,6 +420,7 @@ impl IdentityIndex {
                 file_path: r.get(11)?,
                 file_mtime: r.get(12)?,
                 unavailable: r.get::<_, i64>(13)? != 0,
+                album: r.get(14)?,
             })
         })?;
         let mut map: HashMap<(String, String, i64), Vec<Existing>> = HashMap::new();
@@ -831,7 +835,7 @@ pub fn existing_all_for(
     };
     let sql = format!(
         "SELECT local_id, name, artist, format, sample_rate, bit_depth, bitrate, channels,
-                duration_ms, quality_tier, file_size, file_path, file_mtime, unavailable
+                duration_ms, quality_tier, file_size, file_path, file_mtime, unavailable, album
          FROM download_records
          WHERE status='downloaded' AND file_path IS NOT NULL
            AND lower(COALESCE(artist,''))=lower(?1)
@@ -856,6 +860,7 @@ pub fn existing_all_for(
             file_path: r.get(11)?,
             file_mtime: r.get(12)?,
             unavailable: r.get::<_, i64>(13)? != 0,
+            album: r.get(14)?,
         })
     };
     let rows: Vec<Existing> = if dur_bucket < 0 {
@@ -924,6 +929,8 @@ pub enum Disposition {
     Imported,
     Updated,
     Skipped,
+    /// v1.4.1：命中曲库级黑名单，永不入库（计入 skipped，同时单独计数供前端提示）。
+    Blacklisted,
     /// 同源质量等价的自身重复：已确定性选优，其余静默跳过（不建待决策组）。
     IntraSourceSkipped,
     /// 新文件质量明确更好：已自动替换库内旧版本（旧文件进回收站）。
@@ -942,6 +949,7 @@ pub struct BatchOutcome {
     pub imported: u32,
     pub updated: u32,
     pub skipped: u32,
+    pub blacklist_skipped: u32,
     pub intra_source_skipped: u32,
     pub upgraded: u32,
     pub lower_quality_ignored: u32,
@@ -1038,13 +1046,31 @@ fn finalize_with_hook_inner(
     };
     let mut settled = vec![false; n];
     let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, c) in candidates.iter().enumerate() {
-        // v0.14.0：按统一身份（artist+title+时长桶）分桶，跨曲源同歌同身份。
-        buckets.entry(c.identity()).or_default().push(i);
-    }
     let mut store = read_store(cfg);
     let mut dirty = false;
     let mut log_buf: Vec<LogEntry> = Vec::new();
+    // v1.4.0：黑名单按「歌名+歌手+专辑」在分桶前拦截，永不入库、不建重复组、不触发自动替换。
+    // 逐首结算 on_begin/on_settled，保证 hook 契约「每个候选恰好一次」。
+    let mut blacklisted = vec![false; n];
+    for (i, c) in candidates.iter().enumerate() {
+        if blacklist::contains(cfg, &c.name, Some(&c.artist), c.album.as_deref()) {
+            blacklisted[i] = true;
+            if let Some(h) = hook { h.on_begin(i, c); }
+            out.skipped += 1;
+            out.blacklist_skipped += 1;
+            out.dispositions[i] = Disposition::Blacklisted;
+            log_for_candidate(&mut log_buf, "blacklist", c, "ok", Some("黑名单拦截，不入库"));
+            if let Some(h) = hook { h.on_settled(i, c, &out.dispositions[i]); }
+            settled[i] = true;
+        }
+    }
+    for (i, c) in candidates.iter().enumerate() {
+        if blacklisted[i] {
+            continue;
+        }
+        // v0.14.0：按统一身份（artist+title+时长桶）分桶，跨曲源同歌同身份。
+        buckets.entry(c.identity()).or_default().push(i);
+    }
 
     for (_key, idxs) in buckets {
         if hook.is_some_and(|h| h.is_cancelled()) {
@@ -1520,6 +1546,35 @@ pub fn apply_decisions(
             continue;
         };
         let group = store.groups[pos].clone();
+        if group_blacklisted(cfg, &group) {
+            for c in &group.candidates {
+                if c.stage_on_hold() {
+                    let _ = discard_candidate(cfg, c);
+                }
+            }
+            store.groups.remove(pos);
+            out.applied += 1;
+            append_log(cfg, LogEntry {
+                ts: now_ms(),
+                origin: group.origin.as_str().to_string(),
+                action: "blacklist".to_string(),
+                result: "ok".to_string(),
+                group_id: Some(group.id.clone()),
+                group_key: Some(group.key.clone()),
+                source: None,
+                target: None,
+                artist: Some(group.artist.clone()),
+                title: Some(group.title.clone()),
+                format: Some(group.format.clone()),
+                size: None,
+                note: Some("黑名单拦截，挂起组已跳过".to_string()),
+                choice: None,
+                existing_size: None,
+                existing_mtime: None,
+                candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
+            });
+            continue;
+        }
         match apply_one(cfg, conn, &group, &input.choice) {
             Ok(()) => {
                 store.groups.remove(pos);
@@ -1584,6 +1639,37 @@ pub fn apply_decisions_with_progress(
         let group = store.groups[pos].clone();
         let label = format!("{} - {}", group.artist, group.title);
         tracker.begin_file(&label);
+        if group_blacklisted(cfg, &group) {
+            for c in &group.candidates {
+                if c.stage_on_hold() {
+                    let _ = discard_candidate(cfg, c);
+                }
+            }
+            store.groups.remove(pos);
+            out.applied += 1;
+            append_log(cfg, LogEntry {
+                ts: now_ms(),
+                origin: group.origin.as_str().to_string(),
+                action: "blacklist".to_string(),
+                result: "ok".to_string(),
+                group_id: Some(group.id.clone()),
+                group_key: Some(group.key.clone()),
+                source: None,
+                target: None,
+                artist: Some(group.artist.clone()),
+                title: Some(group.title.clone()),
+                format: Some(group.format.clone()),
+                size: None,
+                note: Some("黑名单拦截，挂起组已跳过".to_string()),
+                choice: None,
+                existing_size: None,
+                existing_mtime: None,
+                candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
+            });
+            tracker.advance();
+            tracker.end_file(EntryStatus::Skipped);
+            continue;
+        }
         let res = apply_one_files(cfg, &group, &input.choice).and_then(|maybe| {
             if let Some((target, chosen)) = maybe {
                 if epoch.load(Ordering::Acquire) != expected_epoch {
@@ -1633,6 +1719,18 @@ pub fn apply_decisions_with_progress(
     }
     write_store(cfg, &store)?;
     Ok(out)
+}
+
+/// v1.4.0：挂起组内任一候选或库内版本命中黑名单，则整组不得入库。
+fn group_blacklisted(cfg: &Config, group: &DuplicateGroup) -> bool {
+    if let Some(e) = &group.existing {
+        if blacklist::contains(cfg, &e.name, e.artist.as_deref(), e.album.as_deref()) {
+            return true;
+        }
+    }
+    group.candidates.iter().any(|c| {
+        blacklist::contains(cfg, &c.name, Some(&c.artist), c.album.as_deref())
+    })
 }
 
 fn apply_one(cfg: &Config, conn: &Connection, group: &DuplicateGroup, choice: &str) -> Result<()> {
@@ -1686,20 +1784,22 @@ fn apply_one_files(
     if target.exists() && target != src {
         // v0.25.0：登记为「自动替换」条目（只可彻底删除）。旧版本元数据取库内 existing。
         let old_meta = group.existing.as_ref();
-        let old_name = old_meta.map(|e| e.name.clone()).unwrap_or_default();
-        let old_artist = old_meta.and_then(|e| e.artist.clone());
-        let old_dur = old_meta.and_then(|e| e.duration_ms);
         if let Some(dest) = move_to_trash(cfg, &target)? {
             let old_stored = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
-            let _ = crate::trash::register_auto(
-                cfg,
-                &target,
-                old_stored,
-                old_name,
-                old_artist,
-                old_dur,
-                db::UNSPECIFIED_SOURCE.to_string(),
-            );
+            let _ = crate::trash::register_auto(cfg, &target, old_stored, crate::trash::AutoMeta {
+                name: old_meta.map(|e| e.name.clone()).unwrap_or_default(),
+                artist: old_meta.and_then(|e| e.artist.clone()),
+                album: old_meta.and_then(|e| e.album.clone()),
+                duration_ms: old_meta.and_then(|e| e.duration_ms),
+                format: old_meta.and_then(|e| e.format.clone()),
+                sample_rate: old_meta.and_then(|e| e.sample_rate),
+                bit_depth: old_meta.and_then(|e| e.bit_depth),
+                bitrate: old_meta.and_then(|e| e.bitrate),
+                channels: old_meta.and_then(|e| e.channels),
+                quality_tier: old_meta.and_then(|e| e.quality_tier.clone()),
+                file_size: old_meta.map(|e| e.file_size).unwrap_or(0),
+                source_kind: db::UNSPECIFIED_SOURCE.to_string(),
+            });
         }
         let old_lrc = target.with_extension("lrc");
         if old_lrc.is_file() {
@@ -1915,7 +2015,7 @@ mod tests {
         fn e(bitrate: Option<i64>, tier: &str, format: &str) -> Existing {
             Existing {
                 local_id: 1, file_path: "lib".into(), name: "T".into(),
-                artist: Some("A".into()), format: Some(format.into()), sample_rate: None,
+                artist: Some("A".into()), album: None, format: Some(format.into()), sample_rate: None,
                 bit_depth: None, bitrate, channels: None, duration_ms: None,
                 quality_tier: Some(tier.into()), file_size: 100, file_mtime: None,
                 unavailable: false,
@@ -2011,6 +2111,7 @@ mod tests {
                 file_path: "D:/lib/A/T.flac".into(),
                 name: "T".into(),
                 artist: Some("A".into()),
+                album: None,
                 format: Some("flac".into()),
                 sample_rate: None,
                 bit_depth: None,
@@ -2245,6 +2346,32 @@ mod tests {
         assert_eq!(out.dispositions[0], Disposition::Skipped);
         let kind: String = conn.query_row("SELECT source_kind FROM download_records WHERE file_path=?1", params![path], |r| r.get(0)).unwrap();
         assert_eq!(kind, "src-a", "source_kind 必须不变");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finalize_blacklist_blocks_import_and_pending_group() {
+        use crate::db;
+        let dir = std::env::temp_dir().join(format!("kqk-blk-finalize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".mt")).unwrap();
+        let cfg = crate::config::build_library_config(&dir, "artist_album", "");
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+        crate::blacklist::add(&cfg, "Banned", Some("A"), None).unwrap();
+        let c = hook_candidate("Banned", "/src/banned.flac");
+        let hook = RecordingHook::new(None);
+        let out = finalize_with_hook(&cfg, &conn, std::slice::from_ref(&c), Some(&hook)).unwrap();
+        assert_eq!(out.imported, 0);
+        assert_eq!(out.held, 0, "黑名单不得生成挂起重复组");
+        assert_eq!(out.skipped, 1);
+        assert_eq!(out.dispositions[0], Disposition::Blacklisted);
+        assert_eq!(out.blacklist_skipped, 1);
+        assert_eq!(*hook.begun.borrow(), vec![0]);
+        assert_eq!(*hook.settled.borrow(), vec![0]);
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM download_records", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0, "黑名单曲目永不入库");
+        assert_eq!(pending_count(&cfg), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

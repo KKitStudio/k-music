@@ -334,9 +334,15 @@ html.skin-modern .layout { padding: 0; gap: 0; }
 html.skin-modern .playlists-pane { gap: 0; }
 html.skin-modern .list-pane,
 html.skin-modern .pl-sidebar,
-html.skin-modern .pl-main,
+html.skin-modern .pl-main {
+  /* v1.3.27：框架层恢复 0 圆角，消除贴边四角露出的浅色底边；
+     v1.3.17 误把已弹窗化的 .trash-pane 与本组共用 16px，导致主内容区四角漏白。 */
+  border-radius: 0; box-shadow: none;
+  background: var(--panel-bg);
+  border: 0.5px solid var(--divider);
+}
+/* 回收站已改为弹窗，圆角与重复处理弹窗同源（16px），与框架层分开声明。 */
 html.skin-modern .trash-pane {
-  /* v1.3.17：回收站改为弹窗，圆角与重复处理弹窗同源 */
   border-radius: var(--radius-lg); box-shadow: none;
   background: var(--panel-bg);
   border: 0.5px solid var(--divider);
@@ -365,9 +371,9 @@ html.skin-modern .player {
   background: var(--panel-bg); border-top: 0.5px solid var(--divider);
 }
 /* v0.21.7：旧网格 316px / 1fr / auto 因右工具组仅约 232px，把中间播放键组推右约 42px。
-   >1000px 改左右等宽，中间由控件自身宽度决定 → 播放键组落在播放栏正中；
-   ≤1000px 保留 base 的 240px 左列断点，避免右工具组在窄窗溢出。 */
-@media (min-width: 1001px) {
+   ≥1000px 改左右等宽，中间由控件自身宽度决定 → 播放键组落在播放栏正中；
+   <1000px 保留 base 的 240px 左列断点，避免右工具组在窄窗溢出。 */
+@media (min-width: 1000px) {
   html.skin-modern .player { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
   html.skin-modern .player-info { width: min(100%, 316px); justify-self: start; }
   html.skin-modern .player-extras { justify-self: end; }
@@ -384,7 +390,7 @@ html.skin-modern .lyrics-drawer { bottom: calc(var(--player-h) + 16px); }
 html.skin-modern #albums-pane.album-wall { position: relative; }
 html.skin-modern #albums-pane.album-wall .pl-sidebar {
   position: absolute; inset: 0; width: 100% !important;
-  padding: 0; border-radius: var(--radius-lg); overflow: hidden;
+  padding: 0; border-radius: 0; overflow: hidden;
 }
 html.skin-modern #albums-pane.album-wall .pl-list.grid-view {
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -397,7 +403,7 @@ html.skin-modern #albums-pane.album-wall .pl-main {
   /* v0.21.2 bug 修复：80% 透明度下点专辑弹出的曲目页不能透出下方九宫格。
      只覆盖 background-color（不用简写），保留科幻 / 液态主题的 background-image。 */
   background-color: var(--surface);
-  border-radius: var(--radius-lg); box-shadow: none;
+  border-radius: 0; box-shadow: none;
   opacity: 0; pointer-events: none; transform: translateY(10px);
   transition: opacity 250ms ease-out, transform 250ms ease-out;
 }
@@ -1093,7 +1099,7 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-head-r
 html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch;justify-content:flex-start;align-self:center}
 
 /* 宽屏：所有操作按钮共用一条右栏，消除“更改曲库 / 应用并重排”错位 */
-@media (min-width:1001px){
+@media (min-width:1000px){
   html.skin-modern #settings-modal .src-block,
   html.skin-modern #settings-modal .plugin-block{grid-template-columns:minmax(0,1fr) var(--action-col);column-gap:14px}
   /* v0.22.6：总览块右栏统计+按钮需宽于通用 116px，改按内容宽度自适应 */
@@ -1104,6 +1110,13 @@ html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-r
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row{grid-column:1/-1;grid-template-columns:var(--label-col) minmax(0,1fr) var(--action-col);column-gap:14px;align-items:center}
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-info-row .lib-info-actions{grid-column:2 / 4;justify-self:stretch}
   html.skin-modern #settings-modal .lib-warn-hint{width:100%}
+}
+/* v1.4.4：最近曲库 2×2 网格行例外——顶部对齐，与 base.css 同口径，宽窄屏均不被 .lib-info-row 居中覆盖 */
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-history-row{align-items:start}
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-history-row .lib-info-actions{align-self:start}
+/* v1.4.4：窄屏 base.css 给 .lib-info-actions 补的 8px 顶距不适用于 2×2 最近曲库网格，归零保持标签与首行 chip 中线齐平 */
+@media (max-width: 999.99px) {
+  html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-history-row .lib-info-actions{margin-top:0}
 }
 
 /* 单选选中态：浅底 + 0.5px 主色描边，去掉贴着圆点的竖线 */
@@ -1117,10 +1130,10 @@ html.skin-modern #settings-modal .plugin-block-head{grid-column:1/-1;display:gri
   padding-bottom:10px;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);margin-bottom:12px}
 html.skin-modern #settings-modal .plugin-block-head h4{margin:0}
 html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content:flex-end}
-@media (min-width:1001px){
+@media (min-width:1000px){
   html.skin-modern #settings-modal .plugin-block-main{grid-column:1/-1;grid-row:2}
 }
-@media (max-width:1000px){
+@media (max-width:999.99px){
   html.skin-modern #settings-modal .src-block,
   html.skin-modern #settings-modal .plugin-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="library"] .lib-block,
@@ -1145,10 +1158,10 @@ html.skin-modern #settings-modal .plugin-meta{grid-column:1/-1;grid-row:3;font-s
    v1.0.6 统一列模型（settings unified column model）
    modern 皮肤与本文件其它子页同口径：标签列 | 控件列，右栏起点 = --set-ctrl-start。
    插件标题全局操作、单项三态 seg、曲源总览/详情/待处理重复入口动作区全部落在控件列；
-   窄屏（≤1000px）仍走上方单栏回退，不受本节影响。
+   窄屏（<1000px）仍走上方单栏回退，不受本节影响。
    ============================================================ */
 /* v1.0.7 左右分栏恢复：主内容在左栏、动作/seg 在右栏，右栏起点仍为公共控件列。 */
-@media (min-width:1001px){
+@media (min-width:1000px){
   html.skin-modern #settings-modal .appearance-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="playback"] .appearance-block,
   html.skin-modern #settings-modal .settings-pane[data-pane="about"] .appearance-block,
@@ -1222,3 +1235,18 @@ html.mini-player .win-controls {
 html.mini-player .win-btn { width: 22px; height: 22px; font-size: 12px; }
 html.mini-player .player { height: 100vh; gap: 6px; padding: 0 84px 0 8px; }
 /* 22px 口径已在 base 精简态统一；modern 不再额外放大收藏键。 */
+
+/* ============================================================
+   v1.4.6：小屏 / 高 DPI 被系统强制压缩时的极限紧凑兜底
+   ------------------------------------------------------------
+   由 core.js 的 matchMedia 在 <html> 上挂 compact-bare / compact-ultra，
+   CSS 与 JS 共用同一组阈值，避免两处漂移：
+   - compact-bare  (<860px，对齐既有 860px 断点；900×600 无头预览 870px 不触发)：歌曲表只留序号/收藏 + 歌名；播放栏隐藏左侧封面/曲名/歌词列。
+   - compact-ultra (<640px)：再隐藏音量条，仅保留静音图标（仍可切静音）。
+   不改动 state.visible 与 [ui] 列宽配置，窗口恢复足够宽后原样回来。
+   ============================================================ */
+html.skin-modern.compact-bare .player { grid-template-columns: minmax(0, 1fr) auto; }
+html.compact-bare .player-info { display: none; }
+html.compact-bare #track-table thead th[data-col-key]:not([data-col-key="name"]),
+html.compact-bare #track-table tbody td[data-compact-hide="1"] { display: none; }
+html.compact-ultra #volume { display: none; }

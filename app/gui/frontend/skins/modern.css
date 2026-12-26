@@ -316,6 +316,9 @@ html.skin-modern .topbar-search #search {
   border: 0.5px solid var(--rail-line);
 }
 html.skin-modern .topbar-search #search::placeholder { color: var(--rail-muted); }
+/* v1.5.14：清除 × 颜色随皮肤变量走，与左侧放大镜 .topbar-search::before 同口径。 */
+html.skin-modern .search-clear { color: var(--rail-muted); right: 4px; }
+html.skin-modern .search-clear:hover { color: var(--text); background: var(--primary-soft); }
 /* v0.12.4：与 classic 一致，聚焦只改边框 / 底色，位置与尺寸一字不动。 */
 html.skin-modern .topbar-search #search:focus {
   outline: none;
@@ -846,7 +849,6 @@ html.skin-modern #settings-modal .settings-modal{
   width:min(720px,calc(100vw - 32px));height:min(86vh,720px);
   border-radius:16px;border:0.5px solid color-mix(in srgb,var(--divider) 92%,transparent);
   box-shadow:0 24px 60px -30px rgba(4,10,24,.4),0 8px 22px -18px rgba(4,10,24,.22);overflow:hidden}
-html.skin-modern #settings-modal #settings-close{height:var(--btn-h-sm);padding:0 10px;font-size:12px}
 
 /* 左导航图标轨道 */
 html.skin-modern #settings-modal .settings-nav{width:88px;padding:14px 10px;gap:6px;
@@ -879,7 +881,9 @@ html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block,
 html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block:last-child{padding:0;margin:0;background:transparent;border:none}
 /* v1.2.15：曲源 / 曲库分区与全子页同口径——细线 + 12px 上内边距，不再叠 20px 空档。 */
 html.skin-modern #settings-modal .src-pane .settings-section.src-pane-block + .settings-section.src-pane-block,
-html.skin-modern #settings-modal .settings-pane[data-pane="library"] .settings-section.lib-block + .settings-section.lib-block{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:12px}
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .settings-section.lib-block + .settings-section.lib-block{border-top:none;padding-top:12px}
+/* v1.5.11：曲库子页区块间 0.5px 分隔线在低 DPI 下易呈黑虚线，去线保留 12px 间距（举一反三：同时覆盖曲库信息/文件结构/歌曲筛选相邻块） */
+html.skin-modern #settings-modal .settings-pane[data-pane="library"] .settings-section + .settings-section{border-top:none;padding-top:12px}
 
 /* 行式控件。v0.21.31：默认单行模板（label|ctrl），无 hint 空轨道——修复 v0.21.30 删小字后
    grid 第二行 "label hint" 空轨道 + row-gap 留出的大空行；有 subhint 的 block 用 :has 展开双行。
@@ -953,7 +957,7 @@ html.skin-modern #settings-modal .col-width-list{border:none;border-radius:0;mar
    DOM 顺序不变（行优先），拖拽/键盘均按二维位置判定（core.js）。 */
 html.skin-modern #settings-modal .col-config-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px;row-gap:0}
 html.skin-modern #settings-modal .col-config-list li,
-html.skin-modern #settings-modal .col-width-list li{padding:10px 0;gap:10px;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent)}
+html.skin-modern #settings-modal .col-width-list li{padding:10px 0;gap:10px;border-bottom:0.5px solid var(--divider)}
 /* 两列网格末行两条同去下边框（DOM 最后两项），单行列表仍只去最后一条。 */
 html.skin-modern #settings-modal .col-config-list li:nth-last-child(-n+2),
 html.skin-modern #settings-modal .col-width-list li:last-child{border-bottom:none}
@@ -984,24 +988,24 @@ html.skin-modern #settings-modal .settings-content::-webkit-scrollbar-thumb{back
 /* v1.2.15：曲源工作台与全子页分区口径一致——12px 单份间距，不再叠 16+16 / 20px 空档。 */
 html.skin-modern #settings-modal .src-pane .src-workbench{border:0;background:transparent;box-shadow:none;border-radius:0;padding:0;margin:0 0 12px}
 html.skin-modern #settings-modal .src-pane #src-info-block{border-top:0.5px solid color-mix(in srgb,var(--divider) 85%,transparent);padding-top:12px;margin-top:0}
-html.skin-modern #settings-modal .scheme-options label{border:0;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+html.skin-modern #settings-modal .scheme-options label{border:0;border-bottom:0.5px solid var(--divider);
   border-radius:0;background:transparent;box-shadow:none;padding:10px 0;font-size:13px}
 html.skin-modern #settings-modal .scheme-options label:has(input:checked),
 html.skin-modern #settings-modal .scheme-options label.is-checked{background:color-mix(in srgb,var(--primary) 8%,transparent);
   box-shadow:inset 2px 0 0 var(--primary);border-color:var(--divider)}
-html.skin-modern #settings-modal .plugin-item{border:0;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+html.skin-modern #settings-modal .plugin-item{border:0;border-bottom:0.5px solid var(--divider);
   border-radius:0;background:transparent;padding:10px 0}
 html.skin-modern #settings-modal .plugin-item:last-child{border-bottom:0}
-html.skin-modern #settings-modal .dup-group{border:0;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
+html.skin-modern #settings-modal .dup-group{border:0;border-bottom:0.5px solid var(--divider);
   border-radius:0;background:transparent;padding:14px 0}
 html.skin-modern #settings-modal .dup-group:last-child{border-bottom:0}
-html.skin-modern #settings-modal .eq-bands{border:0;border-top:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
-  border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);border-radius:0;background:transparent}
+html.skin-modern #settings-modal .eq-bands{border:0;border-top:0.5px solid var(--divider);
+  border-bottom:0.5px solid var(--divider);border-radius:0;background:transparent}
 /* v1.2.18：浮窗 EQ 滑块区与设置页同口径去框——透明底、0.5px 上下细线、无圆角；
    此前浮窗仍走 base.css .eq-bands 的 --surface-2 卡片，与皮肤内其余容器不一致（举一反三同口径）。
    base.css 的 0dB 虚线基准 ::before 不受影响，透明底上仍可见。 */
-html.skin-modern .eq-quick-body .eq-bands{border:0;border-top:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);
-  border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);border-radius:0;background:transparent}
+html.skin-modern .eq-quick-body .eq-bands{border:0;border-top:0.5px solid var(--divider);
+  border-bottom:0.5px solid var(--divider);border-radius:0;background:transparent}
 html.skin-modern #settings-modal .hint-detail{border:0;border-left:2px solid color-mix(in srgb,var(--primary) 55%,transparent);
   border-radius:0;background:transparent;padding-left:12px}
 html.skin-modern #settings-modal .about-row{border-bottom:0.5px solid var(--divider)}
@@ -1127,7 +1131,7 @@ html.skin-modern #settings-modal .scheme-options label.is-checked{background:col
 
 /* 插件页：标题行 + 单行插件条目 + 同一操作列，不再空乱 */
 html.skin-modern #settings-modal .plugin-block-head{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;
-  padding-bottom:10px;border-bottom:0.5px solid color-mix(in srgb,var(--divider) 65%,transparent);margin-bottom:12px}
+  padding-bottom:10px;border-bottom:0.5px solid var(--divider);margin-bottom:12px}
 html.skin-modern #settings-modal .plugin-block-head h4{margin:0}
 html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content:flex-end}
 @media (min-width:1000px){

@@ -977,10 +977,31 @@ async function pollProgressOnce() {
   syncProgressButtons();
 }
 
+/** v1.5.13：与后端 db::list_tracks 对齐的前端过滤口径，用于导入增量 new_imports。
+ *  state.tracks 是「全部」与「搜索结果」共用表：搜索页只认搜索词，
+ *  音质 / 仅看不可访问沿用 state.trackFilters（筛选条在搜索页也常显）。 */
+function matchesCurrentListFilters(t) {
+  const f = state.trackFilters || {};
+  if (f.quality === 'lossless' || f.quality === 'hires') {
+    if (t.quality_tier !== f.quality) return false;
+  } else if (f.quality === 'lossless_up') {
+    if (t.quality_tier !== 'lossless' && t.quality_tier !== 'hires') return false;
+  }
+  if (f.unavailable && !t.unavailable) return false;
+  const kw = String(state.activeTab === 'search' ? (state.searchQuery || '') : '').trim();
+  if (!kw) return true;
+  // SQLite LIKE %kw%：% / _ 为通配符，ASCII 不区分大小写。
+  const like = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
+  const re = new RegExp(like, 'i');
+  return [t.name, t.artist, t.album].some((v) => re.test(String(v == null ? '' : v)));
+}
+
 /** v0.17.2：导入期间把后端 new_imports 增量按 seq 攒入缓冲，每约 10 首追加进
  *  全部列表并渲染一次；收敛时 flush 剩余。v0.17.2 两处修复：① 去掉 state.activeTab==='library'
  *  门槛（曲源页 / 向导导入也照常累积，否则导入期间列表不刷新）；② 新增 force 参数，供
  *  finishProgressTask 在轮询停止后用最终快照强制刷出尾批（不足 10 首时原逻辑永远丢失）。
+ *  v1.5.13：追加前按当前视图生效的搜索词 / 筛选条件过滤，避免搜索页点更新时
+ *  不匹配的新导入歌曲混进搜索结果（或绕过音质 / 仅看不可访问筛选）。
  *  重组任务不处理。 */
 function consumeImportTracks(p, force) {
   if (progressState.kind !== 'reorg' && Array.isArray(p.new_imports)) {
@@ -1003,6 +1024,7 @@ function consumeImportTracks(p, force) {
         const baseSeparate = base && base !== state.tracks;
         const addedTracks = [];
         for (const t of progressState.pendingImports) {
+          if (!matchesCurrentListFilters(t)) continue;
           if (!state.tracks.some((x) => Number(x.local_id) === Number(t.local_id))) {
             state.tracks.push(t);
             addedTracks.push(t);
@@ -1015,7 +1037,7 @@ function consumeImportTracks(p, force) {
           state.sortBase.library = base.concat(addedTracks);
           applyTracksSort('library');
         }
-        renderTracks();
+        if (addedTracks.length) renderTracks();
       }
     }
   }
@@ -2066,12 +2088,20 @@ function enterSearch(q) {
   commitNav();
 }
 
+// v1.5.14：搜索框「清除 ×」显隐——有输入才显示，与搜索词/防抖状态无关。
+function syncSearchClear() {
+  const input = $('search');
+  const btn = $('search-clear');
+  if (input && btn) btn.hidden = !input.value;
+}
+
 // v1.1.0：退出搜索页——清词、切回来源 tab（由 switchTab 重载无词列表）。
 // v1.1.1：退出同样入历史，前进可回搜索结果。
 function exitSearch() {
   state.searchQuery = '';
   const searchEl = $('search');
   if (searchEl && searchEl.value) searchEl.value = '';
+  syncSearchClear();
   const back = state.searchTabReturnTab || 'library';
   if (state.activeTab === 'search') switchTab(back);
   syncSearchTab();
@@ -2243,12 +2273,14 @@ async function playAllFavorites() {
 // v0.23.18：双击「全部」Tab = 当前筛选列表整组全量播放。
 // v0.25.7：已在 library 且查询与列表状态一致时复用现有 state.tracks，不再 loadTracks + renderTracks；
 // 跨 Tab / 查询变化 / 仍在加载或失败仍取权威集合，避免用过期或半写入列表起播。
+// v1.5.13：查询词只属于搜索页，「全部」恒用空词，避免从搜索页双击「全部」把顶栏
+// 残留搜索词带进曲库表并污染 state.tracksQuery。
 async function playAllLibrary() {
   const seq = ++playReqSeq;
   // v1.0.11：与 playAllFavorites 同口径，await 前先停旧曲。
   cancelPendingPlay();
   locateScrollHoldSrc = audio.src; // v1.0.12：等待期禁止定位滚动，见 locateCurrentTrack
-  const q = $('search').value || '';
+  const q = '';
   const canReuse = state.activeTab === 'library'
     && state.tracksQuery === q
     && (state.trackListState === 'ready' || state.trackListState === 'empty');
@@ -7014,10 +7046,18 @@ function dupQualityTier(m) {
   if (br >= 128) return 'higher';
   return 'standard';
 }
-/** 音质择优：档位 > 位深 > 采样率 > 码率；完全相同返回 false（保留库内版本，少动文件）。 */
+// v1.5.6 同码率有损编码效率，与 duplicates.rs::codec_rank 同口径：Opus > OGG Vorbis > AAC > MP3。
+const DUP_CODEC_RANK = { opus: 4, ogg: 3, oga: 3, vorbis: 3, aac: 2, m4a: 2, mp3: 1 };
+function dupCodecRank(m) {
+  const fmt = String(m.format || '').trim().toLowerCase();
+  // m4a 有位深时已归无损档，不参与有损编码效率排序
+  if (fmt === 'm4a' && (Number(m.bit_depth) || 0) > 0) return 0;
+  return DUP_CODEC_RANK[fmt] || 0;
+}
+/** 音质择优：档位 > 位深 > 采样率 > 码率 > 编码效率；完全相同返回 false（保留库内版本，少动文件）。 */
 function dupBetterQuality(cur, best) {
   const pair = (m) => [DUP_TIER_RANK[dupQualityTier(m)] || 0,
-    Number(m.bit_depth) || 0, Number(m.sample_rate) || 0, Number(m.bitrate) || 0];
+    Number(m.bit_depth) || 0, Number(m.sample_rate) || 0, Number(m.bitrate) || 0, dupCodecRank(m)];
   const a = pair(cur), b = pair(best);
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return false;
@@ -7416,12 +7456,22 @@ $('enc-organize-go').addEventListener('click', async () => {
 // v1.1.0：输入即切搜索结果页；清空且当前在搜索页则回来源 tab（180ms 防抖不变）。
 $('search').addEventListener('input', (e) => {
   const q = e.target.value;
+  syncSearchClear();
   if (searchDebounce) clearTimeout(searchDebounce);
   searchDebounce = setTimeout(() => {
     searchDebounce = null;
     if (!q) { if (state.activeTab === 'search') exitSearch(); }
     else enterSearch(q);
   }, 180);
+});
+// v1.5.14：点「清除 ×」直接清空并复用原生 input 防抖链路（进入/退出搜索页口径不变）。
+$('search-clear').addEventListener('click', () => {
+  const input = $('search');
+  if (!input) return;
+  input.value = '';
+  syncSearchClear();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
 });
 // ============ v0.23.0：视图切换历史（前进 / 后退） ============
 // 历史栈只记录「用户主动导航」产生的落点，回放时不写栈（navReplaying 守卫）。
@@ -7515,6 +7565,7 @@ async function goNavTo(idx) {
         state.searchQuery = target.key || '';
         const searchEl = $('search');
         if (searchEl) searchEl.value = state.searchQuery;
+        syncSearchClear();
         // v1.1.2：回放搜索页前先解除 hidden，switchTab 读 offsetTop 才有效。
         syncSearchTab();
       }
@@ -7657,8 +7708,16 @@ function switchTab(tab, detail) {
   }
   // #32：从收藏切回曲库必须重绘表格，否则会停留在收藏集合（空收藏时表现为空白）。
   // 仅跨 Tab 时执行；同 Tab 单击「全部」绝不碰表格 DOM。
+  // v1.5.13：state.tracks 在搜索页装的是筛选结果，切回「全部」前先清掉这份缓存，
+  // 避免 renderTracks() 把搜索结果闪现在曲库视图。
   if (!sameTab && tab === 'library') {
-    if (prevTab === 'favorites' || prevTab === 'search') renderTracks();
+    if (prevTab === 'favorites' || prevTab === 'search') {
+      if (state.tracksQuery) {
+        state.tracks = [];
+        state.sortBase.library = [];
+      }
+      renderTracks();
+    }
     locateTasks.push(loadTracks(''));
   }
   // v1.1.0：搜索页复用曲库表格，加载搜索词对应的权威列表。
@@ -8807,6 +8866,8 @@ function openSettings() {
   renderLibraryHistory($('set-library-history'), true);
   // v1.2.16：与顶栏同口径回退目录名，避免旧库空名时只露出 placeholder。
   $('set-name-input').value = displayLibraryName();
+  // v1.5.8：曲库信息行的「曲库大小」小字随每次打开设置刷新（库级数据，口径为已入库歌曲文件总大小）。
+  refreshLibrarySize();
   const schemeSel = $('set-scheme-select');
   if (schemeSel) schemeSel.value = state.file_scheme;
   renderColConfig();
@@ -9259,6 +9320,18 @@ async function refreshSourcesPage() {
   if (nameTip) nameTip.dataset.tip = sourceLabels().tipRename;
   renderSourceOverviewStats();
   syncSrcBlockLayout();
+}
+
+/** v1.5.7 曲库信息·曲库大小：复用 /api/sources/groups 的 total_size（已入库歌曲文件总大小）。
+ *  与 /api/tracks 搜索态无关，切库 / 导入 / 删除后重新打开设置即为最新值。 */
+async function refreshLibrarySize() {
+  const el = $('set-library-size');
+  if (!el) return;
+  const { data } = await api('/api/sources/groups');
+  const groups = (data && data.ok && Array.isArray(data.groups)) ? data.groups : [];
+  const count = groups.reduce((n, g) => n + (Number(g.count) || 0), 0);
+  const bytes = Number(data && data.total_size) || 0;
+  el.textContent = count ? `${fmtSize(bytes).replace(' ', '')}（${count}首歌曲）` : '暂无已入库歌曲';
 }
 
 /** v0.16.11 曲源总览·歌曲数：取 /api/sources/groups 的 count 求和（含内置曲库扫描入库的曲目）。
@@ -11895,6 +11968,7 @@ async function applyDropResult(data, dropSeq) {
   if (dropSeq !== dropReq) return;
   if (searchDebounce) { clearTimeout(searchDebounce); searchDebounce = null; }
   const searchEl = $('search'); if (searchEl && searchEl.value) searchEl.value = '';
+  syncSearchClear();
   // v1.1.0：拖入完成清空搜索态——若在搜索页则回来源 tab（switchTab 已加载无词列表）。
   if (state.activeTab === 'search') exitSearch();
   // v0.24.2：并行刷新列表与曲源分组（原串行两次全库请求），分组仅在曲源页可见时刷。

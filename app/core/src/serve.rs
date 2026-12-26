@@ -4666,9 +4666,9 @@ async fn sources_check_handler(State(st): State<AppState>) -> Response {
 async fn sources_groups_handler(State(st): State<AppState>) -> Response {
     let sources: Vec<config::SourceEntry> = st.cfg.lock().unwrap().sources.clone();
     let conn = st.read_conn.clone();
-    let counts = blocking(move || {
+    let (counts, total_size) = blocking(move || {
         let c = conn.lock().unwrap();
-        db::source_counts(&c).unwrap_or_default()
+        (db::source_counts(&c).unwrap_or_default(), db::library_size(&c).unwrap_or(0))
     })
     .await;
     let known: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
@@ -4711,6 +4711,7 @@ async fn sources_groups_handler(State(st): State<AppState>) -> Response {
     axum::Json(serde_json::json!({
         "ok": true,
         "groups": groups,
+        "total_size": total_size,
         "unspecified_id": db::UNSPECIFIED_SOURCE
     }))
     .into_response()

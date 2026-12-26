@@ -130,32 +130,50 @@ impl Triple {
     }
 }
 
-/// v0.14.0 质量等价判定：同一身份下，格式相同且码率档位接近视为「同一质量版本」→ 自动跳过。
-/// 格式不同（如 mp3 vs flac）或码率档位差超过阈值 → 视为「不同质量版本」→ 挂起让用户选。
-/// 码率未知时退化为「格式相同即等价」（保守：不误判不同版本为等价）。
-pub fn quality_equivalent(
-    cand_format: &str,
-    cand_bitrate: Option<i64>,
-    cand_quality: &str,
-    exist_format: Option<&str>,
-    exist_bitrate: Option<i64>,
-    exist_quality: Option<&str>,
-) -> bool {
-    let ef = match exist_format {
-        Some(f) => f.to_ascii_lowercase(),
-        None => return false,
-    };
-    if ef != cand_format.to_ascii_lowercase() {
-        return false;
-    }
-    match (cand_bitrate, exist_bitrate) {
-        (Some(a), Some(b)) => {
-            // 相对差 ≤12% 视为同档（覆盖编码器标称抖动），否则不同质量版本。
-            let hi = a.max(b).max(1);
-            let lo = a.min(b);
-            (hi - lo) as f64 / hi as f64 <= 0.12
+/// v1.5.6 统一质量指标视图：供 quality_direction / quality_equivalent 共用同一真源。
+/// 格式不再作为「能否比较」的硬闸门，仅用于同码率档内的编码效率 tie-breaker。
+#[derive(Debug, Clone, Copy)]
+pub struct QualityMetrics<'a> {
+    pub format: &'a str,
+    pub sample_rate: Option<i64>,
+    pub bit_depth: Option<i64>,
+    pub bitrate: Option<i64>,
+    pub tier: &'a str,
+}
+
+impl<'a> From<&'a Candidate> for QualityMetrics<'a> {
+    fn from(c: &'a Candidate) -> Self {
+        Self {
+            format: &c.format,
+            sample_rate: c.sample_rate,
+            bit_depth: c.bit_depth,
+            bitrate: c.bitrate,
+            tier: &c.quality_tier,
         }
-        _ => cand_quality == exist_quality.unwrap_or(""),
+    }
+}
+
+impl<'a> From<&'a Existing> for QualityMetrics<'a> {
+    fn from(e: &'a Existing) -> Self {
+        Self {
+            format: e.format.as_deref().unwrap_or(""),
+            sample_rate: e.sample_rate,
+            bit_depth: e.bit_depth,
+            bitrate: e.bitrate,
+            tier: e.quality_tier.as_deref().unwrap_or(""),
+        }
+    }
+}
+
+/// v1.5.6 同码率有损编码效率：Opus > OGG Vorbis > AAC > MP3。
+/// m4a 无位深时按 AAC 处理；有位深/无损容器已由 quality_tier 归入无损档，不参与有损排序。
+fn codec_rank(format: &str) -> u8 {
+    match format.trim().to_ascii_lowercase().as_str() {
+        "opus" => 4,
+        "ogg" | "oga" | "vorbis" => 3,
+        "aac" | "m4a" => 2,
+        "mp3" => 1,
+        _ => 0,
     }
 }
 
@@ -170,6 +188,25 @@ fn quality_tier_rank(tier: &str) -> u8 {
     }
 }
 
+/// 老库 tier 缺失时用 audio_meta 的单一真源按物理指标回推档位；
+/// 格式/码率/位深全缺则保持 Unknown，交 Hold 不让自动逻辑盲猜。
+fn effective_tier_rank(m: QualityMetrics<'_>) -> u8 {
+    let r = quality_tier_rank(m.tier);
+    if r != 0 {
+        return r;
+    }
+    if m.format.trim().is_empty() && m.bit_depth.is_none() && m.bitrate.is_none() {
+        return 0;
+    }
+    let inferred = crate::audio_meta::quality_tier_from_parts(
+        m.format,
+        m.sample_rate.and_then(|v| u32::try_from(v).ok()),
+        m.bit_depth.and_then(|v| u8::try_from(v).ok()),
+        m.bitrate.and_then(|v| u32::try_from(v).ok()),
+    );
+    quality_tier_rank(&inferred)
+}
+
 /// v0.16.19：有方向的质量比较。保守判定：只有能明确分出好坏时才给方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualityDirection {
@@ -179,41 +216,90 @@ pub enum QualityDirection {
     Unknown,
 }
 
-/// 先比格式（不同则不可比），再比码率档（相对差 ≤12% 视为等价），
-/// 码率缺失时退化为 quality_tier 档位比较；都不可判定则 Unknown。
-pub fn quality_direction(c: &Candidate, e: &Existing) -> QualityDirection {
-    let ef = e.format.as_deref().unwrap_or("").to_ascii_lowercase();
-    if ef != c.format.to_ascii_lowercase() {
+/// v1.5.6 统一指标比较：
+/// 档位（hires > lossless > exhigh > higher > standard）→ 无损比位深/采样率 →
+/// 有损比码率（相对差 >12% 才算明确不同）→ 同码率容差内比编码效率（Opus > OGG > AAC > MP3）。
+/// `codec_tie_break=false` 供同源等价选优准入使用：忽略编码效率差异，交由选优键自动挑更优编码。
+fn quality_compare_inner(
+    a: QualityMetrics<'_>,
+    b: QualityMetrics<'_>,
+    codec_tie_break: bool,
+) -> QualityDirection {
+    let ar = effective_tier_rank(a);
+    let br = effective_tier_rank(b);
+    if ar == 0 || br == 0 {
         return QualityDirection::Unknown;
     }
-    if let (Some(a), Some(b)) = (c.bitrate, e.bitrate) {
-        if a <= 0 || b <= 0 {
-            return QualityDirection::Unknown;
+    if ar != br {
+        return if ar > br {
+            QualityDirection::Better
+        } else {
+            QualityDirection::Worse
+        };
+    }
+    // 无损档：PCM 位深 / 采样率决定音质，码率仅反映压缩率，不作升级依据。
+    if ar >= 4 {
+        let ab = a.bit_depth.unwrap_or(0);
+        let bb = b.bit_depth.unwrap_or(0);
+        if ab != bb {
+            return if ab > bb {
+                QualityDirection::Better
+            } else {
+                QualityDirection::Worse
+            };
         }
-        let hi = a.max(b);
-        let lo = a.min(b);
-        if (hi - lo) as f64 / hi as f64 <= 0.12 {
-            return QualityDirection::Equivalent;
+        let asr = a.sample_rate.unwrap_or(0);
+        let bsr = b.sample_rate.unwrap_or(0);
+        if asr != bsr {
+            return if asr > bsr {
+                QualityDirection::Better
+            } else {
+                QualityDirection::Worse
+            };
         }
-        return if a > b { QualityDirection::Better } else { QualityDirection::Worse };
+        return QualityDirection::Equivalent;
     }
-    let cr = quality_tier_rank(&c.quality_tier);
-    let er = quality_tier_rank(e.quality_tier.as_deref().unwrap_or(""));
-    if cr == 0 || er == 0 {
-        return QualityDirection::Unknown;
+    // 有损档：码率相对差 >12% 直接分高低；容差内才按编码效率决胜。
+    if let (Some(x), Some(y)) = (a.bitrate, b.bitrate) {
+        if x > 0 && y > 0 {
+            let hi = x.max(y);
+            let lo = x.min(y);
+            if (hi - lo) as f64 / hi as f64 > 0.12 {
+                return if x > y {
+                    QualityDirection::Better
+                } else {
+                    QualityDirection::Worse
+                };
+            }
+        }
     }
-    if cr > er {
-        QualityDirection::Better
-    } else if cr < er {
-        QualityDirection::Worse
-    } else {
-        QualityDirection::Equivalent
+    if codec_tie_break {
+        let ac = codec_rank(a.format);
+        let bc = codec_rank(b.format);
+        if ac != bc {
+            return if ac > bc {
+                QualityDirection::Better
+            } else {
+                QualityDirection::Worse
+            };
+        }
     }
+    QualityDirection::Equivalent
 }
 
-/// 源内自身重复：同批 + 同 `source_id` + 同身份 + 质量等价时才自动选优。
-/// 选优键 `quality_tier → bitrate → size`，最后以路径字典序兜底，保证确定性；
-/// 质量不同返回 None，保留原有 Hold 让用户对比决策。
+/// v1.5.6 质量等价：同一身份下指标等价（格式不同不构成不等价，但编码效率不同仍判不等价）。
+pub fn quality_equivalent(a: QualityMetrics<'_>, b: QualityMetrics<'_>) -> bool {
+    quality_compare_inner(a, b, true) == QualityDirection::Equivalent
+}
+
+/// v1.5.6 有方向的质量比较（跨格式可比，只在能明确分出好坏时给方向）。
+pub fn quality_direction(c: &Candidate, e: &Existing) -> QualityDirection {
+    quality_compare_inner(QualityMetrics::from(c), QualityMetrics::from(e), true)
+}
+
+/// 源内自身重复：同批 + 同 `source_id` + 同身份 + 质量参数等价（忽略编码效率）时自动选优。
+/// 选优键 `tier → bit_depth → sample_rate → bitrate → codec_rank → size`，最后以路径字典序兜底，
+/// 保证同码率 aac/mp3 自动选 aac 不弹窗；质量不同返回 None，保留 Hold 让用户对比决策。
 pub fn plan_intra_source_winner(candidates: &[Candidate], idxs: &[usize]) -> Option<usize> {
     if idxs.len() < 2 {
         return None;
@@ -229,32 +315,27 @@ pub fn plan_intra_source_winner(candidates: &[Candidate], idxs: &[usize]) -> Opt
     {
         return None;
     }
+    let first_m = QualityMetrics::from(first);
     if !idxs.iter().all(|&i| {
-        let c = &candidates[i];
-        quality_equivalent(
-            &first.format,
-            first.bitrate,
-            &first.quality_tier,
-            Some(c.format.as_str()),
-            c.bitrate,
-            Some(c.quality_tier.as_str()),
-        )
+        quality_compare_inner(first_m, QualityMetrics::from(&candidates[i]), false)
+            == QualityDirection::Equivalent
     }) {
         return None;
     }
+    let key = |c: &Candidate| {
+        (
+            effective_tier_rank(QualityMetrics::from(c)),
+            c.bit_depth.unwrap_or(0),
+            c.sample_rate.unwrap_or(0),
+            c.bitrate.unwrap_or(0),
+            codec_rank(&c.format),
+            c.size,
+        )
+    };
     idxs.iter()
         .min_by(|&&a, &&b| {
-            let ka = (
-                quality_tier_rank(&candidates[a].quality_tier),
-                candidates[a].bitrate.unwrap_or(0),
-                candidates[a].size,
-            );
-            let kb = (
-                quality_tier_rank(&candidates[b].quality_tier),
-                candidates[b].bitrate.unwrap_or(0),
-                candidates[b].size,
-            );
-            kb.cmp(&ka)
+            key(&candidates[b])
+                .cmp(&key(&candidates[a]))
                 .then_with(|| candidates[a].source.cmp(&candidates[b].source))
         })
         .copied()
@@ -599,6 +680,9 @@ pub struct LogEntry {
     /// decision 事件：应用决策后仍留在原位、下次更新会重新扫到的候选 (source, size)。
     #[serde(default)]
     pub decided_sources: Vec<(String, i64)>,
+    /// v1.5.7：决策口径版本；无字段（0）或低于当前配置版本的历史决策自动作废。
+    #[serde(default)]
+    pub decision_version: u32,
 }
 
 // v1.0.0：JSONL append/clear 串行化——清历史不得插在 append 的 open 与 write 之间。
@@ -680,6 +764,7 @@ fn log_for_candidate(
         existing_mtime: None,
         candidate_sizes: Vec::new(),
         decided_sources: Vec::new(),
+        decision_version: 0,
     });
 }
 
@@ -720,16 +805,21 @@ fn retained_candidate_sources(cfg: &Config, group: &DuplicateGroup) -> Vec<(Stri
 /// v1.3.23：从同步/导入日志的 decision 事件重建「已决策候选」短路记忆。
 /// 清除历史会清空 JSONL，因此这份记忆随之清空，等于给用户一个主动重来入口。
 fn decided_source_keys(cfg: &Config) -> HashSet<(String, i64)> {
+    let dv = cfg.import.decision_version;
     log_lines(cfg)
         .into_iter()
-        .filter(|e| e.action == "decision" && e.result == "ok")
+        .filter(|e| e.action == "decision" && e.result == "ok" && e.decision_version == dv)
         .flat_map(|e| e.decided_sources)
         .map(|(s, sz)| (s.to_lowercase(), sz))
         .collect()
 }
 
-/// 失效校验：库内那份 (size, mtime) 或任一候选大小变化 → 历史决策作废，重新挂起对比。
-fn decision_still_valid(entry: &LogEntry, group: &DuplicateGroup) -> bool {
+/// 失效校验：决策口径版本过旧/缺失、库内那份 (size, mtime) 或任一候选大小变化 →
+/// 历史决策作废，按当前口径重新判定。
+fn decision_still_valid(entry: &LogEntry, group: &DuplicateGroup, cfg: &Config) -> bool {
+    if entry.decision_version != cfg.import.decision_version {
+        return false;
+    }
     match (&group.existing, entry.existing_size) {
         (Some(ex), Some(sz)) => {
             if sz != ex.file_size || entry.existing_mtime != ex.file_mtime {
@@ -751,7 +841,7 @@ fn decision_hint(cfg: &Config, group: &DuplicateGroup) -> (Option<String>, Optio
     let Some(entry) = last_decision(cfg, &group.key) else {
         return (None, None);
     };
-    if !decision_still_valid(&entry, group) {
+    if !decision_still_valid(&entry, group, cfg) {
         return (None, None);
     }
     let Some(choice) = entry.choice.clone() else {
@@ -1243,17 +1333,10 @@ fn finalize_with_hook_inner(
             .metadata()
             .map(|m| m.len() as i64 == first.size)
             .unwrap_or(false);
-        // 统一质量判定：身份命中的前提下比较格式 + 码率档。
-        let quality_equiv = existing.as_ref().is_some_and(|e| {
-            quality_equivalent(
-                &first.format,
-                first.bitrate,
-                &first.quality_tier,
-                e.format.as_deref(),
-                e.bitrate,
-                e.quality_tier.as_deref(),
-            )
-        });
+        // v1.5.6 统一质量判定：身份命中前提下按物理指标比较，跨格式可比。
+        let quality_equiv = existing
+            .as_ref()
+            .is_some_and(|e| quality_equivalent(QualityMetrics::from(first), QualityMetrics::from(e)));
         let plan = plan_bucket(
             effective.len(),
             existing.is_some(),
@@ -1647,6 +1730,7 @@ pub fn apply_decisions(
                 existing_mtime: None,
                 candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
                 decided_sources: Vec::new(),
+                decision_version: 0,
             });
             continue;
         }
@@ -1675,6 +1759,7 @@ pub fn apply_decisions(
                         existing_mtime: group.existing.as_ref().and_then(|e| e.file_mtime),
                         candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
                         decided_sources: retained_candidate_sources(cfg, &group),
+                        decision_version: cfg.import.decision_version,
                     },
                 );
             }
@@ -1742,6 +1827,7 @@ pub fn apply_decisions_with_progress(
                 existing_mtime: None,
                 candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
                 decided_sources: Vec::new(),
+                decision_version: 0,
             });
             tracker.advance();
             tracker.end_file(EntryStatus::Skipped);
@@ -1782,6 +1868,7 @@ pub fn apply_decisions_with_progress(
                         existing_mtime: group.existing.as_ref().and_then(|e| e.file_mtime),
                         candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
                         decided_sources: retained_candidate_sources(cfg, &group),
+                        decision_version: cfg.import.decision_version,
                     },
                 );
                 tracker.advance();
@@ -2055,27 +2142,39 @@ mod tests {
     }
 
     #[test]
-    fn quality_equivalent_distinguishes_format_and_bitrate() {
-        // 同格式 + 码率相对差 ≤12% → 同一质量版本
+    fn quality_equivalent_distinguishes_tier_bitrate_and_codec() {
+        fn m<'a>(format: &'a str, tier: &'a str, bitrate: Option<i64>) -> QualityMetrics<'a> {
+            QualityMetrics { format, sample_rate: None, bit_depth: None, bitrate, tier }
+        }
+        // 同档 + 码率相对差 ≤12% → 同一质量版本
         assert!(quality_equivalent(
-            "flac", Some(1000), "lossless",
-            Some("FLAC"), Some(1050), Some("lossless"),
+            m("flac", "lossless", Some(1000)),
+            m("FLAC", "lossless", Some(1050)),
         ));
         // 同格式但码率档差明显 → 不同质量版本
         assert!(!quality_equivalent(
-            "mp3", Some(128), "lossy",
-            Some("mp3"), Some(320), Some("lossy"),
+            m("mp3", "exhigh", Some(128)),
+            m("mp3", "exhigh", Some(320)),
         ));
-        // 格式不同 → 不同质量版本
+        // 跨格式档位不同 → 不同质量版本
         assert!(!quality_equivalent(
-            "flac", Some(1000), "lossless",
-            Some("mp3"), Some(320), Some("lossy"),
+            m("flac", "lossless", Some(1000)),
+            m("mp3", "exhigh", Some(320)),
         ));
         // 码率未知时以 quality_tier 兜底
-        assert!(quality_equivalent("flac", None, "lossless", Some("flac"), None, Some("lossless")));
-        assert!(!quality_equivalent("flac", None, "lossless", Some("flac"), None, Some("lossy")));
-        // 库内无格式信息 → 不等价（保守，不误自动跳过）
-        assert!(!quality_equivalent("flac", Some(1000), "lossless", None, Some(1000), Some("lossless")));
+        assert!(quality_equivalent(m("flac", "lossless", None), m("flac", "lossless", None)));
+        assert!(quality_equivalent(m("flac", "lossless", None), m("flac", "", None)));
+        assert!(!quality_equivalent(m("flac", "lossless", None), m("", "", None)));
+        // 两侧指标全缺失 → 不等价（保守）
+        assert!(!quality_equivalent(m("", "", None), m("", "", None)));
+        // v1.5.6 同码率编码效率阶梯：Opus > OGG Vorbis > AAC > MP3
+        assert!(!quality_equivalent(m("opus", "higher", Some(128)), m("ogg", "higher", Some(128))));
+        assert!(!quality_equivalent(m("ogg", "higher", Some(128)), m("aac", "higher", Some(128))));
+        assert!(!quality_equivalent(m("aac", "higher", Some(128)), m("mp3", "higher", Some(128))));
+        assert!(!quality_equivalent(m("m4a", "exhigh", Some(320)), m("mp3", "exhigh", Some(320))));
+        assert!(quality_equivalent(m("aac", "exhigh", Some(320)), m("m4a", "exhigh", Some(320))));
+        // 码率差超过容差时编码效率不介入
+        assert!(!quality_equivalent(m("aac", "higher", Some(128)), m("mp3", "exhigh", Some(320))));
     }
 
     #[test]
@@ -2103,8 +2202,15 @@ mod tests {
         assert_eq!(quality_direction(&c(Some(128), "standard", "mp3"), &e(Some(320), "exhigh", "mp3")), QualityDirection::Worse);
         assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(330), "exhigh", "mp3")), QualityDirection::Equivalent);
         assert_eq!(quality_direction(&c(None, "lossless", "flac"), &e(None, "standard", "flac")), QualityDirection::Better);
-        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(1000), "lossless", "flac")), QualityDirection::Unknown);
-        assert_eq!(quality_direction(&c(None, "", "flac"), &e(None, "", "flac")), QualityDirection::Unknown);
+        // v1.5.6 跨格式按指标可比：flac 无损 > mp3 有损，不受容器后缀限制
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "mp3"), &e(Some(1000), "lossless", "flac")), QualityDirection::Worse);
+        assert_eq!(quality_direction(&c(Some(1000), "lossless", "flac"), &e(Some(320), "exhigh", "mp3")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(None, "", ""), &e(None, "", "")), QualityDirection::Unknown);
+        // v1.5.6 同码率编码效率方向与码率优先
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "opus"), &e(Some(320), "exhigh", "mp3")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(Some(128), "higher", "ogg"), &e(Some(128), "higher", "aac")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(Some(320), "exhigh", "aac"), &e(Some(320), "exhigh", "mp3")), QualityDirection::Better);
+        assert_eq!(quality_direction(&c(Some(128), "higher", "aac"), &e(Some(320), "exhigh", "mp3")), QualityDirection::Worse);
     }
 
     #[test]
@@ -2168,6 +2274,7 @@ mod tests {
             existing_mtime: Some(7),
             candidate_sizes: vec![100, 200],
             decided_sources: Vec::new(),
+            decision_version: cfg.import.decision_version,
         };
         append_log(&cfg, base.clone());
         let mut later = base.clone();
@@ -2225,14 +2332,21 @@ mod tests {
             suggested: None,
             last_choice: None,
         };
-        assert!(decision_still_valid(&last, &group));
+        assert!(decision_still_valid(&last, &group, &cfg));
         let hint = decision_hint(&cfg, &group);
         assert_eq!(hint.0.as_deref(), Some("cand-2"));
         assert!(hint.1.unwrap().contains("上次你选择了"));
 
         let mut changed = group.clone();
         changed.existing.as_mut().unwrap().file_size = 999;
-        assert!(!decision_still_valid(&last, &changed), "库内那份大小变化应作废");
+        assert!(!decision_still_valid(&last, &changed, &cfg), "库内那份大小变化应作废");
+        let mut old_ver = last.clone();
+        old_ver.decision_version = 0;
+        assert!(!decision_still_valid(&old_ver, &group, &cfg), "无决策版本号的历史决策应作废");
+        let mut stale_ver = last.clone();
+        stale_ver.decision_version = cfg.import.decision_version - 1;
+        assert!(!decision_still_valid(&stale_ver, &group, &cfg), "旧决策版本号应作废");
+        assert_eq!(decision_hint(&cfg, &group).0.as_deref(), Some("cand-2"));
         assert_eq!(decision_hint(&cfg, &changed).0, None);
 
         clear_history(&cfg).unwrap();
@@ -2287,10 +2401,30 @@ mod tests {
         b.quality_tier = "standard".into();
         assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), None);
 
-        a.bitrate = Some(320);
-        b.bitrate = Some(128);
-        b.quality_tier = "lossless".into();
+        a.bit_depth = Some(16);
+        a.sample_rate = Some(44100);
+        b.bit_depth = Some(24);
+        b.sample_rate = Some(96000);
         assert_eq!(plan_intra_source_winner(&[a, b], &[0, 1]), None);
+    }
+
+    #[test]
+    fn intra_source_winner_prefers_better_codec_at_same_bitrate() {
+        let mut a = hook_candidate("T", "a.mp3");
+        let mut b = hook_candidate("T", "b.aac");
+        a.source_id = Some("src-a".into());
+        b.source_id = Some("src-a".into());
+        a.format = "mp3".into();
+        b.format = "aac".into();
+        a.quality_tier = "exhigh".into();
+        b.quality_tier = "exhigh".into();
+        a.bitrate = Some(320);
+        b.bitrate = Some(320);
+        a.size = 200;
+        b.size = 100;
+        // 同码率下 aac 优于 mp3，且不受 size 干扰（codec_rank 在 size 之前）
+        assert_eq!(plan_intra_source_winner(&[a.clone(), b.clone()], &[0, 1]), Some(1));
+        assert_eq!(plan_intra_source_winner(&[b, a], &[0, 1]), Some(0));
     }
 
     struct RecordingHook {
@@ -2491,6 +2625,7 @@ mod tests {
             existing_size: Some(100), existing_mtime: Some(0),
             candidate_sizes: vec![100, 200],
             decided_sources: vec![("/src/2.flac".into(), 200)],
+            decision_version: cfg.import.decision_version,
         });
         // apply_decisions 成功后会把该组从挂起 store 移除，此处按真实落盘状态同步。
         let mut store = read_store(&cfg);
@@ -2554,9 +2689,25 @@ mod tests {
             source: None, target: None, artist: None, title: None, format: None,
             size: None, note: None, choice: Some("existing".into()),
             existing_size: None, existing_mtime: None, candidate_sizes: vec![77],
-            decided_sources: retained,
+            decided_sources: retained.clone(),
+            decision_version: cfg.import.decision_version,
         });
         assert!(decided_source_keys(&cfg).contains(&(kept.to_string_lossy().to_lowercase(), 77)));
+        // v1.5.7：无版本号或版本过旧的决策记忆一律作废，按新口径重判。
+        clear_history(&cfg).unwrap();
+        for ver in [0, cfg.import.decision_version - 1] {
+            append_log(&cfg, LogEntry {
+                ts: 1, origin: "manual".into(), action: "decision".into(), result: "ok".into(),
+                group_id: Some("g".into()), group_key: Some("k".into()),
+                source: None, target: None, artist: None, title: None, format: None,
+                size: None, note: None, choice: Some("existing".into()),
+                existing_size: None, existing_mtime: None, candidate_sizes: vec![77],
+                decided_sources: retained.clone(),
+                decision_version: ver,
+            });
+        }
+        assert!(decided_source_keys(&cfg).is_empty(),
+            "无版本号或旧决策版本不得进入短路记忆");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

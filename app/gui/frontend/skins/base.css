@@ -186,11 +186,25 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .topbar-search #search {
   display: block; width: 100%; height: 32px; box-sizing: border-box;
-  padding: 0 10px 0 32px; font-family: inherit; font-size: 12.5px;
+  padding: 0 28px 0 32px; font-family: inherit; font-size: 12.5px;
   border: 1px solid rgba(255, 255, 255, .38); border-radius: 8px;
   background: rgba(255, 255, 255, .14); color: #fff;
   transition: border-color .2s, box-shadow .2s, background-color .2s;
 }
+/* v1.5.14：搜索框「清除 ×」与弹窗「关闭 ×」语义不同，独立 DOM 按钮 + 内联 SVG。
+   隐藏 Chromium 原生细小的 cancel 伪元素，统一 24×24 命中区 / 15px 字形，颜色与放大镜同口径。 */
+.topbar-search #search::-webkit-search-cancel-button {
+  -webkit-appearance: none; appearance: none; display: none;
+}
+.search-clear {
+  position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: rgba(255, 255, 255, .85);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.search-clear[hidden] { display: none; }
+.search-clear svg { width: 15px; height: 15px; display: block; }
+.search-clear:hover { color: #fff; background: rgba(255, 255, 255, .14); }
 .topbar-search #search::placeholder { color: rgba(255, 255, 255, .78); }
 /* v0.12.4：用户反馈「点击后搜索框挪到界面中间顶部」，故取消聚焦浮层。
    只给边框 / 底色 / 轻微光晕反馈，绝不改 position / left / top / width / height；
@@ -230,6 +244,20 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 }
 .md-btn.icon-btn:hover { background: rgba(255, 255, 255, 0.30); filter: none; }
 .md-btn.icon-btn svg { width: 20px; height: 20px; }
+/* v1.5.8：设置页次级按钮回归 seg 未选中态口径——--chip-bg 轻底、无边框、无阴影，
+   文字保留 --text 与 hover 主色轻染，避免整体发灰；「全部更新」仍由 .primary 承担主次锚点。
+   排除 primary / danger / icon-btn，避免实心主按钮、危险按钮与顶栏图标按钮被误改。 */
+#settings-modal .md-btn:not(.primary):not(.danger):not(.icon-btn) {
+  background: var(--chip-bg);
+  border: none;
+  box-shadow: none;
+  color: var(--text);
+}
+#settings-modal .md-btn:not(.primary):not(.danger):not(.icon-btn):hover {
+  background: color-mix(in srgb, var(--primary) 9%, var(--chip-bg));
+  color: var(--primary);
+  filter: none;
+}
 
 /* v1.3.14：弱提示收敛为轻量圆角浮条（toast），主界面与弹窗内同一语言。
    tone=warn 暖黄（错误/警告）；tone=ok 淡主色（setHintOk 成功确认，不再误读成警告）。 */
@@ -1272,6 +1300,10 @@ html.is-resizing *::after { animation-play-state: paused !important; }
   padding: 20px 16px;             /* 小窗口下弹框不贴边 */
 }
 .modal-mask[hidden] { display: none; }
+/* v1.5.12：通用确认/输入对话框恒压在其它弹窗之上。此前所有 .modal-mask 同为 z-index:50、
+   靠 DOM 顺序叠放，#pl-dialog-modal 位于 #trash-modal / #duplicates-modal 之前，
+   导致回收站内删除确认被遮住；一处抬高覆盖所有在子弹窗内调用 showDialog 的路径。 */
+#pl-dialog-modal { z-index: 55; }
 .modal {
   /* v0.20.12：设置面板与主界面同步半透明（随 --bg-alpha 透出桌面） */
   background: var(--panel-bg); color: var(--text); border-radius: 16px; padding: 20px; width: 320px;
@@ -1664,6 +1696,7 @@ html.has-accent {
   --set-action-col: clamp(120px, 22%, 200px);  /* 通用右栏操作列（按钮 / 分段） */
   --set-form-col: clamp(280px, 46%, 340px);    /* 曲源详情表单右栏（宽） */
   --set-btn-w: 100px;                          /* 功能按钮宽（守 100×38 规范） */
+  --lib-ctrl-w: 180px;                         /* 曲库信息：名称输入框与方案下拉条同宽 */
   --set-col-gap: 14px;                         /* 两栏列间距 */
   --set-ctrl-start: calc(var(--set-label-col) + var(--set-col-gap)); /* 统一右栏/控件列起点 */
   --set-src-field-label-col: 56px; /* 曲源右栏表单标签列（与添加曲源弹窗同宽） */
@@ -1687,6 +1720,11 @@ html.has-accent {
 #settings-modal .settings-head h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
 #settings-modal .settings-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
 #settings-modal .settings-head .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 12px; }
+/* v1.5.12：设置右上角关闭改与重复处理/回收站同款 X 图标；28×28 命中区高于 .dup-preview-icon 的 22px */
+#settings-modal .settings-head #settings-close {
+  width: 28px; height: 28px; padding: 0; border-radius: 8px; color: var(--text-soft);
+}
+#settings-modal .settings-head #settings-close svg { width: 16px; height: 16px; }
 
 #settings-modal .settings-layout { display: flex; flex: 1; min-height: 0; }
 #settings-modal .settings-nav {
@@ -2089,6 +2127,9 @@ html.has-accent {
 .dup-preview-icon:not(:disabled) { color: var(--primary); }
 .dup-preview-icon:disabled { opacity: .4; cursor: default; }
 .dup-preview-icon svg { width: 14px; height: 14px; }
+/* v1.5.12：弹窗关闭 X 命中区统一 ≥24px（WCAG 2.1 AA 2.5.5） */
+#trash-close, #dup-close { width: 24px; height: 24px; border-radius: 6px; }
+#trash-close svg, #dup-close svg { width: 15px; height: 15px; }
 .dup-empty { font-size: 13px; color: var(--text-soft); padding: 24px 0; text-align: center; }
 .dup-actions { margin: 0; padding: 12px 24px; border-top: 1px solid var(--divider); justify-content: space-between; gap: 14px; }
 .dup-preview-bar { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 0; }
@@ -2400,7 +2441,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 }
 #settings-modal .src-pane #src-info-block .src-head-row h4 { margin: 0; }
 #settings-modal .src-pane #src-info-block .src-title-row { align-items: center; }
-#settings-modal .src-pane .sources-list .src-item .src-no { flex: none; width: 22px; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* v1.5.7：行号由 muted 提到 soft，避免未选中行整体发灰 */
+#settings-modal .src-pane .sources-list .src-item .src-no { flex: none; width: 22px; font-size: 11.5px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
 /* v0.14.6：空态提示紧凑纯文字（无背景、无边框、左对齐）；v0.14.8 起也用于块②未选中时的占位。 */
 #settings-modal .src-pane .sources-empty {
   padding: 0; border: 0; border-radius: 0;
@@ -2448,7 +2490,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .sources-list .src-item {
   gap: 8px; padding: 7px 10px; min-height: 30px;
   border: 0; border-radius: 0; background: transparent; color: var(--text);
-  border-bottom: 0.5px solid color-mix(in srgb, var(--divider) 60%, transparent);
+  border-bottom: 0.5px solid var(--divider);
   box-shadow: none; text-align: left; line-height: 1.35;
   transition: background .12s, color .12s;
 }
@@ -2457,8 +2499,9 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; width: 100%;
 }
 /* v0.22.7：去树形展开——曲源列表项不再显示 chevron ▸/▾，选中态仅靠底色 + 左侧主色竖条表达 */
+/* v1.5.7：分隔线去掉 60% 衰减、曲源名 500→600，与同页次级按钮同口径拉开层次 */
 #settings-modal .src-pane .sources-list .src-item strong {
-  flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: inherit;
+  flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: inherit;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #settings-modal .src-pane .sources-list .src-item .src-state { flex: none; margin: 0; }
@@ -2536,8 +2579,20 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .settings-pane[data-pane="library"] .lib-info-label {
   display: block; margin: 0; font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.4;
 }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker { margin: 0; }
-#settings-modal .settings-pane[data-pane="library"] .lib-info-main .directory-picker input { flex: none; width: 200px; height: 30px; font-size: 12px; }
+/* v1.5.8：名称输入框与方案下拉条共用 --lib-ctrl-w 严格等宽；曲库大小小字贴输入框下方、无独立标题 */
+#settings-modal .settings-pane[data-pane="library"] .lib-name-field {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0;
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-name-field .directory-picker { margin: 0; }
+#settings-modal .settings-pane[data-pane="library"] .lib-name-field .directory-picker input {
+  flex: none; width: var(--lib-ctrl-w); height: 38px; font-size: 13px;
+}
+#settings-modal .settings-pane[data-pane="library"] #set-scheme-select {
+  width: var(--lib-ctrl-w); box-sizing: border-box;
+}
+#settings-modal .settings-pane[data-pane="library"] .lib-size-hint {
+  font-size: 12px; color: var(--text-soft); font-variant-numeric: tabular-nums; line-height: 1.3;
+}
 #settings-modal .settings-pane[data-pane="library"] .lib-info-actions {
   display: flex; justify-content: flex-start; align-items: center; gap: 10px; min-width: 0;
 }
@@ -2564,7 +2619,10 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   flex: 1 1 auto; min-width: 0; max-width: none;
 }
 /* v0.21.35：h4 标题并入标签列的单行（曲库信息 / 曲库文件结构）——标题 14px/600 与其它子页 h4 同源。 */
-#settings-modal .settings-pane[data-pane="library"] .lib-head-row { align-items: center; }
+#settings-modal .settings-pane[data-pane="library"] .lib-head-row { align-items: start; }
+/* v1.5.10：标题与右栏首行（38px 输入框）文字中线光学对齐，沿用 .lib-history-row 的 padding-top 口径 */
+#settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-main { padding-top: 9px; }
+#settings-modal .settings-pane[data-pane="library"] .lib-head-row .lib-info-actions { align-items: flex-start; }
 #settings-modal .settings-pane[data-pane="library"] .lib-head-row h4 { margin: 0; font-size: 14px; font-weight: 600; }
 /* v0.19.7：最近曲库列表（弹窗与设置页共用）。选中态沿用浅底描边，不用实心 primary。 */
 .library-history { margin: 0 0 12px; }

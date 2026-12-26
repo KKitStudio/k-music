@@ -236,7 +236,15 @@ pub struct ImportConfig {
     /// 关闭后恢复每次全量枚举、内容改写即时发现。
     #[serde(default)]
     pub fast_scan: bool,
+    /// v1.5.7：决策口径版本。仅在判重/质量口径实质变化时手动递增；
+    /// 无该字段或版本过旧的历史决策自动作废，按新口径重新判定。
+    #[serde(default = "current_decision_version")]
+    pub decision_version: u32,
 }
+/// v1.5.7 决策口径版本（单一真源）：v1.5.6 起跨格式按物理指标比较并引入同码率编码效率阶梯，
+/// 因此升为 2，使旧口径下「已决策，自动跳过」的记忆一次性作废重判。
+pub const CURRENT_DECISION_VERSION: u32 = 2;
+pub fn current_decision_version() -> u32 { CURRENT_DECISION_VERSION }
 
 impl Default for ImportConfig {
     fn default() -> Self {
@@ -246,6 +254,7 @@ impl Default for ImportConfig {
             min_duration_sec: default_min_duration_sec(),
             auto_update_sources_on_start: false,
             fast_scan: true,
+            decision_version: current_decision_version(),
         }
     }
 }
@@ -1560,6 +1569,7 @@ pub fn default_app_settings() -> AppSettings {
             min_duration_sec: default_min_duration_sec(),
             auto_update_sources_on_start: false,
             fast_scan: true,
+            decision_version: current_decision_version(),
         },
         server: ServerConfig {
             host: "127.0.0.1".into(),
@@ -2134,12 +2144,13 @@ pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
     Ok(())
 }
 
-const IMPORT_FIELD_ORDER: [&str; 5] = [
+const IMPORT_FIELD_ORDER: [&str; 6] = [
     "default_mode",
     "min_size_kb",
     "min_duration_sec",
     "auto_update_sources_on_start",
     "fast_scan",
+    "decision_version",
 ];
 
 /// 就地更新配置文件中的 `[import]` 段（歌曲筛选设置）。
@@ -3948,6 +3959,7 @@ track_columns = ["name", "artist"]
         assert_eq!(d.min_size_kb, MIN_IMPORT_SIZE_KB_DEFAULT);
         assert_eq!(d.min_duration_sec, MIN_IMPORT_DURATION_SEC_DEFAULT);
         assert!(!d.auto_update_sources_on_start, "启动自动更新默认必须关闭");
+        assert_eq!(d.decision_version, CURRENT_DECISION_VERSION, "默认决策口径版本须与单一真源一致");
         assert!(d.passes_filter(500 * 1024, Some(30_000)));
         assert!(!d.passes_filter(500 * 1024 - 1, Some(30_000)));
         assert!(!d.passes_filter(500 * 1024, Some(29_999)));

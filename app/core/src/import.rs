@@ -1350,8 +1350,8 @@ mod import_ncm_tests {
         value["source_lrc"] = serde_json::json!("/MARKER_LRC");
         let marked = serde_json::to_string(&value).unwrap();
         conn.execute(
-            "UPDATE source_file_cache SET candidate=?1 WHERE source_id='src-cache'",
-            rusqlite::params![marked],
+            "UPDATE source_file_cache SET candidate=?1, schema_version=?2 WHERE source_id='src-cache'",
+            rusqlite::params![marked, db::SOURCE_CACHE_SCHEMA_VERSION],
         )
         .unwrap();
 

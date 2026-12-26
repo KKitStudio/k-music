@@ -134,6 +134,10 @@
          #search 只有一个 DOM 节点：classic 是顶栏 flex 项，modern 由 CSS fixed 落到 rail 中段。 -->
     <div class="topbar-search" id="topbar-search">
       <input id="search" type="search" placeholder="搜索曲名 / 艺人 / 专辑" aria-label="搜索曲名 / 艺人 / 专辑" />
+      <!-- v1.5.14：搜索框「清除」按钮（与关闭 × 不同语义）；24px 命中区 / 15px 内联 SVG。 -->
+      <button id="search-clear" class="search-clear" type="button" aria-label="清空搜索" data-tip="清空搜索" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+      </button>
     </div>
     <div class="nav-history" id="nav-history">
       <button id="nav-back" class="nav-history-btn" type="button" data-tip="后退（Alt+←，长按看历史）" aria-label="后退" disabled>
@@ -586,7 +590,7 @@
         <div class="settings-head-text">
           <h3>设置</h3>
         </div>
-        <button id="settings-close" class="md-btn" type="button" aria-label="关闭设置" data-tip="关闭">关闭</button>
+        <button id="settings-close" class="dup-preview-icon" type="button" data-tip="关闭设置（Esc）" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
       </div>
 
       <div class="settings-layout">
@@ -766,8 +770,11 @@
         <div class="lib-info-row lib-head-row">
           <div class="lib-info-main"><h4>曲库信息</h4></div>
           <div class="lib-info-actions">
-            <div class="directory-picker">
-              <input id="set-name-input" type="text" autocomplete="off" placeholder="曲库名称（失焦保存）" aria-label="曲库名称" />
+            <div class="lib-name-field">
+              <div class="directory-picker">
+                <input id="set-name-input" type="text" autocomplete="off" placeholder="曲库名称（失焦保存）" aria-label="曲库名称" />
+              </div>
+              <span id="set-library-size" class="lib-size-hint" data-tip="已入库歌曲文件总大小（不含曲库文件夹内其他文件与回收站）">—</span>
             </div>
             <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
           </div>
@@ -868,7 +875,7 @@
               </div>
               <div class="src-block-actions">
                 <!-- v0.22.13：按钮在统计数字前，右栏与列表块同宽 340px 保证按钮左缘对齐。 -->
-                <button id="ov-update-all" class="md-btn" type="button" data-i18n="sources.update_all">全部更新</button>
+                <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">全部更新</button>
                 <div class="src-overview-stats">
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
                   <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
@@ -1040,7 +1047,7 @@
 
   <!-- v0.22.13：添加曲源独立窗口（由设置→曲源列表右栏的「添加曲源」按钮打开）。
        DOM 必须放在 #settings-modal 之后——同为 .modal-mask z-index:50，后者盖前者，
-       这样添加窗口才能盖住设置窗口；又放在 #pl-dialog-modal 之前，通用对话框仍盖在最上。
+       这样添加窗口才能盖住设置窗口；通用对话框 #pl-dialog-modal 由 z-index:55 保证恒在全部弹窗之上。
        与设置页曲源列表详情表单用两套 id（add-src-* / src-*），互不干扰；风格沿用现有 modal。 -->
   <div class="modal-mask" id="sources-modal" hidden>
     <div class="modal source-add-modal">

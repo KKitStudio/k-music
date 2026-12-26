@@ -7,6 +7,10 @@ use anyhow::bail;
 use rusqlite::{Connection, OptionalExtension, params};
 /// 再导出连接类型，便于 CLI/GUI 在不直接依赖 rusqlite 的情况下引用。
 pub use rusqlite::Connection as SqliteConnection;
+/// v1.5.14：曲源候选缓存结构版本。v0.23.17 起 format/target 按 lofty 探测的
+/// 真实容器生成；旧版缓存（schema_version=0）存的是按文件后缀推导的 Candidate，
+/// 命中即跳过探测，导致「后缀 .mp3、内容 fLaC」一直被按 mp3 归位，必须失效重抽。
+pub const SOURCE_CACHE_SCHEMA_VERSION: i64 = 2;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -257,6 +261,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
             size INTEGER NOT NULL,
             mtime INTEGER NOT NULL,
             candidate TEXT NOT NULL,
+            schema_version INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (source_id, path)
         );
         "#,
@@ -363,6 +368,21 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ))?;
         }
     }
+    // v1.5.14：曲源候选缓存版本列。旧库无此列 → 默认 0 < SOURCE_CACHE_SCHEMA_VERSION，
+    // 读取侧自动忽略旧候选、下次导入按真实容器重抽，避免「旧缓存锁死错误扩展名」。
+    let has_cache_ver: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('source_file_cache') WHERE name='schema_version'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|c| c > 0)
+        .unwrap_or(false);
+    if !has_cache_ver {
+        conn.execute_batch(
+            "ALTER TABLE source_file_cache ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
     // v0.14.0：索引必须在补列迁移之后创建——旧库在建表批次时尚无这两列，
     // 提前建索引会报错并跳过整个迁移（由 legacy_schema_migrates_idempotently 守护）。
     conn.execute_batch(
@@ -381,6 +401,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
              ON download_records(unavailable, status);",
     )?;
     backfill_quality_tiers(conn)?;
+    fix_mislabeled_extensions(conn)?;
     Ok(())
 }
 
@@ -437,6 +458,124 @@ pub fn backfill_quality_tiers(conn: &Connection) -> Result<usize> {
         [],
     )?;
     tx.commit()?;
+    Ok(changed)
+}
+
+/// 轻量魔数嗅探：只读前 36 字节，筛出「真实容器可能与扩展名不符」的候选；
+/// 命中的文件再交由 `audio_meta::extract` 精准确认，避免全库逐首完整解析。
+fn sniff_ext_hint(path: &std::path::Path) -> Option<&'static str> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0u8; 36];
+    let n = file.read(&mut buf).ok()?;
+    let b = &buf[..n];
+    if b.starts_with(b"fLaC") {
+        Some("flac")
+    } else if b.starts_with(b"ID3") || (b.len() >= 2 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0) {
+        Some("mp3")
+    } else if b.starts_with(b"OggS") {
+        Some("ogg")
+    } else if b.starts_with(b"RIFF") && b.len() >= 12 && &b[8..12] == b"WAVE" {
+        Some("wav")
+    } else if b.len() >= 8 && &b[4..8] == b"ftyp" {
+        Some("m4a")
+    } else {
+        None
+    }
+}
+
+/// v1.5.14：一次性纠正「扩展名与真实音频容器不符」的存量曲目。
+/// 典型场景：外部工具把 FLAC 音频写成 `.mp3`（网易云源目录常见），旧版候选缓存
+/// 又按后缀归位并登记成 mp3，导致曲库出现「扩展名 .mp3、内容 fLaC」的歌曲。
+/// 只处理 `download_records` 中已登记、魔数与后缀（或登记格式）明确不符的文件：
+/// 精确 lofty 探测 → 重命名磁盘文件（stem 不变，同名 .lrc 不受影响）→ 同步
+/// file_path / format / quality_tier。标记写在 library_meta('ext_fix_v1')，每库只跑一次；
+/// 中途重命名失败不写标记，下次启动重试。
+pub fn fix_mislabeled_extensions(conn: &Connection) -> Result<usize> {
+    let done: Option<i64> = conn
+        .query_row(
+            "SELECT value FROM library_meta WHERE key='ext_fix_v1'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if done.is_some() {
+        return Ok(0);
+    }
+    let rows: Vec<(i64, String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT local_id, COALESCE(format,''), file_path
+             FROM download_records
+             WHERE status='downloaded' AND file_path IS NOT NULL",
+        )?;
+        let collected = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        collected
+    };
+    let mut changed = 0usize;
+    let mut failed = false;
+    for (id, stored_fmt, path_s) in rows {
+        let path = std::path::Path::new(&path_s);
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let Some(hint) = sniff_ext_hint(path) else {
+            continue;
+        };
+        if hint == ext && stored_fmt == hint {
+            continue;
+        }
+        let meta = match crate::audio_meta::extract(path) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("扩展名纠正：探测失败 {}：{e}", path.display());
+                continue;
+            }
+        };
+        let real = meta.format.to_ascii_lowercase();
+        if real.is_empty() || !crate::PLAYABLE_EXTS.contains(&real.as_str()) {
+            continue;
+        }
+        let new_path = path.with_extension(&real);
+        if new_path != path {
+            if new_path.exists() {
+                eprintln!(
+                    "扩展名纠正：目标已存在，跳过 {} -> {}",
+                    path.display(),
+                    new_path.display()
+                );
+                continue;
+            }
+            if let Err(e) = std::fs::rename(path, &new_path) {
+                eprintln!(
+                    "扩展名纠正：重命名失败 {} -> {}：{e}",
+                    path.display(),
+                    new_path.display()
+                );
+                failed = true;
+                continue;
+            }
+        }
+        let tier = quality_tier_from_parts(&real, meta.sample_rate, meta.bit_depth, meta.bitrate);
+        let new_s = new_path.to_string_lossy().to_string();
+        conn.execute(
+            "UPDATE download_records
+             SET file_path=?1, format=?2, quality_tier=?3
+             WHERE local_id=?4",
+            params![new_s, real, tier, id],
+        )?;
+        changed += 1;
+        eprintln!("扩展名纠正：{} -> {}（{} / {}）", path_s, new_s, real, tier);
+    }
+    if !failed {
+        conn.execute(
+            "INSERT OR REPLACE INTO library_meta(key, value) VALUES('ext_fix_v1', 1)",
+            [],
+        )?;
+    }
     Ok(changed)
 }
 
@@ -1207,11 +1346,13 @@ pub fn replace_dir_cache(conn: &Connection, rows: &HashMap<String, DirCacheRow>)
 }
 
 /// v0.19.1：读取单个曲源的文件候选缓存，按路径索引。
+/// v1.5.14：仅加载不低于 `SOURCE_CACHE_SCHEMA_VERSION` 的条目，旧口径缓存自动失效。
 pub fn load_source_cache(conn: &Connection, source_id: &str) -> Result<HashMap<String, SourceCacheRow>> {
     let mut stmt = conn.prepare(
-        "SELECT path, size, mtime, candidate FROM source_file_cache WHERE source_id=?1",
+        "SELECT path, size, mtime, candidate FROM source_file_cache
+         WHERE source_id=?1 AND schema_version>=?2",
     )?;
-    let rows = stmt.query_map(params![source_id], |r| {
+    let rows = stmt.query_map(params![source_id, SOURCE_CACHE_SCHEMA_VERSION], |r| {
         Ok(SourceCacheRow {
             path: r.get(0)?,
             size: r.get(1)?,
@@ -1237,9 +1378,16 @@ pub fn replace_source_cache(
     tx.execute("DELETE FROM source_file_cache WHERE source_id=?1", params![source_id])?;
     for row in rows {
         tx.execute(
-            "INSERT INTO source_file_cache(source_id,path,size,mtime,candidate)
-             VALUES(?1,?2,?3,?4,?5)",
-            params![source_id, row.path, row.size, row.mtime, row.candidate],
+            "INSERT INTO source_file_cache(source_id,path,size,mtime,candidate,schema_version)
+             VALUES(?1,?2,?3,?4,?5,?6)",
+            params![
+                source_id,
+                row.path,
+                row.size,
+                row.mtime,
+                row.candidate,
+                SOURCE_CACHE_SCHEMA_VERSION
+            ],
         )?;
     }
     tx.commit()?;
@@ -1659,6 +1807,18 @@ pub fn source_counts(conn: &Connection) -> Result<Vec<(String, u32)>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// 当前曲库已入库歌曲文件总大小（字节，与 source_counts 同口径）。
+/// 单条 SQL 聚合，不遍历磁盘；file_size 缺失按 0 计。
+pub fn library_size(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(SUM(COALESCE(file_size,0)),0)
+         FROM download_records
+         WHERE status='downloaded' AND file_path IS NOT NULL",
+        [],
+        |r| r.get::<_, i64>(0),
+    )?)
+}
+
 /// 取某曲源导入的曲目（按名称排序）。
 ///
 /// `source_id == UNSPECIFIED_SOURCE` 时取「未指定来源」：历史 `'local_scan'` +
@@ -1799,6 +1959,44 @@ mod playlist_tests {
         let got = load_source_cache(&c, "src-1").unwrap();
         assert_eq!(got.len(), 1, "整源重写应清掉已移除文件的旧条目");
         assert!(got.contains_key("/src/a.flac"));
+    }
+
+    #[test]
+    fn source_cache_invalidates_legacy_schema_rows() {
+        let c = test_conn();
+        // 模拟 v0.23.17 之前入库的旧缓存：format/target 按扩展名推导，不能复用。
+        c.execute(
+            "INSERT INTO source_file_cache(source_id,path,size,mtime,candidate,schema_version)
+             VALUES('src-old','/src/听妈妈的话.mp3',100,1000,'{\"format\":\"mp3\"}',0)",
+            [],
+        )
+        .unwrap();
+        assert!(
+            load_source_cache(&c, "src-old").unwrap().is_empty(),
+            "旧口径缓存必须失效，避免绕过真实容器探测"
+        );
+        replace_source_cache(
+            &c,
+            "src-old",
+            &[SourceCacheRow {
+                path: "/src/听妈妈的话.mp3".into(),
+                size: 100,
+                mtime: 1000,
+                candidate: "{\"format\":\"flac\"}".into(),
+            }],
+        )
+        .unwrap();
+        let got = load_source_cache(&c, "src-old").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got["/src/听妈妈的话.mp3"].candidate, "{\"format\":\"flac\"}");
+        let ver: i64 = c
+            .query_row(
+                "SELECT schema_version FROM source_file_cache WHERE source_id='src-old'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ver, SOURCE_CACHE_SCHEMA_VERSION);
     }
 
     #[test]
@@ -2183,6 +2381,29 @@ mod group_tests {
     }
 
     #[test]
+    fn library_size_sums_downloaded_file_sizes() {
+        let c = test_conn();
+        assert_eq!(library_size(&c).unwrap(), 0);
+        assert!(upsert(&c, "/lib/a.flac", "曲一", Some("src-a")));
+        assert!(upsert(&c, "/lib/b.flac", "曲二", Some("src-b")));
+        c.execute(
+            "UPDATE download_records SET file_size=?1 WHERE file_path='/lib/a.flac'",
+            params![1024],
+        ).unwrap();
+        c.execute(
+            "UPDATE download_records SET file_size=?1 WHERE file_path='/lib/b.flac'",
+            params![2048],
+        ).unwrap();
+        assert_eq!(library_size(&c).unwrap(), 3072);
+        // 与 source_counts 同口径：只统计 downloaded 且有路径的记录。
+        c.execute(
+            "UPDATE download_records SET status='pending' WHERE file_path='/lib/b.flac'",
+            [],
+        ).unwrap();
+        assert_eq!(library_size(&c).unwrap(), 1024);
+    }
+
+    #[test]
     fn rescan_does_not_erase_attribution_but_replacement_fixes_it() {
         let c = test_conn();
         assert!(upsert(&c, "/lib/a.flac", "曲一", Some("src-a")));
@@ -2476,6 +2697,59 @@ mod lyrics_cache_tests {
             )
             .unwrap();
         assert_eq!(has, 1, "旧库应无破坏补上 has_lyrics 列");
+    }
+
+    #[test]
+    fn fix_mislabeled_extensions_renames_flac_as_mp3_and_updates_db() {
+        let c = test_conn();
+        let dir = std::env::temp_dir().join(format!("mt-ext-fix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wrong = dir.join("周杰伦 - 听妈妈的话.mp3");
+        let right = dir.join("周杰伦 - 听妈妈的话.flac");
+        // 最小合法 FLAC（与 audio_meta::tests 同源），写成 .mp3 后缀复现线上问题。
+        let mut bytes = b"fLaC".to_vec();
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x22]);
+        let mut si = [0u8; 34];
+        si[0..2].copy_from_slice(&4096u16.to_be_bytes());
+        si[2..4].copy_from_slice(&4096u16.to_be_bytes());
+        let packed = (44100u64 << 44) | (1u64 << 41) | (15u64 << 36);
+        si[10..18].copy_from_slice(&packed.to_be_bytes());
+        bytes.extend_from_slice(&si);
+        let mut vc = Vec::new();
+        vc.extend_from_slice(&4u32.to_le_bytes());
+        vc.extend_from_slice(b"test");
+        vc.extend_from_slice(&1u32.to_le_bytes());
+        let comment = "TITLE=听妈妈的话".as_bytes();
+        vc.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+        vc.extend_from_slice(comment);
+        bytes.push(0x84);
+        bytes.extend_from_slice(&(vc.len() as u32).to_be_bytes()[1..4]);
+        bytes.extend_from_slice(&vc);
+        std::fs::write(&wrong, &bytes).unwrap();
+        c.execute(
+            "INSERT INTO download_records(local_id,source_kind,status,file_path,name,format,quality_tier,file_size)
+             VALUES(1,'local_scan','downloaded',?1,'周杰伦 - 听妈妈的话','mp3','higher',?2)",
+            params![wrong.to_string_lossy().to_string(), bytes.len() as i64],
+        )
+        .unwrap();
+        // test_conn 已跑过 init_schema（写过迁移标记），清掉标记以触发本次迁移。
+        c.execute("DELETE FROM library_meta WHERE key='ext_fix_v1'", [])
+            .unwrap();
+        assert_eq!(fix_mislabeled_extensions(&c).unwrap(), 1);
+        assert!(!wrong.exists() && right.is_file(), "磁盘文件应改为 .flac");
+        let (fmt, tier, path): (String, String, String) = c
+            .query_row(
+                "SELECT format, quality_tier, file_path FROM download_records WHERE local_id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(fmt, "flac");
+        assert_eq!(tier, "lossless");
+        assert_eq!(path, right.to_string_lossy().to_string());
+        assert_eq!(fix_mislabeled_extensions(&c).unwrap(), 0, "迁移应幂等");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

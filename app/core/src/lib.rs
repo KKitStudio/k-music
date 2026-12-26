@@ -19,6 +19,7 @@ pub mod playlist_io;
 pub mod playstate;
 pub mod progress;
 pub mod serve;
+pub mod tags;
 pub mod trash;
 
 pub type Result<T> = anyhow::Result<T>;

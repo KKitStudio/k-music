@@ -276,7 +276,7 @@ html.skin-modern #hint.hint-bar:empty { display: none; }
 html.skin-modern .hint-wrap, html.skin-modern .update-bar {
   top: 4px; left: calc(var(--rail-w) + 4px); right: 4px;
 }
-html.skin-modern .hint-wrap { right: auto; max-width: calc(100vw - var(--rail-w) - 16px); }
+html.skin-modern .hint-wrap { right: auto; max-width: min(640px, calc(100vw - var(--rail-w) - 16px)); }
 
 /* ---------- v0.12.3：搜索框落 rail 中段（曲库卡片下方、Tab 列表上方） ---------- */
 /* 与 classic 共用同一个 #search DOM 节点：这里用 fixed 脱离 topbar 的 flex 流，

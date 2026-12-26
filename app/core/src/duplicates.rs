@@ -9,7 +9,9 @@
 //! - 挂起单位是「重复组 cluster」，落在 `<曲库>/.mt/pending-duplicates.json`；
 //!   scan / NCM 临时产物的挂起文件搬进 `<曲库>/.mt/pending-duplicates/`。
 //! - **独立同步 / 导入日志** `<曲库>/.mt/sync-import.jsonl`（不是 `app.log`），
-//!   记录全部 origin 的同步 / 导入 / 跳过 / 挂起 / 决策 / 失败事件；决策历史只用作弹窗默认预选（C 语义）。
+//!   记录全部 origin 的同步 / 导入 / 跳过 / 挂起 / 决策 / 失败事件；
+//!   v1.3.23 起 decision 事件还记录「应用后仍留在原位的候选 (source, size)」，
+//!   供下次更新自动跳过已处理的重复文件；清除历史即清空该记忆。
 use crate::audio_meta::{extract, quality_tier_of};
 use crate::blacklist;
 use crate::config::Config;
@@ -20,7 +22,7 @@ use anyhow::{anyhow, Context};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -594,6 +596,9 @@ pub struct LogEntry {
     pub existing_mtime: Option<i64>,
     #[serde(default)]
     pub candidate_sizes: Vec<i64>,
+    /// decision 事件：应用决策后仍留在原位、下次更新会重新扫到的候选 (source, size)。
+    #[serde(default)]
+    pub decided_sources: Vec<(String, i64)>,
 }
 
 // v1.0.0：JSONL append/clear 串行化——清历史不得插在 append 的 open 与 write 之间。
@@ -674,6 +679,7 @@ fn log_for_candidate(
         existing_size: None,
         existing_mtime: None,
         candidate_sizes: Vec::new(),
+        decided_sources: Vec::new(),
     });
 }
 
@@ -692,6 +698,34 @@ fn last_decision(cfg: &Config, key: &str) -> Option<LogEntry> {
         .into_iter()
         .rev()
         .find(|e| e.action == "decision" && e.group_key.as_deref() == Some(key))
+}
+
+/// v1.3.23：应用决策后仍留在原位、下次更新会被重新扫到的候选 (source, size)。
+/// 已搬进 pending 目录 / 回收站、或已被 rename 走的源不计入；排序去重保证记忆稳定。
+fn retained_candidate_sources(cfg: &Config, group: &DuplicateGroup) -> Vec<(String, i64)> {
+    let pending = pending_dir(cfg);
+    let mut out = Vec::new();
+    for c in &group.candidates {
+        let src = Path::new(&c.source);
+        if !src.is_file() || src.starts_with(&pending) {
+            continue;
+        }
+        out.push((c.source.clone(), c.size));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// v1.3.23：从同步/导入日志的 decision 事件重建「已决策候选」短路记忆。
+/// 清除历史会清空 JSONL，因此这份记忆随之清空，等于给用户一个主动重来入口。
+fn decided_source_keys(cfg: &Config) -> HashSet<(String, i64)> {
+    log_lines(cfg)
+        .into_iter()
+        .filter(|e| e.action == "decision" && e.result == "ok")
+        .flat_map(|e| e.decided_sources)
+        .map(|(s, sz)| (s.to_lowercase(), sz))
+        .collect()
 }
 
 /// 失效校验：库内那份 (size, mtime) 或任一候选大小变化 → 历史决策作废，重新挂起对比。
@@ -937,6 +971,8 @@ pub enum Disposition {
     Upgraded,
     /// 新文件质量明确更差：静默忽略，不建组、不提示、源文件保留。
     LowerQualityIgnored,
+    /// v1.3.23：命中已应用决策的候选短路记忆，自动跳过且日志可见，不再重复挂起。
+    AlreadyDecided,
     /// v0.17.7：曲源重导命中不可访问记录，原位写回新文件路径并清标（保留 local_id）。
     Restored,
     Held,
@@ -953,6 +989,8 @@ pub struct BatchOutcome {
     pub intra_source_skipped: u32,
     pub upgraded: u32,
     pub lower_quality_ignored: u32,
+    /// v1.3.23：命中已决策候选短路记忆而自动跳过的数量（计入 skipped）。
+    pub already_decided: u32,
     /// v0.17.7：原位恢复（曲源重导命中不可访问记录）的曲目数。
     pub restored: u32,
     pub held: u32,
@@ -1049,6 +1087,8 @@ fn finalize_with_hook_inner(
     let mut store = read_store(cfg);
     let mut dirty = false;
     let mut log_buf: Vec<LogEntry> = Vec::new();
+    // v1.3.23：已决策候选短路记忆按需加载（仅在库内身份命中且有待决策候选时读一次 JSONL）。
+    let mut decided_memory: Option<HashSet<(String, i64)>> = None;
     // v1.4.0：黑名单按「歌名+歌手+专辑」在分桶前拦截，永不入库、不建重复组、不触发自动替换。
     // 逐首结算 on_begin/on_settled，保证 hook 契约「每个候选恰好一次」。
     let mut blacklisted = vec![false; n];
@@ -1079,15 +1119,15 @@ fn finalize_with_hook_inner(
         let exclude: Vec<String> = idxs.iter().map(|&i| candidates[i].source.clone()).collect();
         // 源内自身重复且质量等价：确定性选优，其余仅静默结算，不进查重判定树。
         let winner = plan_intra_source_winner(candidates, &idxs);
-        let (effective, intra_skipped): (Vec<usize>, Vec<usize>) = match winner {
+        let (mut effective, intra_skipped): (Vec<usize>, Vec<usize>) = match winner {
             Some(w) => (
                 vec![w],
                 idxs.iter().copied().filter(|&i| i != w).collect(),
             ),
             None => (idxs.clone(), Vec::new()),
         };
-        let first = &candidates[effective[0]];
-        let bucket = duration_bucket(first.duration_ms);
+        let mut first = &candidates[effective[0]];
+        let mut bucket = duration_bucket(first.duration_ms);
         let mut existing = match identity_index.as_deref_mut() {
             Some(index) => index.get(&first.artist, &first.name, bucket, &exclude),
             None => existing_for(conn, &first.artist, &first.name, bucket, &exclude)?,
@@ -1122,6 +1162,40 @@ fn finalize_with_hook_inner(
                 settled[i] = true;
             }
             continue;
+        }
+        // v1.3.23：已应用决策且仍留在原位的候选，若路径/大小未变、库内身份仍在 → 自动跳过，
+        // 不再重复挂起同一组；命中项逐首写 skipped 日志，进度面板可见「已决策，自动跳过」。
+        // 必须早于 quality_direction（否则被放弃的高质量副本又会触发自动升级循环）。
+        if existing.is_some() {
+            let memory = decided_memory.get_or_insert_with(|| decided_source_keys(cfg));
+            let mut kept = Vec::new();
+            for &i in &effective {
+                let c = &candidates[i];
+                if memory.contains(&(c.source.to_lowercase(), c.size)) {
+                    if let Some(h) = hook { h.on_begin(i, c); }
+                    out.skipped += 1;
+                    out.already_decided += 1;
+                    out.dispositions[i] = Disposition::AlreadyDecided;
+                    log_for_candidate(&mut log_buf, "decided_skip", c, "ok", Some("已决策，自动跳过"));
+                    if let Some(h) = hook { h.on_settled(i, c, &out.dispositions[i]); }
+                    settled[i] = true;
+                } else {
+                    kept.push(i);
+                }
+            }
+            if kept.is_empty() {
+                for i in intra_skipped {
+                    if let Some(h) = hook { h.on_begin(i, &candidates[i]); }
+                    out.intra_source_skipped += 1;
+                    out.dispositions[i] = Disposition::IntraSourceSkipped;
+                    if let Some(h) = hook { h.on_settled(i, &candidates[i], &out.dispositions[i]); }
+                    settled[i] = true;
+                }
+                continue;
+            }
+            effective = kept;
+            first = &candidates[effective[0]];
+            bucket = duration_bucket(first.duration_ms);
         }
         // v0.17.7：曲源重导命中不可访问记录 → 原位恢复（保留 local_id、清标），
         // 跳过质量判定（旧文件已不在，无从比较）。Scan 路径不在此处理 —— 文件放回原路径
@@ -1572,6 +1646,7 @@ pub fn apply_decisions(
                 existing_size: None,
                 existing_mtime: None,
                 candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
+                decided_sources: Vec::new(),
             });
             continue;
         }
@@ -1599,6 +1674,7 @@ pub fn apply_decisions(
                         existing_size: group.existing.as_ref().map(|e| e.file_size),
                         existing_mtime: group.existing.as_ref().and_then(|e| e.file_mtime),
                         candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
+                        decided_sources: retained_candidate_sources(cfg, &group),
                     },
                 );
             }
@@ -1665,6 +1741,7 @@ pub fn apply_decisions_with_progress(
                 existing_size: None,
                 existing_mtime: None,
                 candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
+                decided_sources: Vec::new(),
             });
             tracker.advance();
             tracker.end_file(EntryStatus::Skipped);
@@ -1704,6 +1781,7 @@ pub fn apply_decisions_with_progress(
                         existing_size: group.existing.as_ref().map(|e| e.file_size),
                         existing_mtime: group.existing.as_ref().and_then(|e| e.file_mtime),
                         candidate_sizes: group.candidates.iter().map(|c| c.size).collect(),
+                        decided_sources: retained_candidate_sources(cfg, &group),
                     },
                 );
                 tracker.advance();
@@ -2089,6 +2167,7 @@ mod tests {
             existing_size: Some(100),
             existing_mtime: Some(7),
             candidate_sizes: vec![100, 200],
+            decided_sources: Vec::new(),
         };
         append_log(&cfg, base.clone());
         let mut later = base.clone();
@@ -2372,6 +2451,112 @@ mod tests {
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM download_records", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0, "黑名单曲目永不入库");
         assert_eq!(pending_count(&cfg), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decided_source_memory_auto_skips_repeated_group_and_clear_history_resets() {
+        use crate::db;
+        let dir = std::env::temp_dir().join(format!("kqk-decided-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".mt")).unwrap();
+        let cfg = crate::config::build_library_config(&dir, "artist_album", "");
+        cfg.ensure_dirs().unwrap();
+        let conn = db::open(&cfg).unwrap();
+        db::upsert_local_record_with_source(
+            &conn, "/lib/T.flac", "T", Some("A"), None, Some(228093),
+            Some("flac"), Some(44100), Some(16), Some(954), Some(2), Some("lossless"),
+            100, 0, None, None, None, Some("src-a"), None, None,
+        ).unwrap();
+        let mk = |source: &str, size: i64| {
+            let mut c = hook_candidate("T", source);
+            c.duration_ms = Some(228093);
+            c.size = size;
+            c
+        };
+        let cands = vec![mk("/src/1.flac", 100), mk("/src/2.flac", 200)];
+
+        // 首次更新：两个 manual 候选同身份 → Hold 挂起重复组。
+        let out1 = finalize_with_hook(&cfg, &conn, &cands, None).unwrap();
+        assert_eq!(out1.held, 2);
+        assert_eq!(pending_count(&cfg), 1);
+
+        // 用户应用决策：采用 c1，c2 仍留在原位 → 写入 decided_sources 记忆。
+        append_log(&cfg, LogEntry {
+            ts: 2, origin: "manual".into(), action: "decision".into(), result: "ok".into(),
+            group_id: Some("g".into()), group_key: Some("k".into()),
+            source: None, target: None, artist: Some("A".into()), title: Some("T".into()),
+            format: Some("flac".into()), size: None, note: None,
+            choice: Some("cand-/src/1.flac".into()),
+            existing_size: Some(100), existing_mtime: Some(0),
+            candidate_sizes: vec![100, 200],
+            decided_sources: vec![("/src/2.flac".into(), 200)],
+        });
+        // apply_decisions 成功后会把该组从挂起 store 移除，此处按真实落盘状态同步。
+        let mut store = read_store(&cfg);
+        store.groups.clear();
+        write_store(&cfg, &store).unwrap();
+
+        // 再次更新：c2 命中记忆自动跳过并写可见日志，不再重建重复组。
+        let out2 = finalize_with_hook(&cfg, &conn, &cands, None).unwrap();
+        assert_eq!(out2.already_decided, 1);
+        assert_eq!(out2.dispositions[1], Disposition::AlreadyDecided);
+        assert_eq!(out2.held, 0);
+        assert_eq!(pending_count(&cfg), 0, "已决策组不得再次挂起");
+        assert!(log_lines(&cfg).iter().any(|e| e.action == "decided_skip"
+            && e.note.as_deref() == Some("已决策，自动跳过")));
+
+        // 文件大小变化 → 记忆失效，重新参与判重。
+        let mut changed = cands.clone();
+        changed[1].size = 201;
+        let out3 = finalize_with_hook(&cfg, &conn, &changed, None).unwrap();
+        assert_eq!(out3.already_decided, 0, "候选大小变化应使决策记忆失效");
+        assert_eq!(out3.held, 2);
+
+        // 清除历史 → 决策记忆清空，原组可重新决策。
+        clear_history(&cfg).unwrap();
+        assert!(decided_source_keys(&cfg).is_empty());
+        let out4 = finalize_with_hook(&cfg, &conn, &cands, None).unwrap();
+        assert_eq!(out4.already_decided, 0);
+        assert_eq!(out4.held, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retained_candidate_sources_skips_staged_pending_files() {
+        let dir = std::env::temp_dir().join(format!("kqk-retained-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".mt")).unwrap();
+        let cfg = crate::config::build_library_config(&dir, "artist_album", "");
+        cfg.ensure_dirs().unwrap();
+        let kept = dir.join("manual.flac");
+        std::fs::write(&kept, b"audio").unwrap();
+        let staged = pending_dir(&cfg).join("pending.flac");
+        std::fs::create_dir_all(pending_dir(&cfg)).unwrap();
+        std::fs::write(&staged, b"audio").unwrap();
+        let mut c1 = hook_candidate("T", &kept.to_string_lossy());
+        c1.size = 77;
+        let mut c2 = hook_candidate("T", &staged.to_string_lossy());
+        c2.size = 99;
+        let mut c3 = hook_candidate("T", "/src/already-gone.flac");
+        c3.size = 123;
+        let group = DuplicateGroup {
+            id: "g".into(), key: "k".into(), artist: "A".into(), title: "T".into(),
+            format: "flac".into(), origin: Origin::Manual, created_at: 1,
+            existing: None, candidates: vec![c1, c2, c3], suggested: None, last_choice: None,
+        };
+        let retained = retained_candidate_sources(&cfg, &group);
+        assert_eq!(retained, vec![(kept.to_string_lossy().to_string(), 77)],
+            "只记仍留在原位、下次更新会重新扫到的候选");
+        append_log(&cfg, LogEntry {
+            ts: 1, origin: "manual".into(), action: "decision".into(), result: "ok".into(),
+            group_id: Some("g".into()), group_key: Some("k".into()),
+            source: None, target: None, artist: None, title: None, format: None,
+            size: None, note: None, choice: Some("existing".into()),
+            existing_size: None, existing_mtime: None, candidate_sizes: vec![77],
+            decided_sources: retained,
+        });
+        assert!(decided_source_keys(&cfg).contains(&(kept.to_string_lossy().to_lowercase(), 77)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

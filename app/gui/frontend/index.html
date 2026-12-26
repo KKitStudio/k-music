@@ -224,13 +224,15 @@
     </div>
   </div>
 
-  <!-- 收起 / 暂停 / 停止后的右下角胶囊：状态点 + 来源 + N/M + 状态，点击整枚展开并恢复轮询 -->
-  <button id="progress-pill" class="progress-pill" type="button" hidden aria-live="polite">
+  <!-- 收起 / 暂停 / 停止 / 完成后的右下角胶囊：状态点 + 来源 + N/M + 状态，点击整枚展开并恢复轮询；
+       × 与进度面板同口径：彻底关闭，后台继续 -->
+  <div id="progress-pill" class="progress-pill" role="button" tabindex="0" hidden aria-live="polite" aria-label="展开进度面板">
     <span class="pill-dot" id="pill-dot" aria-hidden="true"></span>
     <span class="pill-source" id="pill-source"></span>
     <span class="pill-count" id="pill-count">0 / 0</span>
     <span class="pill-status" id="pill-status" data-i18n="progress.updating">导入中</span>
-  </button>
+    <button class="pill-close" id="pill-close" type="button" aria-label="关闭进度胶囊" data-tip="关闭进度胶囊"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+  </div>
 
   <main class="layout">
     <nav class="sidebar" id="sidebar">
@@ -342,7 +344,7 @@
           <span id="al-title">专辑内容</span>
         </div>
         <div id="al-content" class="pl-content">
-          <div class="placeholder">请从左侧选择一个专辑</div>
+          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个专辑查看歌曲</span></div>
         </div>
       </div>
     </div>
@@ -365,7 +367,7 @@
           <span id="ar-title">歌手内容</span>
         </div>
         <div id="ar-content" class="pl-content">
-          <div class="placeholder">请从左侧选择一个歌手</div>
+          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个歌手查看歌曲</span></div>
         </div>
       </div>
     </div>
@@ -388,7 +390,7 @@
           <span class="sv-count" id="sv-count"></span>
         </div>
         <div id="sv-content" class="pl-content">
-          <div class="placeholder">请从左侧选择一个曲源查看歌曲</div>
+          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个曲源查看歌曲</span></div>
         </div>
       </div>
     </div>
@@ -1081,6 +1083,27 @@
     <ul class="queue-list" id="queue-list"></ul>
   </div>
 
+  <!-- v1.5.0：编辑歌曲信息弹窗（右键菜单入口，点保存才写回音频文件标签） -->
+  <div class="modal-mask" id="tag-editor-modal" hidden>
+    <div class="modal tag-editor-modal" role="dialog" aria-modal="true" aria-labelledby="tag-editor-title">
+      <div class="pl-dialog-head"><h3 id="tag-editor-title">编辑歌曲信息</h3></div>
+      <div class="tag-editor-body">
+        <div class="tag-field"><label for="tag-title">歌名</label><input id="tag-title" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-artist">歌手</label><input id="tag-artist" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-album">专辑</label><input id="tag-album" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-genre">流派</label><input id="tag-genre" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-year">年份</label><input id="tag-year" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="如 2024" /></div>
+        <div class="tag-field"><label for="tag-track">曲目号</label><input id="tag-track" type="text" inputmode="numeric" maxlength="3" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-disc">碟号</label><input id="tag-disc" type="text" inputmode="numeric" maxlength="3" autocomplete="off" /></div>
+        <p id="tag-editor-hint" class="tag-editor-hint" aria-live="polite">保存后将直接写回音频文件标签，取消不改动文件。</p>
+      </div>
+      <div class="modal-actions">
+        <button id="tag-editor-cancel" class="md-btn" type="button">取消</button>
+        <button id="tag-editor-save" class="md-btn primary" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 播放列表通用对话框：替代 prompt/confirm（避免原生对话框抢焦点），也用于导入报告 -->
   <div class="modal-mask" id="pl-dialog-modal" hidden>
     <div class="modal pl-dialog">
@@ -1155,19 +1178,19 @@
         <table class="track-table trash-table" id="trash-table">
           <thead><tr id="trash-head">
             <th class="trash-check-col" scope="col" aria-label="选择"><input type="checkbox" id="trash-check-all" class="trash-check-all" aria-label="全选或取消全选回收站内的歌曲" data-tip="全选 / 取消全选" /></th>
-            <th class="trash-name" scope="col" data-trash-col="name">歌曲</th>
-            <th class="trash-artist-col" scope="col" data-trash-col="artist">歌手</th>
-            <th class="trash-source-col" scope="col" data-trash-col="source">来源</th>
+            <th class="trash-name" scope="col" data-trash-col="name" data-sort-scope="trash" data-sort-key="name" tabindex="0" data-tip="点击按歌曲排序">歌曲</th>
+            <th class="trash-artist-col" scope="col" data-trash-col="artist" data-sort-scope="trash" data-sort-key="artist" tabindex="0" data-tip="点击按歌手排序">歌手</th>
+            <th class="trash-source-col" scope="col" data-trash-col="source" data-sort-scope="trash" data-sort-key="source" tabindex="0" data-tip="点击按来源排序">来源</th>
             <th class="trash-reason-col" scope="col" data-trash-col="reason">删除原因</th>
-            <th class="trash-time-col" scope="col" data-trash-col="time">删除时间</th>
+            <th class="trash-time-col" scope="col" data-trash-col="time" data-sort-scope="trash" data-sort-key="time" tabindex="0" data-tip="点击按删除时间排序">删除时间</th>
             <th class="trash-op-col" scope="col" data-trash-col="op">操作</th>
           </tr>
           <tr id="blacklist-head" hidden>
             <th class="trash-check-col" scope="col" aria-label="选择"><input type="checkbox" id="blacklist-check-all" class="trash-check-all" aria-label="全选或取消全选黑名单规则" data-tip="全选 / 取消全选" /></th>
-            <th class="bl-name" scope="col">歌曲</th>
-            <th class="bl-artist-col" scope="col">歌手</th>
-            <th class="bl-album-col" scope="col">专辑</th>
-            <th class="bl-time-col" scope="col">加入时间</th>
+            <th class="bl-name" scope="col" data-sort-scope="blacklist" data-sort-key="name" tabindex="0" data-tip="点击按歌曲排序">歌曲</th>
+            <th class="bl-artist-col" scope="col" data-sort-scope="blacklist" data-sort-key="artist" tabindex="0" data-tip="点击按歌手排序">歌手</th>
+            <th class="bl-album-col" scope="col" data-sort-scope="blacklist" data-sort-key="album" tabindex="0" data-tip="点击按专辑排序">专辑</th>
+            <th class="bl-time-col" scope="col" data-sort-scope="blacklist" data-sort-key="time" tabindex="0" data-tip="点击按加入时间排序">加入时间</th>
             <th class="bl-status-col" scope="col">回收站状态</th>
             <th class="bl-op-col" scope="col">操作</th>
           </tr></thead>
@@ -1292,6 +1315,10 @@
     <div class="ctx-menu-items" id="ctx-menu-items"></div>
   </div>
   <!-- 歌曲回收站右键菜单：独立轻量菜单，仅播放 / 恢复 / 彻底删除 -->
+  <!-- 播放列表二级浮层：右键「添加到播放列表」悬停 / 点击展开，避免主菜单随列表数量膨胀 -->
+  <div class="ctx-menu ctx-submenu" id="ctx-playlist-submenu" role="menu" hidden>
+    <div class="ctx-menu-items" id="ctx-playlist-submenu-items"></div>
+  </div>
   <div class="ctx-menu" id="trash-context-menu" hidden>
     <div class="ctx-menu-head" id="trash-ctx-name"></div>
     <div class="ctx-menu-items" id="trash-ctx-items"></div>

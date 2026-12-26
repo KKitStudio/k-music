@@ -236,6 +236,8 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 .hint-bar {
   min-height: 32px; padding: 6px 34px 6px 12px; font-size: 12.5px;
   display: flex; align-items: center; gap: 8px;
+  /* v1.5.5：长提示折行时各行均衡，避免「第一行写满、第二行只剩几个字」 */
+  text-wrap: balance;
   color: var(--hint-text); background: var(--hint-bg);
   border: 1px solid color-mix(in srgb, var(--hint-text) 22%, transparent);
   border-radius: 8px; box-shadow: var(--shadow-sm);
@@ -260,7 +262,7 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
   opacity: 1; visibility: visible; transform: translateY(0);
   transition: transform .18s ease, opacity .18s ease, visibility 0s linear 0s;
 }
-.hint-wrap { right: auto; width: max-content; max-width: calc(100vw - var(--sidebar-w, 144px) - 40px); }
+.hint-wrap { right: auto; width: fit-content; max-width: min(640px, calc(100vw - var(--sidebar-w, 144px) - 40px)); }
 .hint-wrap[hidden] { display: block; }   /* 覆盖 UA display:none，让过渡可见 */
 .hint-wrap[hidden], .update-bar[hidden] {
   opacity: 0; visibility: hidden; transform: translateY(-6px); pointer-events: none;
@@ -271,16 +273,19 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
    有弹窗（设置/重复处理等）：抬到遮罩之上（覆盖全部 setHint 调用点），按字数自适应宽度并水平居中，
    落在遮罩空白区不压弹窗主体。选择器带 html 前缀以提高特异性，压过 modern.css 的原锚点覆盖。 */
 html body.hint-over-modal .hint-wrap {
-  z-index: 95; top: 10px; left: 50%; right: auto; width: max-content;
-  max-width: calc(100vw - 32px); transform: translateX(-50%);
+  z-index: 95; top: 10px; left: 50%; right: auto; width: fit-content;
+  max-width: min(640px, calc(100vw - 32px)); transform: translateX(-50%);
 }
 html body.hint-over-modal .hint-wrap[hidden] { transform: translateX(-50%) translateY(-6px); }
-.hint-close {
-  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+/* v1.5.2：浮层关闭 X 统一口径（弱提示 / 进度胶囊同尺寸、同悬停态） */
+.hint-close, .pill-close {
   width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent;
   color: var(--text-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
 }
-.hint-close:hover { background: color-mix(in srgb, var(--text-soft) 18%, transparent); color: var(--text); }
+.hint-close { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }
+.hint-close:hover, .pill-close:hover {
+  background: color-mix(in srgb, var(--text-soft) 18%, transparent); color: var(--text);
+}
 
 /* ---------- 导入进度面板（右下角浮层） ---------- */
 .progress-panel {
@@ -552,6 +557,12 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
   display: inline-flex; align-items: center; justify-content: center;
 }
 .pl-table td.pl-remove .md-btn + .md-btn { margin-left: 2px; }
+/* v1.4.10 播放列表行拖拽：序号即把手，落点线用内阴影不占行高。 */
+.pl-drag-handle { cursor: grab; user-select: none; }
+.pl-drag-handle:active { cursor: grabbing; }
+.pl-drag-source { opacity: .45; }
+.pl-drop-before td { box-shadow: inset 0 2px 0 var(--primary); }
+.pl-drop-after td { box-shadow: inset 0 -2px 0 var(--primary); }
 
 /* ---------- v0.16.2：曲库列表加载状态条（加载中 / 空结果 / 失败+重试） ----------
    位于筛选条与歌曲表格之间，只占一行；[hidden] 时不占位，不动表格 8 列结构。 */
@@ -605,6 +616,39 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 }
 .track-table thead tr:hover .th-face { color: var(--text-soft); opacity: 1; pointer-events: auto; }
 .track-table thead th.idx-col .th-face { padding: 0 4px 0 6px; justify-content: center; }
+/* v1.4.14 表头排序双箭头（单个内联 SVG + currentColor，两条 45° 细线 chevron）：
+   未排序时双箭头淡显提示「可排」，升序高亮上箭头、降序高亮下箭头；受压暗侧保留 .22，
+   保证两条 chevron 始终可辨、不会只剩一个方向。描边 1.6px 与全站线性图标口径一致。
+   歌曲表浮层化：未排序列随表头 hover 显现、已排序列常显高亮方向，不破坏「不遮挡首行」；
+   回收站 / 黑名单静态表头：双箭头常淡显。图标不污染表头 textContent，pointer-events:none 不挡列宽拖拽。 */
+.track-table thead th[data-sort-scope], .trash-table thead th[data-sort-scope] { cursor: pointer; }
+.track-table thead th[data-sort-scope] .sort-ind, .trash-table thead th[data-sort-scope] .sort-ind {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 3;
+  display: flex; align-items: center; justify-content: center;
+  width: 14px; height: 18px; pointer-events: none; color: var(--text-soft);
+  opacity: 0; transition: opacity 100ms ease-out, color 100ms ease-out;
+}
+/* 浮层化 th 高度为 0（见 .track-table th），top:50% 会以 0 为基准、translateY(-50%)
+   把双箭头上半截顶出表头，导致只能看到向下箭头；歌曲表改与 39px 的 .th-face 同高居中。 */
+.track-table thead th[data-sort-scope] .sort-ind { top: 0; height: 39px; transform: none; }
+.track-table thead th[data-sort-scope] .sort-ind svg, .trash-table thead th[data-sort-scope] .sort-ind svg {
+  display: block; width: 14px; height: 16px;
+}
+.track-table thead th[data-sort-scope] .sort-ind path, .trash-table thead th[data-sort-scope] .sort-ind path {
+  opacity: .55; transition: opacity 100ms ease-out, color 100ms ease-out;
+}
+.track-table thead tr:hover th[data-sort-scope] .sort-ind,
+.track-table thead th[data-sort-dir] .sort-ind,
+.trash-table thead th[data-sort-scope] .sort-ind { opacity: 1; }
+.track-table thead th[data-sort-dir="asc"] .sort-ind path.sort-up, .trash-table thead th[data-sort-dir="asc"] .sort-ind path.sort-up,
+.track-table thead th[data-sort-dir="desc"] .sort-ind path.sort-down, .trash-table thead th[data-sort-dir="desc"] .sort-ind path.sort-down {
+  color: var(--primary); opacity: 1; }
+.track-table thead th[data-sort-dir="asc"] .sort-ind path.sort-down, .trash-table thead th[data-sort-dir="asc"] .sort-ind path.sort-down,
+.track-table thead th[data-sort-dir="desc"] .sort-ind path.sort-up, .trash-table thead th[data-sort-dir="desc"] .sort-ind path.sort-up {
+  opacity: .22; }
+.track-table thead th[data-sort-scope] .th-face { padding-right: 30px; }
+.trash-table thead th[data-sort-scope] { padding-right: 30px; }
+.trash-table thead th[data-sort-scope]:hover { color: var(--primary); }
 .track-table td {
   padding: 9px 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1100,6 +1144,14 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 .ctx-sep { height: 1px; background: var(--divider); margin: 5px 8px; }
 .ctx-group-title { padding: 6px 14px 3px; font-size: 11px; color: var(--text-soft); }
 .ctx-empty { padding: 4px 14px 7px; font-size: 12px; color: var(--text-soft); }
+/* v1.5.1：播放列表二级浮层与触发项右箭头 */
+.ctx-submenu { min-width: 210px; max-height: min(70vh, 440px); }
+.ctx-item.ctx-sub-trigger:hover,
+.ctx-item.ctx-sub-trigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.ctx-item .ctx-arrow { width: 16px; flex: none; display: inline-flex; align-items: center; opacity: .7; }
+.ctx-item .ctx-arrow svg { width: 14px; height: 14px; }
 
 /* 删除确认等对话框的说明文字包含换行，需要保留换行（其它对话框无换行，不受影响） */
 #pl-dialog-text { white-space: pre-line; }
@@ -2615,7 +2667,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .progress-pill {
   position: fixed; right: 18px; bottom: 86px; z-index: 39;
   display: flex; align-items: center; gap: 8px;
-  height: 34px; padding: 0 14px 0 11px; cursor: pointer;
+  height: 34px; padding: 0 6px 0 11px; cursor: pointer;
   background: var(--surface); color: var(--text);
   border: 1px solid var(--divider); border-left: 3px solid var(--primary);
   border-radius: 999px; box-shadow: var(--shadow-lg);
@@ -2751,7 +2803,19 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 }
 .sources-view-pane .sv-count { font-size: 12px; font-weight: 400; color: var(--text-soft); }
 .sources-view-pane .pl-content { overflow: auto; }
-.sources-view-pane .placeholder { padding: 32px 16px; text-align: center; color: var(--text-soft); font-size: 13px; }
+/* 三级浏览区空态（专辑 / 歌手 / 曲源）：居中图标徽章 + 柔和提示，风格统一 */
+.pl-content > .browse-placeholder {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; min-height: 220px; padding: 40px 20px;
+  text-align: center; color: var(--text-soft); font-size: 13px; letter-spacing: .02em;
+}
+.browse-placeholder .bp-icon {
+  width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--primary-soft); color: var(--primary);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary-soft) 55%, transparent);
+}
+.browse-placeholder .bp-icon svg { width: 20px; height: 20px; }
+.browse-placeholder .bp-text { line-height: 1.6; }
 
 
 /* v0.21.24：保存反馈微提示（失焦即存字段统一调用 flashSaved） */
@@ -3042,7 +3106,7 @@ html.mini-player .player-extras #btn-fav .fav-svg { width: 13px; height: 13px; }
    原字符（⏮/⏭/▶/⏸/🔊/🗑/♫ 等）在部分 Windows / WebView2 字体回退到 emoji 字体，
    会渲染成蓝底彩色图形；线稿与填充两类都随主题着色，深浅色皮肤自动跟随。
    ============================================================ */
-.hint-close svg { width: 12px; height: 12px; }
+.hint-close svg, .pill-close svg { width: 12px; height: 12px; }
 .pp-close svg, .imp-close svg { width: 14px; height: 14px; }
 .update-bar-mark svg { width: 12px; height: 12px; }
 .pane-handle svg { width: 12px; height: 12px; }
@@ -3060,3 +3124,23 @@ html.mini-player .player-extras #btn-fav .fav-svg { width: 13px; height: 13px; }
 .save-flash, .ctx-item .ctx-icon { display: inline-flex; align-items: center; gap: 4px; }
 .ctx-item .ctx-icon { justify-content: center; }
 html.mini-player .player .cbtns svg { width: 14px; height: 14px; }
+
+/* v1.5.0：编辑歌曲信息弹窗——沿用设置页统一左右分栏列模型 */
+#tag-editor-modal .tag-editor-modal { width: min(460px, calc(100vw - 36px)); max-height: calc(100vh - 48px); overflow-y: auto; }
+#tag-editor-modal .tag-editor-body { padding: 10px 20px 14px; }
+#tag-editor-modal .tag-field {
+  display: grid; grid-template-columns: var(--set-label-col, 96px) minmax(0, 1fr);
+  column-gap: var(--set-col-gap, 12px); align-items: center; margin-bottom: 8px;
+}
+#tag-editor-modal .tag-field label { font-size: 13px; color: var(--text-soft); }
+#tag-editor-modal .tag-field input {
+  width: 100%; height: 34px; padding: 0 10px; font-size: 13px;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--divider); border-radius: 6px;
+}
+#tag-editor-modal .tag-field input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+#tag-editor-modal .tag-editor-hint { margin: 10px 0 0; font-size: 12px; color: var(--text-soft); line-height: 1.5; }
+#tag-editor-modal .tag-editor-hint.is-error { color: #F53F3F; }
+#tag-editor-modal #tag-editor-save[disabled] { opacity: .5; cursor: not-allowed; }
+@media (max-width: 999.99px) {
+  #tag-editor-modal .tag-field { grid-template-columns: 1fr; row-gap: 4px; }
+}

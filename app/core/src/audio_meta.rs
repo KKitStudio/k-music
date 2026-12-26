@@ -70,7 +70,7 @@ fn file_type_ext(ft: &FileType, fallback_ext: &str) -> String {
 /// （FFmpeg 写入的 `Lavf…` 尾部多一个 00 即属此类）会让整次 `read()` 失败，
 /// 但音频本体完好。此时降级为只读属性并用 ID3v1 兜底身份字段，无 ID3v1 时再由
 /// `derive_names` 回退文件名/目录名。
-fn read_tagged_lenient(path: &Path) -> Result<(TaggedFile, bool)> {
+pub(crate) fn read_tagged_lenient(path: &Path) -> Result<(TaggedFile, bool)> {
     let first_err = match Probe::open(path)
         .map_err(|e| anyhow::anyhow!("lofty open: {e}"))?
         .guess_file_type()

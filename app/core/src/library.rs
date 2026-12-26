@@ -511,7 +511,7 @@ pub fn refresh_track_if_changed(
 }
 
 /// 从已取得的 `Metadata` 取修改时间（秒，UNIX 纪元）。不可得返回 0（视为未缓存）。
-fn metadata_mtime_secs(md: &Metadata) -> i64 {
+pub(crate) fn metadata_mtime_secs(md: &Metadata) -> i64 {
     use std::time::UNIX_EPOCH;
     md.modified()
         .ok()

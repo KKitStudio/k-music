@@ -662,6 +662,32 @@ pub fn update_file_path(conn: &Connection, local_id: i64, file_path: &str) -> Re
     Ok(())
 }
 
+/// v1.5.0：编辑歌曲信息成功后，单事务把文件标签与新 (size, mtime) 同步到 DB 缓存。
+/// 刻意不动 imported_at / created_at / source_kind / favorite / file_path，
+/// 与扫描增量门控保持同一 stat 口径，避免下次扫描或切歌把编辑结果覆盖。
+pub fn update_track_tags(
+    conn: &Connection,
+    local_id: i64,
+    name: &str,
+    artist: Option<&str>,
+    album: Option<&str>,
+    genre: Option<&str>,
+    year: Option<i64>,
+    file_size: i64,
+    file_mtime: i64,
+    has_lyrics: bool,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE download_records SET name=?1,artist=?2,album=?3,genre=COALESCE(?4,''),year=?5,
+            file_size=?6,file_mtime=?7,has_lyrics=?8
+         WHERE local_id=?9 AND status='downloaded'",
+        params![
+            name, artist, album, genre, year, file_size, file_mtime, has_lyrics as i64, local_id
+        ],
+    )?;
+    Ok(())
+}
+
 // 行 → TrackView 映射（多个查询复用，保证列序一致，避免各查询各自维护字段顺序）。
 // v1.3.11：has_lyrics 只读 DB 缓存列，行映射彻底零文件 IO；真源计算见 lyrics::has_lyrics_fast。
 fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<TrackView> {

@@ -56,6 +56,9 @@ pub struct ImportResult {
     pub upgraded: u32,
     /// 新文件质量明确更差，静默忽略的数量。
     pub lower_quality_ignored: u32,
+    /// v1.3.23：skipped 中命中「已应用重复决策」短路记忆、自动跳过的数量。
+    #[serde(default)]
+    pub already_decided_skipped: u32,
     /// v0.17.7：曲源重导命中不可访问记录、原位恢复（清标）的数量。
     pub restored: u32,
     /// v0.24.0：逐条处置结果（供拖入导入「跳过/升级即播放对应歌曲」与 NCM 弱提示联动）。
@@ -742,6 +745,18 @@ impl duplicates::BatchHook for ImportHook<'_> {
                 );
                 EntryStatus::Skipped
             }
+            Disposition::AlreadyDecided => {
+                res.skipped += 1;
+                res.already_decided_skipped += 1;
+                cleanup_temp(c, m.temp);
+                self.tracker.log(
+                    ImportAction::Skip,
+                    &m.fname,
+                    EntryStatus::Skipped,
+                    "已决策，自动跳过",
+                );
+                EntryStatus::Skipped
+            }
             Disposition::Restored => {
                 res.restored += 1;
                 self.push_imported_track(c);
@@ -779,6 +794,7 @@ impl duplicates::BatchHook for ImportHook<'_> {
             Disposition::IntraSourceSkipped => ("intra", "同源质量等价，已自动选优"),
             Disposition::Upgraded => ("upgraded", "质量更好，已自动替换旧版本"),
             Disposition::LowerQualityIgnored => ("lower", "质量低于库内版本，已静默忽略"),
+            Disposition::AlreadyDecided => ("skipped", "已决策，自动跳过"),
             Disposition::Restored => ("restored", "曲源重导：已原位恢复"),
             Disposition::Held => ("held", "重复文件已挂起，等待对比决策"),
             Disposition::Failed(msg) => ("failed", msg.as_str()),
@@ -845,6 +861,7 @@ fn merge_result(dst: &mut ImportResult, s: ImportResult) {
     dst.intra_source_skipped += s.intra_source_skipped;
     dst.upgraded += s.upgraded;
     dst.lower_quality_ignored += s.lower_quality_ignored;
+    dst.already_decided_skipped += s.already_decided_skipped;
     dst.restored += s.restored;
     dst.outcomes.extend(s.outcomes);
 }

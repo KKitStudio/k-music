@@ -302,8 +302,8 @@ fn spawn_boot_scan(
                         .await
                         {
                             Ok(r) => eprintln!(
-                                "启动自动导入曲源 {}：入库 {}，跳过 {}，筛选 {}，同源跳过 {}，升级 {}，低质忽略 {}，挂起 {}",
-                                name, r.imported, r.skipped, r.filtered, r.intra_source_skipped,
+                                "启动自动导入曲源 {}：入库 {}，跳过 {}（含已决策跳过 {}），筛选 {}，同源跳过 {}，升级 {}，低质忽略 {}，挂起 {}",
+                                name, r.imported, r.skipped, r.already_decided_skipped, r.filtered, r.intra_source_skipped,
                                 r.upgraded, r.lower_quality_ignored, r.held
                             ),
                             Err(e) => eprintln!("启动自动导入曲源 {} 失败：{e}", name),
@@ -773,6 +773,7 @@ fn build_router(
         .route("/api/tracks/:id/favorite", post(track_favorite_handler))
         .route("/api/tracks/:id/verify", post(track_verify_handler))
         .route("/api/tracks/:id/refresh", post(track_refresh_handler))
+        .route("/api/tracks/:id/tags", get(track_tags_get_handler).post(track_tags_post_handler))
         .route("/api/tracks/delete", post(track_delete_handler))
         .route("/api/tracks/blacklist", post(track_blacklist_handler))
         // v1.4.0 曲库级歌曲黑名单
@@ -1824,6 +1825,130 @@ async fn track_refresh_handler(
         "ok": true,
         "id": id,
         "changed": changed,
+        "track": view,
+    }))
+    .into_response()
+}
+
+/// v1.5.0：标签写串行闸，防止并发编辑与切歌刷新同时触碰同一音频文件。
+static TAG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// v1.5.0：读取音频文件真实标签（含 DB 未落列的曲目号 / 碟号），供编辑弹窗预填。
+async fn track_tags_get_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Response {
+    if id <= 0 {
+        return err_json("local_id 无效");
+    }
+    let read_conn = st.read_conn.clone();
+    let res = blocking(move || -> crate::Result<crate::tags::TagInfo> {
+        let rc = read_conn.lock().unwrap();
+        let path = db::lookup_track_stat_by_local_id(&rc, id)?
+            .map(|(p, _, _)| p)
+            .ok_or_else(|| anyhow::anyhow!("未找到曲目记录"))?;
+        crate::tags::read_tags(Path::new(&path))
+    })
+    .await;
+    match res {
+        Ok(tags) => axum::Json(serde_json::json!({ "ok": true, "id": id, "tags": tags })).into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+/// v1.5.0：保存歌曲信息（单曲、内置 lofty 写回文件标签 + 同步 DB 与下游联动）。
+/// 失败时文件由临时备份还原、DB 不动；成功时同步新 (size, mtime) 避免扫描/切歌回滚。
+async fn track_tags_post_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    axum::Json(patch): axum::Json<crate::tags::TagPatch>,
+) -> Response {
+    if id <= 0 {
+        return err_json("local_id 无效");
+    }
+    let cfg = st.cfg.lock().unwrap().clone();
+    let cfg_in = cfg.clone();
+    let read_conn = st.read_conn.clone();
+    let write_conn = st.conn.clone();
+    let res = blocking(move || -> crate::Result<(bool, Option<db::TrackView>, String, String, bool)> {
+        let _guard = TAG_WRITE_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+        let (old_identity, path) = {
+            let rc = read_conn.lock().unwrap();
+            let old = db::get_track_by_local_id(&rc, id)?;
+            let identity = old
+                .as_ref()
+                .map(|t| crate::eq_features::identity_hash(t.artist.as_deref().unwrap_or(""), &t.name, t.duration_ms))
+                .unwrap_or_default();
+            let path = db::lookup_track_stat_by_local_id(&rc, id)?
+                .map(|(p, _, _)| p)
+                .ok_or_else(|| anyhow::anyhow!("未找到曲目记录"))?;
+            (identity, path)
+        };
+        let backup_dir = cfg_in.paths.download_root.join(".mt").join("edit-backups");
+        let out = crate::tags::write_tags(Path::new(&path), &patch, &backup_dir)?;
+        {
+            let wc = write_conn.lock().unwrap();
+            db::update_track_tags(
+                &wc,
+                id,
+                &out.info.title,
+                (!out.info.artist.is_empty()).then_some(out.info.artist.as_str()),
+                (!out.info.album.is_empty()).then_some(out.info.album.as_str()),
+                Some(&out.info.genre),
+                out.info.year.map(|v| v as i64),
+                out.file_size,
+                out.file_mtime,
+                out.has_lyrics,
+            )?;
+        }
+        let new_identity = {
+            let rc = read_conn.lock().unwrap();
+            let nv = db::get_track_by_local_id(&rc, id)?;
+            nv.as_ref()
+                .map(|t| crate::eq_features::identity_hash(t.artist.as_deref().unwrap_or(""), &t.name, t.duration_ms))
+                .unwrap_or_default()
+        };
+        duplicates::forget_pending_groups_for_path(&cfg_in, &path)?;
+        let blacklist_hit = crate::blacklist::contains(
+            &cfg_in,
+            &out.info.title,
+            (!out.info.artist.is_empty()).then_some(out.info.artist.as_str()),
+            (!out.info.album.is_empty()).then_some(out.info.album.as_str()),
+        );
+        let view = {
+            let rc = read_conn.lock().unwrap();
+            db::get_track_by_local_id(&rc, id)?
+        };
+        Ok((old_identity != new_identity, view, old_identity, new_identity, blacklist_hit))
+    })
+    .await;
+    let (identity_changed, view, old_identity, new_identity, blacklist_hit) = match res {
+        Ok(v) => v,
+        Err(e) => return err_json(&e.to_string()),
+    };
+    // EQ identity 变化：删旧特征 + 插队重算（与切歌刷新同口径）。
+    if identity_changed && !old_identity.is_empty() {
+        let dir = cfg.paths.download_root.join(".mt").join("eq-features");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.file_stem().and_then(|s| s.to_str()) == Some(old_identity.as_str())
+                    && p.extension().and_then(|e| e.to_str()).map_or(false, |e| e == "bin" || e == "failed")
+                {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let (jobs, _) = build_eq_jobs(&st, Some(&new_identity));
+        if !jobs.is_empty() {
+            st.eq_analysis.enqueue(jobs, true);
+        }
+    }
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "id": id,
+        "changed": identity_changed,
+        "blacklist_hit": blacklist_hit,
         "track": view,
     }))
     .into_response()
@@ -3964,7 +4089,8 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
             "filtered": r.filtered,
             "intra_source_skipped": r.intra_source_skipped,
             "upgraded": r.upgraded,
-            "lower_quality_ignored": r.lower_quality_ignored
+            "lower_quality_ignored": r.lower_quality_ignored,
+            "already_decided_skipped": r.already_decided_skipped
         }))
         .into_response(),
         Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e.to_string() }))
@@ -4434,7 +4560,8 @@ async fn sources_import_handler(
             "filtered": r.filtered,
             "intra_source_skipped": r.intra_source_skipped,
             "upgraded": r.upgraded,
-            "lower_quality_ignored": r.lower_quality_ignored
+            "lower_quality_ignored": r.lower_quality_ignored,
+            "already_decided_skipped": r.already_decided_skipped
             }))
             .into_response()
         }
@@ -4664,7 +4791,8 @@ async fn import_handler(
                 "blacklist_skipped": r.blacklist_skipped, "blacklist_titles": r.blacklist_titles,
                 "failed": r.failed, "held": r.held,
                 "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
-                "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored
+                "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored,
+                "already_decided_skipped": r.already_decided_skipped
             }))
         }
         .into_response(),
@@ -4731,6 +4859,7 @@ async fn import_files_handler(
                 "failed": r.failed, "held": r.held,
                 "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
                 "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored,
+                "already_decided_skipped": r.already_decided_skipped,
                 "ncm_skipped": r.encrypted_skipped, "encrypted_skipped": r.encrypted_skipped,
                 "platform_counts": r.platform_counts, "restored": r.restored,
                 "ncm_ready": ncm_ready,

@@ -20,6 +20,8 @@ pub mod playstate;
 pub mod progress;
 pub mod serve;
 pub mod tags;
+pub mod track_delete_batch;
+pub mod track_export;
 pub mod trash;
 
 pub type Result<T> = anyhow::Result<T>;

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["app/core", "app/cli", "app/gui"]
 
 [workspace.package]
-version = "1.5.16"
+version = "1.6.10"
 edition = "2021"
 license = "GPL-3.0"
 homepage = "https://github.com/KKitStudio/k-music"
@@ -21,3 +21,10 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# 开发构建瘦身（2026-12-28）：实际未使用调试器（.vscode/launch.json 的 cppvsdbg 配置
+# 从未启用），debug 默认的完整调试符号使单个 .rlib 达 ~295MB 并生成大量 .pdb，
+# 长期编译累积曾撑出 443GB 的 target/debug。降级为行号表：保留断点/回溯所需的行号
+# 信息，去掉变量级符号，产物体积降一个数量级；如需完整调试临时删除本段即可。
+[profile.dev]
+debug = "line-tables-only"

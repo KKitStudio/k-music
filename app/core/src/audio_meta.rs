@@ -68,8 +68,8 @@ fn file_type_ext(ft: &FileType, fallback_ext: &str) -> String {
 ///
 /// lofty 0.21 解析 ID3v2 文本帧时不按终止符截断，标签里奇数长度的 UTF-16 帧
 /// （FFmpeg 写入的 `Lavf…` 尾部多一个 00 即属此类）会让整次 `read()` 失败，
-/// 但音频本体完好。此时降级为只读属性并用 ID3v1 兜底身份字段，无 ID3v1 时再由
-/// `derive_names` 回退文件名/目录名。
+/// 但音频本体完好。此时降级为只读属性并用 ID3v1 兜底身份字段，仍缺失时再由
+/// `derive_names` 从文件名解析身份（不把目录名当歌手）。
 pub(crate) fn read_tagged_lenient(path: &Path) -> Result<(TaggedFile, bool)> {
     let first_err = match Probe::open(path)
         .map_err(|e| anyhow::anyhow!("lofty open: {e}"))?

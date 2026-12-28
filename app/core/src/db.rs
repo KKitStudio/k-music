@@ -4,13 +4,15 @@ use crate::audio_meta::quality_tier_from_parts;
 use crate::config::Config;
 use crate::Result;
 use anyhow::bail;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 /// 再导出连接类型，便于 CLI/GUI 在不直接依赖 rusqlite 的情况下引用。
 pub use rusqlite::Connection as SqliteConnection;
 /// v1.5.14：曲源候选缓存结构版本。v0.23.17 起 format/target 按 lofty 探测的
 /// 真实容器生成；旧版缓存（schema_version=0）存的是按文件后缀推导的 Candidate，
 /// 命中即跳过探测，导致「后缀 .mp3、内容 fLaC」一直被按 mp3 归位，必须失效重抽。
-pub const SOURCE_CACHE_SCHEMA_VERSION: i64 = 2;
+/// v1.5.18：derive_names 不再把父目录名当歌手、改为解析文件名，旧候选中的
+/// `artist="CloudMusic"` 等错误身份必须失效重抽。
+pub const SOURCE_CACHE_SCHEMA_VERSION: i64 = 3;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -561,12 +563,22 @@ pub fn fix_mislabeled_extensions(conn: &Connection) -> Result<usize> {
         }
         let tier = quality_tier_from_parts(&real, meta.sample_rate, meta.bit_depth, meta.bitrate);
         let new_s = new_path.to_string_lossy().to_string();
-        conn.execute(
+        if let Err(e) = conn.execute(
             "UPDATE download_records
              SET file_path=?1, format=?2, quality_tier=?3
              WHERE local_id=?4",
             params![new_s, real, tier, id],
-        )?;
+        ) {
+            // 文件已改名而 DB 更新失败：立刻回滚文件名，避免 DB 路径失配＋新文件孤儿。
+            if let Err(re) = std::fs::rename(&new_path, path) {
+                eprintln!(
+                    "扩展名纠正：DB 更新失败且文件名回滚失败 {} -> {}：{e} / {re}",
+                    new_path.display(),
+                    path.display()
+                );
+            }
+            return Err(e.into());
+        }
         changed += 1;
         eprintln!("扩展名纠正：{} -> {}（{} / {}）", path_s, new_s, real, tier);
     }
@@ -1208,6 +1220,16 @@ pub fn restore_unavailable_record(
     Ok(())
 }
 
+/// v1.6.5：曲库当前不可访问曲目数（走 idx_dr_unavailable 索引，/api/status 供筛选按钮条件显隐）。
+pub fn count_unavailable(conn: &Connection) -> Result<u64> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM download_records WHERE unavailable=1 AND status='downloaded'",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(n.max(0) as u64)
+}
+
 /// v0.17.7：列出所有当前不可访问的曲目 ID（供谓词/单测；扫描复核本身在 reconcile 内完成）。
 pub fn list_unavailable_ids(conn: &Connection) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare(
@@ -1531,6 +1553,54 @@ pub fn create_playlist(conn: &Connection, name: &str) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+/// 新建播放列表并一次性按序写入曲目（保存当前播放队列用，单事务）。
+/// 非正数 local_id 跳过；重复 id 由 `INSERT OR IGNORE` 去重，保留首次出现顺序。
+pub fn create_playlist_with_tracks(
+    conn: &Connection,
+    name: &str,
+    local_ids: &[i64],
+) -> Result<i64> {
+    let tx = conn.unchecked_transaction()?;
+    let id = create_playlist(&tx, name)?;
+    let mut pos = 0i64;
+    for lid in local_ids {
+        if *lid <= 0 {
+            continue;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO playlist_items(playlist_id, local_id, position) VALUES(?1,?2,?3)",
+            params![id, lid, pos],
+        )?;
+        pos += 1;
+    }
+    tx.commit()?;
+    Ok(id)
+}
+
+/// 复制播放列表为新命名列表（单事务，保留曲目顺序与 position）。
+pub fn duplicate_playlist(conn: &Connection, source_id: i64, name: &str) -> Result<i64> {
+    let tx = conn.unchecked_transaction()?;
+    if !playlist_exists(&tx, source_id)? {
+        bail!("播放列表不存在或已被删除");
+    }
+    let new_id = create_playlist(&tx, name)?;
+    let items: Vec<(i64, i64)> = {
+        let mut stmt = tx.prepare(
+            "SELECT local_id, position FROM playlist_items WHERE playlist_id=?1 ORDER BY position",
+        )?;
+        let iter = stmt.query_map(params![source_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        iter.collect::<std::result::Result<Vec<_>, _>>()?
+    };
+    for (local_id, position) in items {
+        tx.execute(
+            "INSERT OR IGNORE INTO playlist_items(playlist_id, local_id, position) VALUES(?1,?2,?3)",
+            params![new_id, local_id, position],
+        )?;
+    }
+    tx.commit()?;
+    Ok(new_id)
+}
+
 /// 重命名播放列表（校验规则与新建一致）。
 pub fn rename_playlist(conn: &Connection, playlist_id: i64, name: &str) -> Result<()> {
     let name = normalize_playlist_name(name)?;
@@ -1641,6 +1711,33 @@ pub fn remove_from_playlist(conn: &Connection, playlist_id: i64, local_id: i64) 
         bail!("该曲目不在此播放列表中");
     }
     Ok(())
+}
+
+/// v1.6.10：一次事务从播放列表移除多首曲目，返回实际删除条数。
+/// 非正数 id 与重复 id 均忽略；只删 playlist_items 引用，不触碰音频文件与曲库索引。
+pub fn remove_from_playlist_batch(
+    conn: &Connection,
+    playlist_id: i64,
+    local_ids: &[i64],
+) -> Result<usize> {
+    let mut seen = std::collections::HashSet::new();
+    let ids: Vec<i64> = local_ids
+        .iter()
+        .copied()
+        .filter(|x| *x > 0 && seen.insert(*x))
+        .collect();
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "DELETE FROM playlist_items WHERE playlist_id=?1 AND local_id IN ({})",
+        placeholders
+    );
+    let n = tx.execute(&sql, params_from_iter(std::iter::once(playlist_id).chain(ids)))?;
+    tx.commit()?;
+    Ok(n)
 }
 
 /// 在列表内上移 / 下移一首（`delta = -1` 上移 / `+1` 下移）。
@@ -2166,6 +2263,50 @@ mod playlist_tests {
         assert!(rename_playlist(&c, other, "my list").is_err(), "改成他人同名应拒绝");
         assert!(rename_playlist(&c, 9999, "新名").is_err(), "不存在的 id 应报错");
         assert!(rename_playlist(&c, id, &"长".repeat(61)).is_err(), "重命名也受长度约束");
+    }
+
+    #[test]
+    fn create_playlist_with_tracks_keeps_order_and_dedups() {
+        let c = test_conn();
+        insert_missing_tracks(&c, &[1, 2, 3]);
+        let id = create_playlist_with_tracks(&c, "保存歌单", &[3, -1, 1, 3, 2]).unwrap();
+        let rows = get_playlist_tracks(&c, id).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.local_id).collect::<Vec<_>>(),
+            vec![3, 1, 2],
+            "跳过非正数、去重并保留队列顺序"
+        );
+        assert!(create_playlist_with_tracks(&c, "保存歌单", &[1]).is_err(), "重名仍应拒绝");
+        assert_eq!(list_playlists(&c).unwrap().len(), 1, "重名失败不得留下空列表");
+    }
+
+    #[test]
+    fn duplicate_playlist_keeps_order_and_rejects_dup_name() {
+        let c = test_conn();
+        insert_missing_tracks(&c, &[1, 2, 3]);
+        let src = create_playlist_with_tracks(&c, "原列表", &[3, 1, 2]).unwrap();
+        let dst = duplicate_playlist(&c, src, "原列表 副本").unwrap();
+        assert_ne!(src, dst);
+        let src_ids = get_playlist_tracks(&c, src).unwrap().iter().map(|r| r.local_id).collect::<Vec<_>>();
+        let dst_ids = get_playlist_tracks(&c, dst).unwrap().iter().map(|r| r.local_id).collect::<Vec<_>>();
+        assert_eq!(src_ids, vec![3, 1, 2]);
+        assert_eq!(dst_ids, src_ids, "副本保留原列表曲目顺序");
+        assert!(duplicate_playlist(&c, src, "原列表 副本").is_err(), "重名副本应拒绝");
+        assert!(duplicate_playlist(&c, 9999, "不存在的副本").is_err(), "源列表不存在应拒绝");
+        assert_eq!(list_playlists(&c).unwrap().len(), 2, "失败不得留下空列表");
+    }
+
+    #[test]
+    fn remove_from_playlist_batch_dedups_and_keeps_tracks() {
+        let c = test_conn();
+        insert_missing_tracks(&c, &[1, 2, 3, 4]);
+        let pid = create_playlist_with_tracks(&c, "批量移除", &[3, 1, 4, 2]).unwrap();
+        let removed = remove_from_playlist_batch(&c, pid, &[1, 3, 1, 0, -2, 999]).unwrap();
+        assert_eq!(removed, 2, "只删列表内存在且去重的曲目");
+        let left = get_playlist_tracks(&c, pid).unwrap().iter().map(|r| r.local_id).collect::<Vec<_>>();
+        assert_eq!(left, vec![4, 2], "保留未移除曲目的相对顺序");
+        assert_eq!(list_tracks(&c, None, None, false, false).unwrap().len(), 4, "曲库曲目不受影响");
+        assert_eq!(remove_from_playlist_batch(&c, pid, &[]).unwrap(), 0);
     }
 
     #[test]
@@ -2749,6 +2890,71 @@ mod lyrics_cache_tests {
         assert_eq!(tier, "lossless");
         assert_eq!(path, right.to_string_lossy().to_string());
         assert_eq!(fix_mislabeled_extensions(&c).unwrap(), 0, "迁移应幂等");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fix_mislabeled_extensions_rolls_back_rename_when_db_update_fails() {
+        let c = test_conn();
+        let dir = std::env::temp_dir().join(format!("mt-ext-fix-rollback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wrong = dir.join("回滚测试.mp3");
+        let right = dir.join("回滚测试.flac");
+        let mut bytes = b"fLaC".to_vec();
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x22]);
+        let mut si = [0u8; 34];
+        si[0..2].copy_from_slice(&4096u16.to_be_bytes());
+        si[2..4].copy_from_slice(&4096u16.to_be_bytes());
+        let packed = (44100u64 << 44) | (1u64 << 41) | (15u64 << 36);
+        si[10..18].copy_from_slice(&packed.to_be_bytes());
+        bytes.extend_from_slice(&si);
+        let mut vc = Vec::new();
+        vc.extend_from_slice(&4u32.to_le_bytes());
+        vc.extend_from_slice(b"test");
+        vc.extend_from_slice(&1u32.to_le_bytes());
+        let comment = "TITLE=回滚测试".as_bytes();
+        vc.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+        vc.extend_from_slice(comment);
+        bytes.push(0x84);
+        bytes.extend_from_slice(&(vc.len() as u32).to_be_bytes()[1..4]);
+        bytes.extend_from_slice(&vc);
+        std::fs::write(&wrong, &bytes).unwrap();
+        c.execute(
+            "INSERT INTO download_records(local_id,source_kind,status,file_path,name,format,quality_tier,file_size)
+             VALUES(1,'local_scan','downloaded',?1,'回滚测试','mp3','higher',?2)",
+            params![wrong.to_string_lossy().to_string(), bytes.len() as i64],
+        )
+        .unwrap();
+        // 注入 DB UPDATE 失败，验证磁盘重命名已回滚。
+        c.execute_batch(
+            "CREATE TRIGGER fail_ext_update BEFORE UPDATE ON download_records
+             BEGIN SELECT RAISE(ABORT, 'injected update failure'); END;",
+        )
+        .unwrap();
+        c.execute("DELETE FROM library_meta WHERE key='ext_fix_v1'", [])
+            .unwrap();
+        assert!(fix_mislabeled_extensions(&c).is_err(), "UPDATE 失败应向上返回");
+        assert!(wrong.is_file(), "原文件名应回滚存在");
+        assert!(!right.exists(), "改名后的孤儿文件应已回滚移除");
+        let (fmt, path): (String, String) = c
+            .query_row(
+                "SELECT format, file_path FROM download_records WHERE local_id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(fmt, "mp3");
+        assert_eq!(path, wrong.to_string_lossy().to_string());
+        let done: Option<i64> = c
+            .query_row(
+                "SELECT value FROM library_meta WHERE key='ext_fix_v1'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(done.is_none(), "失败不得写入幂等标记");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

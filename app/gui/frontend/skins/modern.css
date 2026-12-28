@@ -729,7 +729,11 @@ html.skin-modern[data-visual-theme="liquid"] .track-table thead tr:hover .th-fac
 html.skin-modern .track-table tbody tr.selected td:first-child { box-shadow: none; }
 
 /* ---------- 筛选 chip：选中态改浅底描边（v0.16.5 统一语法），去投影 ---------- */
-html.skin-modern .filter-chip.active {
+html.skin-modern .filter-chip.active,
+html.skin-modern .cap-trigger.is-on,
+html.skin-modern .cap-item.active,
+html.skin-modern .cap-item.is-on,
+html.skin-modern .multi-cap-btn.is-on {
   background: color-mix(in srgb, var(--primary) 12%, var(--surface));
   color: var(--primary); font-weight: 600;
   box-shadow: inset 0 0 0 0.5px var(--primary);

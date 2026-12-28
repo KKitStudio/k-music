@@ -109,18 +109,37 @@ def check_versions():
     text = (ROOT / "app/gui/tauri.conf.json").read_text(encoding="utf-8")
     m = re.search(r'"version"\s*:\s*"([^"]+)"', text)
     tauri = m.group(1) if m else ""
-    text = (ROOT / "VERSION.md").read_text(encoding="utf-8")
-    m = re.search(r"\|\s*当前版本\s*\|\s*\*\*v?([0-9.]+)\*\*", text)
-    doc = m.group(1) if m else ""
+    # 内部树校验 VERSION.md；公开树不含该文档，跳过此源。
+    version_md = ROOT / "VERSION.md"
+    doc = ""
+    if version_md.is_file():
+        text = version_md.read_text(encoding="utf-8")
+        m = re.search(r"\|\s*当前版本\s*\|\s*\*\*v?([0-9.]+)\*\*", text)
+        doc = m.group(1) if m else ""
+    # 第 5 校验源：随包 README 真源（check_md5() 保证其拷贝到 dist/README.md）。
+    text = (ROOT / "tools/dist_readme.md").read_text(encoding="utf-8")
+    m = re.search(r"当前版本：\*\*v?([0-9.]+)\*\*", text)
+    dist_readme = m.group(1) if m else ""
+    # 同步校验发布说明首行版本（与 CI quality-gate 同口径）。
+    note_path = ROOT / "release-note.md"
+    first_line = note_path.read_text(encoding="utf-8").splitlines()[0] if note_path.is_file() else ""
+    m = re.search(r"\bv?(\d+\.\d+\.\d+)\b", first_line)
+    note = m.group(1) if m else ""
     # CLI 不再随 dist 发布，但仍在 target/release 构建供 demo / 版本探针使用。
     rc, out = run([str(ROOT / "target/release/mt-cli.exe"), "--version"])
     cli = ""
     m = re.search(r"v?(\d+\.\d+\.\d+)", out)
     if m:
         cli = m.group(1)
-    ok = bool(cargo) and cargo == tauri == doc == cli
+    sources = [cargo, tauri, dist_readme, cli]
+    if version_md.is_file():
+        sources.append(doc)
+    if note_path.is_file():
+        sources.append(note)
+    ok = bool(cargo) and all(v == cargo for v in sources)
     record("version consistency", ok,
-           f"Cargo={cargo} tauri={tauri} VERSION={doc} CLI={cli}")
+           f"Cargo={cargo} tauri={tauri} VERSION={doc} dist_readme={dist_readme} "
+           f"release_note={note} CLI={cli}")
     return cargo
 
 

@@ -102,16 +102,15 @@ const DEFAULT_VISIBLE_COLUMN_KEYS = ALL_COLUMN_KEYS.filter(
   (k) => k !== 'created_at' && k !== 'imported_at' && k !== 'file_size'
 );
 
-// 自动（无名）播放列表上限 n：app 级设置，默认 20 / 下限 1 / 上限 999（v0.21.31 起设置页无入口，
-// 配置文件 [ui].auto_playlist_count 是唯一修改入口，改后重启生效）。
+// 自动（无名）播放列表上限 n：app 级设置，默认 20 / 上限 999，0 表示无限制（v1.6.3 设置 → 列表三档 seg）。
 // 只允许 autoPlaylistLimit() 这个唯一入口读取，且只用于「生成队列」，绝不用于表格 / 导出。
 const AUTO_COUNT_DEFAULT = 20;
-const AUTO_COUNT_MIN = 1;
 const AUTO_COUNT_MAX = 999;
 function clampAutoCount(v) {
   const n = Number(v);
-  if (!isFinite(n) || n < AUTO_COUNT_MIN) return AUTO_COUNT_DEFAULT;
-  return Math.min(Math.round(n), AUTO_COUNT_MAX);
+  if (!isFinite(n) || n < 0) return AUTO_COUNT_DEFAULT;
+  if (n === 0) return 0;
+  return Math.min(Math.round(n), AUTO_COUNT_MAX) || AUTO_COUNT_DEFAULT;
 }
 function autoPlaylistLimit() { return clampAutoCount(state.autoPlaylistCount); }
 
@@ -158,6 +157,11 @@ const state = {
   // 批量选择模式：quality / custom / size；手动改选自动回落 custom。
   dupBulkMode: 'custom',
   tracks: [],
+  // v1.6.0 b 级：显式多选模式（勾选集合独立于 .selected 单选态；切视图 / Esc 自动退出）
+  multiSelect: false,
+  checkedIds: new Set(),
+  multiAnchorId: null,
+  exportConfirmResolve: null,
   // 全部曲库视图的筛选状态（会话内有效，不持久化；音质 quality / 仅看收藏 favorite）。
   tracksQuery: '',
   // v1.1.0：搜索结果页——searchQuery 为本页权威查询词（切到别的 tab 不清空、切回保留），
@@ -175,6 +179,8 @@ const state = {
   // #33：曲库筛选只保留音质；「已收藏」入口已删除（收藏是第 5 个一级视图）。
   // v0.17.7：unavailable=true = 仅看不可访问（正向筛选；默认 false = 全部含 ⚠ 标记项）。
   trackFilters: { quality: '', unavailable: false },
+  // v1.6.5：曲库全量不可访问数（/api/status），决定「仅看不可访问」入口是否出现。
+  unavailableCount: 0,
   // #31/#32：「喜爱」= 第 5 个一级视图（activeTab==='favorites'），与专辑/歌手同级。
   // 集合是实时推导的播放来源快照，绝不写入 playlists 表；无二级栏，直接复用曲库表格。
   favoriteTracks: [],
@@ -272,6 +278,8 @@ const state = {
   lyricsSource: '',
   // #29：全屏「正在播放 / 歌词」覆盖层开关（会话内，不落 [ui] / playstate）。
   nowViewOpen: false,
+  // v1.6.9：播放列表二级行操作图标开关（仅会话内，不落盘）。
+  plRowActionsOn: false,
   // 当前歌词所属曲目，避免打开全屏层时重复请求 /api/lyrics。
   lyricsLocalId: null,
 };
@@ -559,11 +567,13 @@ function idxCellHtml(t, i, plDrag) {
   const num = plDrag
     ? `<span class="idx-num pl-drag-handle" draggable="true" data-tip="按住拖动调整顺序" aria-label="拖动调整顺序">${i + 1}</span>`
     : `<span class="idx-num">${i + 1}</span>`;
-  return (
-    `<td class="idx-col"><button class="${cls}" type="button" data-id="${t.local_id}" ` +
-    `aria-label="${t.favorite ? '取消收藏' : '收藏'}" aria-pressed="${!!t.favorite}">${favSvgHtml()}</button>` +
-    num + `</td>`
-  );
+  // v1.6.0：多选态在行首原位把收藏心形换成方形复选框，不新增列、不破坏列宽与单选 .selected 语义。
+  const lead = state.multiSelect
+    ? `<input type="checkbox" class="row-check" data-id="${t.local_id}" aria-label="选择「${esc(t.name || '未命名')}」"` +
+      `${state.checkedIds.has(Number(t.local_id)) ? ' checked' : ''} />`
+    : `<button class="${cls}" type="button" data-id="${t.local_id}" ` +
+      `aria-label="${t.favorite ? '取消收藏' : '收藏'}" aria-pressed="${!!t.favorite}">${favSvgHtml()}</button>`;
+  return `<td class="idx-col">${lead}${num}</td>`;
 }
 
 // 每个页面的「歌曲列表容器」id（用于定位表格、同步选中高亮）。
@@ -1572,12 +1582,14 @@ new MutationObserver(syncHintOverlay).observe(document, {
 function setHint(msg, opts) {
   if (hintHideTimer) { clearTimeout(hintHideTimer); hintHideTimer = null; }
   if (hintClearTimer) { clearTimeout(hintClearTimer); hintClearTimer = null; }
-  $('hint').textContent = msg || '';
+  // 先让 live region 所在的 #hint-wrap 脱离 hidden 进入无障碍树，再写文案，避免读屏器漏播；
+  // 同一同步任务内完成，不改变可见样式、滑出动画与断言时序。
   const wrap = $('hint-wrap');
   if (wrap) {
     wrap.hidden = !msg;
     wrap.dataset.tone = (opts && opts.tone) || 'warn';
   }
+  $('hint').textContent = msg || '';
   syncHintOverlay();
   const ms = opts && opts.autoHideMs;
   if (msg && ms > 0) {
@@ -1607,6 +1619,8 @@ async function refreshStatus(prefetchedTracks) {
     state.converter_enabled = data.converter_enabled !== false && data.ncm_enabled !== false;
     state.converter_tool = data.converter_tool || data.ncm_tool || '';
     state.pendingDuplicates = Number(data.pending_duplicates) || 0;
+    state.unavailableCount = Number(data.unavailable_count) || 0;
+    syncUnavailableFilterVisibility();
     state.duplicatesDir = data.pending_duplicates_dir || '';
     dupBadgeReq += 1; // v1.0.0：让在途的轻量角标刷新作废，避免旧值回写
     updateDupBadge(state.pendingDuplicates);
@@ -1998,7 +2012,14 @@ function setTrackListStatus(st, err) {
       box.hidden = true; box.textContent = '';
     } else {
       const filtered = !!(state.tracksQuery || state.trackFilters.quality || state.trackFilters.unavailable);
-      box.innerHTML = '<span>' + (filtered ? '没有匹配歌曲' : '曲库暂无歌曲') + '</span>';
+      // v1.5.x：曲库真空态补「导入文件夹 / 导入歌曲」入口（打开现成 #import-modal）+ 拖拽提示；
+      // 筛选无结果仍只显示「没有匹配歌曲」，不把导入入口误当清空筛选的出口。
+      box.innerHTML = filtered
+        ? '<span>' + t('library.empty_no_match') + '</span>'
+        : '<span>' + t('library.empty') + '</span>' +
+          '<span>' + t('library.empty_drop_hint') + '</span>' +
+          '<button id="empty-import-btn" class="md-btn sm primary" type="button">' +
+          t('library.empty_import') + '</button>';
       box.hidden = false;
     }
   }
@@ -2175,22 +2196,113 @@ document.addEventListener(
   true
 );
 
-// #33：全部曲库筛选条 = 四档音质平铺按钮（互斥单选），不再有下拉与「已收藏」入口。
+// v1.6.4：统一「可展开胶囊组」——多选 / 音质共用同一触发与内联划出模型。
+// 常显 .cap-trigger；展开时 .capsule-items 参与 flex 流，后续兄弟项自动右移，
+// 筛选条高度不变；同一时刻最多展开一组；组外 pointerdown / Esc 只收起展开项，不改业务态。
+const CAPSULE_GROUPS = [];
+function setCapsuleGroupOpen(target, open) {
+  CAPSULE_GROUPS.forEach((g) => {
+    // v1.6.7：多选组恒展开（sticky），多选态下只由 setMultiSelect(false) 收起，
+    // 组外点击 / Esc / 音质组展开均不收起它。
+    const want = (g === target ? !!open : false) ||
+      (!!g.sticky && state.multiSelect && !(g === target && open === false));
+    g.items.hidden = !want;
+    g.group.classList.toggle('is-expanded', want);
+    g.trigger.setAttribute('aria-expanded', String(want));
+    const label = want ? g.expandedLabel : (g.syncLabel ? g.syncLabel() : g.collapsedLabel);
+    if (g.trigger.textContent !== label) g.trigger.textContent = label;
+    if (g.syncState) g.syncState(want);
+    if (want && g.onOpen) g.onOpen();
+  });
+}
+function closeAllCapsuleGroups() {
+  // 只统计非 sticky 组：多选组恒展开，收起动作不针对它，避免 Esc 提前返回而漏掉退出多选。
+  const changed = CAPSULE_GROUPS.some((g) => !g.sticky && !g.items.hidden);
+  if (changed) setCapsuleGroupOpen(null, false);
+  return changed;
+}
+function registerCapsuleGroup(opts) {
+  const group = $(opts.groupId), trigger = $(opts.triggerId), items = $(opts.itemsId);
+  if (!group || !trigger || !items) return null;
+  const g = {
+    group, trigger, items,
+    collapsedLabel: opts.collapsedLabel,
+    expandedLabel: opts.expandedLabel || opts.collapsedLabel,
+    syncLabel: opts.syncLabel || null,
+    syncState: opts.syncState || null,
+    onOpen: opts.onOpen || null,
+    onTrigger: opts.onTrigger || null,
+    onItemClick: opts.onItemClick || null,
+    sticky: !!opts.sticky,
+  };
+  CAPSULE_GROUPS.push(g);
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (g.onTrigger) g.onTrigger(g); else setCapsuleGroupOpen(g, items.hidden);
+  });
+  items.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-cap-value]') : null;
+    if (b && items.contains(b) && g.onItemClick) g.onItemClick(b);
+  });
+  return g;
+}
+
+// 音质筛选：4 档互斥、不复位（点已选档不取消）；展开后触发胶囊文案切「返回全部」，点它才复位。
 // 仍只影响本视图；收藏集合由第 5 个一级视图 /api/favorites 独立推导。
+const QUALITY_LABEL = { '': '全部音质', lossless: '仅无损', hires: '仅高解析', lossless_up: '无损及以上' };
+const qualityGroup = registerCapsuleGroup({
+  groupId: 'filter-quality', triggerId: 'quality-trigger', itemsId: 'quality-items',
+  collapsedLabel: '全部音质', expandedLabel: '返回全部',
+  syncLabel: () => QUALITY_LABEL[state.trackFilters.quality] || '全部音质',
+  syncState: (expanded) => {
+    const trig = $('quality-trigger');
+    if (trig) {
+      // v1.6.5：展开态触发胶囊切「返回全部」并降亮，视觉中心让给弹出的 3 档。
+      trig.classList.toggle('is-return', expanded);
+      trig.classList.toggle('is-on', !expanded && !!state.trackFilters.quality);
+    }
+  },
+  onTrigger: (g) => {
+    if (g.items.hidden) setCapsuleGroupOpen(g, true);
+    else { setQualityFilter(''); setCapsuleGroupOpen(g, false); } // 「返回全部」：复位并收起
+  },
+  onItemClick: (b) => setQualityFilter(b.dataset.capValue),
+});
 function setQualityFilter(value) {
   state.trackFilters.quality = String(value || '');
-  const seg = $('filter-quality');
-  if (seg) {
-    seg.querySelectorAll('.filter-chip').forEach((b) => {
-      const on = (b.dataset.quality || '') === state.trackFilters.quality;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', String(on));
+  const trig = $('quality-trigger'), items = $('quality-items');
+  if (trig) {
+    trig.classList.toggle('is-on', !!state.trackFilters.quality);
+    trig.dataset.quality = state.trackFilters.quality;
+    trig.setAttribute('aria-pressed', String(!!state.trackFilters.quality));
+  }
+  if (items) {
+    items.querySelectorAll('[data-cap-value]').forEach((b) => {
+      const active = (b.dataset.capValue || '') === state.trackFilters.quality;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-checked', String(active));
     });
   }
+  // v1.6.5：点 3 档只切筛选与高亮，不折叠；「返回全部」才复位并收起。
+  if (qualityGroup && items && !items.hidden) qualityGroup.syncState(true);
   loadTracks(state.tracksQuery);
 }
+// v1.6.5：仅曲库全量不可访问数 > 0 时显示入口；归零时隐藏并强制复位筛选，避免隐形筛选。
+function syncUnavailableFilterVisibility() {
+  const seg = $('filter-unavailable');
+  const has = state.unavailableCount > 0;
+  if (seg) seg.hidden = !has;
+  if (!has && state.trackFilters.unavailable) setUnavailableFilter(false, true);
+  else if (seg) {
+    seg.querySelectorAll('.filter-chip').forEach((b) => {
+      const active = state.trackFilters.unavailable;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+  }
+}
 // v0.17.7：仅看不可访问（正向筛选，仅全部曲库视图生效）。
-function setUnavailableFilter(on) {
+function setUnavailableFilter(on, skipReload) {
   state.trackFilters.unavailable = !!on;
   const seg = $('filter-unavailable');
   if (seg) {
@@ -2200,16 +2312,9 @@ function setUnavailableFilter(on) {
       b.setAttribute('aria-pressed', String(active));
     });
   }
-  loadTracks(state.tracksQuery);
+  if (!skipReload) loadTracks(state.tracksQuery);
 }
 (function initTrackFilters() {
-  const seg = $('filter-quality');
-  if (seg) {
-    seg.addEventListener('click', (e) => {
-      const b = e.target.closest('.filter-chip');
-      if (b && seg.contains(b)) setQualityFilter(b.dataset.quality);
-    });
-  }
   const ua = $('filter-unavailable');
   if (ua) {
     ua.addEventListener('click', (e) => {
@@ -2469,11 +2574,11 @@ function applyMiniMode(on) {
     // v0.21.30 / v1.3.9：设置弹窗与重复处理弹窗的遮罩空白区也是拖动把手
     // （BG_BLOCK 后面会排除 .modal-mask，需先放行）。
     if (e.target instanceof Element &&
-        (e.target.id === 'settings-modal' || e.target.id === 'duplicates-modal' || e.target.id === 'trash-modal')) {
+        (e.target.id === 'settings-modal' || e.target.id === 'duplicates-modal' || e.target.id === 'trash-modal' || e.target.id === 'export-modal')) {
       windowControl('drag');
       return;
     }
-    if (e.target.closest('#settings-modal .settings-head, #duplicates-modal .dup-head, #trash-modal .trash-toolbar')) {
+    if (e.target.closest('#settings-modal .settings-head, #duplicates-modal .dup-head, #export-modal .export-head, #trash-modal .trash-toolbar')) {
       if (e.target.closest('button, input, select, textarea, a, label, [contenteditable]')) return;
       windowControl('drag');
       return;
@@ -2667,6 +2772,42 @@ function initDragScroll(container, opts) {
   });
 })();
 
+// v1.5.x：曲目行键盘点播——Enter 播放（与双击行完全同语义）、Space 选中（与单击行同语义）、
+// Shift+F10 / ContextMenu 键打开右键菜单并锚定当前聚焦行。一张 document 级委托覆盖四张歌曲表
+// （主曲库 / 喜爱 / 搜索、播放列表、专辑、歌手、曲源），数据按 data-id 反查内存列表，
+// 复用 selectTrack / playTrackToggleIfCurrent / openTrackContextMenu，不新增播放或请求口径。
+document.addEventListener('keydown', (e) => {
+  const isMenuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+  if (e.key !== 'Enter' && e.key !== ' ' && !isMenuKey) return;
+  const target = e.target;
+  if (!target || !target.closest) return;
+  const tr = target.closest('.track-table tbody tr[data-id]');
+  if (!tr || tr.closest('.trash-table')) return;
+  // 行内按钮 / 收藏 / 艺人专辑跳转链接 / 输入框等保留自身按键语义。
+  const inner = target.closest('button, input, textarea, select, a[href], .jump-text, [contenteditable], [tabindex]');
+  if (inner && inner !== tr) return;
+  // 右键菜单或模态弹窗打开时不让行按键穿透。
+  if (!$('track-context-menu').hidden || !$('trash-context-menu').hidden ||
+      document.querySelector('.modal-mask:not([hidden])')) return;
+  const t = trackOfRow(tr);
+  if (!t) return;
+  if (e.key === ' ') {
+    e.preventDefault();
+    selectTrack(t, tr);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    selectTrack(t, tr);
+    playTrackToggleIfCurrent(t, state.activeTab, { noLocate: true });
+  } else {
+    e.preventDefault();
+    // 负坐标让 positionTrackContextMenu 走锚点回退分支（行左侧 +24、行底沿）。
+    openTrackContextMenu(
+      { clientX: -1, clientY: -1, target: tr, preventDefault() {}, stopPropagation() {} },
+      t, trackRowPane(tr), tr
+    );
+  }
+});
+
 // v0.22.8：艺人 / 专辑文字双击跳到对应分组页；捕获阶段拦下，避免同时触发整行播放。
 function handleJumpDblClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('.jump-text[data-jump]') : null;
@@ -2798,6 +2939,28 @@ function locateCurrentTrack(scrollOnly, noScroll) {
   locateFlashTimer = setTimeout(clearLocateFlash, 1000);
 }
 
+// 行所属视图与行数据反查：悬浮卡、键盘点播、右键菜单共用同一口径，不新增请求。
+function trackRowPane(tr) {
+  return tr.closest('#track-table') ? 'library'
+    : tr.closest('#pl-content') ? 'playlists'
+    : tr.closest('#al-content') ? 'albums'
+    : tr.closest('#ar-content') ? 'artists'
+    : tr.closest('#sv-content') ? 'sources' : null;
+}
+function trackOfRow(tr) {
+  // v1.3.26：回收站行复用同一张信息浮窗，数据直接取内存 trashEntries（按 manifest id 命中）。
+  if (tr.closest('#trash-body')) {
+    return (trashEntries || []).find((e) => String(e.id) === tr.dataset.id) || null;
+  }
+  const pane = trackRowPane(tr);
+  const list = pane === 'library' ? libraryTracks()
+    : pane === 'playlists' ? state.playlistTracks
+    : pane === 'albums' ? state.albumTracks
+    : pane === 'artists' ? state.artistTracks
+    : pane === 'sources' ? state.sourceTracks : null;
+  return (list || []).find((t) => String(t.local_id) === tr.dataset.id) || null;
+}
+
 // ---------- v0.21.1 歌曲信息浮窗（鼠标悬停 / 键盘焦点共用同一张卡） ----------
 // 数据直接取内存中的 TrackView（local_id → 行对象 O(1) 命中），零新增 /api/track/:id 请求。
 // 每个表体一条委托监听；pointer-events:none 保证不拦截点击、滚动与右键菜单。
@@ -2837,28 +3000,10 @@ function locateCurrentTrack(scrollOnly, noScroll) {
   // 表格由四个页面各自渲染，统一在这里给行补可聚焦语义；不改既有点击 / 双击 / 右键绑定。
   window.markHoverRows = function markHoverRows(root) {
     if (!root) return;
-    root.querySelectorAll('.track-table tbody tr[data-id]').forEach((tr) => {
+    root.querySelectorAll('.track-table tbody tr[data-id], .track-table tbody tr[data-key]').forEach((tr) => {
       if (!tr.hasAttribute('tabindex')) tr.setAttribute('tabindex', '0');
     });
   };
-
-  function trackOf(tr) {
-    // v1.3.26：回收站行复用同一张信息浮窗，数据直接取内存 trashEntries（按 manifest id 命中）。
-    if (tr.closest('#trash-body')) {
-      return (trashEntries || []).find((e) => String(e.id) === tr.dataset.id) || null;
-    }
-    const pane = tr.closest('#track-table') ? 'library'
-      : tr.closest('#pl-content') ? 'playlists'
-      : tr.closest('#al-content') ? 'albums'
-      : tr.closest('#ar-content') ? 'artists'
-      : tr.closest('#sv-content') ? 'sources' : null;
-    const list = pane === 'library' ? libraryTracks()
-      : pane === 'playlists' ? state.playlistTracks
-      : pane === 'albums' ? state.albumTracks
-      : pane === 'artists' ? state.artistTracks
-      : pane === 'sources' ? state.sourceTracks : null;
-    return (list || []).find((t) => String(t.local_id) === tr.dataset.id) || null;
-  }
 
   function specHtml(label, value) {
     if (value === null || value === undefined || value === '') return '';
@@ -2929,7 +3074,7 @@ function locateCurrentTrack(scrollOnly, noScroll) {
   }
 
   function showCard(tr) {
-    const t = trackOf(tr);
+    const t = trackOfRow(tr);
     if (!t) return;
     card.className = 'track-hover-card';
     card.innerHTML = cardHtml(t);
@@ -2963,7 +3108,7 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     const op = target.closest('.trash-op-col, [data-trash-act], [data-bl-act]');
     if (op) return tip && op.contains(tip) ? { el: tip, mode: 'tip' } : null;
     const tr = rowOf(target);
-    if (tr && trackOf(tr)) return { el: tr, mode: 'card' };
+    if (tr && trackOfRow(tr)) return { el: tr, mode: 'card' };
     return tip ? { el: tip, mode: 'tip' } : null;
   }
 
@@ -3005,7 +3150,8 @@ function locateCurrentTrack(scrollOnly, noScroll) {
     const r = resolve(e.target);
     if (r && hoverTarget === r.el) window.hideTrackHoverCard();
   });
-  document.addEventListener('mousedown', () => window.hideTrackHoverCard());
+  // 捕获阶段收起：拖窗委托 / 控件 stopPropagation 不会让悬浮卡残留。
+  document.addEventListener('mousedown', () => window.hideTrackHoverCard(), true);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !card.hidden) {
       e.preventDefault();
@@ -3043,7 +3189,8 @@ function renderTracks() {
   // 表头：最左侧固定序号列（文字留空）+ 可见业务列（按 state.columns 顺序）。
   // 业务列带 data-col-key，供列宽拖拽与占比分配使用。
   const cols = visibleTrackCols();
-  head.innerHTML = '<th class="idx-col"><span class="th-face"></span></th>' + trackHeadHtml(cols, sortScopeForTab(state.activeTab));
+  head.innerHTML = '<th class="idx-col"><span class="th-face"></span></th>' +
+    trackHeadHtml(cols, sortScopeForTab(state.activeTab));
   const seq = ++renderTracksSeq;
   const list = libraryTracks();
   const t0 = performance.now();
@@ -3084,6 +3231,7 @@ function renderTracks() {
   autoSelectFirst();
   // v1.1.5：重建行后补回 ♪ / 当前播放整行高亮（切 Tab、重渲染都不丢标记）。
   syncPlayingMark();
+  syncMultiSelectUI();
   notifyFirstFrameReady();  // v0.20.15：冗余兜底（幂等），主通知已在 boot 首绘后发出
   notifyBootReady();        // v1.3.11：首屏 + 高亮/当前播放行就绪后再启动后台扫描/回填/EQ
   if (bootPerf && !bootPerf.renderFirstChunkMs) bootPerf.renderFirstChunkMs = performance.now() - t0;
@@ -3905,6 +4053,7 @@ function buildQueue(view, clickedId, named) {
   if (named) return { queue: ids.slice(), n: null };  // 有名列表：全量，n 不生效
 
   const n = autoPlaylistLimit();                     // n 的唯一消费点
+  if (!n) return { queue: ids.slice(), n: null };    // 0 = 无限制：与有名列表同路径取全量
   const [vs, ve] = visibleRange(view, ids.length);
   const clickedIdx = ids.indexOf(clickedId);
   let from;
@@ -4093,6 +4242,8 @@ async function playTrackToggleIfCurrent(t, view, opts) {
       return;
     }
     t.unavailable = false;
+    state.unavailableCount = Math.max(0, (Number(state.unavailableCount) || 1) - 1);
+    syncUnavailableFilterVisibility();
     // 同步所有内存视图里该曲的不可用状态，否则 sourceTracks() 过滤会把刚恢复的曲排除，
     // 导致双击恢复后 buildQueue 找不到锚点。
     ['tracks', 'playlistTracks', 'albumTracks', 'artistTracks', 'favoriteTracks', 'sourceTracks'].forEach((k) => {
@@ -4758,6 +4909,12 @@ function renderQueueUI() {
     const noCur = !pb.queue.length || pb.index < 0 || !pb.queue[pb.index];
     if (batchBtn.disabled !== noCur) batchBtn.disabled = noCur;
   }
+  // v1.6.3：队列无有效曲目时禁用「保存」胶囊，头部高度不跳动。
+  const saveBtn = $('queue-save');
+  if (saveBtn) {
+    const noItems = !total || !pb.queue.some((id) => Number(id) > 0);
+    if (saveBtn.disabled !== noItems) saveBtn.disabled = noItems;
+  }
   const WINDOW = 120;
   let from = 0;
   let to = total;
@@ -4780,6 +4937,50 @@ function renderQueueUI() {
     );
   }
   $('queue-list').innerHTML = rows.join('');
+}
+
+// v1.6.3：保存当前播放队列为播放列表——预填「播放列表 YYYY-MM-DD」并自动避重，一次批量落库。
+// v1.6.9：避重抽成公共函数，供「保存歌单」与「另存为副本」共用。
+function uniquePlaylistName(base) {
+  const used = new Set((state.playlists || []).map((p) => String(p.name || '').toLowerCase()));
+  if (!used.has(String(base).toLowerCase())) return base;
+  let i = 2;
+  while (used.has(`${base} (${i})`.toLowerCase())) i += 1;
+  return `${base} (${i})`;
+}
+
+function defaultQueueSaveName() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return uniquePlaylistName(`播放列表 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+}
+
+async function saveQueueAsPlaylist() {
+  const q = (state.playback && state.playback.queue) || [];
+  const localIds = q.map((x) => Number(x)).filter((x) => x > 0);
+  if (!localIds.length) return;
+  const raw = await showDialog({
+    title: '保存歌单',
+    text: '将当前播放列表保存为新的播放列表。',
+    input: true,
+    value: defaultQueueSaveName(),
+    okText: '保存',
+  });
+  if (raw === null) return;
+  const name = String(raw).trim();
+  if (!name) return;
+  setHint('正在保存歌单…');
+  const { data } = await api('/api/playlists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, local_ids: localIds }),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '保存歌单失败'); return; }
+  await loadPlaylists();
+  if (state.currentPlaylist && Number(state.currentPlaylist.id) === Number(data.id)) {
+    await loadPlaylistTracks(data.id);
+  }
+  setHintOk('已保存歌单：' + name);
 }
 
 // 播放状态持久化：切歌 / 暂停 / 模式切换时短防抖写；退出 / 隐藏时立即补一次（v1.1.4）。
@@ -4989,6 +5190,27 @@ $('pl-dialog-input').addEventListener('keydown', (e) => {
 // 删除采用「移入曲库回收站 .mt/trash/ + 清索引」，不做不可逆删除（见后端 trash_track）。
 // ==========================================================================
 let ctxTrack = null;   // { id, track, view }
+let plCtxRow = null;   // v1.6.9：播放列表二级右键菜单目标 { id, name }，不选中目标行
+let ctxReturnFocus = null; // Escape 关闭右键菜单后归还焦点的行 / 触发元素
+let ctxEscConsumed = false; // v1.6.1：菜单 Esc 已消费，避免全局 Esc 顺带退出多选
+
+// 右键菜单可用项（跳过分隔线与 disabled），供打开聚焦与 ↑/↓ 导航共用。
+function ctxMenuItems(container) {
+  return container ? Array.from(container.querySelectorAll('.ctx-item:not([disabled]):not([hidden])')) : [];
+}
+function focusCtxMenuItem(container, key) {
+  const items = ctxMenuItems(container);
+  if (!items.length) return false;
+  const i = items.indexOf(document.activeElement);
+  const dir = key === 'ArrowDown' ? 1 : -1;
+  let next;
+  if (key === 'Home') next = items[0];
+  else if (key === 'End') next = items[items.length - 1];
+  else next = i < 0 ? (dir > 0 ? items[0] : items[items.length - 1])
+    : items[(i + dir + items.length) % items.length];
+  next.focus();
+  return true;
+}
 
 function ctxItem(icon, label, act, extra, danger) {
   return `<button type="button" class="ctx-item${danger ? ' ctx-danger' : ''}"` +
@@ -4997,6 +5219,18 @@ function ctxItem(icon, label, act, extra, danger) {
 }
 
 function renderTrackContextMenu(view) {
+  // v1.6.1 / v1.6.10：多选态菜单只围绕勾选集合（导出 + 删除/移除），作用域唯一；未勾选时两项禁用。
+  // 播放列表视图的「移除」只从当前列表摘除曲目，不删除音频文件。
+  if (state.multiSelect) {
+    const n = state.checkedIds.size;
+    const dis = n === 0 ? 'disabled data-tip="请先勾选歌曲"' : '';
+    $('ctx-menu-items').innerHTML = view === 'playlists'
+      ? ctxItem(ICON_EXPORT, '导出歌曲', 'export', dis)
+        + ctxItem(ICON.minusCircle, '移除', 'remove', dis)
+      : ctxItem(ICON_EXPORT, '导出歌曲', 'export', dis)
+        + ctxItem(ICON.trash, '删除歌曲', 'delete', dis, true);
+    return;
+  }
   let html = ctxItem(ICON.play, '播放', 'play') + ctxItem(ICON.next, '下一首播放', 'enqueue');
   html += '<div class="ctx-sep"></div>';
   // v1.5.1：播放列表清单收进二级浮层，主菜单高度恒定不随列表数量膨胀。
@@ -5008,12 +5242,17 @@ function renderTrackContextMenu(view) {
     html += '<div class="ctx-sep"></div>' + ctxItem(ICON.minusCircle, '从本播放列表移除', 'remove');
   }
   html += '<div class="ctx-sep"></div>';
+  html += ctxItem(ICON_EXPORT, '导出歌曲', 'export') + '<div class="ctx-sep"></div>';
   html += ctxItem(ICON.folder, '打开文件所在位置', 'reveal') + ctxItem(ICON.copy, '复制歌曲信息', 'copy')
     + ctxItem(ICON_EDIT, '编辑歌曲信息', 'edit-tags');
   // v0.21.32：单曲重建特征（分析/套用解耦——套用开关关着也可重建，特征落盘备用）。
   html += ctxItem(ICON.refresh, '重建歌曲特征', 'reanalyze-feature');
-  html += '<div class="ctx-sep"></div>' + ctxItem(ICON.ban, t('blacklist.ctx_add'), 'blacklist', '', true);
-  html += ctxItem(ICON.trash, '删除歌曲', 'delete', '', true);
+  // v1.6.10：播放列表视图不提供「删除歌曲 / 黑名单」，避免误删音频文件，
+  // 只保留上方「从本播放列表移除」与行尾「移除」同一口径。
+  if (view !== 'playlists') {
+    html += '<div class="ctx-sep"></div>' + ctxItem(ICON.ban, t('blacklist.ctx_add'), 'blacklist', '', true);
+    html += ctxItem(ICON.trash, '删除歌曲', 'delete', '', true);
+  }
   $('ctx-menu-items').innerHTML = html;
 }
 
@@ -5050,7 +5289,10 @@ function positionTrackContextMenu(x, y, anchorEl, menu) {
 
 function closeTrackContextMenu() {
   $('track-context-menu').hidden = true;
+  $('pl-context-menu').hidden = true;
+  plCtxRow = null;
   ctxTrack = null;
+  ctxReturnFocus = null;
   closeCtxPlaylistSubmenu();
   closeTrashContextMenu();
 }
@@ -5140,6 +5382,9 @@ function openTrackContextMenu(e, t, view, tr) {
   renderTrackContextMenu(view);
   $('track-context-menu').hidden = false;
   positionTrackContextMenu(ctxTrack.x, ctxTrack.y, ctxTrack.anchor, $('track-context-menu'));
+  ctxReturnFocus = tr || (e.target && e.target.closest ? e.target.closest('tr[data-id]') : null);
+  // 打开即把焦点移到首个可用菜单项，键盘用户可直接 ↑/↓ 导航。
+  focusCtxMenuItem($('ctx-menu-items'), 'Home');
 }
 
 function ctxPost(path, body) {
@@ -5320,7 +5565,33 @@ async function runTrackContextAction(act, btn) {
     return;
   }
 
-  if (act === 'remove') { await removeFromPlaylist(id); return; }
+  if (act === 'remove') {
+    if (state.multiSelect && view === 'playlists') {
+      await removeTracksFromCurrentPlaylist(Array.from(state.checkedIds));
+    } else {
+      await removeFromPlaylist(id);
+    }
+    return;
+  }
+
+  // v1.6.1：多选态右键「导出歌曲」进入多选并勾选该行；后续导出/删除均作用于勾选集合。
+  if (act === 'export' && !state.multiSelect) {
+    setMultiSelect(true);
+    toggleRowCheck(id, false);
+    return;
+  }
+  if (act === 'export' || act === 'delete') {
+    const ids = state.multiSelect ? Array.from(state.checkedIds) : [id];
+    if (act === 'export') {
+      await exportTracksFlow(ids, state.multiSelect ? '勾选歌曲' : '单曲');
+    } else if (state.multiSelect) {
+      await deleteTracksFlow(ids);
+    } else {
+      // v1.6.2：单曲删除并入统一表格确认弹窗与 /api/tracks/delete-batch。
+      await deleteTracksFlow([id]);
+    }
+    return;
+  }
 
   if (act === 'reveal') {
     const r = await ctxPost('/api/tracks/reveal', { local_id: id });
@@ -5366,7 +5637,6 @@ async function runTrackContextAction(act, btn) {
   }
 
   if (act === 'blacklist') { await confirmDeleteTrack(id, t, view, true); }
-  if (act === 'delete') { await confirmDeleteTrack(id, t, view, false); }
 }
 
 async function confirmDeleteTrack(id, tr, view, blacklist) {
@@ -5721,7 +5991,7 @@ async function trashUnblock(id) {
   if (e && e.blacklist_key) await blacklistUnblock(e.blacklist_key);
 }
 async function trashAddBlacklist(entry) {
-  const r = await ctxPost('/api/blacklist/add', {
+  const r = await ctxPost('/api/blacklist', {
     name: entry.name || '', artist: entry.artist || null, album: entry.album || null,
   });
   if (!r.data || !r.data.ok) { setHint((r.data && r.data.error) || t('blacklist.add_failed')); return; }
@@ -5915,6 +6185,41 @@ $('trash-body').addEventListener('dblclick', (e) => {
   const entry = trashEntries.find((x) => x.id === tr.dataset.id);
   if (entry) trashPreviewEntry(entry);
 });
+// v1.5.x：回收站 / 黑名单行键盘可达——Space 切勾选、Enter 试听（同双击）、Shift+F10 / ContextMenu 开菜单。
+$('trash-body').addEventListener('keydown', (e) => {
+  const isMenuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+  if (e.key !== 'Enter' && e.key !== ' ' && !isMenuKey) return;
+  const target = e.target;
+  const tr = target && target.closest ? target.closest('tr[data-id], tr[data-key]') : null;
+  if (!tr) return;
+  const inner = target.closest('input, button, textarea, select, a[href], [contenteditable], [tabindex]');
+  if (inner && inner !== tr) return;
+  if (!$('trash-context-menu').hidden) return;
+  const cb = tr.querySelector('.trash-row-check');
+  if (e.key === ' ') {
+    if (!cb) return;
+    e.preventDefault();
+    syncTrashRowCheck(cb, !cb.checked);
+    syncTrashSelection();
+    return;
+  }
+  const synthetic = { clientX: -1, clientY: -1, target: tr, preventDefault() {}, stopPropagation() {} };
+  if (isBlacklistMode()) {
+    const rule = blacklistEntries.find((x) => x.key === tr.dataset.key);
+    if (!rule) return;
+    e.preventDefault();
+    if (e.key === 'Enter') {
+      const linked = trashEntries.find((x) => x.blacklist_key === rule.key && x.reason !== 'auto_replace');
+      if (linked) trashPreviewEntry(linked);
+    } else openBlacklistContextMenu(synthetic, rule);
+    return;
+  }
+  const entry = trashEntries.find((x) => x.id === tr.dataset.id);
+  if (!entry) return;
+  e.preventDefault();
+  if (e.key === 'Enter') trashPreviewEntry(entry);
+  else openTrashContextMenu(synthetic, entry);
+});
 $('trash-check-all').addEventListener('change', (e) => {
   const on = e.target.checked;
   document.querySelectorAll('#trash-body .trash-row-check').forEach((c) => syncTrashRowCheck(c, on));
@@ -5964,6 +6269,8 @@ function openTrashContextMenu(e, entry) {
   menu.hidden = false;
   const row = e.target && e.target.closest ? e.target.closest('tr[data-id]') : null;
   positionTrackContextMenu(e.clientX, e.clientY, row, menu);
+  ctxReturnFocus = row;
+  focusCtxMenuItem($('trash-ctx-items'), 'Home');
 }
 $('trash-ctx-items').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-ctx-act]');
@@ -6003,6 +6310,8 @@ function openBlacklistContextMenu(e, rule) {
   menu.hidden = false;
   const row = e.target && e.target.closest ? e.target.closest('tr[data-key]') : null;
   positionTrackContextMenu(e.clientX, e.clientY, row, menu);
+  ctxReturnFocus = row;
+  focusCtxMenuItem($('trash-ctx-items'), 'Home');
 }
 
 // 回收站私有试听：独立 <audio> + 底部试听条，主播放器队列 / 自动EQ / 歌词 / 封面全不介入。
@@ -6153,15 +6462,16 @@ function dropFromPlaybackQueue(id) {
 }
 
 // 删除后刷新当前视图与分组计数，并清掉四页内存里残留的该曲，避免详情/队列显示脏数据。
-async function refreshAfterTrackDelete(id, view) {
+async function refreshAfterTrackDelete(ids, view) {
+  const delSet = new Set((Array.isArray(ids) ? ids : [ids]).map(Number));
   ['tracks', 'playlistTracks', 'albumTracks', 'artistTracks', 'favoriteTracks', 'sourceTracks'].forEach((k) => {
-    state[k] = (state[k] || []).filter((x) => Number(x.local_id) !== id);
+    state[k] = (state[k] || []).filter((x) => !delSet.has(Number(x.local_id)));
   });
   ['library', 'playlists', 'albums', 'artists', 'favorites', 'sources', 'search'].forEach((v) => {
     const sel = state.viewSelection[v];
-    if (sel && sel.track && Number(sel.track.local_id) === id) state.viewSelection[v] = null;
+    if (sel && sel.track && delSet.has(Number(sel.track.local_id))) state.viewSelection[v] = null;
   });
-  if (state.current && Number(state.current.local_id) === id) state.current = null;
+  if (state.current && delSet.has(Number(state.current.local_id))) state.current = null;
   if (view === 'library' || view === 'search') await reloadCurrentTracks();
   else if (view === 'favorites') await loadFavorites(true);
   else if (view === 'playlists' && state.currentPlaylist) await loadPlaylistTracks(state.currentPlaylist.id);
@@ -6216,23 +6526,68 @@ ctxSubEl.addEventListener('click', (e) => {
   e.stopPropagation();
   runTrackContextAction(btn.dataset.ctxAct, btn);
 });
+// v1.5.17：浮层「点外部关闭」统一走捕获阶段 pointerdown —— 顶栏 / 空白区 mousedown 会触发
+// windowControl('drag') 进入原生拖窗，WebView2 不再派发 click；各控件的 stopPropagation 也会
+// 拦掉冒泡 click。捕获阶段先于两者收起右键菜单与导航历史下拉，且不拦截原点击 / 拖窗语义。
+const CTX_MENU_SELECTOR = '#track-context-menu, #pl-context-menu, #ctx-playlist-submenu, #trash-context-menu';
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target;
+  const hit = t && t.closest ? (sel) => t.closest(sel) : () => null;
+  if (!hit(CTX_MENU_SELECTOR)) closeTrackContextMenu();
+  if (!hit('#nav-history-menu, #nav-back, #nav-forward')) closeNavMenu();
+  if (!hit('.capsule-group')) closeAllCapsuleGroups();
+}, true);
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('#track-context-menu, #ctx-playlist-submenu')) closeTrackContextMenu();
+  if (e.target && e.target.closest && !e.target.closest(CTX_MENU_SELECTOR)) closeTrackContextMenu();
 });
 document.addEventListener('contextmenu', (e) => {
-  if (e.target.closest('#track-context-menu, #ctx-playlist-submenu, #trash-context-menu')) { e.preventDefault(); return; }
+  if (e.target && e.target.closest && e.target.closest(CTX_MENU_SELECTOR)) { e.preventDefault(); return; }
   closeTrackContextMenu();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (ctxSubOpen) closeCtxPlaylistSubmenu(); else closeTrackContextMenu();
+    // v1.6.1：菜单确实打开时标记已消费，避免全局 Esc 监听顺带退出多选。
+    ctxEscConsumed = !!(ctxSubOpen || !$('track-context-menu').hidden || !$('pl-context-menu').hidden || !$('trash-context-menu').hidden);
+    if (ctxSubOpen) {
+      const trig = $('ctx-menu-items').querySelector('[data-ctx-act="add-submenu"]');
+      closeCtxPlaylistSubmenu();
+      if (trig) trig.focus();
+    } else {
+      const back = ctxReturnFocus;
+      closeTrackContextMenu();
+      // 归还焦点到触发菜单的行，键盘用户可继续 Tab / Shift+F10 / Enter 操作。
+      if (back && back.isConnected && back.focus) back.focus();
+    }
     return;
+  }
+  // ↑/↓/Home/End 导航当前聚焦的菜单（主菜单 / 二级浮层 / 回收站菜单）。
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    const main = $('track-context-menu');
+    const pl = $('pl-context-menu');
+    const trash = $('trash-context-menu');
+    const sub = $('ctx-playlist-submenu');
+    let itemsEl = null;
+    if (ctxSubOpen && sub.contains(e.target)) itemsEl = $('ctx-playlist-submenu-items');
+    else if (!pl.hidden && pl.contains(e.target)) itemsEl = $('pl-ctx-items');
+    else if (!trash.hidden && trash.contains(e.target)) itemsEl = $('trash-ctx-items');
+    else if (!main.hidden && main.contains(e.target)) itemsEl = $('ctx-menu-items');
+    if (itemsEl) {
+      if (itemsEl === $('ctx-menu-items') && ctxSubOpen) closeCtxPlaylistSubmenu();
+      if (focusCtxMenuItem(itemsEl, e.key)) e.preventDefault();
+      return;
+    }
   }
   if (e.key === 'ArrowRight' && !ctxSubOpen &&
       $('ctx-menu-items').querySelector('[data-ctx-act="add-submenu"]:focus')) {
-    e.preventDefault(); openCtxPlaylistSubmenu();
+    e.preventDefault();
+    openCtxPlaylistSubmenu().then(() => {
+      if (ctxSubOpen) focusCtxMenuItem($('ctx-playlist-submenu-items'), 'Home');
+    });
   } else if (e.key === 'ArrowLeft' && ctxSubOpen) {
-    e.preventDefault(); closeCtxPlaylistSubmenu();
+    e.preventDefault();
+    const trig = $('ctx-menu-items').querySelector('[data-ctx-act="add-submenu"]');
+    closeCtxPlaylistSubmenu();
+    if (trig) trig.focus();
   }
 });
 window.addEventListener('resize', closeTrackContextMenu);
@@ -6258,15 +6613,14 @@ function watchDisplayScale() {
 watchDisplayScale();
 document.addEventListener('scroll', (e) => {
   // 菜单自身滚动（播放列表很多时）不能误关菜单。
-  if (e.target === $('track-context-menu') || e.target === $('ctx-playlist-submenu') ||
-      (e.target.closest && (e.target.closest('#track-context-menu') ||
-        e.target.closest('#ctx-playlist-submenu')))) return;
+  if (e.target && e.target.closest && e.target.closest(CTX_MENU_SELECTOR)) return;
   // 右键菜单打开期间，设置面板派生的任何 scroll 一律忽略：真机语义上菜单开着时
   // 设置面板必隐藏，其 scroll 必为程序残留（v0.21.28 起面板分页，无程序性滚动）。
   const t = e.target;
   if (t && t.closest && t.closest('#settings-modal')) {
     const menu = $('track-context-menu');
-    if (menu && !menu.hidden) return;
+    const plMenu = $('pl-context-menu');
+    if ((menu && !menu.hidden) || (plMenu && !plMenu.hidden)) return;
     const modal = $('settings-modal');
     if (modal && modal.hidden) return;
   }
@@ -6820,6 +7174,7 @@ $('btn-queue').addEventListener('click', () => {
 });
 $('queue-shuffle-batch').addEventListener('click', () => regenerateShuffleBatch());
 $('queue-clear').addEventListener('click', () => clearQueue());
+$('queue-save').addEventListener('click', () => saveQueueAsPlaylist());
 $('queue-list').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]');
   if (!li) return;
@@ -7213,6 +7568,8 @@ async function openDuplicatesDialog() {
     $('dup-count').textContent = '暂无待处理的重复组';
     $('dup-path').textContent = '';
     renderDuplicateGroups(list);
+    // v1.6.0：公共弹窗尺寸 2 档——0 组空态收窄到 480px，有组保持 920px。
+    $('duplicates-modal').querySelector('.dup-modal').classList.add('modal-size-narrow');
     $('duplicates-modal').hidden = false;
     syncDupBulkMode('custom');
     await refreshDuplicateBadge(); // 角标过期时立即收敛，避免左下状态栏仍显示旧组数
@@ -7222,6 +7579,7 @@ async function openDuplicatesDialog() {
   $('dup-path').textContent = state.duplicatesDir
     ? `挂起文件：${state.duplicatesDir}（稍后处理不会移动文件；换曲库时随曲库保留）` : '';
   renderDuplicateGroups(list);
+  $('duplicates-modal').querySelector('.dup-modal').classList.remove('modal-size-narrow');
   $('duplicates-modal').hidden = false;
   syncDupSelectionIndicators(true);
   syncDupBulkMode(state.dupBulkMode);
@@ -7374,14 +7732,18 @@ $('dup-preview-seek').addEventListener('input', (e) => {
 syncDupPreviewUI();
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (ctxEscConsumed) { ctxEscConsumed = false; return; }
+  if (closeAllCapsuleGroups()) return;
   if (!$('tag-editor-modal').hidden) { closeTagEditor(); return; }
+  if (!$('export-modal').hidden) { closeExportConfirm(false); return; }
   if (!$('duplicates-modal').hidden) { closeDuplicatesDialog(); return; }
   if (!$('trash-modal').hidden) { closeTrashModal(); return; }
   if (!$('init-wizard').hidden) return;              // 向导不可 Esc 关闭
   if (!$('enc-organize-modal').hidden) { $('enc-organize-cancel').click(); return; } // v0.21.24 Esc 全覆盖
-  if (!$('import-modal').hidden) { $('import-modal').hidden = true; return; }
+  if (!$('import-modal').hidden) { closeImportModal(); return; }
   if (!$('pl-dialog-modal').hidden && !$('pl-dialog-input').hidden) { $('pl-dialog-cancel').click(); return; }
   if (!$('settings-modal').hidden) $('settings-modal').hidden = true;
+  if (state.multiSelect) { setMultiSelect(false); return; }
 });
 // v0.22.1：清除历史入口迁入重复决策弹窗（设置页历史块已删）；挂起组与决策后端不变。
 $('set-dup-clear-history').addEventListener('click', async () => {
@@ -7643,6 +8005,8 @@ function switchTab(tab, detail) {
   closeTrackContextMenu();
   stopTrashPreview();
   if (window.hideTrackHoverCard) window.hideTrackHoverCard();
+  // v1.6.0/1.6.1：切视图自动退出多选模式并清空勾选集合；胶囊归位放到 activeTab/pane 更新之后（v1.6.8）。
+  if (state.multiSelect) setMultiSelect(false);
   const prevTab = state.activeTab;
   // v0.25.8：同 Tab 重复点击跳过 pane 入场动画与数据重载；导航/高亮等副作用照常。
   const sameTab = tab === prevTab;
@@ -7687,6 +8051,8 @@ function switchTab(tab, detail) {
   // v0.21.17：主导航指示竖条跟随 active tab 滑动。
   syncMainNavIndicator();
   syncSelectionHighlight(tab);
+  // v1.6.8：activeTab 与 pane hidden 已更新，胶囊随新视图迁入对应三级标题栏槽位（含播放列表）。
+  syncMultiCapsuleSlot();
   // v0.25.7：同 Tab 重复单击跳过数据 GET + render（v0.25.8 起连 pane 入场动画也跳过）；
   // 跨 Tab 仍按原口径取权威列表。搜索/筛选/扫描/导入/错误重试都走各自的显式 loadTracks，不经过这里。
   // 切到对应面板时载入列表。
@@ -8005,7 +8371,7 @@ function renderPlaylists() {
 }
 
 // 新建播放列表：弹窗输入名称 → 后端创建 → 自动选中并打开。
-$('pl-new').addEventListener('click', async () => {
+async function createPlaylistFlow() {
   const raw = await showDialog({
     title: '新建播放列表',
     text: '名称不能为空、不超过 60 个字符，且不与已有列表重名。',
@@ -8024,6 +8390,16 @@ $('pl-new').addEventListener('click', async () => {
   await loadPlaylists();
   await selectPlaylist(data.id); // 自动选中新建列表
   setHintOk('已创建播放列表：' + name);
+}
+$('pl-new').addEventListener('click', createPlaylistFlow);
+
+// v1.6.9：「操作」开关仅会话内，控制列表行三图标是否常显（默认收起，释放列表名宽度）。
+$('pl-row-actions-toggle').addEventListener('click', () => {
+  state.plRowActionsOn = !state.plRowActionsOn;
+  const btn = $('pl-row-actions-toggle');
+  btn.classList.toggle('is-on', state.plRowActionsOn);
+  btn.setAttribute('aria-pressed', String(state.plRowActionsOn));
+  $('pl-list').classList.toggle('show-row-actions', state.plRowActionsOn);
 });
 
 // 点击左侧列表项 → 选中对应播放列表；行内图标动作先拦下，不触发选中。
@@ -8049,6 +8425,56 @@ $('pl-list').addEventListener('click', (e) => {
   state.lastGroupSelect = { view: 'playlists', key: String(id), promise: selectPlaylist(id, isCurrentGroup('playlists', id)) };
 });
 
+// v1.6.9：播放列表二级右键菜单——按目标行 id 执行，右键时不选中目标行。
+function renderPlaylistContextMenu(pl) {
+  $('pl-ctx-name').textContent = pl.name || '未命名列表';
+  $('pl-ctx-items').innerHTML =
+    ctxItem(ICON.play, '播放', 'play')
+    + ctxItem(ICON_EDIT, '重命名', 'rename')
+    + ctxItem(ICON_EXPORT, '导出', 'export')
+    + ctxItem(ICON.trash, '删除', 'delete', '', true)
+    + '<div class="ctx-sep"></div>'
+    + ctxItem(ICON.plus, '将正在播放的歌曲加入此列表', 'add-current')
+    + ctxItem(ICON.plus, '新建播放列表', 'new')
+    + ctxItem(ICON.copy, '另存为副本', 'duplicate');
+}
+
+$('pl-list').addEventListener('contextmenu', (e) => {
+  const li = e.target.closest ? e.target.closest('li[data-id]') : null;
+  if (!li) return; // 空白处不弹菜单
+  const pl = (state.playlists || []).find((p) => Number(p.id) === Number(li.dataset.id));
+  if (!pl) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeTrackContextMenu();
+  plCtxRow = { id: Number(pl.id), name: pl.name };
+  renderPlaylistContextMenu(pl);
+  $('pl-context-menu').hidden = false;
+  positionTrackContextMenu(e.clientX, e.clientY, li, $('pl-context-menu'));
+  ctxReturnFocus = li;
+  focusCtxMenuItem($('pl-ctx-items'), 'Home');
+});
+
+$('pl-ctx-items').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-ctx-act]');
+  if (!btn) return;
+  e.stopPropagation();
+  runPlaylistContextAction(btn.dataset.ctxAct);
+});
+
+async function runPlaylistContextAction(act) {
+  const pl = plCtxRow;
+  if (!pl) return;
+  closeTrackContextMenu();
+  if (act === 'play') { await playGroupByKey('playlists', pl.id); return; }
+  if (act === 'rename') { await renamePlaylist(pl.id); return; }
+  if (act === 'export') { await exportPlaylist(pl.id); return; }
+  if (act === 'delete') { await deletePlaylist(pl.id); return; }
+  if (act === 'add-current') { await addCurrentToPlaylist(pl); return; }
+  if (act === 'new') { await createPlaylistFlow(); return; }
+  if (act === 'duplicate') { await duplicatePlaylist(pl.id); return; }
+}
+
 // 选中播放列表：高亮、更新标题、显示操作按钮、载入其曲目。
 async function selectPlaylist(id, skipLoad) {
   const pl = state.playlists.find((p) => p.id === id);
@@ -8057,7 +8483,7 @@ async function selectPlaylist(id, skipLoad) {
   const li = $('pl-list').querySelector('li[data-id="' + id + '"]');
   if (li) li.classList.add('selected');
   $('pl-title').textContent = pl ? pl.name : '播放列表内容';
-  $('pl-add-current').hidden = !pl;
+  $('pl-add-current-wrap').hidden = !pl;
   // 切换播放列表 → 旧列表内的曲级选中不再适用。
   state.viewSelection.playlists = null;
   // v0.25.4：点击已是当前分组时跳过曲目 GET+render，但上面的选中/标题/清选中副作用照常执行。
@@ -8084,11 +8510,13 @@ function renderPlaylistTracks() {
   if (!state.currentPlaylist) {
     box.innerHTML =
       '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
+    syncMultiSelectUI();
     return;
   }
   if (!state.playlistTracks.length) {
     box.innerHTML =
       '<div class="placeholder">该播放列表暂无歌曲。播放一首歌后点上方「加入当前列表」即可加入，或右键歌曲直接加入。</div>';
+    syncMultiSelectUI();
     return;
   }
   const cols = visibleTrackCols();
@@ -8112,6 +8540,8 @@ function renderPlaylistTracks() {
   box.innerHTML = html;
   syncHoverRows();
   setupColumnResize(box.querySelector('.track-table'));
+  // v1.6.8：与 renderBrowseTracks 对齐，重绘后同步胶囊槽位、已选计数与动作禁用态。
+  syncMultiSelectUI();
   initPlaylistRowDrag(box);
   box.querySelectorAll('tr[data-id]').forEach((tr) => {
     const id = Number(tr.dataset.id);
@@ -8297,22 +8727,483 @@ async function exportPlaylist(id) {
   setHintOk('播放列表已导出');
 }
 
-// v0.24.16：把「播放器当前曲目」加入当前打开的列表；来源不再是「全部曲库」页选中曲。
-$('pl-add-current').addEventListener('click', async () => {
-  if (!state.currentPlaylist) { setHint('请先选择一个播放列表'); return; }
+
+// ==========================================================================
+// v1.6.0 b 级：批量导出歌曲（音频文件本体）+ 显式多选模式
+// 勾选集合 state.checkedIds 独立于 .selected 单选态；导出始终按 local_id[] 全量，
+// 绝不读取 autoPlaylistLimit()，沿用「导出中…」+ 全局进度面板 + 完成报告口径。
+// ==========================================================================
+const EXPORT_CONFIRM_THRESHOLD = 20;
+
+function visibleTrackTable() {
+  if (!$('library-pane').hidden) return $('track-table');
+  for (const boxId of ['pl-content', 'al-content', 'ar-content', 'sv-content']) {
+    const box = $(boxId);
+    if (box && box.querySelector('.track-table') && !box.closest('[hidden]')) {
+      return box.querySelector('.track-table');
+    }
+  }
+  return null;
+}
+
+function visibleTrackIds() {
+  const table = visibleTrackTable();
+  if (!table) return [];
+  const out = [];
+  const seen = new Set();
+  table.querySelectorAll('tbody tr[data-id]').forEach((tr) => {
+    const id = Number(tr.dataset.id);
+    if (id > 0 && !seen.has(id)) { seen.add(id); out.push(id); }
+  });
+  return out;
+}
+
+function allLoadedTracks() {
+  return [].concat(
+    state.tracks || [], state.favoriteTracks || [], state.playlistTracks || [],
+    state.albumTracks || [], state.artistTracks || [], state.sourceTracks || []
+  );
+}
+
+function trackLabelOf(id) {
+  return allLoadedTracks().find((x) => Number(x.local_id) === Number(id))
+    || { local_id: Number(id), name: '#' + id, artist: '', album: '', format: '', quality_tier: '', file_size: 0, duration_ms: 0, file_path: '' };
+}
+
+function idxLeadHtml(t, checked) {
+  const cls = t.favorite ? 'fav-btn active' : 'fav-btn';
+  return state.multiSelect
+    ? `<input type="checkbox" class="row-check" data-id="${t.local_id}" aria-label="选择「${esc(t.name || '未命名')}」"${checked ? ' checked' : ''} />`
+    : `<button class="${cls}" type="button" data-id="${t.local_id}" aria-label="${t.favorite ? '取消收藏' : '收藏'}" aria-pressed="${!!t.favorite}">${favSvgHtml()}</button>`;
+}
+
+function syncMultiSelectCells() {
+  // v1.6.8：按内存曲目取真实 favorite，退出多选重建行首时不再把 ♥ 高亮抹掉。
+  const favById = new Map();
+  allLoadedTracks().forEach((t) => { favById.set(Number(t.local_id), !!t.favorite); });
+  document.querySelectorAll('.track-table tbody tr[data-id]').forEach((tr) => {
+    const cell = tr.querySelector('td.idx-col');
+    if (!cell) return;
+    const id = Number(tr.dataset.id);
+    const checked = state.checkedIds.has(id);
+    tr.classList.toggle('is-checked', checked);
+    const lead = cell.firstElementChild;
+    const isCheck = lead && lead.classList && lead.classList.contains('row-check');
+    if (isCheck === state.multiSelect) return;
+    const nameEl = tr.querySelector('.name-cell');
+    const t = { local_id: id, name: nameEl ? nameEl.textContent : '', favorite: !!favById.get(id) };
+    const fresh = document.createElement('div');
+    fresh.innerHTML = idxLeadHtml(t, checked);
+    if (lead) cell.replaceChild(fresh.firstElementChild, lead);
+  });
+}
+
+// v1.6.1：唯一胶囊 DOM 随当前视图迁入对应三级标题栏槽位。
+function syncMultiCapsuleSlot() {
+  const cap = $('multi-capsule');
+  if (!cap) return;
+  const tab = state.activeTab;
+  const slot = (tab === 'library' || tab === 'search')
+    ? document.querySelector('#track-filter-bar [data-multi-slot]')
+    : tab === 'favorites' ? document.querySelector('#favorites-bar [data-multi-slot]')
+    : tab === 'playlists' ? document.querySelector('#pl-main-head [data-multi-slot]')
+    : tab === 'albums' ? document.querySelector('#albums-pane [data-multi-slot]')
+    : tab === 'artists' ? document.querySelector('#artists-pane [data-multi-slot]')
+    : tab === 'sources' ? document.querySelector('#sv-main-head [data-multi-slot]')
+    : null;
+  if (slot && cap.parentNode !== slot) slot.appendChild(cap);
+}
+
+// v1.6.6：勾选变化时只更新「已选 N 首」与行勾选态，上面三枚静态动作完全不动（不重排 / 不切高亮 / 不收起）。
+function syncMultiCheckedCount() {
+  const on = state.multiSelect;
+  const n = state.checkedIds.size;
+  const cnt = $('multi-selected-count');
+  if (cnt) {
+    cnt.hidden = !on;
+    cnt.textContent = '已选 ' + n + ' 首';
+    const visibleSet = new Set(visibleTrackIds());
+    const outside = Array.from(state.checkedIds).some((id) => !visibleSet.has(id));
+    cnt.dataset.tip = '已选 ' + n + ' 首' + (outside ? '（含当前列表外曲目）' : '');
+  }
+  // 全选兼「取消全选」：按当前列表 allOn 实时同步文案/高亮，宽度固定不牵动后续按钮。
+  const ids = visibleTrackIds();
+  const allOn = ids.length > 0 && ids.every((id) => state.checkedIds.has(id));
+  const all = $('multi-select-all');
+  if (all) {
+    all.textContent = allOn ? '取消全选' : '全选';
+    all.setAttribute('aria-pressed', allOn ? 'true' : 'false');
+    all.disabled = ids.length === 0;
+    all.classList.toggle('is-on', allOn);
+    all.dataset.tip = allOn ? '取消全选' : '全选当前列表';
+  }
+  // v1.6.7：未勾选时导出 / 删除禁用，与右键菜单、确认弹窗确认按钮同口径。
+  const exp = $('multi-export'), del = $('multi-delete');
+  if (exp) exp.disabled = n === 0;
+  if (del) del.disabled = n === 0;
+  document.querySelectorAll('.track-table tbody tr[data-id]').forEach((tr) => {
+    const id = Number(tr.dataset.id);
+    tr.classList.toggle('is-checked', on && state.checkedIds.has(id));
+    const cb = tr.querySelector('.row-check[data-id]');
+    if (cb) cb.checked = state.checkedIds.has(id);
+  });
+}
+
+function syncMultiSelectUI() {
+  const on = state.multiSelect;
+  document.body.classList.toggle('multi-select-mode', on);
+  syncMultiCapsuleSlot();
+  if (multiGroup && multiGroup.trigger) {
+    const trig = multiGroup.trigger;
+    trig.classList.toggle('is-on', on);
+    trig.setAttribute('aria-pressed', String(on));
+    const label = multiGroup && multiGroup.syncLabel ? multiGroup.syncLabel() : (on ? '退出' : '多选');
+    if (trig.textContent !== label) trig.textContent = label;
+  }
+  const ids = visibleTrackIds();
+  const inv = $('multi-invert');
+  if (inv) inv.disabled = ids.length === 0;
+  const exp = $('multi-export');
+  if (exp) { exp.textContent = '导出'; exp.setAttribute('aria-label', '导出勾选歌曲'); }
+  const del = $('multi-delete');
+  if (del) {
+    const inPl = isPlaylistTrackView();
+    del.textContent = inPl ? '移除' : '删除';
+    del.setAttribute('aria-label', inPl ? '从当前播放列表移除勾选歌曲' : '删除勾选歌曲，移入回收站');
+    del.dataset.tip = inPl ? '从当前播放列表移除勾选歌曲（不删除文件）' : '删除勾选歌曲，移入回收站';
+    del.classList.toggle('cap-item-danger', !inPl);
+  }
+  syncMultiCheckedCount();
+}
+
+function setMultiSelect(on) {
+  if (on && !visibleTrackTable()) return;
+  state.multiSelect = !!on;
+  state.checkedIds.clear();
+  state.multiAnchorId = null;
+  syncMultiSelectCells();
+  syncMultiSelectUI();
+  // v1.6.5：进入多选即展开操作项，让「导出 / 删除」能力始终可见。
+  if (on) { if (multiGroup && multiGroup.items.hidden) setCapsuleGroupOpen(multiGroup, true); }
+  // v1.6.7：退出多选时直接收起所有组（含 sticky 多选组），不受 closeAllCapsuleGroups 的非 sticky 过滤影响。
+  else setCapsuleGroupOpen(null, false);
+}
+
+// v1.6.4：常显「多选」触发胶囊与音质组共用 CAPSULE_GROUPS 展开/互斥模型。
+const multiGroup = registerCapsuleGroup({
+  groupId: 'multi-capsule', triggerId: 'multi-trigger', itemsId: 'multi-items',
+  collapsedLabel: '多选', expandedLabel: '退出', sticky: true,
+  // v1.6.7：多选态恒展开、触发胶囊恒「退出」，不提供收起态；点它才退出多选。
+  syncLabel: () => state.multiSelect ? '退出' : '多选',
+  syncState: (expanded) => {
+    const trig = $('multi-trigger');
+    if (trig) {
+      trig.classList.toggle('is-on', expanded || state.multiSelect);
+      trig.setAttribute('aria-pressed', String(state.multiSelect));
+    }
+  },
+  onTrigger: (g) => {
+    if (state.multiSelect) setMultiSelect(false);
+    else setCapsuleGroupOpen(g, true);
+  },
+  onOpen: () => { if (!state.multiSelect) setMultiSelect(true); },
+});
+
+function toggleRowCheck(id, shift) {
+  const ids = visibleTrackIds();
+  if (!ids.includes(id)) return;
+  if (shift && state.multiAnchorId && ids.includes(state.multiAnchorId)) {
+    const a = ids.indexOf(state.multiAnchorId), b = ids.indexOf(id);
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    const want = !state.checkedIds.has(id);
+    for (let i = lo; i <= hi; i++) {
+      if (want) state.checkedIds.add(ids[i]); else state.checkedIds.delete(ids[i]);
+    }
+  } else {
+    if (state.checkedIds.has(id)) state.checkedIds.delete(id);
+    else state.checkedIds.add(id);
+  }
+  state.multiAnchorId = id;
+  syncMultiCheckedCount();
+}
+
+// v1.6.2：正式列表确认弹窗（表头 + 行首常驻复选框 + 内存多列信息 + 列头排序）
+const EXPORT_COLS = [
+  { key: 'name', label: '歌名' },
+  { key: 'artist', label: '艺人' },
+  { key: 'album', label: '专辑', opt: true },
+  { key: 'format', label: '格式' },
+  { key: 'quality', label: '音质', opt: true },
+  { key: 'size', label: '大小', opt: true },
+  { key: 'duration', label: '时长', opt: true },
+];
+let exportConfirmState = null;
+
+function exportConfirmItems(ids) {
+  return ids.map((id) => {
+    const t = trackLabelOf(id);
+    return {
+      id, name: t.name || '未命名', artist: t.artist || '', album: t.album || '',
+      format: (t.format || '').toUpperCase(), quality: qualityLabel(t.quality_tier),
+      size: fmtSize(t.file_size), duration: fmtTime(t.duration_ms), path: t.file_path || '',
+    };
+  });
+}
+
+function renderExportConfirmTable() {
+  const st = exportConfirmState;
+  if (!st) return;
+  const head = $('export-head');
+  head.innerHTML = '<th class="ex-check-col"><input type="checkbox" class="row-check ex-all-check" id="export-all-check" aria-label="全选弹窗列表" /></th>' +
+    '<th class="ex-num-col">#</th>' +
+    EXPORT_COLS.map((c) => '<th data-sort-col="' + c.key + '"' + (c.opt ? ' class="ex-col-opt"' : '') + '>' + c.label +
+      (st.sortKey === c.key ? '<span class="ex-sort">' + (st.sortDir === 1 ? '↑' : '↓') + '</span>' : '') + '</th>').join('');
+  const all = $('export-all-check');
+  if (all) { all.checked = st.selected.size > 0 && st.selected.size === st.rows.length; all.indeterminate = st.selected.size > 0 && !all.checked; }
+  const list = $('export-list');
+  const cap = 300;
+  const rows = st.rows.slice(0, cap);
+  list.innerHTML = rows.map((it, i) =>
+    '<tr data-id="' + it.id + '"' + (st.selected.has(Number(it.id)) ? '' : ' class="is-unchecked"') + '>' +
+    '<td class="ex-check-col"><input type="checkbox" class="row-check ex-row-check" data-id="' + it.id + '" aria-label="选择「' + esc(it.name) + '」"' + (st.selected.has(Number(it.id)) ? ' checked' : '') + ' /></td>' +
+    '<td class="ex-num-col">' + (i + 1) + '</td>' +
+    EXPORT_COLS.map((c) => '<td class="' + (c.opt ? 'ex-col-opt ' : '') + (c.key === 'name' ? 'ex-name' : '') + '" data-tip="' + esc(String(it[c.key] || '')) + '">' + esc(String(it[c.key] || '')) + '</td>').join('') +
+    '</tr>'
+  ).join('') + (st.rows.length > cap ? '<tr><td colspan="' + (EXPORT_COLS.length + 2) + '">其余 ' + (st.rows.length - cap) + ' 首略</td></tr>' : '');
+  const n = st.selected.size;
+  const ok = $('export-confirm');
+  ok.textContent = (st.okText || '确认导出') + ' (' + n + ')';
+  ok.disabled = n === 0;
+}
+
+function closeExportConfirm(val) {
+  const st = exportConfirmState;
+  exportConfirmState = null;
+  const r = state.exportConfirmResolve;
+  state.exportConfirmResolve = null;
+  $('export-modal').hidden = true;
+  // v1.6.2：无论执行或取消，确认弹窗关闭即退出主界面多选态。
+  setMultiSelect(false);
+  if (r) r(val && st ? { ok: true, ids: Array.from(st.selected) } : false);
+}
+
+function showExportConfirm(opts) {
+  if (state.exportConfirmResolve) closeExportConfirm(false);
+  return new Promise((resolve) => {
+    const items = opts.items || [];
+    exportConfirmState = {
+      rows: items.slice(),
+      selected: new Set(items.map((x) => Number(x.id)).filter((x) => x > 0)),
+      okText: opts.okText || '确认导出',
+      sortKey: '', sortDir: 1,
+    };
+    state.exportConfirmResolve = resolve;
+    $('export-title').textContent = opts.title || '确认导出歌曲';
+    $('export-hint').textContent = opts.hint || '';
+    // 公共弹窗尺寸：有内容（>4 条）宽档 + 5 条滚动；≤4 条窄档自动高度。
+    const wide = items.length > 4;
+    const modal = $('export-modal').querySelector('.export-modal');
+    modal.classList.toggle('modal-size-wide', wide);
+    modal.classList.toggle('modal-size-narrow', !wide);
+    $('export-table-wrap').classList.toggle('is-scroll', wide);
+    renderExportConfirmTable();
+    $('export-modal').hidden = false;
+  });
+}
+
+$('export-head').addEventListener('click', (e) => {
+  const th = e.target && e.target.closest ? e.target.closest('th[data-sort-col]') : null;
+  const st = exportConfirmState;
+  if (!th || !st) return;
+  const k = th.dataset.sortCol;
+  st.sortDir = st.sortKey === k ? -st.sortDir : 1;
+  st.sortKey = k;
+  const val = (x) => (typeof x[k] === 'number' ? x[k] : String(x[k] || ''));
+  st.rows.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * st.sortDir; });
+  renderExportConfirmTable();
+});
+$('export-modal').addEventListener('change', (e) => {
+  const st = exportConfirmState;
+  if (!st) return;
+  const cb = e.target && e.target.closest ? e.target.closest('.row-check') : null;
+  if (!cb) return;
+  if (cb.classList.contains('ex-all-check')) {
+    if (cb.checked) st.rows.forEach((it) => st.selected.add(Number(it.id))); else st.selected.clear();
+  } else if (cb.classList.contains('ex-row-check')) {
+    const id = Number(cb.dataset.id);
+    if (cb.checked) st.selected.add(id); else st.selected.delete(id);
+  } else return;
+  renderExportConfirmTable();
+});
+
+async function exportTracksFlow(ids, sourceLabel) {
+  const list = Array.from(new Set((ids || []).map(Number).filter((x) => x > 0)));
+  if (!list.length) { setHint('请先选择要导出的歌曲'); return; }
+  const chosen = await showExportConfirm({
+    title: '确认导出歌曲',
+    hint: '来源：' + (sourceLabel || '当前列表') + '，共 ' + list.length +
+      ' 首。将复制音频文件与同名歌词到指定目录（固定平铺、同名自动避让，不改动原曲库）。',
+    items: exportConfirmItems(list), okText: '确认导出',
+  });
+  if (!chosen || !chosen.ok || !chosen.ids.length) return;
+  let final = chosen.ids;
+  const pick = await api('/api/pick-folder', { method: 'POST' });
+  if (!pick.data || !pick.data.ok || pick.data.canceled || !pick.data.path) return;
+  if (final.length > EXPORT_CONFIRM_THRESHOLD) {
+    const ok2 = await showExportConfirm({
+      title: '再次确认批量导出',
+      hint: '即将把 ' + final.length + ' 首歌曲导出到：' + pick.data.path +
+        '。将复制 ' + final.length + ' 份音频副本，请确认目标文件夹不在曲库或曲源目录内。',
+      items: exportConfirmItems(final), okText: '仍然导出',
+    });
+    if (!ok2 || !ok2.ok || !ok2.ids.length) return;
+    final = ok2.ids;
+  }
+  setHint('导出中…');
+  showProgressPanel('批量导出歌曲');
+  startProgressPolling();
+  const { data } = await api('/api/tracks/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dir: pick.data.path, local_ids: final }),
+  });
+  await finishProgressTask();
+  if (!data || !data.ok) {
+    setHint((data && data.error) || '导出失败');
+    return;
+  }
+  const lines = [
+    '成功导出 ' + data.exported + ' 首，跳过 ' + data.skipped + ' 首，失败 ' + data.failed + ' 首',
+    '目标目录：' + data.dir,
+  ];
+  const notes = data.notes || [];
+  if (notes.length) {
+    lines.push('明细：');
+    notes.slice(0, 20).forEach((n) => lines.push(n));
+    if (notes.length > 20) lines.push('其余 ' + (notes.length - 20) + ' 条略');
+  }
+  await showDialog({ title: '导出完成', report: lines, okText: '好' });
+  setHintOk('已导出 ' + data.exported + ' 首歌曲');
+}
+
+// v1.6.1：多选歌曲批量删除进回收站（逐条跳过、明细确认 + >20 二次提醒）
+async function deleteTracksFlow(ids) {
+  const list = Array.from(new Set((ids || []).map(Number).filter((x) => x > 0)));
+  if (!list.length) { setHint('请先勾选要删除的歌曲'); return; }
+  const firstHint = list.length === 1 && trackLabelOf(list[0]).path
+    ? '即将删除 1 首歌曲：' + trackLabelOf(list[0]).path + '。文件将移入曲库回收站，并同步删除播放列表引用，30 天内可在回收站恢复。'
+    : '即将删除 ' + list.length + ' 首歌曲。文件将移入曲库回收站，并同步删除播放列表引用，30 天内可在回收站恢复。';
+  const chosen = await showExportConfirm({
+    title: '删除选中歌曲',
+    hint: firstHint,
+    items: exportConfirmItems(list), okText: '移入回收站',
+  });
+  if (!chosen || !chosen.ok || !chosen.ids.length) return;
+  let final = chosen.ids;
+  if (final.length > EXPORT_CONFIRM_THRESHOLD) {
+    const ok2 = await showExportConfirm({
+      title: '再次确认批量删除',
+      hint: '即将把 ' + final.length + ' 首歌曲移入曲库回收站，请确认勾选无误。',
+      items: exportConfirmItems(final), okText: '仍然删除',
+    });
+    if (!ok2 || !ok2.ok || !ok2.ids.length) return;
+    final = ok2.ids;
+  }
+  setHint('删除中…');
+  const { data } = await api('/api/tracks/delete-batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ local_ids: final }),
+  });
+  if (!data || !data.ok) {
+    setHint((data && data.error) || '删除失败');
+    return;
+  }
+  final.forEach(dropFromPlaybackQueue);
+  setMultiSelect(false);
+  await refreshAfterTrackDelete(final, state.activeTab);
+  refreshTrashBadge();
+  const lines = [
+    '已删除 ' + data.deleted + ' 首，跳过 ' + data.skipped + ' 首，失败 ' + data.failed + ' 首',
+    data.playlists_affected ? '并从 ' + data.playlists_affected + ' 个播放列表移除引用' : '',
+  ].filter(Boolean);
+  const notes = data.notes || [];
+  if (notes.length) {
+    lines.push('明细：');
+    notes.slice(0, 20).forEach((n) => lines.push(n));
+    if (notes.length > 20) lines.push('其余 ' + (notes.length - 20) + ' 条略');
+  }
+  await showDialog({ title: '删除完成', report: lines, okText: '好' });
+  setHintOk(final.length === 1 && data.deleted === 1
+    ? '已删除「' + (trackLabelOf(final[0]).name || '未命名') + '」；已移入回收站'
+    : '已删除 ' + data.deleted + ' 首歌曲（移入回收站）');
+}
+
+$('multi-export').addEventListener('click', () => {
+  const ids = Array.from(state.checkedIds);
+  if (!ids.length) { setHint('请先勾选要导出的歌曲'); return; }
+  exportTracksFlow(ids, '勾选歌曲');
+});
+$('multi-delete').addEventListener('click', () => {
+  const ids = Array.from(state.checkedIds);
+  if (!ids.length) { setHint(isPlaylistTrackView() ? '请先勾选要移除的歌曲' : '请先勾选要删除的歌曲'); return; }
+  if (isPlaylistTrackView()) removeTracksFromCurrentPlaylist(ids);
+  else deleteTracksFlow(ids);
+});
+$('multi-select-all').addEventListener('click', () => {
+  const ids = visibleTrackIds();
+  const allOn = ids.length > 0 && ids.every((id) => state.checkedIds.has(id));
+  // v1.6.7：全选 / 取消全选只作用于当前可见列表，保留列表外勾选集合。
+  if (allOn) ids.forEach((id) => state.checkedIds.delete(id));
+  else ids.forEach((id) => state.checkedIds.add(id));
+  syncMultiSelectUI();
+});
+$('multi-invert').addEventListener('click', () => {
+  const ids = visibleTrackIds();
+  ids.forEach((id) => {
+    if (state.checkedIds.has(id)) state.checkedIds.delete(id);
+    else state.checkedIds.add(id);
+  });
+  syncMultiSelectUI();
+});
+$('export-confirm').addEventListener('click', () => closeExportConfirm(true));
+$('export-cancel').addEventListener('click', () => closeExportConfirm(false));
+$('export-close').addEventListener('click', () => closeExportConfirm(false));
+let lastCheckShift = false;
+document.addEventListener('click', (e) => {
+  lastCheckShift = !!(e && e.shiftKey && e.target && e.target.closest &&
+    e.target.closest('input.row-check[data-id]'));
+}, true);
+document.addEventListener('change', (e) => {
+  const cb = e.target && e.target.closest ? e.target.closest('.row-check') : null;
+  if (!cb) return;
+  const id = Number(cb.dataset.id);
+  if (!state.multiSelect || !(id > 0)) return;
+  toggleRowCheck(id, lastCheckShift);
+  lastCheckShift = false;
+});
+
+
+// v0.24.16 / v1.6.9：把「播放器当前曲目」加入指定列表；来源不再是「全部曲库」页选中曲。
+// 三级页头胶囊与二级右键菜单共用同一通道。
+async function addCurrentToPlaylist(pl) {
+  if (!pl) { setHint('请先选择一个播放列表'); return; }
   const cur = state.current;
   if (!cur || !(Number(cur.local_id) > 0)) { setHint('当前没有正在播放的歌曲'); return; }
   setHint('加入播放列表中…');
-  const { data } = await api('/api/playlists/' + state.currentPlaylist.id + '/add', {
+  const { data } = await api('/api/playlists/' + pl.id + '/add', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ local_id: cur.local_id }),
   });
   if (!data || !data.ok) { setHint((data && data.error) || '加入失败'); return; }
-  setHintOk(`已加入「${state.currentPlaylist.name}」：${cur.name || '当前歌曲'}`);
-  await loadPlaylists();                      // 刷新左侧曲目计数
-  await selectPlaylist(state.currentPlaylist.id); // 重新载入内容并保留高亮
-});
+  setHintOk(`已加入「${pl.name}」：${cur.name || '当前歌曲'}`);
+  await loadPlaylists(); // 刷新左侧曲目计数
+  if (state.currentPlaylist && Number(state.currentPlaylist.id) === Number(pl.id)) {
+    await selectPlaylist(pl.id); // 重新载入内容并保留高亮
+  }
+}
+$('pl-add-current').addEventListener('click', () => addCurrentToPlaylist(state.currentPlaylist));
 
 // 删除当前播放列表（级联删除条目）；由左侧对应行的图标触发，目标取该行而非选中态。
 async function deletePlaylist(id) {
@@ -8330,12 +9221,37 @@ async function deletePlaylist(id) {
     state.currentPlaylist = null;
     state.viewSelection.playlists = null;
     $('pl-title').textContent = '播放列表内容';
-    $('pl-add-current').hidden = true;
+    $('pl-add-current-wrap').hidden = true;
     $('pl-content').innerHTML =
       '<div class="placeholder">选择播放列表查看内容，或点击「新建」创建。</div>';
   }
   await loadPlaylists();
   setHintOk('已删除播放列表');
+}
+
+// v1.6.9：另存为副本——后端单事务复制列表条目并保留顺序，零曲目传输。
+async function duplicatePlaylist(id) {
+  const pl = (state.playlists || []).find((p) => Number(p.id) === Number(id));
+  if (!pl) return;
+  const raw = await showDialog({
+    title: '另存为副本',
+    text: '副本将保留原列表的全部歌曲与顺序。',
+    input: true,
+    value: uniquePlaylistName(`${pl.name} 副本`),
+    okText: '保存副本',
+  });
+  if (raw === null) return;
+  const name = String(raw).trim();
+  if (!name) return;
+  setHint('正在另存为副本…');
+  const { data } = await api('/api/playlists/' + pl.id + '/duplicate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '另存为副本失败'); return; }
+  await loadPlaylists();
+  setHintOk('已另存为副本：' + name);
 }
 
 // 从播放列表移除曲目。
@@ -8351,6 +9267,31 @@ async function removeFromPlaylist(local_id) {
   await selectPlaylist(state.currentPlaylist.id);
 }
 
+// v1.6.10：当前可见歌曲表是否属于播放列表三级视图（多选胶囊 / 右键菜单的「移除」口径判定）。
+function isPlaylistTrackView() {
+  const t = visibleTrackTable();
+  return !!t && !!t.closest('#pl-content');
+}
+
+// v1.6.10：一次 POST 从当前播放列表批量移除勾选曲目，不触碰音频文件。
+async function removeTracksFromCurrentPlaylist(ids) {
+  const pl = state.currentPlaylist;
+  if (!pl) return;
+  const list = Array.from(new Set((ids || []).map(Number).filter((x) => x > 0)));
+  if (!list.length) { setHint('请先勾选要移除的歌曲'); return; }
+  setHint('正在从播放列表移除…');
+  const { data } = await api('/api/playlists/' + pl.id + '/remove', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ local_ids: list }),
+  });
+  if (!data || !data.ok) { setHint((data && data.error) || '移除失败'); return; }
+  if (state.multiSelect) setMultiSelect(false);
+  await loadPlaylists();
+  await loadPlaylistTracks(pl.id);
+  setHintOk(`已从「${pl.name}」移除 ${data.removed != null ? data.removed : list.length} 首歌曲`);
+}
+
 // ---------- 专辑 / 歌手（与播放列表同构的三级导航）----------
 // 二级列表 = 专辑/歌手分组（含曲目数）；三级 = 选中分组后的歌曲列表。
 // 复用 selectTrack / playTrack 选中与播放；复用 .pl-* 样式（与播放列表视觉一致）。
@@ -8364,11 +9305,12 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
   if (!tracks.length) {
     box.innerHTML = '<div class="placeholder browse-placeholder">' + BROWSE_EMPTY_ICON +
       '<span class="bp-text">' + esc(emptyMsg) + '</span></div>';
+    syncMultiSelectUI();
     return;
   }
   const cols = visibleTrackCols();
   let html = '<table class="track-table pl-table"><thead><tr>' +
-    '<th class="idx-col"><span class="th-face"></span></th>' +
+    '<th class="idx-col"><span class="th-face"></span>' +
     trackHeadHtml(cols, sortScopeForTab(ctxView)) +
     '</tr></thead><tbody>';
   tracks.forEach((t, i) => {
@@ -8385,6 +9327,7 @@ function renderBrowseTracks(boxId, tracks, emptyMsg) {
   }
   syncHoverRows();
   setupColumnResize(box.querySelector('.track-table'));
+  syncMultiSelectUI();
   box.querySelectorAll('tr[data-id]').forEach((tr) => {
     const id = Number(tr.dataset.id);
     const t = tracks.find((x) => x.local_id === id);
@@ -8877,9 +9820,10 @@ function openSettings() {
   renderConfigStatus();
   // v0.21.39：checkbox 已删，seg 回显直接以 state 为权威。
   syncSpinSeg('set-auto-play-on-start-seg', !!state.autoPlayOnStart);
+  syncPlaylistLimitSeg();
   // v0.21.36：打开设置统一重算全部 seg 指示块（spin-seg 首开时 offsetLeft 才有效，滑动高亮不错位）。
   syncAllSegIndicators();
-  // v0.21.31：自动播放列表上限设置项已删除（配置文件唯一入口）；n 仍从 /api/status 读回供队列构造。
+  // v1.6.3：播放列表曲目限制已回设置 → 列表（20 / 999 / 无限制，0=无限制），n 从 /api/status 读回供队列构造。
 }
 
 // ---------- FR-25：歌曲列表表头右键 → 设置 → 列表 → 歌曲列表显示项 ----------
@@ -9117,8 +10061,8 @@ async function saveColumnVisibility() {
   setHintOk('歌曲列表显示设置已保存');
 }
 
-// v0.21.31：设置 → 播放的「自动播放列表歌曲数上限」输入行与保存逻辑已删除；
-// 配置文件 [ui].auto_playlist_count 是唯一修改入口（钳制 [1,999]），前端只从 /api/status 读回。
+// v1.6.3：播放列表曲目限制已迁至设置 → 列表（20 / 999 / 无限制，0=无限制），
+// 走 /api/playback-prefs 即时保存并同步 [ui].auto_playlist_count，前端同时从 /api/status 读回。
 
 // v0.18.10：启动自动播放开关，切换即写 [playback]；失败回滚到 state 权威值。
 // v0.21.39：hidden checkbox 已删，seg 直持状态（bindSpinSeg 点击 → 保存 → 按 state 回显）。
@@ -9138,6 +10082,30 @@ async function saveColumnVisibility() {
     state.autoPlayOnStart = !!data.auto_play_on_start;
     syncSpinSeg('set-auto-play-on-start-seg', state.autoPlayOnStart);
     setHintOk(state.autoPlayOnStart ? '已开启启动后自动播放' : '已关闭启动后自动播放');
+  });
+}
+
+// v1.6.3：设置 → 列表「播放列表曲目限制」三档直持状态；失败按 state 权威回显，只影响新建队列。
+{
+  const seg = $('set-playlist-limit-seg');
+  if (seg) seg.addEventListener('click', async (e) => {
+    const b = e.target.closest('.seg-btn');
+    if (!b || !seg.contains(b)) return;
+    const n = Number(b.dataset.count);
+    syncPlaylistLimitSeg(n);   // 先落视觉，失败即被下方回滚覆盖
+    const { data } = await api('/api/playback-prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto_playlist_count: n }),
+    });
+    if (!data || !data.ok) {
+      setHint((data && data.error) || '保存播放列表曲目限制失败');
+      syncPlaylistLimitSeg();
+      return;
+    }
+    state.autoPlaylistCount = clampAutoCount(data.auto_playlist_count !== undefined ? data.auto_playlist_count : n);
+    syncPlaylistLimitSeg();
+    setHintOk(n === 0 ? '播放列表曲目限制已设为无限制（新队列生效）' : '播放列表曲目限制已设为 ' + n + ' 首（新队列生效）');
   });
 }
 
@@ -9252,6 +10220,18 @@ document.querySelectorAll('#import-modal input[name="import-mode"]').forEach((r)
 );
 syncImportOptionState();
 const closeImportModal = () => { $('import-modal').hidden = true; };
+// v1.5.x：曲库空态「导入文件夹 / 导入歌曲」CTA → 打开现成导入弹窗。
+// 焦点移入与关闭归还由 .modal-mask 统一 MutationObserver 管理（见文件末尾 v0.21.24 焦点管理）；
+// 这里仅把初始焦点进一步落到源文件夹输入框，方便直接键入或点「浏览…」。
+function openImportModal() {
+  $('import-modal').hidden = false;
+  requestAnimationFrame(() => {
+    if (!$('import-modal').hidden) $('import-input').focus();
+  });
+}
+$('track-load-status').addEventListener('click', (e) => {
+  if (e.target.closest('#empty-import-btn')) openImportModal();
+});
 $('import-cancel').addEventListener('click', closeImportModal);
 $('import-close').addEventListener('click', closeImportModal);
 $('import-browse').addEventListener('click', async () => {
@@ -9266,7 +10246,7 @@ $('import-run').addEventListener('click', async () => {
   const path = $('import-input').value.trim();
   if (!path) { setHint('请先选择要导入的文件夹'); return; }
   const mode = document.querySelector('input[name="import-mode"]:checked').value;
-  $('import-modal').hidden = true;
+  closeImportModal();
   setHint('导入中…');
   // 打开进度面板并开始轮询，显示逐首明细。
   showProgressPanel(mode === 'move' ? '移动导入' : '复制导入');
@@ -11165,7 +12145,10 @@ function syncToolbarExtras() {
   const count = $('track-count');
   const bar = $('track-filter-bar');
   if (!count || !bar) return;
-  if (count.parentNode !== bar) bar.appendChild(count);
+  const ua = $('filter-unavailable');
+  // v1.6.5：「共 N 首」排在「仅看不可访问」左侧，避免条件显隐导致计数错位。
+  if (ua && ua.parentNode === bar) bar.insertBefore(count, ua);
+  else if (count.parentNode !== bar) bar.appendChild(count);
 }
 
 function applyLayoutSkin(name, persist) {
@@ -11778,6 +12761,19 @@ function syncSpinSeg(segId, on) {
   if (seg.offsetWidth > 0) syncSegIndicator(seg);
 }
 
+// v1.6.3：设置 → 列表「播放列表曲目限制」三态 seg 回显（20 / 999 / 0=无限制），以 state 为权威。
+function syncPlaylistLimitSeg(override) {
+  const seg = $('set-playlist-limit-seg');
+  if (!seg) return;
+  const cur = String(override === undefined ? autoPlaylistLimit() : clampAutoCount(override));
+  seg.querySelectorAll('.seg-btn').forEach((b) => {
+    const active = b.dataset.count === cur;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  if (seg.offsetWidth > 0) syncSegIndicator(seg);
+}
+
 // v0.21.39：hidden checkbox 已删，seg 直接持状态——bindSpinSeg 统一绑定：
 // 点击 seg 按钮 → 回调 cb(on) 负责改 state + 保存；成功/失败后以 state 为权威回显，
 // 失败回滚天然正确（视觉永远跟着 state 走，不再存在 checkbox 与 seg 两份真相）。
@@ -12160,6 +13156,9 @@ window.KQK.boot = function boot() {
       const el = m.target;
       if (!el.classList.contains('modal-mask')) continue;
       if (!el.hidden && el !== focusModal) {
+        closeAllCapsuleGroups();
+        // v1.6.1：打开任何非导出确认弹窗即自动退出多选（统一收口，不逐弹窗补调用）。
+        if (el.id !== 'export-modal' && state.multiSelect) setMultiSelect(false);
         focusReturn = document.activeElement;
         focusModal = el;
         const first = el.querySelector(FOCUSABLE);

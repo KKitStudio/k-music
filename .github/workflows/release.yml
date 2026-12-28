@@ -19,8 +19,76 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # 发布前置闸门：测试与版本一致性不过，三平台都不打包、不建 Release。
+  quality-gate:
+    name: Quality gate (tests + version consistency)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Cargo test (mt-core + mt-gui)
+        run: cargo test -p mt-core -p mt-gui
+
+      # 仅 tag 触发时校验：tag 去掉前导 v 后与版本真源完全一致（内部树 4 源，公开树 3 源）。
+      - name: Check version consistency (tag trigger)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          expected="${{ github.ref_name }}"
+          expected="${expected#v}"
+          python3 - <<'PY' "$expected"
+          import pathlib, re, sys
+
+          expected = sys.argv[1]
+          cargo = pathlib.Path('Cargo.toml').read_text(encoding='utf-8')
+          m = re.search(r'^\[workspace\.package\]\s*\n(?:.*\n)*?^version\s*=\s*"([^"]+)"', cargo, re.M)
+          cargo_ver = m.group(1) if m else ''
+
+          tauri = pathlib.Path('app/gui/tauri.conf.json').read_text(encoding='utf-8')
+          m = re.search(r'"version"\s*:\s*"([^"]+)"', tauri)
+          tauri_ver = m.group(1) if m else ''
+
+          versions = {
+              'Cargo.toml [workspace.package]': cargo_ver,
+              'app/gui/tauri.conf.json': tauri_ver,
+          }
+
+          # VERSION.md 属内部文档、不在公开树中：公开树改校验随包 README 真源。
+          version_md = pathlib.Path('VERSION.md')
+          if version_md.is_file():
+              text = version_md.read_text(encoding='utf-8')
+              m = re.search(r'^\s*(?:>\s*)?\|\s*当前版本\s*\|\s*\*{0,2}v?(\d+\.\d+\.\d+)\*{0,2}\s*\|', text, re.M)
+              versions['VERSION.md 当前版本表'] = m.group(1) if m else ''
+          else:
+              dist_readme = pathlib.Path('tools/dist_readme.md').read_text(encoding='utf-8')
+              m = re.search(r'当前版本：\*\*v?(\d+\.\d+\.\d+)\*\*', dist_readme)
+              versions['tools/dist_readme.md'] = m.group(1) if m else ''
+
+          first_line = pathlib.Path('release-note.md').read_text(encoding='utf-8').splitlines()[0]
+          m = re.search(r'\bv?(\d+\.\d+\.\d+)\b', first_line)
+          versions['release-note.md 首行'] = m.group(1) if m else ''
+          for k, v in versions.items():
+              print(f'{k}: {v or "(未找到)"}')
+          bad = [(k, v) for k, v in versions.items() if v != expected]
+          if bad:
+              for k, v in bad:
+                  print(f'::error::版本不一致：tag={expected}，{k}={v or "(未找到)"}')
+              sys.exit(1)
+          print(f'版本一致性 OK: {expected}')
+          PY
+
   build-windows:
     name: Build & package (Windows x64)
+    needs: quality-gate
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -81,6 +149,17 @@ jobs:
           & $makensis /NOCD /DPRODUCT_VERSION="$ver" /DDIST_DIR="dist" .github\scripts\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
+      # 上一步 continue-on-error 保留 zip 发布，但不再静默吞错：显式告警并让 Release 说明披露。
+      - name: Report installer status
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path . -Filter 'kmusic-setup-*.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($setup) {
+            Write-Host "::notice::NSIS installer built: $($setup.Name)"
+          } else {
+            Write-Host "::error::NSIS installer (setup.exe) was not produced; zip will still be published and the Release note will disclose this."
+          }
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -92,6 +171,7 @@ jobs:
 
   build-linux:
     name: Build & package (Linux x64)
+    needs: quality-gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -148,6 +228,7 @@ jobs:
 
   build-macos:
     name: Build & package (macOS arm64)
+    needs: quality-gate
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -201,6 +282,28 @@ jobs:
         with:
           path: artifacts
 
+      # 对 artifacts 目录下所有文件计算 sha256，供用户校验下载包；与产物一并上传。
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$(find artifacts -type f -print -quit)" ]; then
+            echo "::error::artifacts 目录为空，无法生成 SHA256SUMS.txt"
+            exit 1
+          fi
+          (cd artifacts && find . -type f -print0 | sort -z | xargs -0 sha256sum) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # NSIS 失败时 zip 仍发布；把缺失事实写进 Release 说明，不静默吞错。
+      - name: Prepare release body
+        shell: bash
+        run: |
+          cp release-note.md release-body.md
+          if ! compgen -G 'artifacts/*/kmusic-setup-*.exe' > /dev/null; then
+            echo "::error::Windows 安装包 (setup.exe) 未生成；本次 Release 仅含 zip / tar.gz 与 SHA256SUMS.txt"
+            printf '\n> 注意：本次 Windows 安装包（setup.exe）生成失败，已发布 zip 与 SHA256SUMS.txt 校验文件；zip 仍可解压使用。\n' >> release-body.md
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -209,9 +312,10 @@ jobs:
             artifacts/*/kmusic-*.zip
             artifacts/*/kmusic-setup-*.exe
             artifacts/*/kmusic-*.tar.gz
+            SHA256SUMS.txt
           # 任一形态缺失（如 NSIS 失败）仍发布其余产物。
           fail_on_unmatched_files: false
-          body_path: release-note.md
+          body_path: release-body.md
 
 # 备注（已知风险，首次跑后按需调整）：
 #   - WebView2 SDK：Tauri 编译期会自动从网络下载 WebView2 SDK。GitHub Runner 有网络，

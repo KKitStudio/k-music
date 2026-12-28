@@ -6,6 +6,11 @@
 (function (root) {
   'use strict';
   var dict = {
+    // v1.5.x：曲库真空态导入 CTA 与拖拽提示。
+    'library.empty': '曲库暂无歌曲',
+    'library.empty_no_match': '没有匹配歌曲',
+    'library.empty_import': '导入文件夹 / 导入歌曲',
+    'library.empty_drop_hint': '也可直接把歌曲或文件夹拖入歌曲列表',
     'settings.tray.close_tray': '最小化到托盘',
     'settings.tray.close_exit': '退出程序',
     'settings.tray.min_taskbar': '保留任务栏',

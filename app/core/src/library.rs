@@ -429,15 +429,22 @@ fn scan_file(
             // #28（用户拍板）：genre IS NULL 的旧记录仍下探抽取一次，回填流派 / 年份。
             // 抽取后即使文件没有这些标签，genre 也会落空串标记为「已尝试」，
             // 因此这次额外 I/O 只发生一次，后续扫描恢复原有零 lofty 抽取的性能。
-            if entry.tags_extracted {
+            // 全量扫描时，旧版「目录名兜底」遗留桶目录（CloudMusic / Unknown）里的文件
+            // 即使标签已在上一轮修好、mtime 不再变化，也要下探抽取并归位一次。
+            let legacy_bucket = ctx.force && in_legacy_bucket(path, &ctx.cfg.paths.download_root);
+            if entry.tags_extracted && !legacy_bucket {
                 return Ok(()); // 未变更且标签已抽取，无需重抽
             }
         }
     }
     match duplicates::candidate_from_audio(ctx.cfg, path, FileMode::Scan, Origin::Scan) {
         Ok(c) if cached.is_some() => {
-            // 已有路径只刷新元数据，不参与查重、不搬文件：外部改 tag 后不再因撞身份被 Skip/Hold。
-            refresh_existing_metadata(ctx.cfg, ctx.conn, &c, path)?;
+            // 已有路径只刷新元数据，不参与查重：外部改 tag 后不再因撞身份被 Skip/Hold。
+            // 身份变化时按当前归位方案把曲库文件搬到正确目录，并同步 DB 路径与 seen。
+            if let Some(new_path) = refresh_existing_metadata(ctx.cfg, ctx.conn, &c, path, true)? {
+                ctx.seen.remove(&path_s);
+                ctx.seen.insert(new_path.to_string_lossy().into_owned(), c.size);
+            }
             stats.updated += 1;
         }
         Ok(c) => batch.push(c),
@@ -446,17 +453,122 @@ fn scan_file(
     Ok(())
 }
 
-/// 扫描时按文件标签就地刷新库内已有记录；source_kind / ncm 来源传 None 由 upsert 保留原值。
-fn refresh_existing_metadata(
+/// 旧版「目录名兜底」把缺标签歌曲堆进 `<root>/CloudMusic/...` 或 `<root>/Unknown/...`。
+/// 仅用于全量扫描时识别这些遗留桶目录做一次归位修复，不触碰其他正常目录。
+fn in_legacy_bucket(path: &Path, root: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else { return false };
+    let Some(first) = rel.components().next().map(|c| c.as_os_str()) else { return false };
+    let s = first.to_string_lossy().to_lowercase();
+    s == "cloudmusic" || s == "unknown"
+}
+
+/// 已有库内文件是否需要按当前归位方案搬移：
+/// 1) 位于旧版目录名兜底遗留桶（`<root>/CloudMusic` / `<root>/Unknown`）→ force 扫描时修复归位；
+/// 2) 标签 / 真实容器身份相对 DB 记录发生变化 → 按当前方案搬到正确目录。
+/// 身份未变的正常文件（含用户手工命名）只原地刷新元数据，不擅自改名搬移。
+fn needs_relocation(cfg: &Config, conn: &Connection, c: &Candidate, path: &Path) -> bool {
+    if in_legacy_bucket(path, &cfg.paths.download_root) {
+        return true;
+    }
+    let path_s = path.to_string_lossy().into_owned();
+    let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = match conn
+        .query_row(
+            "SELECT name, artist, album, format FROM download_records WHERE file_path=?1",
+            [&path_s],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+    {
+        Ok(row) => row,
+        Err(_) => return false,
+    };
+    let Some((name, artist, album, format)) = row else { return false };
+    let norm = |s: &str| s.trim().to_lowercase();
+    let opt = |s: Option<&str>| norm(s.unwrap_or(""));
+    opt(name.as_deref()) != norm(&c.name)
+        || opt(artist.as_deref()) != norm(&c.artist)
+        || opt(album.as_deref()) != opt(c.album.as_deref())
+        || opt(format.as_deref()) != norm(&c.format)
+}
+
+/// 按当前归位方案把曲库内文件移动到正确目录；目标已存在时加 `_1` 后缀防覆盖。
+/// 搬动失败只记诊断、不阻断元数据刷新；成功时同步 DB 的 file_path 与同名 .lrc。
+fn relocate_library_file(
     cfg: &Config,
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     c: &Candidate,
     path: &Path,
-) -> Result<()> {
+) -> Option<PathBuf> {
+    if !path.starts_with(&cfg.paths.download_root) {
+        return None;
+    }
+    if !needs_relocation(cfg, conn, c, path) {
+        return None;
+    }
+    let desired = target_path(
+        cfg,
+        &c.artist,
+        c.album.as_deref().unwrap_or(""),
+        &c.name,
+        &c.format,
+    );
+    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    if norm(&desired) == norm(path) {
+        return None;
+    }
+    let dir = desired.parent().unwrap_or(&cfg.paths.download_root);
+    let dest = unique_destination(dir, desired.file_name().unwrap_or_default());
+    if norm(&dest) == norm(path) {
+        return None;
+    }
+    if let Err(e) = std::fs::create_dir_all(dir).and_then(|_| std::fs::rename(path, &dest)) {
+        eprintln!(
+            "曲库文件归位失败（仅同步元数据）{} -> {}：{e}",
+            path.display(),
+            dest.display()
+        );
+        return None;
+    }
+    let dest_s = dest.to_string_lossy().into_owned();
+    let path_s = path.to_string_lossy().into_owned();
+    if let Err(e) = conn.execute(
+        "UPDATE download_records SET file_path=?1 WHERE file_path=?2",
+        rusqlite::params![dest_s, path_s],
+    ) {
+        let _ = std::fs::rename(&dest, path); // 回滚文件移动，避免 DB 与磁盘不一致
+        eprintln!("曲库文件路径回写失败，已回滚移动：{e}");
+        return None;
+    }
+    let lrc = path.with_extension("lrc");
+    if lrc.is_file() {
+        let dst_lrc = dest.with_extension("lrc");
+        if !dst_lrc.exists() {
+            let _ = std::fs::rename(&lrc, &dst_lrc);
+        }
+    }
+    Some(dest)
+}
+
+/// 扫描时按文件标签就地刷新库内已有记录；source_kind / ncm 来源传 None 由 upsert 保留原值。
+/// `allow_relocate=true` 时，身份变化会先搬文件并同步 DB 路径，再按新路径 upsert；
+/// 切歌时的轻量刷新传 false，避免搬动正在播放的文件打断音频流。
+fn refresh_existing_metadata(
+    cfg: &Config,
+    conn: &Connection,
+    c: &Candidate,
+    path: &Path,
+    allow_relocate: bool,
+) -> Result<Option<PathBuf>> {
     duplicates::forget_pending_groups_for_path(cfg, &c.source)?;
+    let current = if allow_relocate {
+        relocate_library_file(cfg, conn, c, path).unwrap_or_else(|| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    let current_s = current.to_string_lossy().into_owned();
     db::upsert_local_record_with_source(
         conn,
-        &c.source,
+        &current_s,
         &c.name,
         Some(&c.artist),
         c.album.as_deref(),
@@ -469,14 +581,14 @@ fn refresh_existing_metadata(
         Some(&c.quality_tier),
         c.size,
         c.mtime,
-        file_created_ms(path),
+        file_created_ms(&current),
         c.genre.as_deref(),
         c.year,
         None,
         None,
         None,
     )?;
-    Ok(())
+    Ok((current != path).then_some(current))
 }
 
 /// v0.23.17：切歌时单曲检测并按标签就地刷新。
@@ -506,7 +618,7 @@ pub fn refresh_track_if_changed(
         Ok(c) => c,
         Err(_) => return Ok(false), // 静默跳过半写 / 探测失败
     };
-    refresh_existing_metadata(cfg, write_conn, &c, path)?;
+    refresh_existing_metadata(cfg, write_conn, &c, path, false)?;
     Ok(true)
 }
 
@@ -552,22 +664,53 @@ pub fn target_path(cfg: &Config, artist: &str, album: &str, title: &str, ext: &s
     p
 }
 
-/// 从文件路径与音频标签推导（曲名, 艺人, 专辑）。标签优先，缺失时回退到目录/文件名。
+/// 从文件路径与音频标签推导（曲名, 艺人, 专辑）。
+/// 口径：标签优先；标签缺失时只按文件名解析「歌手 - 歌名」（兼容「歌名 - 歌手」），
+/// 绝不把父目录名当作歌手——目录名仅用于判别文件名左右哪一侧更像歌手。
 pub fn derive_names(path: &Path, meta: &AudioMeta) -> (String, Option<String>, Option<String>) {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("未知曲目")
         .to_string();
-    let parent = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_string());
-    let name = meta.title.clone().unwrap_or(stem);
-    let artist = meta.artist.clone().or(parent);
-    let album = meta.album.clone();
-    (name, artist, album)
+    let non_empty = |s: &Option<String>| {
+        s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    };
+    let tag_title = non_empty(&meta.title);
+    let tag_artist = non_empty(&meta.artist);
+
+    let (name, artist) = if tag_title.is_some() && tag_artist.is_some() {
+        (tag_title.unwrap(), tag_artist)
+    } else {
+        // 与 M3U #EXTINF 共用切分口径，只切一次以免误伤歌名中的 " - "。
+        match crate::playlist_io::split_extinf_title(&stem) {
+            (Some(left), Some(right)) => {
+                // 目录名只作方向提示：某侧与所在目录（或上级目录）同名，则该侧更可能是歌手。
+                // 默认保持「歌手 - 歌名」主序。
+                let hints: Vec<String> = path
+                    .parent()
+                    .into_iter()
+                    .flat_map(|p| [p.file_name(), p.parent().and_then(|g| g.file_name())])
+                    .flatten()
+                    .filter_map(|s| s.to_str())
+                    .map(|s| s.trim().to_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let l = left.to_lowercase();
+                let r = right.to_lowercase();
+                let right_is_artist =
+                    hints.iter().any(|h| h == &r) && !hints.iter().any(|h| h == &l);
+                let (parsed_artist, parsed_title) =
+                    if right_is_artist { (right, left) } else { (left, right) };
+                (
+                    tag_title.unwrap_or(parsed_title),
+                    tag_artist.or(Some(parsed_artist)),
+                )
+            }
+            _ => (tag_title.unwrap_or(stem), tag_artist),
+        }
+    };
+    (name, artist, meta.album.clone())
 }
 
 /// 调用加密文件转换工具：在 `input` 同目录产出解码后的音频文件，返回其路径。
@@ -649,6 +792,250 @@ fn shell_split(s: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+#[cfg(test)]
+mod relocate_tests {
+    use super::*;
+    use crate::config;
+
+    fn candidate_at(path: &Path, name: &str, artist: &str, album: Option<&str>) -> Candidate {
+        Candidate {
+            id: "c1".into(),
+            source: path.to_string_lossy().into_owned(),
+            source_lrc: None,
+            target: path.to_string_lossy().into_owned(),
+            name: name.into(),
+            artist: artist.into(),
+            album: album.map(str::to_string),
+            format: "flac".into(),
+            size: 3,
+            mtime: 1,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate: None,
+            channels: None,
+            duration_ms: None,
+            quality_tier: "lossless".into(),
+            genre: None,
+            year: None,
+            mode: FileMode::Scan,
+            origin: Origin::Scan,
+            is_temp: false,
+            source_id: None,
+            ncm_origin: None,
+            ncm_source_size: None,
+        }
+    }
+
+    #[test]
+    fn metadata_update_relocates_file_and_updates_db_path() {
+        let root = std::env::temp_dir().join(format!("mt-relocate-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cfg = config::build_library_config(&root, "artist_album", "测试");
+        let conn = db::open(&cfg).unwrap();
+        let old = root.join("CloudMusic/Unknown/周杰伦 - 彩虹.flac");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"abc").unwrap();
+        std::fs::write(old.with_extension("lrc"), b"lyric").unwrap();
+        let old_s = old.to_string_lossy().into_owned();
+        db::upsert_local_record_with_source(
+            &conn, &old_s, "周杰伦 - 彩虹", Some("Unknown"), None, None, Some("flac"),
+            None, None, None, None, Some("lossless"), 3, 1, None, None, None,
+            None, None, None,
+        ).unwrap();
+        let before_id: i64 = conn
+            .query_row("SELECT local_id FROM download_records WHERE file_path=?1", [&old_s], |r| r.get(0))
+            .unwrap();
+
+        let c = candidate_at(&old, "彩虹", "周杰伦", Some("我很忙"));
+        let moved = refresh_existing_metadata(&cfg, &conn, &c, &old, true).unwrap();
+        let expected = root.join("周杰伦/我很忙/彩虹.flac");
+        assert_eq!(moved.as_deref(), Some(expected.as_path()));
+        assert!(expected.is_file(), "文件应搬到正确目录");
+        assert!(!old.exists(), "旧路径不应残留");
+        assert!(expected.with_extension("lrc").is_file(), "同名 .lrc 应跟随");
+        let norm = |p: &str| p.replace('\\', "/");
+        let (id, name, artist, album): (i64, String, String, Option<String>) = conn
+            .query_row(
+                "SELECT local_id, name, artist, album FROM download_records WHERE replace(file_path, '\\', '/')=?1",
+                [norm(&expected.to_string_lossy())],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(id, before_id, "应保留原 local_id");
+        assert_eq!((name.as_str(), artist.as_str(), album.as_deref()), ("彩虹", "周杰伦", Some("我很忙")));
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM download_records", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn metadata_update_keeps_normal_file_in_place_when_identity_unchanged() {
+        let root = std::env::temp_dir().join(format!("mt-inplace-meta-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cfg = config::build_library_config(&root, "flat", "测试");
+        let conn = db::open(&cfg).unwrap();
+        let path = root.join("manual.wav");
+        std::fs::write(&path, b"123").unwrap();
+        let path_s = path.to_string_lossy().into_owned();
+        db::upsert_local_record_with_source(
+            &conn, &path_s, "manual", None, None, None, Some("wav"),
+            None, None, None, None, Some("lossless"), 3, 1, None, None, None,
+            None, None, None,
+        ).unwrap();
+        // 内容变化（size/mtime 不同），但标签身份与真实格式未变。
+        std::fs::write(&path, b"123456").unwrap();
+        let mut c = candidate_at(&path, "manual", "", None);
+        c.format = "wav".into();
+        c.size = 6;
+        let moved = refresh_existing_metadata(&cfg, &conn, &c, &path, true).unwrap();
+        assert_eq!(moved, None, "身份未变的正常文件不应被归位改名");
+        assert!(path.is_file(), "原路径应保留");
+        assert_eq!(
+            conn.query_row("SELECT file_size FROM download_records", [], |r| r.get::<_, i64>(0)).unwrap(),
+            6
+        );
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM download_records", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn metadata_identity_change_relocates_normal_file() {
+        let root = std::env::temp_dir().join(format!("mt-identity-meta-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cfg = config::build_library_config(&root, "artist_album", "测试");
+        let conn = db::open(&cfg).unwrap();
+        let path = root.join("manual.wav");
+        std::fs::write(&path, b"123").unwrap();
+        let path_s = path.to_string_lossy().into_owned();
+        db::upsert_local_record_with_source(
+            &conn, &path_s, "manual", None, None, None, Some("wav"),
+            None, None, None, None, Some("lossless"), 3, 1, None, None, None,
+            None, None, None,
+        ).unwrap();
+        let mut c = candidate_at(&path, "彩虹", "周杰伦", Some("我很忙"));
+        c.format = "wav".into();
+        let moved = refresh_existing_metadata(&cfg, &conn, &c, &path, true).unwrap();
+        let expected = root.join("周杰伦/我很忙/彩虹.wav");
+        assert_eq!(moved.as_deref(), Some(expected.as_path()));
+        assert!(expected.is_file(), "身份变化后应搬到正确目录");
+        assert!(!path.exists(), "旧路径不应残留");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn minimal_flac(tags: &[(&str, &str)]) -> Vec<u8> {
+        let mut bytes = b"fLaC".to_vec();
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x22]);
+        let mut si = [0u8; 34];
+        si[0..2].copy_from_slice(&4096u16.to_be_bytes());
+        si[2..4].copy_from_slice(&4096u16.to_be_bytes());
+        let packed = (44100u64 << 44) | (1u64 << 41) | (15u64 << 36);
+        si[10..18].copy_from_slice(&packed.to_be_bytes());
+        bytes.extend_from_slice(&si);
+        let mut vc = Vec::new();
+        vc.extend_from_slice(&4u32.to_le_bytes());
+        vc.extend_from_slice(b"test");
+        vc.extend_from_slice(&(tags.len() as u32).to_le_bytes());
+        for (k, v) in tags {
+            let comment = format!("{k}={v}").into_bytes();
+            vc.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+            vc.extend_from_slice(&comment);
+        }
+        bytes.push(0x84);
+        bytes.extend_from_slice(&(vc.len() as u32).to_be_bytes()[1..4]);
+        bytes.extend_from_slice(&vc);
+        bytes
+    }
+
+    #[test]
+    fn force_scan_repairs_legacy_bucket_even_when_mtime_unchanged() {
+        let root = std::env::temp_dir().join(format!("mt-force-relocate-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cfg = config::build_library_config(&root, "artist_album", "测试");
+        let conn = db::open(&cfg).unwrap();
+        let old = root.join("CloudMusic").join("Unknown").join("周杰伦 - 彩虹.flac");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        let bytes = minimal_flac(&[("ARTIST", "周杰伦"), ("TITLE", "彩虹"), ("ALBUM", "我很忙")]);
+        std::fs::write(&old, &bytes).unwrap();
+        let md = std::fs::metadata(&old).unwrap();
+        let old_s = old.to_string_lossy().into_owned();
+        // 模拟上一轮旧版已经同步好标签与 mtime：普通增量扫描会直接跳过。
+        db::upsert_local_record_with_source(
+            &conn, &old_s, "彩虹", Some("周杰伦"), Some("我很忙"), None, Some("flac"),
+            None, None, None, None, Some("lossless"), bytes.len() as i64,
+            metadata_mtime_secs(&md), None, Some(""), None, None, None, None,
+        ).unwrap();
+
+        let stats = scan_library_with_options(&cfg, &conn, true).unwrap();
+        assert_eq!(stats.updated, 1);
+        let expected = root.join("周杰伦").join("我很忙").join("彩虹.flac");
+        assert!(expected.is_file(), "全量扫描应把遗留桶目录文件归位");
+        assert!(!old.exists(), "旧路径不应残留");
+        let path: String = conn
+            .query_row("SELECT file_path FROM download_records", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(path.replace('\\', "/"), expected.to_string_lossy().replace('\\', "/"));
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM download_records", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod derive_names_tests {
+    use super::*;
+
+    #[test]
+    fn tags_win_over_filename() {
+        let meta = AudioMeta {
+            title: Some("真实歌名".into()),
+            artist: Some("真实歌手".into()),
+            ..Default::default()
+        };
+        let (name, artist, _) = derive_names(
+            Path::new("E:/CloudMusic/假歌手 - 假歌名.mp3"),
+            &meta,
+        );
+        assert_eq!(name, "真实歌名");
+        assert_eq!(artist.as_deref(), Some("真实歌手"));
+    }
+
+    #[test]
+    fn missing_tags_parse_artist_title_without_using_parent_as_artist() {
+        let path = Path::new("E:/CloudMusic/倉木麻衣,孙燕姿 - Tonight, I feel close to you.mp3");
+        let (name, artist, _) = derive_names(path, &AudioMeta::default());
+        assert_eq!(name, "Tonight, I feel close to you");
+        assert_eq!(artist.as_deref(), Some("倉木麻衣,孙燕姿"));
+
+        // 无任何分隔符时不拿目录名当歌手，留空。
+        let (name, artist, _) = derive_names(
+            Path::new("E:/CloudMusic/Someone Like You.mp3"),
+            &AudioMeta::default(),
+        );
+        assert_eq!(name, "Someone Like You");
+        assert_eq!(artist, None);
+    }
+
+    #[test]
+    fn parent_dir_only_disambiguates_title_artist_order() {
+        let path = Path::new("C:/曲库/周杰伦/晴天 - 周杰伦.mp3");
+        let (name, artist, _) = derive_names(path, &AudioMeta::default());
+        assert_eq!(name, "晴天");
+        assert_eq!(artist.as_deref(), Some("周杰伦"));
+    }
+
+    #[test]
+    fn splits_once_and_accepts_dash_variants() {
+        let (name, artist, _) = derive_names(
+            Path::new("E:/CloudMusic/Artist - Song – Part 2.mp3"),
+            &AudioMeta::default(),
+        );
+        assert_eq!(name, "Song – Part 2");
+        assert_eq!(artist.as_deref(), Some("Artist"));
+    }
 }
 
 #[cfg(test)]

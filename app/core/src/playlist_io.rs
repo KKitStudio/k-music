@@ -209,7 +209,8 @@ pub fn parse_file(path: &Path) -> Result<ParsedPlaylist> {
     Ok(parsed)
 }
 
-fn split_extinf_title(s: &str) -> (Option<String>, Option<String>) {
+/// 按「艺人 - 曲名」切分一次；亦供 `library::derive_names` 解析文件名复用。
+pub(crate) fn split_extinf_title(s: &str) -> (Option<String>, Option<String>) {
     // 常见写法「艺人 - 曲名」；没有分隔符时整体当曲名。
     for sep in [" - ", " – ", " — "] {
         if let Some(i) = s.find(sep) {

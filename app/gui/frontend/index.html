@@ -155,7 +155,7 @@
       <div class="status-lib-row">
         <span class="library-name" id="library-name" data-tip="曲库名称"></span>
       </div>
-      <div class="status-text" id="status-text">加载中…</div>
+      <div class="status-text" id="status-text" aria-live="polite" aria-atomic="true">加载中…</div>
     </div>
     <div class="actions">
       <button id="btn-rescan" class="md-btn icon-btn" type="button" data-tip="重新扫描曲库" aria-label="重新扫描曲库">
@@ -180,7 +180,7 @@
   <section class="toolbar"></section>
 
   <div class="hint-wrap" id="hint-wrap" hidden>
-    <div id="hint" class="hint-bar"></div>
+    <div id="hint" class="hint-bar" role="status" aria-live="polite" aria-atomic="true"></div>
     <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" data-tip="关闭提示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
   </div>
 
@@ -269,13 +269,18 @@
       <!-- 全部曲库视图筛选条：音质四档平铺按钮；「已收藏」入口已移除（与第 5 个一级视图重叠）。 -->
       <div class="filter-bar" id="track-filter-bar">
         <span class="filter-label">筛选</span>
-        <div class="filter-chips" id="filter-quality" role="group" aria-label="音质筛选">
-          <button class="md-btn sm filter-chip active" type="button" data-quality="" aria-pressed="true">全部音质</button>
-          <button class="md-btn sm filter-chip" type="button" data-quality="lossless" aria-pressed="false">仅无损</button>
-          <button class="md-btn sm filter-chip" type="button" data-quality="hires" aria-pressed="false">仅高解析</button>
-          <button class="md-btn sm filter-chip" type="button" data-quality="lossless_up" aria-pressed="false">无损及以上</button>
+        <div class="multi-capsule-slot" data-multi-slot></div>
+        <!-- v1.6.4：音质筛选与多选共用「可展开胶囊组」：常显触发胶囊，点击内联划出右侧 items -->
+        <div class="capsule-group quality-group" id="filter-quality">
+          <button class="cap-trigger" id="quality-trigger" type="button" aria-expanded="false">全部音质</button>
+          <div class="capsule-items" id="quality-items" hidden>
+            <button class="cap-item" type="button" data-cap-value="lossless" aria-checked="false">仅无损</button>
+            <button class="cap-item" type="button" data-cap-value="hires" aria-checked="false">仅高解析</button>
+            <button class="cap-item" type="button" data-cap-value="lossless_up" aria-checked="false">无损及以上</button>
+          </div>
         </div>
-        <div class="filter-chips" id="filter-unavailable" role="group" aria-label="可访问性筛选">
+        <!-- v1.6.5：仅曲库存在不可访问曲目时才显示，常驻筛选条最右 -->
+        <div class="filter-chips" id="filter-unavailable" role="group" aria-label="可访问性筛选" hidden>
           <button class="md-btn sm filter-chip" type="button" data-unavailable="true" aria-pressed="false">仅看不可访问</button>
         </div>
       </div>
@@ -286,6 +291,7 @@
         <span class="fav-bar-title"><svg class="fav-svg" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg><span>喜爱</span></span>
         <span class="fav-bar-count" id="favorites-count">共 0 首</span>
         <button id="favorites-play" class="md-btn sm primary" type="button">播放全部</button>
+        <div class="multi-capsule-slot" data-multi-slot></div>
       </div>
       <!-- v0.16.2：曲库列表加载状态条（加载中 / 无结果 / 失败+重试），缺数据时也不清空旧表格 -->
       <div class="track-load-status" id="track-load-status" hidden></div>
@@ -303,7 +309,10 @@
       <div class="pl-sidebar">
         <div class="pl-sidebar-head">
           <span>播放列表</span>
-          <button id="pl-new" class="md-btn" type="button">新建</button>
+          <div class="pl-sidebar-actions">
+            <button id="pl-new" class="md-btn" type="button">新建</button>
+            <button id="pl-row-actions-toggle" class="md-btn" type="button" aria-pressed="false" data-tip="显示或隐藏列表行操作图标">操作</button>
+          </div>
         </div>
         <ul id="pl-list" class="pl-list">
           <li class="pl-empty">暂无播放列表</li>
@@ -315,9 +324,10 @@
       <div class="pl-main">
         <div class="pl-main-head" id="pl-main-head">
           <span id="pl-title">播放列表内容</span>
-          <div class="pl-head-actions">
-            <button id="pl-add-current" class="md-btn primary" type="button" hidden data-tip="将正在播放的歌曲加入当前打开的列表" aria-label="将正在播放的歌曲加入当前打开的列表">加入当前列表</button>
+          <div class="multi-capsule-slot" data-multi-slot>
+            <span class="capsule-group" id="pl-add-current-wrap" hidden><button id="pl-add-current" class="cap-trigger" type="button" data-tip="将正在播放的歌曲加入当前打开的列表" aria-label="将正在播放的歌曲加入当前打开的列表">加入当前列表</button></span>
           </div>
+          <div class="pl-head-actions"></div>
         </div>
         <div id="pl-content" class="pl-content">
           <div class="placeholder">选择一个播放列表以查看内容，或点击「新建」创建播放列表。</div>
@@ -346,6 +356,7 @@
       <div class="pl-main">
         <div class="pl-main-head">
           <span id="al-title">专辑内容</span>
+          <div class="multi-capsule-slot" data-multi-slot></div>
         </div>
         <div id="al-content" class="pl-content">
           <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个专辑查看歌曲</span></div>
@@ -369,6 +380,7 @@
       <div class="pl-main">
         <div class="pl-main-head">
           <span id="ar-title">歌手内容</span>
+          <div class="multi-capsule-slot" data-multi-slot></div>
         </div>
         <div id="ar-content" class="pl-content">
           <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个歌手查看歌曲</span></div>
@@ -392,6 +404,7 @@
         <div class="pl-main-head" id="sv-main-head">
           <span id="sv-title" data-i18n="sources.tracks_title">曲源歌曲</span>
           <span class="sv-count" id="sv-count"></span>
+          <div class="multi-capsule-slot" data-multi-slot></div>
         </div>
         <div id="sv-content" class="pl-content">
           <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个曲源查看歌曲</span></div>
@@ -717,7 +730,7 @@
         </div>
       </div>
 
-      <!-- v0.21.31：「自动播放列表歌曲数上限」设置项已删除；配置文件 [ui].auto_playlist_count（1–999）是唯一入口，改后重启生效。 -->
+      <!-- v1.6.3：「播放列表曲目限制」（20 / 999 / 无限制）已恢复至设置 → 列表，映射 [ui].auto_playlist_count（0=无限制）。 -->
 
       <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）；
            十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
@@ -757,6 +770,15 @@
         <div class="appearance-block">
           <div class="ap-label">默认列宽</div>
           <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
+        </div>
+        <div class="appearance-block">
+          <div class="ap-label"><span id="set-playlist-limit-label">播放列表曲目限制</span></div>
+          <div class="seg spin-seg" id="set-playlist-limit-seg" role="group" aria-labelledby="set-playlist-limit-label" data-tip="仅对之后新建的播放队列生效">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-count="20" aria-pressed="true">20</button>
+            <button class="seg-btn" type="button" data-count="999" aria-pressed="false">999</button>
+            <button class="seg-btn" type="button" data-count="0" aria-pressed="false">无限制</button>
+          </div>
         </div>
       </div>
           </div><!-- /pane: columns -->
@@ -1085,7 +1107,8 @@
       <span class="queue-drawer-title" id="queue-drawer-title">播放列表</span>
       <span id="queue-count" class="queue-count"></span>
       <button id="queue-shuffle-batch" class="md-btn sm" type="button" hidden data-tip="保持当前歌曲继续播放，重新抽取其余歌曲">换一批</button>
-      <button id="queue-clear" class="md-btn sm" type="button">清空队列</button>
+      <button id="queue-clear" class="md-btn sm" type="button">清空</button>
+      <span class="multi-capsule"><button id="queue-save" class="multi-cap-btn" type="button" disabled data-tip="保存当前播放列表">保存</button></span>
     </div>
     <ul class="queue-list" id="queue-list"></ul>
   </div>
@@ -1316,10 +1339,52 @@
     </div>
   </div>
 
+  <!-- v1.6.4：常显「多选」触发胶囊 + 内联划出操作项，与音质组共用 .capsule-group 模型 -->
+  <div class="capsule-group multi-capsule" id="multi-capsule">
+    <button id="multi-trigger" class="cap-trigger" type="button" aria-expanded="false" aria-pressed="false">多选</button>
+    <div class="capsule-items" id="multi-items" hidden>
+      <button id="multi-select-all" class="cap-item" type="button" aria-pressed="false" data-tip="全选当前列表；已全选时取消全选">全选</button>
+      <button id="multi-invert" class="cap-item" type="button" data-tip="反转当前列表勾选">反选</button>
+      <button id="multi-export" class="cap-item" type="button" disabled data-tip="导出勾选歌曲">导出</button>
+      <button id="multi-delete" class="cap-item cap-item-danger" type="button" disabled data-tip="删除勾选歌曲，移入回收站">删除</button>
+    </div>
+    <span class="multi-selected-count" id="multi-selected-count" hidden>已选 0 首</span>
+  </div>
+
+  <!-- v1.6.0：批量导出确认弹窗（公共弹窗尺寸 2 档 + 5 条滚动界，复用重复窗口关闭约定） -->
+  <div class="modal-mask" id="export-modal" hidden>
+    <div class="modal export-modal modal-size-narrow">
+      <div class="dup-head export-head">
+        <div class="dup-head-text">
+          <h3 id="export-title">确认导出歌曲</h3>
+        </div>
+        <button class="dup-preview-icon" id="export-close" type="button" data-tip="关闭导出确认（Esc）" aria-label="关闭导出确认"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+      </div>
+      <div class="export-body">
+        <p class="modal-hint" id="export-hint"></p>
+        <div class="export-table-wrap" id="export-table-wrap">
+          <table class="track-table export-table" id="export-table">
+            <thead><tr id="export-head"></tr></thead>
+            <tbody id="export-list"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-actions export-actions">
+        <button id="export-cancel" class="md-btn" type="button">取消</button>
+        <button id="export-confirm" class="md-btn primary" type="button">确认导出</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 歌曲列表右键菜单：曲库 / 播放列表 / 专辑 / 歌手四张表共用，菜单项由 app.js 渲染 -->
   <div class="ctx-menu" id="track-context-menu" hidden>
     <div class="ctx-menu-head" id="ctx-track-name"></div>
     <div class="ctx-menu-items" id="ctx-menu-items"></div>
+  </div>
+  <!-- v1.6.9：播放列表二级列表右键菜单（播放 / 重命名 / 导出 / 删除 + 加入当前曲 / 新建 / 另存为副本） -->
+  <div class="ctx-menu" id="pl-context-menu" role="menu" hidden>
+    <div class="ctx-menu-head" id="pl-ctx-name"></div>
+    <div class="ctx-menu-items" id="pl-ctx-items"></div>
   </div>
   <!-- 歌曲回收站右键菜单：独立轻量菜单，仅播放 / 恢复 / 彻底删除 -->
   <!-- 播放列表二级浮层：右键「添加到播放列表」悬停 / 点击展开，避免主菜单随列表数量膨胀 -->

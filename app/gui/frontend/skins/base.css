@@ -487,6 +487,13 @@ html body.hint-over-modal .hint-wrap[hidden] { transform: translateX(-50%) trans
   height: 50px; padding: 0 16px; border-bottom: 1px solid var(--divider); font-size: 14px; font-weight: 600;
 }
 .pl-sidebar-head .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; }
+/* v1.6.9：二级栏「新建 / 操作」并排，操作开关默认收起行内 3 图标，释放播放列表名称宽度 */
+.pl-sidebar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+#pl-row-actions-toggle.is-on {
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  color: var(--primary); font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px var(--primary);
+}
 .pl-list { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1; }
 .pl-list li:not(.pl-empty) {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -564,6 +571,8 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
    右端按钮被 .pl-main 的 overflow:hidden 裁掉。允许收缩/换行，标题超长才省略。 */
 #playlists-pane, #playlists-pane .pl-main { min-width: 0; }
 #pl-main-head > #pl-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pl-main-head .multi-capsule-slot { margin-left: auto; gap: 6px; }
+#pl-main-head .pl-head-actions:empty { display: none; }
 .pl-head-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
 .pl-head-actions .md-btn { height: var(--btn-h-sm); padding: 0 12px; font-size: 13px; }
 /* FR-25 第五轮·表头真机反馈：去掉顶部内边距，让 sticky 表头直接顶到详情条 / 标题栏下沿，
@@ -604,12 +613,11 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 /* v0.24.16：播放列表行内操作（重命名 / 导出 / 删除）——选中行常显，其余 hover / 键盘聚焦显形。
    图标一律内联 SVG + currentColor（见 .md-btn svg），不写字符；删除走 danger 色与淡红 hover。 */
 .pl-list .pl-row-actions {
-  display: flex; align-items: center; gap: 2px; flex: none;
-  opacity: 0; transition: opacity .15s ease-out;
+  display: none; align-items: center; gap: 2px; flex: none;
 }
-.pl-list li:hover .pl-row-actions,
-.pl-list li:focus-within .pl-row-actions,
-.pl-list li.selected .pl-row-actions { opacity: 1; }
+#pl-list.show-row-actions .pl-row-actions { display: flex; opacity: 1; }
+/* v1.6.10：开启「操作」后行内三图标占位，曲目数让位给播放列表名称 */
+#pl-list.show-row-actions .pl-count { display: none; }
 .pl-list .pl-row-actions .md-btn {
   width: 24px; height: var(--btn-h-xs); padding: 0; font-size: 12px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -796,11 +804,53 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .filter-label { font-size: 12px; color: var(--text-dim, #9aa0a6); flex: none; }
 .filter-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .filter-chip { white-space: nowrap; flex: none; }
-/* 选中态沿用主题模式分段按钮的 primary 高亮，全令牌化、不写死色值。 */
-.filter-chip.active {
-  background: var(--primary); color: var(--on-primary); font-weight: 600;
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--primary) 40%, transparent);
+/* v1.6.5：筛选 chip 与胶囊选中态统一浅底描边，全令牌化、不写死色值。 */
+.filter-chip.active,
+.cap-trigger.is-on, .cap-item.active, .cap-item.is-on, .multi-cap-btn.is-on {
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  color: var(--primary); font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px var(--primary);
 }
+/* v1.6.4：统一可展开胶囊组（多选 / 音质共用）——触发胶囊常显，点击内联划出右侧 items，
+   后续兄弟项随 flex 流自动右移，不改筛选条高度。 */
+.capsule-group {
+  display: inline-flex; align-items: center; gap: 2px; flex: none;
+  height: var(--btn-h-sm); box-sizing: border-box; padding: 1px;
+  background: var(--chip-bg); border: 0.5px solid var(--divider); border-radius: 999px;
+}
+.capsule-group[hidden] { display: none; }
+.capsule-items { display: inline-flex; align-items: center; gap: 2px; }
+.capsule-items[hidden] { display: none; }
+.cap-trigger, .cap-item {
+  height: calc(var(--btn-h-sm) - 2px); padding: 0 9px; border-radius: 999px;
+  background: transparent; border: 0; color: var(--text);
+  font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.cap-trigger.is-return { color: var(--text-soft); font-weight: 400; }
+.cap-trigger:hover:not(.is-on), .cap-item:hover:not(:disabled):not(.active) {
+  background: var(--primary-soft); color: var(--primary-dark);
+}
+/* v1.6.7：四枚动作固定宽度，「全选 ↔ 取消全选」文案切换不牵动后续按钮重排 */
+#multi-select-all { width: 70px; text-align: center; }
+#multi-invert, #multi-export, #multi-delete { width: 46px; text-align: center; }
+/* 窄屏下两组同时展开时收紧胶囊内边距，保证筛选条不换行、右侧计数不被挤出 */
+@media (max-width: 960px) {
+  #track-filter-bar .capsule-group { gap: 1px; padding: 1px; }
+  #track-filter-bar .cap-trigger, #track-filter-bar .cap-item { padding: 0 4px; }
+  #track-filter-bar #multi-select-all { width: 58px; }
+  #track-filter-bar #multi-invert, #track-filter-bar #multi-export,
+  #track-filter-bar #multi-delete { width: 38px; }
+}
+.multi-selected-count { display: inline-flex; align-items: center; padding: 0 6px;
+  font-size: 11px; color: var(--text-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.multi-selected-count[hidden] { display: none; }
+.cap-item:disabled { opacity: .5; cursor: default; }
+.cap-item-danger:not(:disabled) { color: var(--danger, #d33a3a); }
+.cap-item-danger:not(:disabled):hover { background: color-mix(in srgb, var(--danger, #d33a3a) 12%, transparent); }
+/* v1.6.5：两组紧靠「筛选」，「共 N 首」与「仅看不可访问」靠右（后者最右） */
+#track-filter-bar { flex-wrap: nowrap; }
+#track-filter-bar .filter-chips { flex-wrap: nowrap; }
+#track-filter-bar #track-count { margin-left: auto; white-space: nowrap; flex: none; }
 
 /* ---------- #32：无边框窗口自绘控制条 ---------- */
 .win-controls {
@@ -2034,8 +2084,65 @@ html.has-accent {
   line-height: 1;
 }
 .dup-badge.is-zero { background: var(--chip-bg); color: var(--text-soft); font-weight: 500; }
+/* v1.6.0：公共弹窗尺寸 2 档（窄 480 / 宽 920）+ 列表 ≤4 条自动高度、≥5 条滚动。
+   重复窗口空态（0 组）与导出确认弹窗共用同一档位与关闭 × 约定。 */
+:root { --modal-w-narrow: 480px; --modal-w-wide: 920px; }
+.modal-size-narrow, .dup-modal.modal-size-narrow { width: min(var(--modal-w-narrow), calc(100vw - 32px)); }
+.modal-size-wide, .dup-modal.modal-size-wide { width: min(var(--modal-w-wide), calc(100vw - 32px)); }
+/* v1.6.1：多选态胶囊（只在多选态出现，迁入当前歌曲视图的三级标题栏槽位） */
+.multi-capsule-slot { display: flex; align-items: center; flex: none; }
+.multi-capsule-slot:empty { display: none; }
+.multi-capsule {
+  display: inline-flex; align-items: center; gap: 2px; flex: none;
+  height: var(--btn-h-sm); box-sizing: border-box; padding: 1px; border-radius: 999px;
+  background: var(--chip-bg); border: 0.5px solid var(--divider);
+}
+.multi-capsule[hidden] { display: none; }
+.multi-cap-btn {
+  height: calc(var(--btn-h-sm) - 2px); padding: 0 9px; border-radius: 999px;
+  background: transparent; border: 0; color: var(--text);
+  font-size: 12px; white-space: nowrap;
+}
+.multi-cap-btn:hover:not(:disabled) { background: var(--primary-soft); color: var(--primary-dark); }
+.multi-cap-btn:disabled { opacity: .5; cursor: default; }
+.multi-cap-danger:not(:disabled) { color: var(--danger, #d33a3a); }
+.multi-cap-danger:not(:disabled):hover { background: color-mix(in srgb, var(--danger, #d33a3a) 12%, transparent); }
+#export-modal { z-index: 56; }
+.export-modal {
+  padding: 0; text-align: left; display: flex; flex-direction: column;
+  overflow: hidden; max-height: calc(100vh - 48px);
+}
+.export-head { cursor: move; }
+.export-body { padding: 12px 18px 6px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.export-body .modal-hint { margin-bottom: 10px; }
+/* v1.6.2：正式列表样式（表头 + 行首常驻复选框 + 多列内存信息），独立于浮层化主表头 */
+.export-table-wrap { border: 1px solid var(--divider); border-radius: 8px; overflow: hidden; }
+.export-table-wrap.is-scroll { max-height: 240px; overflow-y: auto; }
+.export-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.export-table thead th {
+  position: sticky; top: 0; z-index: 2; background: var(--surface-2);
+  padding: 7px 8px; text-align: left; font-weight: 600; color: var(--text-soft);
+  border-bottom: 1px solid var(--divider); white-space: nowrap; user-select: none;
+}
+.export-table thead th[data-sort-col] { cursor: pointer; }
+.export-table thead th[data-sort-col]:hover { color: var(--primary); }
+.export-table tbody td {
+  padding: 6px 8px; border-bottom: 1px solid var(--divider); color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.export-table tbody tr:last-child td { border-bottom: 0; }
+.export-table tbody tr.is-unchecked { opacity: .45; }
+.export-table .ex-check-col { width: 34px; text-align: center; }
+.export-table .ex-num-col { width: 36px; color: var(--text-soft); }
+.export-table .ex-name { color: var(--text); font-weight: 600; }
+.export-table .ex-sort { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--primary); }
+.export-modal.modal-size-narrow .export-table .ex-col-opt { display: none; }
+.export-actions { margin: 0; padding: 12px 18px; border-top: 1px solid var(--divider); }
+.row-check { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
+.track-table tbody tr.is-checked { background: color-mix(in srgb, var(--primary) 9%, transparent); }
+
 .dup-modal {
-  width: min(920px, calc(100vw - 32px)); padding: 0; text-align: left;
+  width: min(var(--modal-w-wide), calc(100vw - 32px)); padding: 0; text-align: left;
   display: flex; flex-direction: column; overflow: hidden;
 }
 .dup-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; border-bottom: 1px solid var(--divider); cursor: move; }
@@ -2859,7 +2966,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px;
   font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--divider);
 }
-.sources-view-pane .sv-count { font-size: 12px; font-weight: 400; color: var(--text-soft); }
+.sources-view-pane .sv-count { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-soft); }
 .sources-view-pane .pl-content { overflow: auto; }
 /* 三级浏览区空态（专辑 / 歌手 / 曲源）：居中图标徽章 + 柔和提示，风格统一 */
 .pl-content > .browse-placeholder {

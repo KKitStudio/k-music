@@ -775,12 +775,14 @@ fn build_router(
         .route("/api/tracks/:id/refresh", post(track_refresh_handler))
         .route("/api/tracks/:id/tags", get(track_tags_get_handler).post(track_tags_post_handler))
         .route("/api/tracks/delete", post(track_delete_handler))
+        .route("/api/tracks/delete-batch", post(tracks_delete_batch_handler))
         .route("/api/tracks/blacklist", post(track_blacklist_handler))
         // v1.4.0 曲库级歌曲黑名单
         .route("/api/blacklist", get(blacklist_list_handler).post(blacklist_add_handler))
         .route("/api/blacklist/remove", post(blacklist_remove_handler))
         .route("/api/blacklist/clear", post(blacklist_clear_handler))
         .route("/api/tracks/reveal", post(track_reveal_handler))
+        .route("/api/tracks/export", post(tracks_export_handler))
         // v0.25.0 歌曲回收站
         .route("/api/trash", get(trash_list_handler))
         .route("/api/trash/auto-clean", post(trash_auto_clean_handler))
@@ -838,6 +840,7 @@ fn build_router(
         .route("/api/playlists", get(playlists_handler).post(playlist_create_handler))
         .route("/api/playlists/:id", delete(playlist_delete_handler))
         .route("/api/playlists/:id/rename", post(playlist_rename_handler))
+        .route("/api/playlists/:id/duplicate", post(playlist_duplicate_handler))
         .route("/api/playlists/:id/tracks", get(playlist_tracks_handler))
         .route("/api/playlists/:id/add", post(playlist_add_handler))
         .route("/api/playlists/:id/remove", post(playlist_remove_handler))
@@ -1411,6 +1414,11 @@ async fn status_handler(State(st): State<AppState>) -> Response {
         })
         .collect();
     drop(cfg_guard);
+    // v1.6.5：曲库全量不可访问数（前端据此决定「仅看不可访问」入口是否出现）。
+    let unavailable_count = {
+        let c = st.read_conn.lock().unwrap();
+        db::count_unavailable(&c).unwrap_or(0)
+    };
     // 配置文件版本状态（生成版本 / 最低兼容版本 / 兼容判定 / 冲突原因）。
     let cs = st.config_status.lock().unwrap().clone();
     axum::Json(
@@ -1432,6 +1440,7 @@ async fn status_handler(State(st): State<AppState>) -> Response {
             "loose_ncm": loose_encrypted,
             "loose_encrypted": loose_encrypted,
             "pending_duplicates": pending_duplicates,
+            "unavailable_count": unavailable_count,
             "pending_duplicates_dir": pending_duplicates_dir,
             "track_columns": track_columns,
             "track_columns_saved": track_columns_saved,
@@ -1569,6 +1578,45 @@ async fn playlist_export_handler(
     .await;
     match res {
         Ok(mut v) => {
+            v["ok"] = serde_json::json!(true);
+            axum::Json(v).into_response()
+        }
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct TracksExportReq {
+    dir: String,
+    local_ids: Vec<i64>,
+}
+
+/// v1.6.0 b 级：按 local_id[] 批量导出音频文件本体（固定平铺副本 + 同名 .lrc）。
+/// 只读连接 + 全局 import_progress，绝不改动原曲库；目标目录护栏见 `track_export::validate_export_dir`。
+async fn tracks_export_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<TracksExportReq>,
+) -> Response {
+    let dir = PathBuf::from(body.dir.trim());
+    let cfg = st.cfg.lock().unwrap().clone();
+    if let Err(e) = crate::track_export::validate_export_dir(&dir, &cfg) {
+        return err_json(&e.to_string());
+    }
+    let tracker = st.import_progress.clone();
+    if !tracker.try_start("批量导出歌曲", "panel") {
+        return err_json("已有任务在进行中，请稍候再导出");
+    }
+    let conn = st.read_conn.clone();
+    let t = tracker.clone();
+    let res = blocking(move || {
+        let c = conn.lock().unwrap();
+        crate::track_export::export_tracks(&c, &cfg, &dir, &body.local_ids, Some(&t))
+    })
+    .await;
+    tracker.finish();
+    match res {
+        Ok(rep) => {
+            let mut v = serde_json::to_value(rep).unwrap_or_default();
             v["ok"] = serde_json::json!(true);
             axum::Json(v).into_response()
         }
@@ -1718,9 +1766,13 @@ async fn track_verify_handler(
     // v0.17.8：判定走读连接（WAL 下与导入并发），绝不因导入持写锁而卡住前端双击。
     // 写标只做 try_lock：导入长事务占用写连接时跳过，标记交给下次扫描对账补齐，
     // 前端按返回的 accessible 自行更新 UI —— 本接口永不阻塞等待写锁。
+    // v1.0.0：代次先于连接快照，避免切库瞬间用 A 的 cfg/conn 写 B 库。
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let read_conn = st.read_conn.clone();
     let write_conn = st.conn.clone();
     let res = blocking(move || -> crate::Result<bool> {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         let accessible = {
             let rc = read_conn.lock().unwrap();
             let Some(path) = db::lookup_path_by_local_id(&rc, id)? else {
@@ -1757,11 +1809,14 @@ async fn track_refresh_handler(
     if id <= 0 {
         return err_json("local_id 无效");
     }
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let cfg = st.cfg.lock().unwrap().clone();
     let cfg_in = cfg.clone();
     let read_conn = st.read_conn.clone();
     let write_conn = st.conn.clone();
     let res = blocking(move || -> crate::Result<(bool, Option<db::TrackView>, String, String)> {
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不刷新旧库曲目
         // 阶段1：读 stat 与旧 identity，随即释放读锁。
         let (path_s, db_size, db_mtime, old_identity) = {
             let rc = read_conn.lock().unwrap();
@@ -1866,12 +1921,15 @@ async fn track_tags_post_handler(
     if id <= 0 {
         return err_json("local_id 无效");
     }
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let cfg = st.cfg.lock().unwrap().clone();
     let cfg_in = cfg.clone();
     let read_conn = st.read_conn.clone();
     let write_conn = st.conn.clone();
     let res = blocking(move || -> crate::Result<(bool, Option<db::TrackView>, String, String, bool)> {
         let _guard = TAG_WRITE_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不写标签文件
         let (old_identity, path) = {
             let rc = read_conn.lock().unwrap();
             let old = db::get_track_by_local_id(&rc, id)?;
@@ -1888,6 +1946,7 @@ async fn track_tags_post_handler(
         let out = crate::tags::write_tags(Path::new(&path), &patch, &backup_dir)?;
         {
             let wc = write_conn.lock().unwrap();
+            guard_library_epoch(&epoch_arc, expected_epoch)?; // 文件改写期间若切库，不再写旧库索引
             db::update_track_tags(
                 &wc,
                 id,
@@ -1963,9 +2022,12 @@ async fn track_favorite_handler(
     if id <= 0 {
         return err_json("local_id 无效");
     }
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let conn = st.conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不改收藏
         db::set_favorite(&c, id, body.favorite)
     })
     .await;
@@ -1982,6 +2044,36 @@ struct TrackActionReq {
     local_id: i64,
 }
 
+/// v1.6.1：多选歌曲批量删除进回收站（逐条复用 `library::trash_track`，一次代次守卫与写锁）。
+#[derive(Deserialize)]
+struct TracksDeleteBatchReq {
+    local_ids: Vec<i64>,
+}
+
+async fn tracks_delete_batch_handler(
+    State(st): State<AppState>,
+    axum::Json(body): axum::Json<TracksDeleteBatchReq>,
+) -> Response {
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let cfg = st.cfg.lock().unwrap().clone();
+    let conn = st.conn.clone();
+    let res = blocking(move || {
+        let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
+        crate::track_delete_batch::delete_tracks_batch(&cfg, &c, &body.local_ids)
+    })
+    .await;
+    match res {
+        Ok(rep) => {
+            let mut v = serde_json::to_value(rep).unwrap_or_default();
+            v["ok"] = serde_json::json!(true);
+            axum::Json(v).into_response()
+        }
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
 /// 删除歌曲（FR-21）：把文件移入 `<曲库>/.mt/trash/`，并清掉索引与所有播放列表引用。
 /// 文件移动失败时索引保持不变（见 `library::trash_track` 的回滚），不做不可逆删除。
 async fn track_delete_handler(
@@ -1991,10 +2083,13 @@ async fn track_delete_handler(
     if body.local_id <= 0 {
         return err_json("local_id 无效");
     }
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：避免 A 的 cfg + B 的 conn 误删
         library::trash_track(&cfg, &c, body.local_id)
     })
     .await;
@@ -2154,11 +2249,16 @@ async fn trash_list_handler(State(st): State<AppState>) -> Response {
 
 /// v1.0.0：显式触发 30 天自动清理（GET 纯读后唯一的前端触发点）。
 async fn trash_auto_clean_handler(State(st): State<AppState>) -> Response {
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let cfg = st.cfg.lock().unwrap().clone();
     if !cfg.ui.trash_auto_clean {
         return axum::Json(serde_json::json!({ "ok": true, "cleaned": 0 })).into_response();
     }
-    let cleaned = match blocking(move || crate::trash::auto_clean(&cfg)).await {
+    let cleaned = match blocking(move || -> crate::Result<usize> {
+        guard_library_epoch(&epoch_arc, expected_epoch)?; // v1.0.0：切库后旧请求不清理旧库回收站
+        crate::trash::auto_clean(&cfg)
+    }).await {
         Ok(n) => n,
         Err(e) => {
             eprintln!("[trash] 自动清理失败：{}", e);
@@ -3379,6 +3479,7 @@ async fn columns_post_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let allowed: std::collections::HashSet<String> =
         crate::config::all_track_column_keys().into_iter().collect();
     let cols: Vec<String> = body
@@ -3521,6 +3622,7 @@ async fn ui_prefs_post_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let app_cp = st.app_config_path.lock().unwrap().clone();
     let mut g = st.cfg.lock().unwrap();
     let mut ui = g.ui.clone();
@@ -3576,7 +3678,7 @@ async fn ui_prefs_post_handler(
         // 收到外观请求即视为「已显式保存过」，用于旧配置的一次性迁移判定。
         ui.appearance_saved = true;
     }
-    // 自动播放列表上限 n：数字或数字字符串都接受，坏值回退默认 20、越界钳制到 [1, 999]。
+    // 自动播放列表上限 n：数字或数字字符串都接受，0 表示无限制，坏值回退默认 20、越界钳制到 [1, 999]。
     // 这是应用设置，与曲库无关，走同一处 [ui] 段就地更新。
     if let Some(v) = body.get("auto_playlist_count") {
         let n = match v {
@@ -3725,6 +3827,7 @@ async fn import_prefs_post_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let app_cp = st.app_config_path.lock().unwrap().clone();
     let mut g = st.cfg.lock().unwrap();
     let mut import = g.import.clone();
@@ -3798,6 +3901,7 @@ async fn playback_prefs_post_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let app_cp = st.app_config_path.lock().unwrap().clone();
     let mut g = st.cfg.lock().unwrap();
     let mut pref = g.playback.clone();
@@ -3858,6 +3962,7 @@ async fn network_prefs_post_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let app_cp = st.app_config_path.lock().unwrap().clone();
     let mut g = st.cfg.lock().unwrap();
     let mut pref = g.network.clone();
@@ -3891,6 +3996,7 @@ async fn window_prefs_post_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Response {
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let app_cp = st.app_config_path.lock().unwrap().clone();
     let mut g = st.cfg.lock().unwrap();
     let mut pref = g.window.clone();
@@ -4902,9 +5008,12 @@ async fn playlists_handler(State(st): State<AppState>) -> Response {
 #[derive(Deserialize)]
 struct PlaylistCreate {
     name: String,
+    /// 可选：保存当前播放队列时一次性传入 local_id 序列，单事务写入。
+    #[serde(default)]
+    local_ids: Vec<i64>,
 }
 
-/// 新建播放列表。
+/// 新建播放列表（可带曲目序列，一次事务落库）。
 async fn playlist_create_handler(
     State(st): State<AppState>,
     axum::Json(body): axum::Json<PlaylistCreate>,
@@ -4913,13 +5022,18 @@ async fn playlist_create_handler(
     if name.is_empty() {
         return err_json("播放列表名称不能为空");
     }
+    let local_ids = body.local_ids;
     let conn = st.conn.clone();
     let epoch_arc = st.library_epoch.clone();
     let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
         guard_library_epoch(&epoch_arc, expected)?;
-        db::create_playlist(&c, &name)
+        if local_ids.is_empty() {
+            db::create_playlist(&c, &name)
+        } else {
+            db::create_playlist_with_tracks(&c, &name, &local_ids)
+        }
     })
     .await;
     match res {
@@ -4994,23 +5108,47 @@ async fn playlist_add_handler(
     }
 }
 
-/// 从播放列表移除曲目。
+// v1.6.10：批量移除支持 local_ids[]；单曲 local_id 保留原「不在列表即报错」语义。
+#[derive(Deserialize)]
+struct PlaylistRemoveReq {
+    #[serde(default)]
+    local_id: i64,
+    #[serde(default)]
+    local_ids: Vec<i64>,
+}
+
+/// 从播放列表移除曲目（单曲或批量，均不触碰音频文件）。
 async fn playlist_remove_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
-    axum::Json(body): axum::Json<PlaylistTrackReq>,
+    axum::Json(body): axum::Json<PlaylistRemoveReq>,
 ) -> Response {
+    let batch: Option<Vec<i64>> = if body.local_ids.is_empty() {
+        None
+    } else {
+        let ids = body.local_ids.into_iter().filter(|x| *x > 0).collect::<Vec<_>>();
+        if ids.is_empty() { return err_json("local_ids 无效"); }
+        Some(ids)
+    };
+    if batch.is_none() && body.local_id <= 0 {
+        return err_json("local_id 无效");
+    }
     let conn = st.conn.clone();
     let epoch_arc = st.library_epoch.clone();
     let expected = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || {
         let c = conn.lock().unwrap();
         guard_library_epoch(&epoch_arc, expected)?;
-        db::remove_from_playlist(&c, id, body.local_id)
+        match batch {
+            Some(ids) => db::remove_from_playlist_batch(&c, id, &ids).map(|removed| (removed, true)),
+            None => db::remove_from_playlist(&c, id, body.local_id).map(|_| (1, false)),
+        }
     })
     .await;
     match res {
-        Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
+        Ok((removed, is_batch)) => axum::Json(serde_json::json!({
+            "ok": true, "removed": removed, "batch": is_batch
+        })).into_response(),
         Err(e) => err_json(&e.to_string()),
     }
 }
@@ -5037,6 +5175,36 @@ async fn playlist_rename_handler(
     .await;
     match res {
         Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct PlaylistDuplicate {
+    name: String,
+}
+
+/// 另存为副本：单事务复制源列表曲目序列到新命名列表。
+async fn playlist_duplicate_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    axum::Json(body): axum::Json<PlaylistDuplicate>,
+) -> Response {
+    let name = body.name.trim().to_string();
+    if name.is_empty() {
+        return err_json("播放列表名称不能为空");
+    }
+    let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || {
+        let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected)?;
+        db::duplicate_playlist(&c, id, &name)
+    })
+    .await;
+    match res {
+        Ok(new_id) => axum::Json(serde_json::json!({ "ok": true, "id": new_id })).into_response(),
         Err(e) => err_json(&e.to_string()),
     }
 }

@@ -525,9 +525,9 @@ where
 }
 
 // ---- 自动播放列表（无名播放列表）生成上限 n（FR-17，属应用设置，不随曲库切换）----
+pub const AUTO_PLAYLIST_COUNT_UNLIMITED: u32 = 0;
 pub const AUTO_PLAYLIST_COUNT_MIN: u32 = 1;
-// v0.21.31：上限 200→999（设置页入口已删除，配置文件 [ui].auto_playlist_count 是唯一修改入口；
-// 999 实际等价「不限制」，队列构造只做 id 快照切片，无内存/性能风险）。
+// v0.21.31：上限 200→999；v1.6.3：设置→列表三档 seg（20 / 999 / 无限制），0 表示无限制。
 pub const AUTO_PLAYLIST_COUNT_MAX: u32 = 999;
 pub const AUTO_PLAYLIST_COUNT_DEFAULT: u32 = 20;
 
@@ -535,15 +535,20 @@ fn default_auto_playlist_count() -> u32 {
     AUTO_PLAYLIST_COUNT_DEFAULT
 }
 
-/// n 的宽容归一化：坏值（非数字 / ≤0 / NaN / 无穷）回退默认，其余四舍五入并钳制到 [1, 999]。
+/// n 的宽容归一化：0 表示无限制；负数 / 非数字 / NaN / 无穷回退默认，其余四舍五入并钳制到 [1, 999]。
 pub fn clamp_auto_playlist_count(n: f64) -> u32 {
-    if !n.is_finite() || n < AUTO_PLAYLIST_COUNT_MIN as f64 {
-        AUTO_PLAYLIST_COUNT_DEFAULT
-    } else {
-        (n.round() as u32)
-            .min(AUTO_PLAYLIST_COUNT_MAX)
-            .max(AUTO_PLAYLIST_COUNT_MIN)
+    if !n.is_finite() {
+        return AUTO_PLAYLIST_COUNT_DEFAULT;
     }
+    if n == AUTO_PLAYLIST_COUNT_UNLIMITED as f64 {
+        return AUTO_PLAYLIST_COUNT_UNLIMITED;
+    }
+    if n < AUTO_PLAYLIST_COUNT_MIN as f64 {
+        return AUTO_PLAYLIST_COUNT_DEFAULT;
+    }
+    (n.round() as u32)
+        .min(AUTO_PLAYLIST_COUNT_MAX)
+        .max(AUTO_PLAYLIST_COUNT_MIN)
 }
 
 /// 配置文件里手写的 n 可能是数字、数字字符串甚至缺值，全部宽容接住，避免整份配置加载失败。
@@ -557,7 +562,7 @@ where
     impl<'de> Visitor<'de> for CountVisitor {
         type Value = u32;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("1..=999 的整数（也接受数字字符串）")
+            f.write_str("0 或 1..=999 的整数（0 表示无限制，也接受数字字符串）")
         }
         fn visit_i64<E: Error>(self, v: i64) -> std::result::Result<u32, E> {
             Ok(clamp_auto_playlist_count(v as f64))
@@ -980,11 +985,8 @@ impl UiConfig {
         if !matches!(self.list_density.as_str(), "comfortable" | "compact") {
             self.list_density = default_list_density();
         }
-        // 自动播放列表上限：双保险（反序列化已归一化，这里防止运行期被直接赋值越界）。
-        self.auto_playlist_count = self
-            .auto_playlist_count
-            .min(AUTO_PLAYLIST_COUNT_MAX)
-            .max(AUTO_PLAYLIST_COUNT_MIN);
+        // 自动播放列表上限：双保险（反序列化已归一化，这里防止运行期被直接赋值越界；0=无限制）。
+        self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX);
         // FR-24：侧栏宽度 / 音量。独立 px 与 0–100 音量，**不参与 8 列占比守恒归一化**。
         if !(SIDEBAR_WIDTH_MIN..=SIDEBAR_WIDTH_MAX).contains(&self.sidebar_width) {
             self.sidebar_width = default_sidebar_width();
@@ -1137,7 +1139,7 @@ impl PlaybackConfig {
     }
     /// 与 `UiConfig::sanitize()` 对这三项的规则保持一致；EQ 独立钳制。
     pub fn sanitize(&mut self) {
-        self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX).max(AUTO_PLAYLIST_COUNT_MIN);
+        self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX);
         self.volume = self.volume.min(100);
         self.play_mode = clamp_play_mode(&self.play_mode);
         self.eq.sanitize();
@@ -1775,8 +1777,50 @@ fn write_toml<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let text = toml::to_string_pretty(value)?;
-    std::fs::write(path, text)?;
-    Ok(())
+    atomic_write_text(path, &text)
+}
+
+/// 读取既有 TOML 以就地更新：仅「文件不存在」视为空文本（合法首次创建），
+/// 其他 IO 错误一律上抛，绝不拿空串覆盖已有文件。
+fn read_toml_for_in_place(path: &Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// 原子写文本：同目录唯一临时文件 → write_all/flush/sync_all → rename 替换；失败清理临时文件。
+fn atomic_write_text(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let name = format!(
+        ".{}.{}.{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = path.with_file_name(name);
+    let result = (|| -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.flush()?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(result?)
 }
 
 // ============================================================
@@ -1908,7 +1952,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
     if new_text == text {
         return Ok(()); // 无变化 → 不触碰文件（连时间戳都不动）
     }
-    std::fs::write(path, new_text)?;
+    atomic_write_text(path, &new_text)?;
     Ok(())
 }
 
@@ -2138,9 +2182,9 @@ pub fn upsert_ui_section(text: &str, ui: &UiConfig) -> String {
 pub fn save_ui_in_place(path: &Path, ui: &UiConfig) -> Result<()> {
     let mut normalized = ui.clone();
     normalized.sanitize();
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = read_toml_for_in_place(path)?;
     let new_text = inject_meta(&upsert_ui_section(&text, &normalized), &ConfigMeta::current());
-    std::fs::write(path, new_text)?;
+    atomic_write_text(path, &new_text)?;
     Ok(())
 }
 
@@ -2179,9 +2223,9 @@ fn write_section_pref(
     order: &[&str],
     table: toml::Table,
 ) -> Result<()> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = read_toml_for_in_place(path)?;
     let new_text = inject_meta(&upsert_section(&text, section, order, &table), &ConfigMeta::current());
-    std::fs::write(path, new_text)?;
+    atomic_write_text(path, &new_text)?;
     Ok(())
 }
 
@@ -2205,9 +2249,9 @@ pub fn save_window_in_place(path: &Path, pref: &WindowConfig) -> Result<()> {
 pub fn save_import_in_place(path: &Path, import: &ImportConfig) -> Result<()> {
     let mut normalized = import.clone();
     normalized.sanitize();
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = read_toml_for_in_place(path)?;
     let new_text = inject_meta(&upsert_import_section(&text, &normalized), &ConfigMeta::current());
-    std::fs::write(path, new_text)?;
+    atomic_write_text(path, &new_text)?;
     Ok(())
 }
 
@@ -2306,12 +2350,9 @@ pub fn save_sources_in_place(path: &Path, sources: &[SourceEntry]) -> Result<()>
     for s in &mut normalized {
         normalize_source(s);
     }
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = read_toml_for_in_place(path)?;
     let new_text = inject_meta(&upsert_sources_section(&text, &normalized), &ConfigMeta::current());
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(path, new_text)?;
+    atomic_write_text(path, &new_text)?;
     Ok(())
 }
 
@@ -2439,7 +2480,7 @@ pub fn backfill_config_file(
     if out == text {
         return Ok(false); // 无变化 → 不触碰文件（连时间戳都不动）
     }
-    std::fs::write(path, out)?;
+    atomic_write_text(path, &out)?;
     Ok(true)
 }
 
@@ -2506,7 +2547,7 @@ pub fn upsert_recent_libraries_section(text: &str, entries: &[LibraryHistoryEntr
 
 /// 从最近曲库移除一条。**只改 app 配置，绝不删除 / 移动曲库文件夹。**
 pub fn remove_recent_library(app_path: &Path, path: &Path) -> Result<Vec<LibraryHistoryEntry>> {
-    let text = std::fs::read_to_string(app_path).unwrap_or_default();
+    let text = read_toml_for_in_place(app_path)?;
     let (mut app, _, _) = load_app_settings_with_compat(app_path);
     let key = path.to_string_lossy();
     app.recent_libraries.retain(|e| e.path.to_string_lossy() != key);
@@ -2514,7 +2555,7 @@ pub fn remove_recent_library(app_path: &Path, path: &Path) -> Result<Vec<Library
     if let Some(parent) = app_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(app_path, new_text)?;
+    atomic_write_text(app_path, &new_text)?;
     Ok(app.recent_libraries)
 }
 
@@ -2537,7 +2578,13 @@ pub fn migrate_app_sources_to_library(
     if !lib.sources.is_empty() || !app_path.is_file() {
         return;
     }
-    let app_text = std::fs::read_to_string(app_path).unwrap_or_default();
+    let app_text = match read_toml_for_in_place(app_path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[config] 读取 app 配置失败，跳过曲源迁移：{e}");
+            return;
+        }
+    };
     let legacy: LegacyAppSources = match toml::from_str(&app_text) {
         Ok(v) => v,
         Err(_) => return,
@@ -2552,7 +2599,7 @@ pub fn migrate_app_sources_to_library(
     }
     // 清掉 app 级旧段；upsert 会保留 `[sources_meta]` 标记，避免下次再迁移。
     let cleared = upsert_sources_section(&app_text, &[]);
-    if let Err(e) = std::fs::write(app_path, cleared) {
+    if let Err(e) = atomic_write_text(app_path, &cleared) {
         eprintln!("[config] 清理 app 级旧曲源段失败：{e}");
     }
 }
@@ -2566,7 +2613,13 @@ pub fn migrate_legacy_netease_source(app: &AppSettings, lib: &mut LibrarySetting
     if !lib.sources.is_empty() || app.netease.library_dir.as_os_str().is_empty() {
         return;
     }
-    let raw = std::fs::read_to_string(lib_path).unwrap_or_default();
+    let raw = match read_toml_for_in_place(lib_path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[config] 读取曲库配置失败，跳过来源迁移：{e}");
+            return;
+        }
+    };
     if has_sources_section(&raw) {
         return;
     }
@@ -2991,10 +3044,10 @@ pub fn load_startup() -> Result<LoadedConfig> {
     // 迁移 1 补齐的曲库路径：就地写入顶层键，不重写整份文件。
     if app_existed && !had_last {
         if let Some(dir) = app.last_library_dir.clone() {
-            let text = std::fs::read_to_string(&app_path).unwrap_or_default();
+            let text = read_toml_for_in_place(&app_path)?;
             let lit = toml::Value::String(dir.to_string_lossy().to_string()).to_string();
             let new_text = upsert_top_level(&text, "last_library_dir", &lit);
-            if let Err(e) = std::fs::write(&app_path, new_text) {
+            if let Err(e) = atomic_write_text(&app_path, &new_text) {
                 eprintln!("[config] 写入当前曲库路径失败：{e}");
             }
         }
@@ -3188,7 +3241,7 @@ pub fn init_library(library_dir: &Path, scheme: &str, name: &str) -> Result<Conf
     cfg.ensure_dirs()?; // 建 app_data / 曲库根 / .mt/convert 转换中转 / plugin
     cfg.save_library(&library_config_path(library_dir))?;
     cfg.save_app(&app_path)?;
-    std::fs::write(mt.join("README.txt"), README_TEXT)?;
+    atomic_write_text(&mt.join("README.txt"), README_TEXT)?;
     // 建库（建表）。
     db::open(&cfg)?;
     Ok(cfg)
@@ -3778,18 +3831,19 @@ track_columns = ["name", "artist"]
         assert_eq!(AUTO_PLAYLIST_COUNT_DEFAULT, 20);
         assert_eq!(AUTO_PLAYLIST_COUNT_MAX, 999);
         assert_eq!(AUTO_PLAYLIST_COUNT_MIN, 1);
+        assert_eq!(AUTO_PLAYLIST_COUNT_UNLIMITED, 0);
         assert_eq!(UiConfig::default().auto_playlist_count, 20);
         assert_eq!(clamp_auto_playlist_count(20.4), 20);
         assert_eq!(clamp_auto_playlist_count(20.6), 21);
         assert_eq!(clamp_auto_playlist_count(9999.0), 999);
         assert_eq!(clamp_auto_playlist_count(-5.0), 20);
-        assert_eq!(clamp_auto_playlist_count(0.0), 20);
+        assert_eq!(clamp_auto_playlist_count(0.0), 0, "0 表示无限制");
         assert_eq!(clamp_auto_playlist_count(f64::NAN), 20);
         assert_eq!(clamp_auto_playlist_count(f64::INFINITY), 20);
         let mut ui = UiConfig::default();
         ui.auto_playlist_count = 0;
         ui.sanitize();
-        assert_eq!(ui.auto_playlist_count, 1, "sanitize 把越界值钳到下限");
+        assert_eq!(ui.auto_playlist_count, 0, "sanitize 保留 0（无限制）");
         ui.auto_playlist_count = 9999;
         ui.sanitize();
         assert_eq!(ui.auto_playlist_count, 999, "sanitize 把越界值钳到上限");
@@ -3809,7 +3863,9 @@ track_columns = ["name", "artist"]
         let ui: UiConfig = toml::from_str("auto_playlist_count = 999999").unwrap();
         assert_eq!(ui.auto_playlist_count, 999);
         let ui: UiConfig = toml::from_str("auto_playlist_count = 0").unwrap();
-        assert_eq!(ui.auto_playlist_count, 20);
+        assert_eq!(ui.auto_playlist_count, 0, "0 表示无限制");
+        let ui: UiConfig = toml::from_str("auto_playlist_count = \"0\"").unwrap();
+        assert_eq!(ui.auto_playlist_count, 0);
         let ui: UiConfig = toml::from_str("auto_playlist_count = true").unwrap();
         assert_eq!(ui.auto_playlist_count, 20);
     }
@@ -4617,5 +4673,41 @@ path = "E:/Music/Penny"
         assert_eq!(eq.gains[2], 12.0);
         assert_eq!(eq.gains[3], 0.0);
         assert!(eq.gains.iter().all(|g| ((g * 2.0) - (g * 2.0).round()).abs() < 1e-9));
+    }
+
+    #[test]
+    fn read_toml_for_in_place_distinguishes_missing_from_io_error() {
+        let dir = std::env::temp_dir().join(format!("kqk_read_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("not-exists.toml");
+        assert_eq!(read_toml_for_in_place(&missing).unwrap(), "");
+        // 目录不是可读文件：除 NotFound 外的 IO 错误必须上抛，不得降级为空串。
+        assert!(read_toml_for_in_place(&dir).is_err());
+        assert!(save_ui_in_place(&dir, &UiConfig::default()).is_err());
+        assert!(dir.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_text_replaces_content_without_leaving_tmp_files() {
+        let dir = std::env::temp_dir().join(format!("kqk_atomic_write_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kqk-app.toml");
+        atomic_write_text(&path, "[ui]\ntheme = \"dark\"\n").unwrap();
+        atomic_write_text(&path, "[ui]\ntheme = \"light\"\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[ui]\ntheme = \"light\"\n"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件：{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

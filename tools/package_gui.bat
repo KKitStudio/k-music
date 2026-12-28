@@ -11,7 +11,9 @@ REM    [2/4] copy target\release\mt-gui.exe -> dist\kmusic.exe (GUI entry) + REA
 REM    [3/4] mirror app\gui\frontend -> dist\frontend via robocopy /MIR (incremental-build fallback)
 REM          create dist\plugin (empty + README); user-placed plugin tools are preserved
 REM    [4/4] create a clean dist\kmusic-v<version>-windows-x64.zip matching the
-REM          GitHub Release zip (whitelist staging in %TEMP%; skipped in CI)
+REM          GitHub Release zip (whitelist staging in %TEMP%; skipped in CI),
+REM          then archive all older kmusic-v*.zip into dist\history (keep only
+REM          the current version zip in dist root).
 REM
 REM  The frontend static assets are normally copied by app/gui/build.rs at compile
 REM    time, but build.rs only re-runs when frontend SOURCES change (rerun-if-changed).
@@ -131,6 +133,12 @@ if errorlevel 8 goto :zip_fail
 powershell -NoProfile -Command "Compress-Archive -Path '%ZIP_STAGE%\*' -DestinationPath 'dist\kmusic-v%ZIP_VER%-windows-x64.zip' -Force"
 if errorlevel 1 goto :zip_fail
 echo [INFO] Clean zip created: dist\kmusic-v%ZIP_VER%-windows-x64.zip
+
+echo [4/4] Archiving older version zips into dist\history ...
+if not exist dist\history mkdir dist\history
+for /f "delims=" %%f in ('dir /b dist\kmusic-v*.zip 2^>nul') do (
+    if /i not "%%f"=="kmusic-v%ZIP_VER%-windows-x64.zip" move "dist\%%f" "dist\history\%%f" >nul
+)
 goto :zip_cleanup
 
 :zip_fail

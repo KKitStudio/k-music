@@ -1245,7 +1245,7 @@ mod import_ncm_tests {
     use super::*;
     use crate::config;
     use crate::db;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     /// 写一段最小合法 PCM WAV（lofty 可解析），供假 ncmdump 产出与直接音频入库。
     fn write_valid_wav(path: &Path) {
@@ -1269,6 +1269,32 @@ mod import_ncm_tests {
         buf.extend_from_slice(&data_len.to_le_bytes());
         buf.extend(std::iter::repeat(0u8).take(data_len as usize));
         std::fs::write(path, &buf).unwrap();
+    }
+
+    /// 搭建跨平台假转换工具：在输入同目录产出与输入同 stem 的 sample.wav。
+    /// 返回 (tool_path, command_template) 供 cfg.converter 使用；三处 NCM 用例共用。
+    #[cfg(windows)]
+    fn setup_fake_converter(root: &Path, sample: &Path) -> (PathBuf, String) {
+        let tool_path = root.join("tools").join("fake_ncmdump.cmd");
+        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
+        let cmd = format!(
+            "@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n",
+            sample.display()
+        );
+        std::fs::write(&tool_path, cmd).unwrap();
+        (tool_path, r#"cmd /C "{tool}" "{input}""#.into())
+    }
+
+    #[cfg(not(windows))]
+    fn setup_fake_converter(root: &Path, sample: &Path) -> (PathBuf, String) {
+        use std::os::unix::fs::PermissionsExt;
+        let tool_path = root.join("tools").join("fake_ncmdump.sh");
+        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
+        let sample_q = sample.to_string_lossy().replace('\'', "'\\''");
+        let script = format!("#!/bin/sh\ncp '{sample_q}' \"${{1%.*}}.wav\"\n");
+        std::fs::write(&tool_path, script).unwrap();
+        std::fs::set_permissions(&tool_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (tool_path, r#""{tool}" "{input}""#.into())
     }
 
     /// 统计曲库根下、排除 .mt（含 convert 中转）的音频文件数。
@@ -1446,15 +1472,9 @@ mod import_ncm_tests {
         // sample 与源文件夹都放在 root 之外，避免被曲库音频计数误计。
         let sample = std::env::temp_dir().join(format!("mt_imp_smp_{}.wav", std::process::id()));
         write_valid_wav(&sample);
-        let tool_path = root.join("tools").join("fake_ncmdump.cmd");
-        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
-        let cmd = format!(
-            "@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n",
-            sample.display()
-        );
-        std::fs::write(&tool_path, cmd).unwrap();
+        let (tool_path, template) = setup_fake_converter(&root, &sample);
         cfg.converter.tool_path = tool_path.clone();
-        cfg.converter.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+        cfg.converter.command_template = template;
 
         // 源文件夹：一个 ncm（有工具）。
         let src = std::env::temp_dir().join(format!("mt_imp_src_{}_b", std::process::id()));
@@ -1509,15 +1529,9 @@ mod import_ncm_tests {
 
         let sample = std::env::temp_dir().join(format!("mt_imp_smp_{}_dedup.wav", std::process::id()));
         write_valid_wav(&sample);
-        let tool_path = root.join("tools").join("fake_ncmdump.cmd");
-        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &tool_path,
-            format!("@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n", sample.display()),
-        )
-        .unwrap();
+        let (tool_path, template) = setup_fake_converter(&root, &sample);
         cfg.converter.tool_path = tool_path;
-        cfg.converter.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+        cfg.converter.command_template = template;
 
         let src = std::env::temp_dir().join(format!("mt_imp_src_{}_dedup", std::process::id()));
         let _ = std::fs::remove_dir_all(&src);
@@ -1591,15 +1605,9 @@ mod import_ncm_tests {
 
         let sample = std::env::temp_dir().join(format!("mt_imp_smp_{}_nosid.wav", std::process::id()));
         write_valid_wav(&sample);
-        let tool_path = root.join("tools").join("fake_ncmdump.cmd");
-        std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &tool_path,
-            format!("@echo off\r\ncopy /Y \"{}\" \"%~dpn1.wav\" >nul\r\n", sample.display()),
-        )
-        .unwrap();
+        let (tool_path, template) = setup_fake_converter(&root, &sample);
         cfg.converter.tool_path = tool_path;
-        cfg.converter.command_template = r#"cmd /C "{tool}" "{input}""#.into();
+        cfg.converter.command_template = template;
 
         let src = std::env::temp_dir().join(format!("mt_imp_src_{}_nosid", std::process::id()));
         let _ = std::fs::remove_dir_all(&src);

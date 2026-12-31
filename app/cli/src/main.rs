@@ -180,6 +180,7 @@ fn cli_progress_tracker(label: &str) -> mt_core::progress::ProgressTracker {
                 ImportAction::Convert => "转换",
                 ImportAction::Stage => "暂存",
                 ImportAction::Skip => "跳过",
+                ImportAction::Transcode => "转码",
             };
             let status = match e.status {
                 EntryStatus::Imported => "已入库",

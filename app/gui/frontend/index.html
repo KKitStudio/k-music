@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>空谷 · Kmusic</title>
+  <title data-i18n="ui.main.s001">空谷 · Kmusic</title>
   <!--KQK_BOOT_APPEARANCE-->
   <script src="radix.js"></script>
   <script>
@@ -16,7 +16,15 @@
   // #37：主题色恢复后首屏必须一起预设 --primary / --primary-dark 与 html.has-accent，
   // 否则会先画一帧皮肤默认色再跳到用户选的主题色（可见闪烁）。
   (function () {
+    // v1.7.0：界面语言首屏预置（与外观注入同源，零网络、零定时器）；中文模式保持 zh-CN 零差异。
     var boot = window.__KQK_BOOT_APPEARANCE__, local = null;
+    var lang = (boot && boot.language) || 'system';
+    var loc = lang === 'en' ? 'en'
+      : (lang === 'zh-CN' ? 'zh-CN'
+      : ((boot && boot.system_locale === 'en') ? 'en' : 'zh-CN'));
+    (window.KQK = window.KQK || {}).LOCALE = loc;
+    document.documentElement.setAttribute('data-locale', loc);
+    document.documentElement.lang = loc;
     try { local = JSON.parse(localStorage.getItem('kqk_appearance') || 'null'); } catch (e) {}
     // saved=false 表示旧配置尚未迁移：此时沿用本地旧偏好，避免首屏与迁移结果不一致。
     var src = (boot && boot.saved) ? boot : (local || {});
@@ -93,7 +101,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-icon" role="img" aria-label="山水听音">
+      <span class="brand-icon" role="img" aria-label="山水听音" data-i18n-aria="ui.main.s002">
         <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false">
           <style>
             .bi-paper  { fill: color-mix(in srgb, var(--primary, #0090ff) 8%, #F7F1E3); stroke: var(--rail-base, #222222); stroke-width: 6; }
@@ -109,22 +117,22 @@
           <path d="M174 416c48-16 100 8 151-5" fill="none" stroke="#F7F1E8" stroke-linecap="round" stroke-width="8"/>
         </svg>
       </span>
-      <span class="brand-name"><span class="brand-cn src-tip" data-tip="空谷 · Kmusic" tabindex="0" aria-describedby="brand-tip-desc">空谷</span><span class="tip-sr" id="brand-tip-desc" role="tooltip">空谷 · Kmusic</span></span>
-      <button type="button" class="brand-version" id="brand-version" data-tip="查看关于页" aria-label="查看关于页"></button>
+      <span class="brand-name"><span class="brand-cn src-tip" data-tip="空谷 · Kmusic" data-i18n-tip="ui.main.s001" tabindex="0" aria-describedby="brand-tip-desc" data-i18n="ui.main.s003">空谷</span><span class="tip-sr" id="brand-tip-desc" role="tooltip" data-i18n="ui.main.s001">空谷 · Kmusic</span></span>
+      <button type="button" class="brand-version" id="brand-version" data-tip="查看关于页" data-i18n-tip="ui.main.s004" aria-label="查看关于页" data-i18n-aria="ui.main.s004"></button>
       <div class="win-controls" id="win-controls">
-        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" data-tip="最小化">
+        <button id="win-minimize" class="win-btn" type="button" aria-label="最小化" data-i18n-aria="ui.main.s005" data-tip="最小化" data-i18n-tip="ui.main.s005">
           <svg class="win-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10h13"/></svg>
         </button>
         <!-- v1.2.2：四键统一 14px SVG；迷你键画中画=进入、双窗叠放=还原；最大化键在精简态隐藏。 -->
-        <button id="win-mini" class="win-btn mini-btn" type="button" aria-label="迷你窗口" data-tip="迷你窗口" aria-pressed="false">
+        <button id="win-mini" class="win-btn mini-btn" type="button" aria-label="迷你窗口" data-i18n-aria="ui.main.s006" data-tip="迷你窗口" data-i18n-tip="ui.main.s006" aria-pressed="false">
           <svg class="win-svg mini-icon mini-icon-enter" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><rect x="9.5" y="9" width="6" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
           <svg class="win-svg mini-icon mini-icon-exit" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6" width="11" height="10" rx="1.5"/><path d="M13 6V4.5A1.5 1.5 0 0 0 11.5 3H4.5A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13H6.5"/></svg>
         </button>
-        <button id="win-maximize" class="win-btn max-btn" type="button" aria-label="最大化" data-tip="最大化">
+        <button id="win-maximize" class="win-btn max-btn" type="button" aria-label="最大化" data-i18n-aria="ui.main.s007" data-tip="最大化" data-i18n-tip="ui.main.s007">
           <svg class="win-svg max-icon max-icon-max" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/></svg>
           <svg class="win-svg max-icon max-icon-restore" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 6.5V5A1.5 1.5 0 0 0 12 3.5H5A1.5 1.5 0 0 0 3.5 5v7A1.5 1.5 0 0 0 5 13.5h1.5"/><rect x="6.5" y="6.5" width="10" height="10" rx="1.5"/></svg>
         </button>
-        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" data-tip="关闭">
+        <button id="win-close" class="win-btn win-close" type="button" aria-label="关闭" data-i18n-aria="ui.main.s008" data-tip="关闭" data-i18n-tip="ui.main.s008">
           <svg class="win-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 4.5l11 11M15.5 4.5l-11 11"/></svg>
         </button>
       </div>
@@ -133,42 +141,45 @@
          放大镜图标由 CSS 伪元素绘制（pointer-events:none，点击穿透到 input 不影响聚焦）。
          #search 只有一个 DOM 节点：classic 是顶栏 flex 项，modern 由 CSS fixed 落到 rail 中段。 -->
     <div class="topbar-search" id="topbar-search">
-      <input id="search" type="search" placeholder="搜索曲名 / 艺人 / 专辑" aria-label="搜索曲名 / 艺人 / 专辑" />
+      <!-- v1.7.4：autocomplete=off 关闭 Chromium 原生表单历史弹窗，历史与联想统一由 #search-dropdown 承接。 -->
+      <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="搜索曲名 / 艺人 / 专辑" data-i18n-ph="ui.main.s009" aria-label="搜索曲名 / 艺人 / 专辑" data-i18n-aria="ui.main.s009" aria-controls="search-dropdown" aria-expanded="false" />
       <!-- v1.5.14：搜索框「清除」按钮（与关闭 × 不同语义）；24px 命中区 / 15px 内联 SVG。 -->
-      <button id="search-clear" class="search-clear" type="button" aria-label="清空搜索" data-tip="清空搜索" hidden>
+      <button id="search-clear" class="search-clear" type="button" aria-label="清空搜索" data-i18n-aria="ui.main.s010" data-tip="清空搜索" data-i18n-tip="ui.main.s010" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
       </button>
+      <!-- v1.7.4：空输入显示历史搜索项，有输入显示歌曲/歌手/专辑联想；两套皮肤共用同一交互逻辑。 -->
+      <div id="search-dropdown" class="search-dropdown" role="listbox" aria-label="搜索建议" data-i18n-aria="ui.search.aria" hidden></div>
     </div>
     <div class="nav-history" id="nav-history">
-      <button id="nav-back" class="nav-history-btn" type="button" data-tip="后退（Alt+←，长按看历史）" aria-label="后退" disabled>
+      <button id="nav-back" class="nav-history-btn" type="button" data-tip="后退（Alt+←，长按看历史）" data-i18n-tip="ui.main.s011" aria-label="后退" data-i18n-aria="ui.main.s012" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
       </button>
-      <button id="nav-forward" class="nav-history-btn" type="button" data-tip="前进（Alt+→，长按看历史）" aria-label="前进" disabled>
+      <button id="nav-forward" class="nav-history-btn" type="button" data-tip="前进（Alt+→，长按看历史）" data-i18n-tip="ui.main.s013" aria-label="前进" data-i18n-aria="ui.main.s014" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
       </button>
       <div class="ctx-menu nav-history-menu" id="nav-history-menu" role="menu" hidden></div>
     </div>
     <div class="topbar-extras" id="topbar-extras">
-      <span id="track-count" class="track-count">共 0 首</span>
+      <span id="track-count" class="track-count" data-i18n="ui.main.s015">共 0 首</span>
     </div>
     <div class="status" id="status">
       <div class="status-lib-row">
-        <span class="library-name" id="library-name" data-tip="曲库名称"></span>
+        <span class="library-name" id="library-name" data-tip="曲库名称" data-i18n-tip="ui.main.s016"></span>
       </div>
-      <div class="status-text" id="status-text" aria-live="polite" aria-atomic="true">加载中…</div>
+      <div class="status-text" id="status-text" aria-live="polite" aria-atomic="true" data-i18n="ui.main.s017">加载中…</div>
     </div>
     <div class="actions">
-      <button id="btn-rescan" class="md-btn icon-btn" type="button" data-tip="重新扫描曲库" aria-label="重新扫描曲库">
+      <button id="btn-rescan" class="md-btn icon-btn" type="button" data-tip="重新扫描曲库" data-i18n-tip="ui.main.s018" aria-label="重新扫描曲库" data-i18n-aria="ui.main.s018">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
       </button>
       <!-- v0.25.0：回收站入口（带数量角标），顺序=刷新→回收站→主题→设置 -->
-      <button id="btn-trash" class="md-btn icon-btn has-badge" type="button" data-tip="回收站" aria-label="回收站">
+      <button id="btn-trash" class="md-btn icon-btn has-badge" type="button" data-tip="回收站" data-i18n-tip="ui.main.s019" aria-label="回收站" data-i18n-aria="ui.main.s019">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg>
         <i id="trash-badge" class="trash-badge" hidden>0</i>
       </button>
-      <button id="btn-theme" class="md-btn icon-btn" type="button" data-tip="切换明暗主题" aria-label="切换主题"></button>
+      <button id="btn-theme" class="md-btn icon-btn" type="button" data-tip="切换明暗主题" data-i18n-tip="ui.main.s020" aria-label="切换主题" data-i18n-aria="ui.main.s021"></button>
       <!-- FR-30：设置按钮红点为「持久已读」未读标记，点一次消失，仅检测到更高版本才重新亮。 -->
-      <button id="btn-settings" class="md-btn icon-btn has-dot" type="button" data-tip="设置" aria-label="设置">
+      <button id="btn-settings" class="md-btn icon-btn has-dot" type="button" data-tip="设置" data-i18n-tip="ui.main.s022" aria-label="设置" data-i18n-aria="ui.main.s022">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         <i id="update-dot-settings" class="update-dot" hidden></i>
       </button>
@@ -181,7 +192,7 @@
 
   <div class="hint-wrap" id="hint-wrap" hidden>
     <div id="hint" class="hint-bar" role="status" aria-live="polite" aria-atomic="true"></div>
-    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" data-tip="关闭提示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+    <button id="hint-close" class="hint-close" type="button" aria-label="关闭提示" data-i18n-aria="ui.main.s023" data-tip="关闭提示" data-i18n-tip="ui.main.s023"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
   </div>
 
   <!-- FR-30：主界面非阻塞更新提示条。仅「下载链接」由用户自行点击，程序绝不下载 / 安装 / 写盘。
@@ -190,29 +201,29 @@
     <span class="update-bar-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></span>
     <span id="update-bar-text" class="update-bar-text"></span>
     <a id="update-bar-download" class="md-btn primary sm" target="_blank" rel="noopener noreferrer"
-       href="https://github.com/KKitStudio/k-music/releases">前往下载</a>
-    <button id="update-bar-later" class="md-btn sm" type="button">稍后</button>
+       href="https://github.com/KKitStudio/k-music/releases" data-i18n="ui.about.s012">前往下载</a>
+    <button id="update-bar-later" class="md-btn sm" type="button" data-i18n="ui.main.s024">稍后</button>
   </div>
 
   <!-- 导入进度面板：导入/转换进行时浮出，显示进度条、当前处理的文件与逐条动作日志 -->
   <div id="progress-panel" class="progress-panel" hidden aria-live="polite">
     <div class="pp-head">
       <span class="pp-spinner" aria-hidden="true"></span>
-      <span class="pp-title" id="pp-title">正在导入…</span>
+      <span class="pp-title" id="pp-title" data-i18n="ui.main.s025">正在导入…</span>
       <button class="pp-btn" id="pp-pause" type="button" data-i18n="progress.pause"
-              aria-label="暂停导入">暂停</button>
+              aria-label="暂停导入" data-i18n-aria="ui.main.s026">暂停</button>
       <button class="pp-btn pp-btn-danger" id="pp-stop" type="button" data-i18n="progress.stop"
-              aria-label="停止导入，保留已入库">停止</button>
-      <button class="pp-close pp-minimize" id="pp-minimize" type="button" data-tip="最小化到浮动图标"
-              aria-label="最小化到浮动图标"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-      <button class="pp-close" id="pp-close" type="button" data-tip="关闭进度面板"
-              aria-label="关闭进度面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+              aria-label="停止导入，保留已入库" data-i18n-aria="ui.main.s027">停止</button>
+      <button class="pp-close pp-minimize" id="pp-minimize" type="button" data-tip="最小化到浮动图标" data-i18n-tip="ui.main.s028"
+              aria-label="最小化到浮动图标" data-i18n-aria="ui.main.s028"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      <button class="pp-close" id="pp-close" type="button" data-tip="关闭进度面板" data-i18n-tip="ui.main.s029"
+              aria-label="关闭进度面板" data-i18n-aria="ui.main.s029"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
     </div>
     <div class="pp-bar"><div class="pp-bar-fill" id="pp-bar-fill"></div></div>
     <div class="pp-time" id="pp-time"></div>
     <!-- v0.24.2：动作日志改三列表（歌名 / 状态 / 说明），一首一行、不删旧行；表头随日志空态隐藏 -->
     <div class="pp-table" id="pp-table">
-      <div class="pp-log-head" id="pp-log-head" aria-hidden="true"><span>歌名</span><span>状态</span><span>说明</span></div>
+      <div class="pp-log-head" id="pp-log-head" aria-hidden="true"><span data-i18n="ui.main.s030">歌名</span><span data-i18n="ui.main.s031">状态</span><span data-i18n="ui.main.s032">说明</span></div>
       <ul class="pp-log" id="pp-log"></ul>
     </div>
     <!-- 失败明细：独立于滚动日志常驻，不被大量跳过/入库行冲没，与日志共用 10 行总预算；完成态自动收口后由胶囊提供回看入口 -->
@@ -230,67 +241,67 @@
 
   <!-- 收起 / 暂停 / 停止 / 完成后的右下角胶囊：状态点 + 来源 + N/M + 状态，点击整枚展开并恢复轮询；
        × 与进度面板同口径：彻底关闭，后台继续 -->
-  <div id="progress-pill" class="progress-pill" role="button" tabindex="0" hidden aria-live="polite" aria-label="展开进度面板">
+  <div id="progress-pill" class="progress-pill" role="button" tabindex="0" hidden aria-live="polite" aria-label="展开进度面板" data-i18n-aria="ui.main.s033">
     <span class="pill-dot" id="pill-dot" aria-hidden="true"></span>
     <span class="pill-source" id="pill-source"></span>
     <span class="pill-count" id="pill-count">0 / 0</span>
     <span class="pill-status" id="pill-status" data-i18n="progress.updating">导入中</span>
-    <button class="pill-close" id="pill-close" type="button" aria-label="关闭进度胶囊" data-tip="关闭进度胶囊"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+    <button class="pill-close" id="pill-close" type="button" aria-label="关闭进度胶囊" data-i18n-aria="ui.main.s034" data-tip="关闭进度胶囊" data-i18n-tip="ui.main.s034"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
   </div>
 
   <main class="layout">
     <nav class="sidebar" id="sidebar">
       <span class="tab-indicator" aria-hidden="true"></span>
       <!-- v0.23.18：6 个一级 Tab 悬浮提示统一「双击播放」；aria-label 保持与可见文字一致。 -->
-      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪" data-tip="双击播放"><span>全部</span></button>
+      <button class="tab-btn active" id="tab-library" type="button" data-icon="♪" data-tip="双击播放" data-i18n-tip="ui.main.s035"><span data-i18n="ui.main.s036">全部</span></button>
       <!-- v0.21.0：喜爱紧随「全部曲库」，高频入口优先；无二级栏，双击整组播放。 -->
       <button class="tab-btn" id="btn-favorites" type="button" data-icon="♥"
-              data-tip="双击播放" aria-label="喜爱">
-        <span>喜爱</span><span class="fav-entry-count" id="fav-count">0</span>
+              data-tip="双击播放" data-i18n-tip="ui.main.s035" aria-label="喜爱" data-i18n-aria="ui.main.s037">
+        <span data-i18n="ui.main.s037">喜爱</span><span class="fav-entry-count" id="fav-count">0</span>
       </button>
-      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰" data-tip="双击播放"><span>播放列表</span></button>
+      <button class="tab-btn" id="tab-playlists" type="button" data-icon="☰" data-tip="双击播放" data-i18n-tip="ui.main.s035"><span data-i18n="ui.main.s038">播放列表</span></button>
       <!-- v1.1.2：分类浏览分组头——弱化标题 + chevron，非 .tab-btn（不进 A3 一级顺序断言、不可被 active 高亮）；
            点击折叠/展开其下三个子项，展开态持久化到 [ui].browse_group_expanded。子项保留 .sidebar > .tab-btn 直接子关系。 -->
       <button class="nav-group-head" id="nav-browse-head" type="button" aria-expanded="true" aria-controls="tab-albums tab-artists tab-sources"
-              data-tip="展开 / 收起分类浏览"><svg class="nav-group-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>分类浏览</span></button>
-      <button class="tab-btn tab-sub" id="tab-albums" type="button" data-icon="◉" data-tip="双击播放"><span>专辑</span></button>
-      <button class="tab-btn tab-sub" id="tab-artists" type="button" data-icon="♫" data-tip="双击播放"><span>歌手</span></button>
+              data-tip="展开 / 收起分类浏览" data-i18n-tip="ui.main.s039"><svg class="nav-group-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span data-i18n="ui.main.s040">分类浏览</span></button>
+      <button class="tab-btn tab-sub" id="tab-albums" type="button" data-icon="◉" data-tip="双击播放" data-i18n-tip="ui.main.s035"><span data-i18n="ui.main.s041">专辑</span></button>
+      <button class="tab-btn tab-sub" id="tab-artists" type="button" data-icon="♫" data-tip="双击播放" data-i18n-tip="ui.main.s035"><span data-i18n="ui.main.s042">歌手</span></button>
       <!-- v0.12.7：一级 Tab「曲源」，与专辑/歌手同构的二级列表 + 三级歌曲表 -->
       <button class="tab-btn tab-sub" id="tab-sources" type="button" data-icon="⇥"
               data-tip="双击播放" aria-label="曲源"><span data-i18n="sources.tab">曲源</span></button>
       <!-- v1.1.2：搜索结果 Tab——默认 hidden，仅当有查询词时显示（顶栏输入即切入、清空回来源 tab）。
            纯文字（data-icon 为历史死属性不渲染）；固定末尾，显示/隐藏不影响上方 tab 与指示条。 -->
-      <button class="tab-btn" id="tab-search" type="button" data-tip="双击播放" hidden><span>搜索结果</span></button>
-      <button class="pane-handle" id="handle-sidebar" data-dir="left" data-toggle="sidebar" type="button" data-tip="收起一级菜单" aria-label="收起一级菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
-      <div class="pane-resizer" data-resize="sidebar" data-tip="拖动调整一级菜单宽度"></div>
+      <button class="tab-btn" id="tab-search" type="button" data-tip="双击播放" data-i18n-tip="ui.main.s035" hidden><span data-i18n="ui.main.s043">搜索结果</span></button>
+      <button class="pane-handle" id="handle-sidebar" data-dir="left" data-toggle="sidebar" type="button" data-tip="收起一级菜单" data-i18n-tip="ui.main.s044" aria-label="收起一级菜单" data-i18n-aria="ui.main.s044"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+      <div class="pane-resizer" data-resize="sidebar" data-tip="拖动调整一级菜单宽度" data-i18n-tip="ui.main.s045"></div>
     </nav>
 
     <div class="list-pane" id="library-pane">
       <!-- 全部曲库视图筛选条：音质四档平铺按钮；「已收藏」入口已移除（与第 5 个一级视图重叠）。 -->
       <div class="filter-bar" id="track-filter-bar">
-        <span class="filter-label">筛选</span>
+        <span class="filter-label" data-i18n="ui.main.s046">筛选</span>
         <div class="multi-capsule-slot" data-multi-slot></div>
         <!-- v1.6.4：音质筛选与多选共用「可展开胶囊组」：常显触发胶囊，点击内联划出右侧 items -->
         <div class="capsule-group quality-group" id="filter-quality">
-          <button class="cap-trigger" id="quality-trigger" type="button" aria-expanded="false">全部音质</button>
+          <button class="cap-trigger" id="quality-trigger" type="button" aria-expanded="false" data-i18n="ui.main.s047">全部音质</button>
           <div class="capsule-items" id="quality-items" hidden>
-            <button class="cap-item" type="button" data-cap-value="lossless" aria-checked="false">仅无损</button>
-            <button class="cap-item" type="button" data-cap-value="hires" aria-checked="false">仅高解析</button>
-            <button class="cap-item" type="button" data-cap-value="lossless_up" aria-checked="false">无损及以上</button>
+            <button class="cap-item" type="button" data-cap-value="lossless" aria-checked="false" data-i18n="ui.main.s048">仅无损</button>
+            <button class="cap-item" type="button" data-cap-value="hires" aria-checked="false" data-i18n="ui.main.s049">仅高解析</button>
+            <button class="cap-item" type="button" data-cap-value="lossless_up" aria-checked="false" data-i18n="ui.main.s050">无损及以上</button>
           </div>
         </div>
         <!-- v1.6.5：仅曲库存在不可访问曲目时才显示，常驻筛选条最右 -->
-        <div class="filter-chips" id="filter-unavailable" role="group" aria-label="可访问性筛选" hidden>
-          <button class="md-btn sm filter-chip" type="button" data-unavailable="true" aria-pressed="false">仅看不可访问</button>
+        <div class="filter-chips" id="filter-unavailable" role="group" aria-label="可访问性筛选" data-i18n-aria="ui.main.s051" hidden>
+          <button class="md-btn sm filter-chip" type="button" data-unavailable="true" aria-pressed="false" data-i18n="ui.main.s052">仅看不可访问</button>
         </div>
       </div>
       <!-- #31：收藏独立智能列表视图条（仅收藏视图显示，届时上面的筛选条隐藏）。
            #35：删「返回曲库」按钮——喜爱是与专辑/歌手同级的第 5 个一级视图，
            返回统一点侧栏「全部曲库」Tab，与另外两页一致。 -->
       <div class="favorites-bar" id="favorites-bar" hidden>
-        <span class="fav-bar-title"><svg class="fav-svg" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg><span>喜爱</span></span>
-        <span class="fav-bar-count" id="favorites-count">共 0 首</span>
-        <button id="favorites-play" class="md-btn sm primary" type="button">播放全部</button>
+        <span class="fav-bar-title"><svg class="fav-svg" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg><span data-i18n="ui.main.s037">喜爱</span></span>
+        <span class="fav-bar-count" id="favorites-count" data-i18n="ui.main.s015">共 0 首</span>
+        <button id="favorites-play" class="md-btn sm primary" type="button" data-i18n="ui.main.s053">播放全部</button>
         <div class="multi-capsule-slot" data-multi-slot></div>
       </div>
       <!-- v0.16.2：曲库列表加载状态条（加载中 / 无结果 / 失败+重试），缺数据时也不清空旧表格 -->
@@ -308,29 +319,29 @@
     <div class="playlists-pane" id="playlists-pane" hidden>
       <div class="pl-sidebar">
         <div class="pl-sidebar-head">
-          <span>播放列表</span>
+          <span data-i18n="ui.main.s038">播放列表</span>
           <div class="pl-sidebar-actions">
-            <button id="pl-new" class="md-btn" type="button">新建</button>
-            <button id="pl-row-actions-toggle" class="md-btn" type="button" aria-pressed="false" data-tip="显示或隐藏列表行操作图标">操作</button>
+            <button id="pl-new" class="md-btn" type="button" data-i18n="ui.main.s054">新建</button>
+            <button id="pl-row-actions-toggle" class="md-btn" type="button" aria-pressed="false" data-tip="显示或隐藏列表行操作图标" data-i18n="ui.main.s056" data-i18n-tip="ui.main.s055">操作</button>
           </div>
         </div>
         <ul id="pl-list" class="pl-list">
-          <li class="pl-empty">暂无播放列表</li>
+          <li class="pl-empty" data-i18n="ui.main.s057">暂无播放列表</li>
         </ul>
-        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" data-i18n-tip="ui.main.s058" aria-label="收起二级列表" data-i18n-aria="ui.main.s058"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></div>
-        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度"></div>
+        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度" data-i18n-tip="ui.main.s059"></div>
       </div>
       <div class="pl-main">
         <div class="pl-main-head" id="pl-main-head">
-          <span id="pl-title">播放列表内容</span>
+          <span id="pl-title" data-i18n="ui.main.s060">播放列表内容</span>
           <div class="multi-capsule-slot" data-multi-slot>
-            <span class="capsule-group" id="pl-add-current-wrap" hidden><button id="pl-add-current" class="cap-trigger" type="button" data-tip="将正在播放的歌曲加入当前打开的列表" aria-label="将正在播放的歌曲加入当前打开的列表">加入当前列表</button></span>
+            <span class="capsule-group" id="pl-add-current-wrap" hidden><button id="pl-add-current" class="cap-trigger" type="button" data-tip="将正在播放的歌曲加入当前打开的列表" data-i18n-tip="ui.main.s061" aria-label="将正在播放的歌曲加入当前打开的列表" data-i18n="ui.main.s062" data-i18n-aria="ui.main.s061">加入当前列表</button></span>
           </div>
           <div class="pl-head-actions"></div>
         </div>
         <div id="pl-content" class="pl-content">
-          <div class="placeholder">选择一个播放列表以查看内容，或点击「新建」创建播放列表。</div>
+          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text" data-i18n="ui.main.s063">请从左侧选择一个播放列表查看歌曲</span></div>
         </div>
       </div>
     </div>
@@ -339,27 +350,27 @@
     <div class="albums-pane playlists-pane" id="albums-pane" hidden>
       <div class="pl-sidebar">
         <div class="pl-sidebar-head">
-          <span>专辑</span>
+          <span data-i18n="ui.main.s041">专辑</span>
           <!-- #27：专辑集合的网格 / 列表视图切换（只改二级列表呈现，曲目表格与列宽不变） -->
-          <div class="group-view-seg" id="al-view-seg" role="group" aria-label="专辑视图切换">
-            <button type="button" data-view="grid" aria-label="网格视图" aria-pressed="false" data-tip="网格视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
-            <button type="button" class="on" data-view="list" aria-label="列表视图" aria-pressed="true" data-tip="列表视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="group-view-seg" id="al-view-seg" role="group" aria-label="专辑视图切换" data-i18n-aria="ui.main.s064">
+            <button type="button" data-view="grid" aria-label="网格视图" data-i18n-aria="ui.main.s065" aria-pressed="false" data-tip="网格视图" data-i18n-tip="ui.main.s065"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
+            <button type="button" class="on" data-view="list" aria-label="列表视图" data-i18n-aria="ui.main.s066" aria-pressed="true" data-tip="列表视图" data-i18n-tip="ui.main.s066"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           </div>
         </div>
         <ul id="al-list" class="pl-list">
-          <li class="pl-empty">暂无专辑</li>
+          <li class="pl-empty" data-i18n="ui.main.s067">暂无专辑</li>
         </ul>
-        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" data-i18n-tip="ui.main.s058" aria-label="收起二级列表" data-i18n-aria="ui.main.s058"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg></div>
-        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度"></div>
+        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度" data-i18n-tip="ui.main.s059"></div>
       </div>
       <div class="pl-main">
         <div class="pl-main-head">
-          <span id="al-title">专辑内容</span>
+          <span id="al-title" data-i18n="ui.main.s068">专辑内容</span>
           <div class="multi-capsule-slot" data-multi-slot></div>
         </div>
         <div id="al-content" class="pl-content">
-          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个专辑查看歌曲</span></div>
+          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text" data-i18n="ui.main.s069">请从左侧选择一个专辑查看歌曲</span></div>
         </div>
       </div>
     </div>
@@ -368,22 +379,22 @@
     <div class="artists-pane playlists-pane" id="artists-pane" hidden>
       <div class="pl-sidebar">
         <div class="pl-sidebar-head">
-          <span>歌手</span>
+          <span data-i18n="ui.main.s042">歌手</span>
         </div>
         <ul id="ar-list" class="pl-list">
-          <li class="pl-empty">暂无歌手</li>
+          <li class="pl-empty" data-i18n="ui.main.s070">暂无歌手</li>
         </ul>
-        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" aria-label="收起二级列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+        <button class="pane-handle group-handle" data-dir="left" data-toggle="group" type="button" data-tip="收起二级列表" data-i18n-tip="ui.main.s058" aria-label="收起二级列表" data-i18n-aria="ui.main.s058"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <div class="pane-mini-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
-        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度"></div>
+        <div class="pane-resizer" data-resize="group" data-tip="拖动调整二级列表宽度" data-i18n-tip="ui.main.s059"></div>
       </div>
       <div class="pl-main">
         <div class="pl-main-head">
-          <span id="ar-title">歌手内容</span>
+          <span id="ar-title" data-i18n="ui.main.s071">歌手内容</span>
           <div class="multi-capsule-slot" data-multi-slot></div>
         </div>
         <div id="ar-content" class="pl-content">
-          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个歌手查看歌曲</span></div>
+          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text" data-i18n="ui.main.s072">请从左侧选择一个歌手查看歌曲</span></div>
         </div>
       </div>
     </div>
@@ -397,7 +408,7 @@
           <button id="sv-refresh" class="md-btn sm" type="button" data-i18n="sources.refresh">刷新</button>
         </div>
         <ul id="sv-list" class="pl-list">
-          <li class="pl-empty">暂无曲源</li>
+          <li class="pl-empty" data-i18n="ui.main.s073">暂无曲源</li>
         </ul>
       </div>
       <div class="pl-main">
@@ -407,7 +418,7 @@
           <div class="multi-capsule-slot" data-multi-slot></div>
         </div>
         <div id="sv-content" class="pl-content">
-          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text">请从左侧选择一个曲源查看歌曲</span></div>
+          <div class="placeholder browse-placeholder"><span class="bp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span class="bp-text" data-i18n="ui.main.s074">请从左侧选择一个曲源查看歌曲</span></div>
         </div>
       </div>
     </div>
@@ -421,34 +432,34 @@
   <footer class="player">
     <div class="player-info">
       <!-- v0.21.2：左侧当前曲目封面；♫ 占位常驻，/api/cover 失败时只隐藏 img。 -->
-      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" data-tip="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></div>
+      <div class="cover np-cover" id="np-cover" tabindex="0" role="button" data-tip="双击在列表中定位这首歌" data-i18n-tip="ui.main.s075" aria-label="在列表中定位当前歌曲" data-i18n-aria="ui.main.s076"><span class="np-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></div>
       <!-- v1.1.10：首行 .np-title 供曲名跑马灯（口径不变），第二行 .np-lyric > .np-lyric-scroll 是歌词连续滚动带容器，句子节点由 core.js 按可视窗口动态挂入。收藏心形在右侧工具组。 -->
-      <div class="now-playing" id="now-playing" tabindex="0" role="button" data-tip="双击在列表中定位这首歌" aria-label="在列表中定位当前歌曲"><span class="np-title">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"></span></span></div>
+      <div class="now-playing" id="now-playing" tabindex="0" role="button" data-tip="双击在列表中定位这首歌" data-i18n-tip="ui.main.s075" aria-label="在列表中定位当前歌曲" data-i18n-aria="ui.main.s076"><span class="np-title" data-i18n="ui.main.s077">未在播放</span><span class="np-lyric"><span class="np-lyric-scroll"></span></span></div>
     </div>
     <div class="controls">
       <div class="cbtns">
         <!-- v0.21.2：模式键移到上一首左侧、队列键移到下一首右侧（参考网易云）。 -->
-        <button id="btn-mode" class="md-btn sm mode-btn" type="button" data-mode="sequential" data-tip="顺序播放：到末尾停止" aria-label="顺序播放">
+        <button id="btn-mode" class="md-btn sm mode-btn" type="button" data-mode="sequential" data-tip="顺序播放：到末尾停止" data-i18n-tip="ui.main.s078" aria-label="顺序播放" data-i18n-aria="ui.main.s079">
           <svg class="mode-icon mode-seq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h15m-4-4 4 4-4 4M21 5v14"/></svg>
           <svg class="mode-icon mode-loop-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
           <svg class="mode-icon mode-loop-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><text x="12" y="16" font-size="10" font-family="sans-serif" text-anchor="middle" fill="currentColor" stroke="none">1</text></svg>
           <svg class="mode-icon mode-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="M18 2l4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="M18 14l4 4-4 4"/></svg>
         </button>
-        <button id="btn-prev" class="md-btn round sm" type="button" data-tip="上一首" aria-label="上一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><rect x="3" y="5" width="2.2" height="14" rx="1"/><path d="M7 12 14 5v14z"/><path d="M14 12 21 5v14z"/></svg></button>
-        <button id="btn-play" class="md-btn round" type="button" data-tip="播放" aria-label="播放"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
-        <button id="btn-next" class="md-btn round sm" type="button" data-tip="下一首" aria-label="下一首"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M3 5l7 7-7 7z"/><path d="M10 5l7 7-7 7z"/><rect x="18.8" y="5" width="2.2" height="14" rx="1"/></svg></button>
-        <button id="btn-queue" class="md-btn sm queue-btn" type="button" data-tip="播放列表" aria-label="播放列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        <button id="btn-prev" class="md-btn round sm" type="button" data-tip="上一首" data-i18n-tip="ui.main.s080" aria-label="上一首" data-i18n-aria="ui.main.s080"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><rect x="3" y="5" width="2.2" height="14" rx="1"/><path d="M7 12 14 5v14z"/><path d="M14 12 21 5v14z"/></svg></button>
+        <button id="btn-play" class="md-btn round" type="button" data-tip="播放" data-i18n-tip="ui.main.s081" aria-label="播放" data-i18n-aria="ui.main.s081"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
+        <button id="btn-next" class="md-btn round sm" type="button" data-tip="下一首" data-i18n-tip="ui.main.s082" aria-label="下一首" data-i18n-aria="ui.main.s082"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="fill:currentColor;stroke:none" aria-hidden="true"><path d="M3 5l7 7-7 7z"/><path d="M10 5l7 7-7 7z"/><rect x="18.8" y="5" width="2.2" height="14" rx="1"/></svg></button>
+        <button id="btn-queue" class="md-btn sm queue-btn" type="button" data-tip="播放列表" data-i18n-tip="ui.main.s038" aria-label="播放列表" data-i18n-aria="ui.main.s038"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </div>
     </div>
     <div class="player-extras">
       <!-- v1.1.4：收藏心形移到工具组首位（喜爱 / 全屏 / 歌词 / EQ / 静音 / 音量）；无曲目时隐藏。 -->
-      <button id="btn-fav" class="fav-btn np-fav md-btn sm" type="button" data-tip="收藏" aria-label="收藏" aria-pressed="false" hidden><svg class="fav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+      <button id="btn-fav" class="fav-btn np-fav md-btn sm" type="button" data-tip="收藏" data-i18n-tip="ui.main.s083" aria-label="收藏" data-i18n-aria="ui.main.s083" aria-pressed="false" hidden><svg class="fav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
       <!-- #29：全屏「正在播放 / 歌词」覆盖层入口；抽屉「词」按钮保持原行为不变。 -->
-      <button id="btn-now-view" class="md-btn sm" type="button" data-tip="全屏歌词" aria-label="全屏歌词"><svg viewBox="0 0 14 14"><path d="M5 2H2v3M9 2h3v3M5 12H2V9M9 12h3V9"/></svg></button>
-      <button id="btn-lyrics" class="md-btn sm" type="button" data-tip="显示歌词" aria-label="显示歌词"><span class="ch">词</span></button>
-      <button id="btn-eq" class="md-btn sm" type="button" data-tip="均衡器" aria-label="均衡器"><span class="ch">EQ</span></button>
-      <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" data-tip="静音 / 恢复" aria-label="静音 / 恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5.5a9 9 0 0 1 0 13"/></svg></button>
-      <input id="volume" type="range" min="0" max="100" value="100" data-tip="音量" aria-label="音量" />
+      <button id="btn-now-view" class="md-btn sm" type="button" data-tip="全屏歌词" data-i18n-tip="ui.main.s084" aria-label="全屏歌词" data-i18n-aria="ui.main.s084"><svg viewBox="0 0 14 14"><path d="M5 2H2v3M9 2h3v3M5 12H2V9M9 12h3V9"/></svg></button>
+      <button id="btn-lyrics" class="md-btn sm" type="button" data-tip="显示歌词" data-i18n-tip="ui.main.s085" aria-label="显示歌词" data-i18n-aria="ui.main.s085"><span class="ch" data-i18n="ui.main.s086">词</span></button>
+      <button id="btn-eq" class="md-btn sm" type="button" data-tip="均衡器" data-i18n-tip="ui.main.s087" aria-label="均衡器" data-i18n-aria="ui.main.s087"><span class="ch">EQ</span></button>
+      <button id="btn-mute" class="md-btn sm volume-mute-btn" type="button" data-tip="静音 / 恢复" data-i18n-tip="ui.main.s088" aria-label="静音 / 恢复" data-i18n-aria="ui.main.s088"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5.5a9 9 0 0 1 0 13"/></svg></button>
+      <input id="volume" type="range" min="0" max="100" value="100" data-tip="音量" data-i18n-tip="ui.main.s089" aria-label="音量" data-i18n-aria="ui.main.s089" />
     </div>
     <audio id="audio"></audio>
     <!-- v0.21.10：顶部进度线悬停浮层（位置时间 / 总时长 + 对应歌词），绝对定位不参与 grid。 -->
@@ -457,30 +468,30 @@
 
   <!-- #29 正在播放 / 全屏歌词：覆盖主内容区（底部播放栏保留，可继续控制）。
        歌词与 #lyrics-body 共用同一份 state.lyrics 与 syncLyrics()，两处高亮/点击跳转同步。 -->
-  <div class="now-view" id="now-view" hidden aria-label="正在播放">
+  <div class="now-view" id="now-view" hidden aria-label="正在播放" data-i18n-aria="ui.main.s090">
     <div class="nv-left">
-      <div class="nv-eyebrow">正在播放</div>
+      <div class="nv-eyebrow" data-i18n="ui.main.s090">正在播放</div>
       <div class="cover nv-cover" id="nv-cover"><span class="nv-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span></div>
-      <h2 class="nv-title" id="nv-title">未在播放</h2>
+      <h2 class="nv-title" id="nv-title" data-i18n="ui.main.s077">未在播放</h2>
       <p class="nv-meta" id="nv-meta"></p>
     </div>
     <div class="nv-right">
       <div class="nv-head">
-        <b>歌词</b>
+        <b data-i18n="ui.main.s092">歌词</b>
         <span class="nv-src" id="nv-src"></span>
       </div>
-      <div class="nv-lyrics" id="nv-lyrics"><div class="placeholder">暂无歌词</div></div>
+      <div class="nv-lyrics" id="nv-lyrics"><div class="placeholder" data-i18n="ui.main.s091">暂无歌词</div></div>
     </div>
   </div>
 
   <!-- 歌词面板：优先同名 .lrc，其次音频内嵌歌词；按播放进度高亮并可点击跳转 -->
   <div class="lyrics-drawer" id="lyrics-drawer" hidden>
     <div class="lyrics-head">
-      <span class="lyrics-title" id="lyrics-title">歌词</span>
+      <span class="lyrics-title" id="lyrics-title" data-i18n="ui.main.s092">歌词</span>
       <span class="lyrics-source" id="lyrics-source"></span>
     </div>
     <div class="lyrics-body" id="lyrics-body">
-      <div class="placeholder">暂无歌词</div>
+      <div class="placeholder" data-i18n="ui.main.s091">暂无歌词</div>
     </div>
   </div>
 
@@ -490,10 +501,10 @@
       <div class="eq-quick-body">
         <div class="eq-switches">
           <div class="eq-quick-left">
-            <button class="filter-chip switch-chip" id="eq-quick-auto" type="button" aria-pressed="false" data-tip="按当前歌曲音频特征智能适配">智能EQ</button>
+            <button class="filter-chip switch-chip" id="eq-quick-auto" type="button" aria-pressed="false" data-tip="按当前歌曲音频特征智能适配" data-i18n="ui.main.s094" data-i18n-tip="ui.main.s093">智能EQ</button>
             <div class="eq-preset-row" id="eq-quick-preset-row">
-              <label for="eq-quick-preset">预设</label>
-              <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设"></select>
+              <label for="eq-quick-preset" data-i18n="ui.main.s095">预设</label>
+              <select id="eq-quick-preset" class="eq-select" aria-label="均衡器预设" data-i18n-aria="ui.main.s096"></select>
             </div>
             <div id="eq-quick-current-genre" class="eq-current" hidden></div>
           </div>
@@ -504,21 +515,21 @@
 
   <div class="modal-mask" id="library-dir-modal" hidden>
     <div class="modal library-dir-modal">
-      <h3>切换曲库目录</h3>
-      <p class="modal-hint">新音乐存入此目录，不存在时自动创建。</p>
-      <label for="library-dir-input">目录路径</label>
+      <h3 data-i18n="ui.modal.s001">切换曲库目录</h3>
+      <p class="modal-hint" data-i18n="ui.modal.s002">新音乐存入此目录，不存在时自动创建。</p>
+      <label for="library-dir-input" data-i18n="ui.modal.s003">目录路径</label>
       <div class="directory-picker">
         <input id="library-dir-input" type="text" autocomplete="off" />
-        <button id="library-dir-browse" class="md-btn" type="button">浏览…</button>
+        <button id="library-dir-browse" class="md-btn" type="button" data-i18n="ui.modal.s004">浏览…</button>
       </div>
       <!-- v0.19.7：最近曲库，点选回填上方路径再确认切换；主界面 ✎ 与设置页更改共用本弹窗 -->
       <div class="library-history" id="library-dir-history" hidden>
-        <div class="library-history-title">最近曲库（点选后确认切换）</div>
+        <div class="library-history-title" data-i18n="ui.modal.s005">最近曲库（点选后确认切换）</div>
         <div class="library-history-list" id="library-dir-history-list"></div>
       </div>
       <div class="modal-actions">
-        <button id="library-dir-cancel" class="md-btn">取消</button>
-        <button id="library-dir-save" class="md-btn primary">切换</button>
+        <button id="library-dir-cancel" class="md-btn" data-i18n="ui.modal.s006">取消</button>
+        <button id="library-dir-save" class="md-btn primary" data-i18n="ui.modal.s007">切换</button>
       </div>
     </div>
   </div>
@@ -528,70 +539,70 @@
        （由 renderWizStep 动态编排步骤，故步骤标题不再写死编号）。 -->
   <div class="modal-mask" id="init-wizard" hidden>
     <div class="modal init-wizard">
-      <h3>欢迎使用 空谷 · Kmusic — 初始化曲库</h3>
-      <p class="modal-hint">指定曲库目录与文件组织方式即可开始；曲源目录可选填。</p>
+      <h3 data-i18n="ui.modal.s008">欢迎使用 空谷 · Kmusic — 初始化曲库</h3>
+      <p class="modal-hint" data-i18n="ui.modal.s009">指定曲库目录与文件组织方式即可开始；曲源目录可选填。</p>
 
       <div class="wizard-body">
       <div class="wizard-step" data-step="1">
-        <h4>指定曲库目录</h4>
-        <p class="modal-hint">曲库文件与数据（.mt）存于此。</p>
+        <h4 data-i18n="ui.modal.s010">指定曲库目录</h4>
+        <p class="modal-hint" data-i18n="ui.modal.s011">曲库文件与数据（.mt）存于此。</p>
         <div class="directory-picker">
-          <input id="wiz-library-input" type="text" autocomplete="off" placeholder="选择或输入曲库根目录" />
-          <button id="wiz-library-browse" class="md-btn" type="button">浏览…</button>
+          <input id="wiz-library-input" type="text" autocomplete="off" placeholder="选择或输入曲库根目录" data-i18n-ph="ui.modal.s012" />
+          <button id="wiz-library-browse" class="md-btn" type="button" data-i18n="ui.modal.s004">浏览…</button>
         </div>
-        <label for="wiz-name-input" class="modal-hint">曲库名称</label>
+        <label for="wiz-name-input" class="modal-hint" data-i18n="ui.modal.s013">曲库名称</label>
         <div class="directory-picker">
-          <input id="wiz-name-input" type="text" autocomplete="off" placeholder="给本曲库起个名字（便于区分多个曲库）" />
+          <input id="wiz-name-input" type="text" autocomplete="off" placeholder="给本曲库起个名字（便于区分多个曲库）" data-i18n-ph="ui.modal.s014" />
         </div>
       </div>
 
       <div class="wizard-step" data-step="2" hidden>
-        <h4>选择曲库文件结构方案</h4>
-        <p class="modal-hint">决定文件组织方式，之后可在设置中改。</p>
+        <h4 data-i18n="ui.modal.s015">选择曲库文件结构方案</h4>
+        <p class="modal-hint" data-i18n="ui.modal.s016">决定文件组织方式，之后可在设置中改。</p>
         <div class="scheme-options">
-          <label><input type="radio" name="wiz-scheme" value="artist_album" checked /> 艺人 / 专辑 / 曲目（推荐）</label>
-          <label><input type="radio" name="wiz-scheme" value="album" /> 专辑 / 曲目</label>
-          <label><input type="radio" name="wiz-scheme" value="artist" /> 艺人 / 曲目</label>
-          <label><input type="radio" name="wiz-scheme" value="flat" /> 平铺（曲名 - 艺人）</label>
+          <label><input type="radio" name="wiz-scheme" value="artist_album" checked /><span data-i18n="ui.modal.s017"> 艺人 / 专辑 / 曲目（推荐）</span></label>
+          <label><input type="radio" name="wiz-scheme" value="album" /><span data-i18n="ui.modal.s018"> 专辑 / 曲目</span></label>
+          <label><input type="radio" name="wiz-scheme" value="artist" /><span data-i18n="ui.modal.s019"> 艺人 / 曲目</span></label>
+          <label><input type="radio" name="wiz-scheme" value="flat" /><span data-i18n="ui.modal.s020"> 平铺（曲名 - 艺人）</span></label>
         </div>
       </div>
 
       <!-- 通用曲源目录（可选）：选完由后端自动检测曲库类型与加密文件 -->
       <div class="wizard-step" data-step="3" hidden>
-        <h4>曲源目录（可选）</h4>
-        <p class="modal-hint">可选填本地歌曲目录作导入源，自动检测类型；留空则只建曲库。</p>
+        <h4 data-i18n="ui.modal.s021">曲源目录（可选）</h4>
+        <p class="modal-hint" data-i18n="ui.modal.s022">可选填本地歌曲目录作导入源，自动检测类型；留空则只建曲库。</p>
         <div class="directory-picker">
-          <input id="wiz-source-input" type="text" autocomplete="off" placeholder="曲源目录（可选）" />
-          <button id="wiz-source-browse" class="md-btn" type="button">浏览…</button>
+          <input id="wiz-source-input" type="text" autocomplete="off" placeholder="曲源目录（可选）" data-i18n-ph="ui.modal.s021" />
+          <button id="wiz-source-browse" class="md-btn" type="button" data-i18n="ui.modal.s004">浏览…</button>
         </div>
         <div id="wiz-source-status" class="conv-status" aria-live="polite"></div>
-        <div class="seg wiz-mode-options" id="wiz-mode-options" role="group" aria-label="导入方式">
+        <div class="seg wiz-mode-options" id="wiz-mode-options" role="group" aria-label="导入方式" data-i18n-aria="ui.modal.s023">
           <span class="seg-indicator" aria-hidden="true"></span>
-          <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
-          <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留源文件，只把副本加入曲库">复制</button>
-          <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="源文件移入曲库，原位置不再保留。">移动</button>
+          <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。" data-i18n="ui.modal.s025" data-i18n-tip="ui.modal.s024">加密曲库</button>
+          <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留源文件，只把副本加入曲库" data-i18n="ui.modal.s027" data-i18n-tip="ui.modal.s026">复制</button>
+          <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="源文件移入曲库，原位置不再保留。" data-i18n="ui.modal.s029" data-i18n-tip="ui.modal.s028">移动</button>
         </div>
       </div>
 
       <!-- 条件步骤：仅当探测命中加密文件时才出现。可直接在本步安装转换工具，无需跳到设置页。 -->
       <div class="wizard-step" data-step="4" hidden id="wiz-converter-step">
-        <h4><span id="wiz-converter-platform">加密曲库</span>转换工具（可选）</h4>
-        <p class="modal-hint" id="wiz-converter-hint">检测到加密文件，可在此安装对应转换工具；未安装时跳过并保留原件。</p>
+        <h4><span id="wiz-converter-platform" data-i18n="ui.modal.s025">加密曲库</span><span data-i18n="ui.modal.s030">转换工具（可选）</span></h4>
+        <p class="modal-hint" id="wiz-converter-hint" data-i18n="ui.modal.s031">检测到加密文件，可在此安装对应转换工具；未安装时跳过并保留原件。</p>
         <div class="wiz-converter-row">
-          <div id="wiz-converter-status" class="conv-status">转换工具：未安装</div>
-          <button id="wiz-converter-install" class="md-btn primary" type="button">安装转换工具</button>
+          <div id="wiz-converter-status" class="conv-status" data-i18n="ui.modal.s032">转换工具：未安装</div>
+          <button id="wiz-converter-install" class="md-btn primary" type="button" data-i18n="ui.modal.s033">安装转换工具</button>
         </div>
         <details class="hint-detail">
-          <summary><svg class="hint-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>版权提示</summary>
-          <p class="modal-hint">处理加密音乐可能涉及版权问题。请仅处理已购买或获授权的音乐，勿用于传播。</p>
+          <summary><svg class="hint-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span data-i18n="ui.modal.s034">版权提示</span></summary>
+          <p class="modal-hint" data-i18n="ui.modal.s035">处理加密音乐可能涉及版权问题。请仅处理已购买或获授权的音乐，勿用于传播。</p>
         </details>
       </div>
       </div><!-- /wizard-body -->
 
       <div class="modal-actions">
-        <button id="wiz-prev" class="md-btn" type="button" hidden>上一步</button>
-        <button id="wiz-next" class="md-btn primary" type="button">下一步</button>
-        <button id="wiz-skip" class="md-btn" type="button" hidden>跳过此步</button>
+        <button id="wiz-prev" class="md-btn" type="button" hidden data-i18n="ui.modal.s036">上一步</button>
+        <button id="wiz-next" class="md-btn primary" type="button" data-i18n="ui.modal.s037">下一步</button>
+        <button id="wiz-skip" class="md-btn" type="button" hidden data-i18n="ui.modal.s038">跳过此步</button>
       </div>
     </div>
   </div>
@@ -601,41 +612,41 @@
     <div class="modal settings-modal">
       <div class="settings-head">
         <div class="settings-head-text">
-          <h3>设置</h3>
+          <h3 data-i18n="ui.modal.s039">设置</h3>
         </div>
-        <button id="settings-close" class="dup-preview-icon" type="button" data-tip="关闭设置（Esc）" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+        <button id="settings-close" class="dup-preview-icon" type="button" data-tip="关闭设置（Esc）" data-i18n-tip="ui.modal.s040" aria-label="关闭设置" data-i18n-aria="ui.modal.s041"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
       </div>
 
       <div class="settings-layout">
-        <nav class="settings-nav" aria-label="设置分类">
-          <button class="settings-tab active" type="button" data-tab="appearance" data-tip="界面">
+        <nav class="settings-nav" aria-label="设置分类" data-i18n-aria="ui.modal.s042">
+          <button class="settings-tab active" type="button" data-tab="appearance" data-tip="界面" data-i18n-tip="ui.modal.s043">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3v18M12 3a9 9 0 0 1 0 18" /></svg>
-            <span><strong>界面</strong></span>
+            <span><strong data-i18n="ui.modal.s043">界面</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="playback" data-tip="播放">
+          <button class="settings-tab" type="button" data-tab="playback" data-tip="播放" data-i18n-tip="ui.modal.s044">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /><path d="m17 16 4 2-4 2v-4z" /></svg>
-            <span><strong>播放</strong></span>
+            <span><strong data-i18n="ui.modal.s044">播放</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="columns" data-tip="列表">
+          <button class="settings-tab" type="button" data-tab="columns" data-tip="列表" data-i18n-tip="ui.modal.s045">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11M15 9v11" /></svg>
-            <span><strong>列表</strong></span>
+            <span><strong data-i18n="ui.modal.s045">列表</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="library" data-tip="曲库">
+          <button class="settings-tab" type="button" data-tab="library" data-tip="曲库" data-i18n-tip="ui.modal.s046">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></svg>
-            <span><strong>曲库</strong></span>
+            <span><strong data-i18n="ui.modal.s046">曲库</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="import" data-tip="曲源">
+          <button class="settings-tab" type="button" data-tab="import" data-tip="曲源" data-i18n-tip="ui.modal.s047">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
             <span><strong data-i18n="sources.title">曲源</strong></span>
           </button>
-          <button class="settings-tab" type="button" data-tab="plugins" data-tip="插件">
+          <button class="settings-tab" type="button" data-tab="plugins" data-tip="插件" data-i18n-tip="ui.modal.s048">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v3m6-3v3M7 6h10a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3H5v-3a3 3 0 0 0 0-6V8a2 2 0 0 1 2-2z" /></svg>
-            <span><strong>插件</strong></span>
+            <span><strong data-i18n="ui.modal.s048">插件</strong></span>
           </button>
           <!-- v0.21.33：独立「更新」页并入关于（唯一开关=关于页「每天检测更新」复选框）；左导航七项。 -->
-          <button class="settings-tab has-dot" type="button" data-tab="about" data-tip="关于">
+          <button class="settings-tab has-dot" type="button" data-tab="about" data-tip="关于" data-i18n-tip="ui.modal.s049">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
-            <span><strong>关于</strong></span>
+            <span><strong data-i18n="ui.modal.s049">关于</strong></span>
             <!-- FR-30：关于红点常驻（有更新且未升级就一直在），点开页面不熄灭。 -->
             <i id="update-dot-about" class="update-dot" hidden></i>
           </button>
@@ -646,49 +657,50 @@
 
             <div class="settings-section">
         <div class="appearance-block">
-          <div class="ap-label">主题模式</div>
+          <div class="ap-label" id="ap-language-label" data-i18n="settings.appearance.language">界面语言</div>
+          <div class="seg" id="ap-language-seg" role="group" aria-labelledby="ap-language-label" data-i18n-aria="settings.appearance.language_aria">
+            <span class="seg-indicator" aria-hidden="true"></span>
+            <button class="seg-btn" type="button" data-language="zh-CN" aria-pressed="false" data-i18n="settings.appearance.language_zh">中文</button>
+            <button class="seg-btn active" type="button" data-language="system" aria-pressed="true" data-tip="随 Windows 显示语言自动切换（zh-* 用简体中文，其余用 English）" data-i18n-tip="settings.appearance.language_system_tip" data-i18n="settings.appearance.language_system">系统</button>
+            <button class="seg-btn" type="button" data-language="en" aria-pressed="false">English</button>
+          </div>
+        </div>
+        <div class="appearance-block">
+          <div class="ap-label" data-i18n="ui.appearance.s001">主题模式</div>
           <div class="seg" id="ap-theme-seg">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-theme="light">浅色</button>
-            <button class="seg-btn" type="button" data-theme="system" data-tip="随 Windows 系统的浅色/深色模式自动切换">跟随系统</button>
-            <button class="seg-btn" type="button" data-theme="dark">深色</button>
+            <button class="seg-btn" type="button" data-theme="light" data-i18n="ui.appearance.s002">浅色</button>
+            <button class="seg-btn" type="button" data-theme="system" data-tip="随 Windows 系统的浅色/深色模式自动切换" data-i18n="ui.appearance.s004" data-i18n-tip="ui.appearance.s003">跟随系统</button>
+            <button class="seg-btn" type="button" data-theme="dark" data-i18n="ui.appearance.s005">深色</button>
           </div>
         </div>
         <!-- v0.20.8：主题风格与明暗正交，切换即时生效无需重启。 -->
         <div class="appearance-block">
-          <div class="ap-label">主题风格</div>
-          <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格">
+          <div class="ap-label" data-i18n="ui.appearance.s006">主题风格</div>
+          <div class="seg" id="ap-visual-theme" role="group" aria-label="主题风格" data-i18n-aria="ui.appearance.s006">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false" data-tip="实底不透明">回声</button>
-            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true" data-tip="渐变铺陈，光线柔和">薄暮</button>
-            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false" data-tip="桌面模糊，玻璃光泽">泛音</button>
+            <button class="seg-btn" type="button" data-visual="solid" aria-pressed="false" data-tip="实底不透明" data-i18n="ui.appearance.s008" data-i18n-tip="ui.appearance.s007">回声</button>
+            <button class="seg-btn active" type="button" data-visual="scifi" aria-pressed="true" data-tip="渐变铺陈，光线柔和" data-i18n="ui.appearance.s010" data-i18n-tip="ui.appearance.s009">薄暮</button>
+            <button class="seg-btn" type="button" data-visual="liquid" aria-pressed="false" data-tip="桌面模糊，玻璃光泽" data-i18n="ui.appearance.s012" data-i18n-tip="ui.appearance.s011">泛音</button>
           </div>
         </div>
         <!-- #37：主题色恢复。色板 + 自定义取色器。 -->
         <div class="appearance-block">
-          <div class="ap-label">配色</div>
+          <div class="ap-label" data-i18n="ui.appearance.s013">配色</div>
           <div class="accent-row">
             <div class="swatches" id="ap-accent-swatches"></div>
-            <label class="custom-color"><input type="color" id="ap-accent-custom" /> 自定义</label>
+            <label class="custom-color"><input type="color" id="ap-accent-custom" /><span data-i18n="ui.appearance.s014"> 自定义</span></label>
           </div>
         </div>
         <!-- v0.20.13：歌词透明度 4 档分段（100/80/60/40），点按一次写入一次。 -->
         <div class="appearance-block">
-          <div class="ap-label">歌词 / 均衡器面板不透明度</div>
-          <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度">
+          <div class="ap-label" data-i18n="ui.appearance.s015">歌词 / 均衡器面板不透明度</div>
+          <div class="seg" id="ap-lyrics-opacity-seg" aria-label="歌词 / 均衡器面板不透明度" data-i18n-aria="ui.appearance.s015">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button type="button" class="seg-btn" data-opacity="100">100%</button>
             <button type="button" class="seg-btn" data-opacity="80">80%</button>
             <button type="button" class="seg-btn" data-opacity="60">60%</button>
             <button type="button" class="seg-btn" data-opacity="40">40%</button>
-          </div>
-        </div>
-        <div class="appearance-block">
-          <div class="ap-label">列表密度</div>
-          <div class="seg" id="ap-list-density" role="group" aria-label="列表密度">
-            <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn active" type="button" data-density="comfortable" aria-pressed="true">舒适</button>
-            <button class="seg-btn" type="button" data-density="compact" aria-pressed="false">紧凑</button>
           </div>
         </div>
       </div>
@@ -721,16 +733,16 @@
       <!-- v0.21.33：块间距统一为 appearance-block 口径（细线 + 12px padding），删外层 section 叠加大间距。 -->
       <div>
         <div class="appearance-block">
-          <div class="ap-label"><span id="set-auto-play-on-start-label">启动后自动播放</span></div>
+          <div class="ap-label"><span id="set-auto-play-on-start-label" data-i18n="ui.playback.s001">启动后自动播放</span></div>
           <div class="seg spin-seg" id="set-auto-play-on-start-seg" role="group" aria-labelledby="set-auto-play-on-start-label">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
-            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false" data-i18n="ui.playback.s002">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false" data-i18n="ui.playback.s003">关</button>
           </div>
         </div>
       </div>
 
-      <!-- v1.6.3：「播放列表曲目限制」（20 / 999 / 无限制）已恢复至设置 → 列表，映射 [ui].auto_playlist_count（0=无限制）。 -->
+      <!-- v1.6.3：「播放列表曲目限制」（v1.7.10 起 20 / 99 / 无限制）已恢复至设置 → 列表，映射 [ui].auto_playlist_count（0=无限制）。 -->
 
       <!-- v0.21.33：EQ 块改界面页同款两列行式（自动套用 / 预设各成行，标签左控件右）；
            十段滑块与前级作为大控件整块横排。删分析开关/状态行/重置/重新分析（v0.21.32），
@@ -739,21 +751,21 @@
       <div class="settings-section" id="eq-section">
         <!-- v0.21.34：EQ 两列行式；自动开启时「预设」行整行灰显（标签+下拉）。 -->
         <div class="appearance-block">
-          <div class="ap-label">智能均衡器</div>
-          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="智能均衡器" data-tip="自动分析歌曲特征并适用">
+          <div class="ap-label" data-i18n="ui.playback.s004">智能均衡器</div>
+          <div class="seg spin-seg" id="eq-auto-seg" role="group" aria-label="智能均衡器" data-i18n-aria="ui.playback.s004" data-tip="自动分析歌曲特征并适用" data-i18n-tip="ui.playback.s005">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
-            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false" data-i18n="ui.playback.s002">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false" data-i18n="ui.playback.s003">关</button>
           </div>
         </div>
         <div class="appearance-block eq-preset-block">
-          <div class="ap-label"><label for="eq-preset">预设</label></div>
+          <div class="ap-label"><label for="eq-preset" data-i18n="ui.playback.s006">预设</label></div>
           <select id="eq-preset" class="eq-select"></select>
         </div>
         <div class="eq-bands" id="eq-bands"></div>
         <div class="eq-preamp-row">
-          <label for="eq-preamp">前级</label>
-          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" data-tip="前级增益" />
+          <label for="eq-preamp" data-i18n="ui.playback.s007">前级</label>
+          <input id="eq-preamp" type="range" min="-6" max="6" step="0.5" value="0" data-tip="前级增益" data-i18n-tip="ui.playback.s008" />
           <span id="eq-preamp-value">0 dB</span>
         </div>
       </div>
@@ -764,20 +776,20 @@
       <!-- v0.21.34：说明文字删除；「恢复默认列宽」进 h4 对应右栏（两列行式）。 -->
       <div class="settings-section" id="set-columns-section">
         <div class="appearance-block">
-          <div class="ap-label">歌曲列表显示项</div>
+          <div class="ap-label" data-i18n="ui.columns.s001">歌曲列表显示项</div>
           <ul id="col-config-list" class="col-config-list"></ul>
         </div>
         <div class="appearance-block">
-          <div class="ap-label">默认列宽</div>
-          <button id="set-reset-widths" class="md-btn" type="button">恢复默认列宽</button>
+          <div class="ap-label" data-i18n="ui.columns.s002">默认列宽</div>
+          <button id="set-reset-widths" class="md-btn" type="button" data-i18n="ui.columns.s003" data-i18n-tip="settings.columns.reset_widths_tip">恢复默认列宽</button>
         </div>
         <div class="appearance-block">
-          <div class="ap-label"><span id="set-playlist-limit-label">播放列表曲目限制</span></div>
-          <div class="seg spin-seg" id="set-playlist-limit-seg" role="group" aria-labelledby="set-playlist-limit-label" data-tip="仅对之后新建的播放队列生效">
+          <div class="ap-label"><span id="set-playlist-limit-label" data-i18n="ui.columns.s004">播放列表曲目限制</span></div>
+          <div class="seg spin-seg" id="set-playlist-limit-seg" role="group" aria-labelledby="set-playlist-limit-label" data-tip="仅对之后新建的播放队列生效" data-i18n-tip="ui.columns.s005">
             <span class="seg-indicator" aria-hidden="true"></span>
             <button class="seg-btn" type="button" data-count="20" aria-pressed="true">20</button>
-            <button class="seg-btn" type="button" data-count="999" aria-pressed="false">999</button>
-            <button class="seg-btn" type="button" data-count="0" aria-pressed="false">无限制</button>
+            <button class="seg-btn" type="button" data-count="99" aria-pressed="false">99</button>
+            <button class="seg-btn" type="button" data-count="0" aria-pressed="false" data-i18n="ui.columns.s006">无限制</button>
           </div>
         </div>
       </div>
@@ -790,20 +802,20 @@
            提示句移入下拉 title；行式 = h4 左 / 下拉右。 -->
       <div class="settings-section lib-block lib-info-block">
         <div class="lib-info-row lib-head-row">
-          <div class="lib-info-main"><h4>曲库信息</h4></div>
+          <div class="lib-info-main"><h4 data-i18n="ui.library.s001">曲库信息</h4></div>
           <div class="lib-info-actions">
             <div class="lib-name-field">
               <div class="directory-picker">
-                <input id="set-name-input" type="text" autocomplete="off" placeholder="曲库名称（失焦保存）" aria-label="曲库名称" />
+                <input id="set-name-input" type="text" autocomplete="off" placeholder="曲库名称（失焦保存）" data-i18n-ph="ui.library.s002" aria-label="曲库名称" data-i18n-aria="ui.library.s003" />
               </div>
-              <span id="set-library-size" class="lib-size-hint" data-tip="已入库歌曲文件总大小（不含曲库文件夹内其他文件与回收站）">—</span>
+              <span id="set-library-size" class="lib-size-hint" data-tip="已入库歌曲文件总大小（不含曲库文件夹内其他文件与回收站）" data-i18n-tip="ui.library.s004">—</span>
             </div>
-            <button id="set-change-library" class="md-btn" type="button">更改曲库</button>
+            <button id="set-change-library" class="md-btn" type="button" data-i18n="ui.library.s005" data-i18n-tip="settings.library.change_tip">更改曲库</button>
           </div>
         </div>
         <!-- v0.19.7：最近曲库（首条为当前库）；移除只删本列表记录，不删除曲库文件夹 -->
         <div class="lib-info-row lib-history-row">
-          <div class="lib-info-main"><span class="lib-info-label">最近曲库</span></div>
+          <div class="lib-info-main"><span class="lib-info-label" data-i18n="ui.library.s006">最近曲库</span></div>
           <div class="lib-info-actions lib-history-actions">
             <div id="set-library-history" class="library-history-list"></div>
           </div>
@@ -812,31 +824,31 @@
 
       <div class="settings-section lib-block">
         <div class="lib-info-row lib-head-row">
-          <div class="lib-info-main"><h4>曲库文件结构</h4></div>
+          <div class="lib-info-main"><h4 data-i18n="ui.library.s007">曲库文件结构</h4></div>
           <div class="lib-info-actions">
-            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案" data-tip="切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚">
-              <option value="artist_album">艺人 / 专辑 / 曲目</option>
-              <option value="album">专辑 / 曲目</option>
-              <option value="artist">艺人 / 曲目</option>
-              <option value="flat">平铺（曲名 - 艺人）</option>
+            <select id="set-scheme-select" class="eq-select" aria-label="曲库文件结构方案" data-i18n-aria="ui.library.s008" data-tip="切换将整体移动 / 重命名曲库文件，重组中可暂停或回滚" data-i18n-tip="ui.library.s009">
+              <option value="artist_album" data-i18n="ui.library.s010">艺人 / 专辑 / 曲目</option>
+              <option value="album" data-i18n="ui.library.s011">专辑 / 曲目</option>
+              <option value="artist" data-i18n="ui.library.s012">艺人 / 曲目</option>
+              <option value="flat" data-i18n="ui.library.s013">平铺（曲名 - 艺人）</option>
             </select>
           </div>
         </div>
         <!-- v0.21.36：「全量扫描」从曲源总览移入曲库页（作用对象是本地曲库文件，语义归属曲库）；行式 = h4 左 / 按钮右。 -->
         <div class="lib-info-row">
-          <div class="lib-info-main"><span class="lib-info-label">同步曲库文件改动</span></div>
+          <div class="lib-info-main"><span class="lib-info-label" data-i18n="ui.library.s014">同步曲库文件改动</span></div>
           <div class="lib-info-actions">
-            <button id="ov-full-scan" class="md-btn" type="button" data-tip="忽略快速扫描缓存，完整检查所有曲库文件">全量扫描</button>
+            <button id="ov-full-scan" class="md-btn" type="button" data-tip="忽略快速扫描缓存，完整检查所有曲库文件" data-i18n="ui.library.s016" data-i18n-tip="ui.library.s015">全量扫描</button>
           </div>
         </div>
       <!-- v0.25.0：回收站 30 天自动清理开关（app 级，与回收站界面胶囊同源） -->
         <div class="lib-info-row">
-          <div class="lib-info-main"><span class="lib-info-label">自动清理已删除歌曲</span></div>
+          <div class="lib-info-main"><span class="lib-info-label" data-i18n="ui.library.s017">自动清理已删除歌曲</span></div>
           <div class="lib-info-actions">
-            <div class="seg spin-seg" id="set-trash-auto-seg" role="group" aria-label="自动清理已删除歌曲">
+            <div class="seg spin-seg" id="set-trash-auto-seg" role="group" aria-label="自动清理已删除歌曲" data-i18n-aria="ui.library.s017">
               <span class="seg-indicator" aria-hidden="true"></span>
-              <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开(30天后)</button>
-              <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+              <button class="seg-btn" type="button" data-spin="on" aria-pressed="false" data-i18n="ui.library.s018">开(30天后)</button>
+              <button class="seg-btn" type="button" data-spin="off" aria-pressed="false" data-i18n="ui.library.s019">关</button>
             </div>
           </div>
         </div>
@@ -846,26 +858,26 @@
            v0.22.4 两档阈值改三态 seg（不限 / 500KB / 1MB、不限 / 30秒 / 1分钟）。 -->
       <div class="settings-section src-pane-block src-block" id="src-filter-block">
         <div class="src-block-main">
-          <h4>歌曲筛选设置</h4>
+          <h4 data-i18n="ui.library.s020">歌曲筛选设置</h4>
           <div class="filter-row">
-            <span class="src-label">歌曲大小下限</span>
+            <span class="src-label" data-i18n="ui.library.s021">歌曲大小下限</span>
             <div class="filter-ctrl">
-              <div class="seg" id="filter-size-seg" role="group" aria-label="歌曲大小下限">
+              <div class="seg" id="filter-size-seg" role="group" aria-label="歌曲大小下限" data-i18n-aria="ui.library.s021">
                 <span class="seg-indicator" aria-hidden="true"></span>
-                <button class="seg-btn" type="button" data-size="0" aria-pressed="false">不限</button>
+                <button class="seg-btn" type="button" data-size="0" aria-pressed="false" data-i18n="ui.library.s022">不限</button>
                 <button class="seg-btn" type="button" data-size="500" aria-pressed="true">500KB</button>
                 <button class="seg-btn" type="button" data-size="1024" aria-pressed="false">1MB</button>
               </div>
             </div>
           </div>
           <div class="filter-row">
-            <span class="src-label">时长下限</span>
+            <span class="src-label" data-i18n="ui.library.s023">时长下限</span>
             <div class="filter-ctrl">
-              <div class="seg" id="filter-duration-seg" role="group" aria-label="时长下限">
+              <div class="seg" id="filter-duration-seg" role="group" aria-label="时长下限" data-i18n-aria="ui.library.s023">
                 <span class="seg-indicator" aria-hidden="true"></span>
-                <button class="seg-btn" type="button" data-duration="0" aria-pressed="false">不限</button>
-                <button class="seg-btn" type="button" data-duration="30" aria-pressed="true">30秒</button>
-                <button class="seg-btn" type="button" data-duration="60" aria-pressed="false">1分钟</button>
+                <button class="seg-btn" type="button" data-duration="0" aria-pressed="false" data-i18n="ui.library.s022">不限</button>
+                <button class="seg-btn" type="button" data-duration="30" aria-pressed="true" data-i18n="ui.library.s024">30秒</button>
+                <button class="seg-btn" type="button" data-duration="60" aria-pressed="false" data-i18n="ui.library.s025">1分钟</button>
               </div>
             </div>
           </div>
@@ -884,14 +896,14 @@
                  曲源列表见下方独立块；src-* / ov-* id 全部保留作断言锚点。 -->
             <div class="settings-section src-pane-block src-block" id="src-overview-block">
               <div class="src-block-main">
-                <h4 id="ov-tip" class="src-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" tabindex="0" aria-describedby="ov-tip-desc">曲源总览</h4>
-                <span class="tip-sr" id="ov-tip-desc" role="tooltip">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span>
+                <h4 id="ov-tip" class="src-tip" data-tip="曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件" data-i18n-tip="ui.import.s001" tabindex="0" aria-describedby="ov-tip-desc" data-i18n="ui.import.s002">曲源总览</h4>
+                <span class="tip-sr" id="ov-tip-desc" role="tooltip" data-i18n="ui.import.s001">曲库=本地曲库文件夹；曲源=外部上游目录，重命名与删除不会改动原始文件</span>
                 <div class="appearance-block">
                   <div class="ap-label" data-i18n="sources.auto_update">自动更新启用的曲源</div>
-                  <div class="seg spin-seg" id="ov-auto-update-seg" role="group" aria-label="自动更新启用的曲源">
+                  <div class="seg spin-seg" id="ov-auto-update-seg" role="group" aria-label="自动更新启用的曲源" data-i18n-aria="ui.import.s003">
                     <span class="seg-indicator" aria-hidden="true"></span>
-                    <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
-                    <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+                    <button class="seg-btn" type="button" data-spin="on" aria-pressed="false" data-i18n="ui.import.s004">开</button>
+                    <button class="seg-btn" type="button" data-spin="off" aria-pressed="false" data-i18n="ui.import.s005">关</button>
                   </div>
                 </div>
               </div>
@@ -899,9 +911,9 @@
                 <!-- v0.22.13：按钮在统计数字前，右栏与列表块同宽 340px 保证按钮左缘对齐。 -->
                 <button id="ov-update-all" class="md-btn primary" type="button" data-i18n="sources.update_all">全部更新</button>
                 <div class="src-overview-stats">
-                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label">曲源</span></span>
-                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label">已启用</span></span>
-                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label">歌曲</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-sources">0</b><span class="src-stat-label" data-i18n="ui.import.s006">曲源</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-enabled">0</b><span class="src-stat-label" data-i18n="ui.import.s007">已启用</span></span>
+                  <span class="src-stat"><b class="src-stat-value" id="ov-stat-tracks">0</b><span class="src-stat-label" data-i18n="ui.import.s008">歌曲</span></span>
                 </div>
               </div>
             </div>
@@ -915,7 +927,7 @@
                   <h4 data-i18n="sources.list_title">曲源列表</h4>
                 </div>
                 <!-- v0.16.2：汇总行仅作操作反馈，空闲态隐藏；由 renderSourceSummary() 控制显隐与 2.5s 自动收起 -->
-                <span id="ov-summary" class="ov-summary" hidden>已完成 0/0，入库 0，跳过 0</span>
+                <span id="ov-summary" class="ov-summary" hidden data-i18n="ui.import.s009">已完成 0/0，入库 0，跳过 0</span>
                 <div id="sources-list" class="sources-list"></div>
               </div>
               <div class="src-block-actions">
@@ -926,40 +938,40 @@
                 </div>
                 <div id="src-form" hidden>
                   <div class="src-title-row">
-                    <h5 id="src-detail-title">曲源详情</h5>
+                    <h5 id="src-detail-title" data-i18n="ui.import.s010">曲源详情</h5>
                     <span id="src-detail-status" class="src-detail-status" hidden></span>
                   </div>
                   <div class="src-field-row">
-                    <label class="src-label src-tip" for="src-name" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" tabindex="0" aria-describedby="src-name-tip-desc">名称</label>
-                    <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" aria-describedby="src-name-tip-desc" /></div>
+                    <label class="src-label src-tip" for="src-name" id="src-name-tip" data-tip="仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属" data-i18n-tip="ui.import.s011" tabindex="0" aria-describedby="src-name-tip-desc" data-i18n="ui.import.s012">名称</label>
+                    <div class="directory-picker"><input id="src-name" type="text" autocomplete="off" placeholder="曲源名称" data-i18n-ph="ui.import.s013" aria-describedby="src-name-tip-desc" /></div>
                   </div>
-                  <span class="tip-sr" id="src-name-tip-desc" role="tooltip">仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属</span>
+                  <span class="tip-sr" id="src-name-tip-desc" role="tooltip" data-i18n="ui.import.s011">仅改显示名称，不影响实际目录，也不改变已导入歌曲的归属</span>
                   <div class="src-field-row" id="src-path-row">
-                    <label class="src-label" for="src-path">曲源目录</label>
+                    <label class="src-label" for="src-path" data-i18n="ui.import.s014">曲源目录</label>
                     <div class="directory-picker">
-                      <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
-                      <button id="src-browse" class="src-pick-btn" type="button" data-tip="选择曲源目录" aria-label="选择曲源目录">…</button>
+                      <input id="src-path" type="text" autocomplete="off" placeholder="选择或输入目录" data-i18n-ph="ui.import.s015" />
+                      <button id="src-browse" class="src-pick-btn" type="button" data-tip="选择曲源目录" data-i18n-tip="ui.import.s016" aria-label="选择曲源目录" data-i18n-aria="ui.import.s016">…</button>
                     </div>
                   </div>
                   <div id="src-probe" class="conv-status"></div>
                   <!-- v0.22.11：启用 / 停用 / 删除三态 seg；删除是动作（二次确认），确认后不留选中态。 -->
                   <div class="src-state-wrap">
-                    <span class="src-label">曲源状态</span>
-                    <div class="seg src-state-seg" id="src-enabled-seg" role="group" aria-label="曲源状态">
+                    <span class="src-label" data-i18n="ui.import.s017">曲源状态</span>
+                    <div class="seg src-state-seg" id="src-enabled-seg" role="group" aria-label="曲源状态" data-i18n-aria="ui.import.s017">
                       <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn active" type="button" data-enabled="on" aria-pressed="true" data-tip="参与曲库同步与更新">启用</button>
-                      <button class="seg-btn" type="button" data-enabled="off" aria-pressed="false" data-tip="保留曲源但不参与更新">停用</button>
-                      <button class="seg-btn" type="button" data-enabled="delete" aria-pressed="false" data-tip="移除曲源记录，不删除文件或歌曲">删除</button>
+                      <button class="seg-btn active" type="button" data-enabled="on" aria-pressed="true" data-tip="参与曲库同步与更新" data-i18n="ui.import.s019" data-i18n-tip="ui.import.s018">启用</button>
+                      <button class="seg-btn" type="button" data-enabled="off" aria-pressed="false" data-tip="保留曲源但不参与更新" data-i18n="ui.import.s021" data-i18n-tip="ui.import.s020">停用</button>
+                      <button class="seg-btn" type="button" data-enabled="delete" aria-pressed="false" data-tip="移除曲源记录，不删除文件或歌曲" data-i18n="ui.import.s023" data-i18n-tip="ui.import.s022">删除</button>
                     </div>
                   </div>
                   <div class="src-mode-wrap">
-                    <span class="src-label">曲源设置</span>
+                    <span class="src-label" data-i18n="ui.import.s024">曲源设置</span>
                     <!-- 加密曲库 / 复制 / 移动三态分段（.seg 自身持状态）；加密曲库档强制复制、只加不删，说明只进 title / aria-label。 -->
-                    <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="曲源设置">
+                    <div class="seg src-mode-seg" id="src-mode-options" role="group" aria-label="曲源设置" data-i18n-aria="ui.import.s024">
                       <span class="seg-indicator" aria-hidden="true"></span>
-                      <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
-                      <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
-                      <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
+                      <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。" data-i18n-tip="ui.import.s025" aria-label="加密曲库：识别加密文件，只加不删，强制复制。" data-i18n="ui.import.s026" data-i18n-aria="ui.import.s025">加密曲库</button>
+                      <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留原文件，曲库另存一份。" data-i18n-tip="ui.import.s027" aria-label="保留原文件，曲库另存一份。" data-i18n="ui.import.s028" data-i18n-aria="ui.import.s027">复制</button>
+                      <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="原文件移入曲库，原位置不再保留。" data-i18n-tip="ui.import.s029" aria-label="原文件移入曲库，原位置不再保留。" data-i18n="ui.import.s030" data-i18n-aria="ui.import.s029">移动</button>
                     </div>
                   </div>
                 </div>
@@ -970,11 +982,11 @@
             <!-- 3. 重复文件处理：设置页常显轻量入口，逐组对比与决策统一走 #duplicates-modal 独立弹窗；角标 0 表示无未决组 -->
             <div class="settings-section src-pane-block src-block" id="src-dup-section">
               <div class="src-block-main">
-                <h4><span>重复文件处理</span>
+                <h4><span data-i18n="ui.import.s031">重复文件处理</span>
                   <i id="sources-nav-badge" class="dup-badge is-zero">0</i></h4>
               </div>
               <div class="src-block-actions">
-                <button id="src-dup-open" class="md-btn" type="button">打开处理窗口</button>
+                <button id="src-dup-open" class="md-btn" type="button" data-i18n="ui.import.s032">打开处理窗口</button>
               </div>
             </div>
 
@@ -984,22 +996,19 @@
           <div class="settings-pane" data-pane="plugins">
             <div class="settings-section plugin-block" id="plugin-block">
               <div class="plugin-block-head">
-                <h4>插件管理</h4>
+                <h4 data-i18n="ui.plugins.s001">插件管理</h4>
                 <div class="plugin-global-actions" id="plugin-global-actions">
-                  <button id="plugin-install" class="md-btn" type="button">安装插件</button>
-                  <button id="plugin-open-dir" class="md-btn" type="button">打开插件目录</button>
-                  <button id="plugin-refresh" class="md-btn" type="button">重新检测</button>
+                  <button id="plugin-open-dir" class="md-btn" type="button" data-i18n="ui.plugins.s003" data-i18n-tip="settings.plugins.open_dir_tip">打开插件目录</button>
+                  <button id="plugin-refresh" class="md-btn" type="button" data-i18n="ui.plugins.s004" data-i18n-tip="ui.plugins.s023">重新检测</button>
                 </div>
               </div>
               <div class="plugin-block-main">
                 <div id="plugin-list" class="plugin-list">
-                  <!-- v0.22.3：ncm 单项三态分段（启用/停用持久态，删除为动作段）。
-                       渲染时由 core.js 移入 ncm 行右栏；其余插件行右栏为开发中禁用段。 -->
-                  <div class="seg" id="plugin-state-seg" role="group" aria-label="插件状态与操作" hidden>
+                  <!-- v1.8.5：插件状态分段两态（启用 / 停用）；无插件时整体置灰不可选；不再提供删除档。 -->
+                  <div class="seg" id="plugin-state-seg" role="group" data-plugin-id="ncm" aria-label="插件状态" data-i18n-aria="ui.plugins.s005" hidden>
                     <span class="seg-indicator" aria-hidden="true"></span>
-                    <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false">启用</button>
-                    <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false">停用</button>
-                    <button class="seg-btn" type="button" data-plugin-act="remove" aria-pressed="false">删除</button>
+                    <button class="seg-btn" type="button" data-plugin-act="enable" aria-pressed="false" data-i18n="ui.plugins.s006">启用</button>
+                    <button class="seg-btn" type="button" data-plugin-act="disable" aria-pressed="false" data-i18n="ui.plugins.s007">停用</button>
                   </div>
                 </div>
               </div>
@@ -1015,47 +1024,47 @@
       <!-- v0.21.34：应用名称括描述（about-desc 独立行删除）；版本号常态显性主色（可点暗示）；
            配置摘要行删除，状态文案并入「配置文件详情」折叠内。 -->
       <div class="settings-section" id="about-section">
-        <h4>关于</h4>
+        <h4 data-i18n="ui.about.s001">关于</h4>
         <dl class="about-list">
-          <div class="about-row"><dt>应用名称</dt><dd id="about-name">—</dd></div>
-          <div class="about-row"><dt>版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" data-tip="点击检查更新（后台每天自动检测一次）">—</button><span id="net-check-hint" class="net-check-hint" aria-live="polite" hidden></span></dd></div>
-          <div class="about-row"><dt>作者</dt><dd id="about-author">—</dd></div>
-          <div class="about-row"><dt>项目主页</dt><dd><a id="about-homepage" href="https://github.com/KKitStudio/k-music" target="_blank" rel="noopener">—</a></dd></div>
-          <div class="about-row"><dt>开源许可证</dt><dd id="about-license">—</dd></div>
-          <div class="about-row"><dt>技术栈</dt><dd id="about-tech">—</dd></div>
-          <div class="about-row"><dt>检测到的最新版本</dt><dd id="about-update-latest">—</dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s002">应用名称</dt><dd id="about-name">—</dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s004">版本号</dt><dd><button type="button" id="about-version" class="about-version-btn" data-tip="点击检查更新（后台每天自动检测一次）" data-i18n-tip="ui.about.s003">—</button><span id="update-check-hint" class="update-check-hint" aria-live="polite" hidden></span></dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s005">作者</dt><dd id="about-author">—</dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s006">项目主页</dt><dd><a id="about-homepage" href="https://github.com/KKitStudio/k-music" target="_blank" rel="noopener">—</a></dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s007">开源许可证</dt><dd id="about-license">—</dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s008">技术栈</dt><dd id="about-tech">—</dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s009">检测到的最新版本</dt><dd id="about-update-latest">—</dd></div>
           <!-- v1.2.14：更新提示与下载入口并入键值行两列模型；放在末行之前，保住 :last-child 去边框规则。 -->
-          <div class="about-row" id="about-update-note-row" hidden><dt>更新提示</dt><dd><p class="update-note" id="about-update-note" hidden></p></dd></div>
-          <div class="about-row" id="about-update-download-row" hidden><dt>下载</dt><dd><a class="md-btn about-update-download" id="about-update-download" href="#" target="_blank" rel="noopener" hidden>前往下载</a></dd></div>
-          <div class="about-row"><dt>上次检查时间</dt><dd id="about-update-checked-at">—</dd></div>
+          <div class="about-row" id="about-update-note-row" hidden><dt data-i18n="ui.about.s010">更新提示</dt><dd><p class="update-note" id="about-update-note" hidden></p></dd></div>
+          <div class="about-row" id="about-update-download-row" hidden><dt data-i18n="ui.about.s011">下载</dt><dd><a class="md-btn about-update-download" id="about-update-download" href="#" target="_blank" rel="noopener" hidden data-i18n="ui.about.s012">前往下载</a></dd></div>
+          <div class="about-row"><dt data-i18n="ui.about.s013">上次检查时间</dt><dd id="about-update-checked-at">—</dd></div>
         </dl>
       </div>
 
       <div class="settings-section" id="about-update-section">
         <div class="appearance-block">
-          <div class="ap-label"><span id="set-update-check-label">每天检测更新</span></div>
+          <div class="ap-label"><span id="set-update-check-label" data-i18n="ui.about.s014">每天检测更新</span></div>
           <div class="seg spin-seg" id="set-update-check-seg" role="group" aria-labelledby="set-update-check-label">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false">开</button>
-            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false">关</button>
+            <button class="seg-btn" type="button" data-spin="on" aria-pressed="false" data-i18n="ui.about.s015">开</button>
+            <button class="seg-btn" type="button" data-spin="off" aria-pressed="false" data-i18n="ui.about.s016">关</button>
           </div>
         </div>
       </div>
 
       <div class="settings-section">
         <div class="appearance-block cfg-detail-block">
-          <div class="ap-label"><label for="cfg-detail-toggle">配置文件</label></div>
-          <details class="hint-detail" id="cfg-detail-toggle"><summary>配置文件详情</summary>
+          <div class="ap-label"><label for="cfg-detail-toggle" data-i18n="ui.about.s017">配置文件</label></div>
+          <details class="hint-detail" id="cfg-detail-toggle"><summary data-i18n="ui.about.s018">配置文件详情</summary>
         <div id="cfg-detail" hidden>
-          <p class="modal-hint" id="cfg-summary">配置文件状态：正常（app 与曲库配置均兼容）</p>
-          <p class="modal-hint">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
+          <p class="modal-hint" id="cfg-summary" data-i18n="ui.about.s019">配置文件状态：正常（app 与曲库配置均兼容）</p>
+          <p class="modal-hint" data-i18n-en="ui.about.s060">配置记录了生成版本与最低兼容版本。版本兼容时既有配置会被完整保留，
             仅按需更新版本信息；只有出现结构或字段不兼容时才会重建（原文件备份为 <code>*.conflict-<版本>.bak</code>）。</p>
           <dl class="about-list">
-            <div class="about-row"><dt>配置文件生成版本</dt><dd id="cfg-version">—</dd></div>
-            <div class="about-row"><dt>最低兼容版本</dt><dd id="cfg-min-version">—</dd></div>
-            <div class="about-row"><dt>当前程序版本</dt><dd id="cfg-app-version">—</dd></div>
-            <div class="about-row"><dt>兼容状态</dt><dd id="cfg-compat">—</dd></div>
-            <div class="about-row"><dt>曲库配置版本</dt><dd id="cfg-library-version">—</dd></div>
+            <div class="about-row"><dt data-i18n="ui.about.s020">配置文件生成版本</dt><dd id="cfg-version">—</dd></div>
+            <div class="about-row"><dt data-i18n="ui.about.s021">最低兼容版本</dt><dd id="cfg-min-version">—</dd></div>
+            <div class="about-row"><dt data-i18n="ui.about.s022">当前程序版本</dt><dd id="cfg-app-version">—</dd></div>
+            <div class="about-row"><dt data-i18n="ui.about.s023">兼容状态</dt><dd id="cfg-compat">—</dd></div>
+            <div class="about-row"><dt data-i18n="ui.about.s024">曲库配置版本</dt><dd id="cfg-library-version">—</dd></div>
           </dl>
         </div>
         </details>
@@ -1074,28 +1083,28 @@
   <div class="modal-mask" id="sources-modal" hidden>
     <div class="modal source-add-modal">
       <h3 data-i18n="sources.add_title">添加曲源</h3>
-      <p class="modal-hint">选择本地歌曲目录，自动识别曲库类型与加密文件。</p>
+      <p class="modal-hint" data-i18n="ui.modal.s050">选择本地歌曲目录，自动识别曲库类型与加密文件。</p>
       <div class="src-field-row">
-        <label class="src-label" for="add-src-name">名称</label>
-        <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" /></div>
+        <label class="src-label" for="add-src-name" data-i18n="ui.modal.s051">名称</label>
+        <div class="directory-picker"><input id="add-src-name" type="text" autocomplete="off" placeholder="曲源名称" data-i18n-ph="ui.modal.s052" /></div>
       </div>
       <div class="src-field-row">
-        <label class="src-label" for="add-src-path">曲源目录</label>
+        <label class="src-label" for="add-src-path" data-i18n="ui.modal.s053">曲源目录</label>
         <div class="directory-picker">
-          <input id="add-src-path" type="text" autocomplete="off" placeholder="选择或输入目录" />
-          <button id="add-src-browse" class="md-btn" type="button">浏览…</button>
+          <input id="add-src-path" type="text" autocomplete="off" placeholder="选择或输入目录" data-i18n-ph="ui.modal.s054" />
+          <button id="add-src-browse" class="md-btn" type="button" data-i18n="ui.modal.s004">浏览…</button>
         </div>
       </div>
       <div id="add-src-probe" class="conv-status"></div>
       <!-- 与详情表单同款三态分段（加密曲库 / 复制 / 移动）；说明只作悬浮提示。 -->
-      <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="曲源设置">
+      <div class="seg src-mode-seg" id="add-src-mode-options" role="group" aria-label="曲源设置" data-i18n-aria="ui.modal.s055">
         <span class="seg-indicator" aria-hidden="true"></span>
-        <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。" aria-label="加密曲库：识别加密文件，只加不删，强制复制。">加密曲库</button>
-        <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留原文件，曲库另存一份。" aria-label="保留原文件，曲库另存一份。">复制</button>
-        <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="原文件移入曲库，原位置不再保留。" aria-label="原文件移入曲库，原位置不再保留。">移动</button>
+        <button class="seg-btn" type="button" data-mode="protected" aria-pressed="false" data-tip="加密曲库：识别加密文件，只加不删，强制复制。" data-i18n-tip="ui.modal.s024" aria-label="加密曲库：识别加密文件，只加不删，强制复制。" data-i18n="ui.modal.s025" data-i18n-aria="ui.modal.s024">加密曲库</button>
+        <button class="seg-btn active" type="button" data-mode="copy" aria-pressed="true" data-tip="保留原文件，曲库另存一份。" data-i18n-tip="ui.modal.s056" aria-label="保留原文件，曲库另存一份。" data-i18n="ui.modal.s027" data-i18n-aria="ui.modal.s056">复制</button>
+        <button class="seg-btn" type="button" data-mode="move" aria-pressed="false" data-tip="原文件移入曲库，原位置不再保留。" data-i18n-tip="ui.modal.s057" aria-label="原文件移入曲库，原位置不再保留。" data-i18n="ui.modal.s029" data-i18n-aria="ui.modal.s057">移动</button>
       </div>
       <div class="modal-actions">
-        <button id="add-src-cancel" class="md-btn" type="button">取消</button>
+        <button id="add-src-cancel" class="md-btn" type="button" data-i18n="ui.modal.s006">取消</button>
         <button id="add-src-save" class="md-btn primary" type="button" data-i18n="sources.add">添加曲源</button>
       </div>
     </div>
@@ -1104,11 +1113,18 @@
   <!-- 播放列表面板：统一播放上下文的可视化（有名 / 无名列表共用） -->
   <div class="queue-drawer" id="queue-drawer" hidden>
     <div class="queue-drawer-head">
-      <span class="queue-drawer-title" id="queue-drawer-title">播放列表</span>
+      <span class="queue-drawer-title" id="queue-drawer-title" data-i18n="ui.modal.s058">播放列表</span>
       <span id="queue-count" class="queue-count"></span>
-      <button id="queue-shuffle-batch" class="md-btn sm" type="button" hidden data-tip="保持当前歌曲继续播放，重新抽取其余歌曲">换一批</button>
-      <button id="queue-clear" class="md-btn sm" type="button">清空</button>
-      <span class="multi-capsule"><button id="queue-save" class="multi-cap-btn" type="button" disabled data-tip="保存当前播放列表">保存</button></span>
+      <div class="queue-pager" id="queue-pager" hidden>
+        <button id="queue-page-prev" class="md-btn xs queue-icon-btn" type="button" data-tip="上一页" data-i18n-tip="ui.modal.s157" aria-label="上一页" data-i18n-aria="ui.modal.s157"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+        <button id="queue-page-next" class="md-btn xs queue-icon-btn" type="button" data-tip="下一页" data-i18n-tip="ui.modal.s158" aria-label="下一页" data-i18n-aria="ui.modal.s158"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+        <button id="queue-locate" class="md-btn xs queue-icon-btn" type="button" data-tip="定位当前" data-i18n-tip="ui.modal.s159" aria-label="定位当前" data-i18n-aria="ui.modal.s159"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+      </div>
+      <div class="capsule-group queue-actions-capsule">
+        <button id="queue-shuffle-batch" class="cap-item queue-icon-btn" type="button" hidden data-tip="换一批：保持当前歌曲继续播放，重新抽取其余歌曲" data-i18n-aria="ui.modal.s060" data-i18n-tip="ui.modal.s059" aria-label="换一批"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+        <button id="queue-clear" class="cap-item" type="button" data-i18n="ui.modal.s061">清空</button>
+        <button id="queue-save" class="cap-item" type="button" disabled data-tip="保存当前播放列表或覆盖已有歌单" data-i18n="ui.modal.s063" data-i18n-tip="ui.modal.s062">保存</button>
+      </div>
     </div>
     <ul class="queue-list" id="queue-list"></ul>
   </div>
@@ -1116,20 +1132,20 @@
   <!-- v1.5.0：编辑歌曲信息弹窗（右键菜单入口，点保存才写回音频文件标签） -->
   <div class="modal-mask" id="tag-editor-modal" hidden>
     <div class="modal tag-editor-modal" role="dialog" aria-modal="true" aria-labelledby="tag-editor-title">
-      <div class="pl-dialog-head"><h3 id="tag-editor-title">编辑歌曲信息</h3></div>
+      <div class="pl-dialog-head"><h3 id="tag-editor-title" data-i18n="ui.modal.s064">编辑歌曲信息</h3></div>
       <div class="tag-editor-body">
-        <div class="tag-field"><label for="tag-title">歌名</label><input id="tag-title" type="text" maxlength="200" autocomplete="off" /></div>
-        <div class="tag-field"><label for="tag-artist">歌手</label><input id="tag-artist" type="text" maxlength="200" autocomplete="off" /></div>
-        <div class="tag-field"><label for="tag-album">专辑</label><input id="tag-album" type="text" maxlength="200" autocomplete="off" /></div>
-        <div class="tag-field"><label for="tag-genre">流派</label><input id="tag-genre" type="text" maxlength="200" autocomplete="off" /></div>
-        <div class="tag-field"><label for="tag-year">年份</label><input id="tag-year" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="如 2024" /></div>
-        <div class="tag-field"><label for="tag-track">曲目号</label><input id="tag-track" type="text" inputmode="numeric" maxlength="3" autocomplete="off" /></div>
-        <div class="tag-field"><label for="tag-disc">碟号</label><input id="tag-disc" type="text" inputmode="numeric" maxlength="3" autocomplete="off" /></div>
-        <p id="tag-editor-hint" class="tag-editor-hint" aria-live="polite">保存后将直接写回音频文件标签，取消不改动文件。</p>
+        <div class="tag-field"><label for="tag-title" data-i18n="ui.modal.s065">歌名</label><input id="tag-title" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-artist" data-i18n="ui.modal.s066">歌手</label><input id="tag-artist" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-album" data-i18n="ui.modal.s067">专辑</label><input id="tag-album" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-genre" data-i18n="ui.modal.s068">流派</label><input id="tag-genre" type="text" maxlength="200" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-year" data-i18n="ui.modal.s070">年份</label><input id="tag-year" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="如 2024" data-i18n-ph="ui.modal.s069" /></div>
+        <div class="tag-field"><label for="tag-track" data-i18n="ui.modal.s071">曲目号</label><input id="tag-track" type="text" inputmode="numeric" maxlength="3" autocomplete="off" /></div>
+        <div class="tag-field"><label for="tag-disc" data-i18n="ui.modal.s072">碟号</label><input id="tag-disc" type="text" inputmode="numeric" maxlength="3" autocomplete="off" /></div>
+        <p id="tag-editor-hint" class="tag-editor-hint" aria-live="polite" data-i18n="ui.modal.s073">保存后将直接写回音频文件标签，取消不改动文件。</p>
       </div>
       <div class="modal-actions">
-        <button id="tag-editor-cancel" class="md-btn" type="button">取消</button>
-        <button id="tag-editor-save" class="md-btn primary" type="button">保存</button>
+        <button id="tag-editor-cancel" class="md-btn" type="button" data-i18n="ui.modal.s006">取消</button>
+        <button id="tag-editor-save" class="md-btn primary" type="button" data-i18n="ui.modal.s063">保存</button>
       </div>
     </div>
   </div>
@@ -1140,12 +1156,13 @@
       <div class="pl-dialog-head"><h3 id="pl-dialog-title"></h3></div>
       <div class="pl-dialog-body">
         <p id="pl-dialog-text" class="modal-hint"></p>
+        <div id="pl-dialog-extra" hidden></div>
         <input id="pl-dialog-input" class="pl-dialog-input" type="text" hidden />
         <ul id="pl-dialog-report" class="pl-dialog-report" hidden></ul>
       </div>
       <div class="modal-actions">
-        <button id="pl-dialog-cancel" class="md-btn" type="button">取消</button>
-        <button id="pl-dialog-ok" class="md-btn primary" type="button">确定</button>
+        <button id="pl-dialog-cancel" class="md-btn" type="button" data-i18n="ui.modal.s006">取消</button>
+        <button id="pl-dialog-ok" class="md-btn primary" type="button" data-i18n="ui.modal.s074">确定</button>
       </div>
     </div>
   </div>
@@ -1161,12 +1178,12 @@
           </svg>
         </div>
         <div class="enc-head-text">
-          <h3>发现散落的加密文件</h3>
+          <h3 data-i18n="ui.modal.s075">发现散落的加密文件</h3>
         </div>
       </div>
 
       <div class="enc-body">
-        <p class="modal-hint enc-hint">发现以下加密文件，原件保留在源目录：有对应转换工具时入库，无工具时跳过。</p>
+        <p class="modal-hint enc-hint" data-i18n="ui.modal.s076">发现以下加密文件，原件保留在源目录：有对应转换工具时入库，无工具时跳过。</p>
         <div class="enc-list-wrap">
           <div class="enc-list-count" id="enc-organize-count"></div>
           <ul id="enc-organize-list" class="enc-list"></ul>
@@ -1174,8 +1191,8 @@
       </div>
 
       <div class="modal-actions enc-actions">
-        <button id="enc-organize-cancel" class="md-btn" type="button">暂不处理</button>
-        <button id="enc-organize-go" class="md-btn primary" type="button">整理并入库（推荐）</button>
+        <button id="enc-organize-cancel" class="md-btn" type="button" data-i18n="ui.modal.s077">暂不处理</button>
+        <button id="enc-organize-go" class="md-btn primary" type="button" data-i18n="ui.modal.s078">整理并入库（推荐）</button>
       </div>
     </div>
   </div>
@@ -1185,57 +1202,57 @@
     <div class="modal trash-modal" id="trash-pane">
       <div class="trash-toolbar">
         <div class="trash-toolbar-head">
-          <div class="trash-mode-switch" role="tablist" aria-label="回收站与黑名单切换">
-            <button class="filter-chip switch-chip is-active" id="trash-mode-btn" type="button" role="tab" aria-selected="true" data-trash-mode="trash" data-tip="查看歌曲回收站">回收站</button>
-            <button class="filter-chip switch-chip" id="blacklist-mode-btn" type="button" role="tab" aria-selected="false" data-trash-mode="blacklist" data-tip="查看曲库级黑名单规则">黑名单</button>
+          <div class="trash-mode-switch" role="tablist" aria-label="回收站与黑名单切换" data-i18n-aria="ui.modal.s079">
+            <button class="filter-chip switch-chip is-active" id="trash-mode-btn" type="button" role="tab" aria-selected="true" data-trash-mode="trash" data-tip="查看歌曲回收站" data-i18n="ui.modal.s081" data-i18n-tip="ui.modal.s080">回收站</button>
+            <button class="filter-chip switch-chip" id="blacklist-mode-btn" type="button" role="tab" aria-selected="false" data-trash-mode="blacklist" data-tip="查看曲库级黑名单规则" data-i18n="ui.modal.s083" data-i18n-tip="ui.modal.s082">黑名单</button>
           </div>
           <span class="trash-drag-handle" aria-hidden="true"></span>
-          <span class="trash-count" id="trash-count">共 0 首</span>
-          <button class="filter-chip switch-chip" id="trash-restore-selected" type="button" data-trash-only disabled data-tip="恢复已选定的歌曲（自动替换的旧版本不支持恢复）">恢复选定</button>
-          <button class="filter-chip switch-chip trash-del-chip" id="trash-delete-selected" type="button" data-trash-only disabled data-tip="彻底删除已选定的歌曲（不可恢复）">删除选定</button>
-          <button class="md-btn icon-btn" id="trash-restore-all" type="button" data-trash-only data-tip="全部恢复" aria-label="全部恢复"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
-          <button class="md-btn icon-btn danger" id="trash-empty" type="button" data-trash-only data-tip="清空回收站（不可恢复）" aria-label="清空回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
-          <button class="filter-chip switch-chip" id="blacklist-remove-selected" type="button" data-blacklist-only hidden disabled data-tip="解除已选定的黑名单规则">解除选定</button>
-          <button class="md-btn icon-btn danger" id="blacklist-clear" type="button" data-blacklist-only hidden data-tip="清空黑名单规则（不删除回收站文件）" aria-label="清空黑名单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
+          <span class="trash-count" id="trash-count" data-i18n="ui.modal.s084">共 0 首</span>
+          <button class="filter-chip switch-chip" id="trash-restore-selected" type="button" data-trash-only disabled data-tip="恢复已选定的歌曲（自动替换的旧版本不支持恢复）" data-i18n="ui.modal.s086" data-i18n-tip="ui.modal.s085">恢复选定</button>
+          <button class="filter-chip switch-chip trash-del-chip" id="trash-delete-selected" type="button" data-trash-only disabled data-tip="彻底删除已选定的歌曲（不可恢复）" data-i18n="ui.modal.s088" data-i18n-tip="ui.modal.s087">删除选定</button>
+          <button class="md-btn icon-btn" id="trash-restore-all" type="button" data-trash-only data-tip="全部恢复" data-i18n-tip="ui.modal.s089" aria-label="全部恢复" data-i18n-aria="ui.modal.s089"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+          <button class="md-btn icon-btn danger" id="trash-empty" type="button" data-trash-only data-tip="清空回收站（不可恢复）" data-i18n-tip="ui.modal.s090" aria-label="清空回收站" data-i18n-aria="ui.modal.s091"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
+          <button class="filter-chip switch-chip" id="blacklist-remove-selected" type="button" data-blacklist-only hidden disabled data-tip="解除已选定的黑名单规则" data-i18n="ui.modal.s093" data-i18n-tip="ui.modal.s092">解除选定</button>
+          <button class="md-btn icon-btn danger" id="blacklist-clear" type="button" data-blacklist-only hidden data-tip="清空黑名单规则（不删除回收站文件）" data-i18n-tip="ui.modal.s094" aria-label="清空黑名单" data-i18n-aria="ui.modal.s095"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
         </div>
         <div class="trash-toolbar-actions">
           <span class="trash-tip" id="trash-tip"></span>
-          <button class="filter-chip switch-chip" id="trash-auto-chip" type="button" data-trash-only aria-pressed="true" data-tip="回收站内的歌曲超过 30 天将自动彻底删除（不可恢复）；关闭则一直保留">30天自动清理</button>
-          <button class="dup-preview-icon" id="trash-close" type="button" data-tip="关闭回收站（Esc）" aria-label="关闭回收站"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+          <button class="filter-chip switch-chip" id="trash-auto-chip" type="button" data-trash-only aria-pressed="true" data-tip="回收站内的歌曲超过 30 天将自动彻底删除（不可恢复）；关闭则一直保留" data-i18n="ui.modal.s097" data-i18n-tip="ui.modal.s096">30天自动清理</button>
+          <button class="dup-preview-icon" id="trash-close" type="button" data-tip="关闭回收站（Esc）" data-i18n-tip="ui.modal.s098" aria-label="关闭回收站" data-i18n-aria="ui.modal.s099"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
         </div>
       </div>
       <div class="trash-scroll" id="trash-scroll">
         <table class="track-table trash-table" id="trash-table">
           <thead><tr id="trash-head">
-            <th class="trash-check-col" scope="col" aria-label="选择"><input type="checkbox" id="trash-check-all" class="trash-check-all" aria-label="全选或取消全选回收站内的歌曲" data-tip="全选 / 取消全选" /></th>
-            <th class="trash-name" scope="col" data-trash-col="name" data-sort-scope="trash" data-sort-key="name" tabindex="0" data-tip="点击按歌曲排序">歌曲</th>
-            <th class="trash-artist-col" scope="col" data-trash-col="artist" data-sort-scope="trash" data-sort-key="artist" tabindex="0" data-tip="点击按歌手排序">歌手</th>
-            <th class="trash-source-col" scope="col" data-trash-col="source" data-sort-scope="trash" data-sort-key="source" tabindex="0" data-tip="点击按来源排序">来源</th>
-            <th class="trash-reason-col" scope="col" data-trash-col="reason">删除原因</th>
-            <th class="trash-time-col" scope="col" data-trash-col="time" data-sort-scope="trash" data-sort-key="time" tabindex="0" data-tip="点击按删除时间排序">删除时间</th>
-            <th class="trash-op-col" scope="col" data-trash-col="op">操作</th>
+            <th class="trash-check-col" scope="col" aria-label="选择" data-i18n-aria="ui.modal.s100"><input type="checkbox" id="trash-check-all" class="trash-check-all" aria-label="全选或取消全选回收站内的歌曲" data-i18n-aria="ui.modal.s101" data-tip="全选 / 取消全选" data-i18n-tip="ui.modal.s102" /></th>
+            <th class="trash-name" scope="col" data-trash-col="name" data-sort-scope="trash" data-sort-key="name" tabindex="0" data-tip="点击按歌曲排序" data-i18n-tip="ui.modal.s103"><span data-i18n="ui.modal.s104">歌曲</span></th>
+            <th class="trash-artist-col" scope="col" data-trash-col="artist" data-sort-scope="trash" data-sort-key="artist" tabindex="0" data-tip="点击按歌手排序" data-i18n-tip="ui.modal.s105"><span data-i18n="ui.modal.s066">歌手</span></th>
+            <th class="trash-source-col" scope="col" data-trash-col="source" data-sort-scope="trash" data-sort-key="source" tabindex="0" data-tip="点击按来源排序" data-i18n-tip="ui.modal.s106"><span data-i18n="ui.modal.s107">来源</span></th>
+            <th class="trash-reason-col" scope="col" data-trash-col="reason"><span data-i18n="ui.modal.s108">删除原因</span></th>
+            <th class="trash-time-col" scope="col" data-trash-col="time" data-sort-scope="trash" data-sort-key="time" tabindex="0" data-tip="点击按删除时间排序" data-i18n-tip="ui.modal.s109"><span data-i18n="ui.modal.s110">删除时间</span></th>
+            <th class="trash-op-col" scope="col" data-trash-col="op"><span data-i18n="ui.modal.s111">操作</span></th>
           </tr>
           <tr id="blacklist-head" hidden>
-            <th class="trash-check-col" scope="col" aria-label="选择"><input type="checkbox" id="blacklist-check-all" class="trash-check-all" aria-label="全选或取消全选黑名单规则" data-tip="全选 / 取消全选" /></th>
-            <th class="bl-name" scope="col" data-sort-scope="blacklist" data-sort-key="name" tabindex="0" data-tip="点击按歌曲排序">歌曲</th>
-            <th class="bl-artist-col" scope="col" data-sort-scope="blacklist" data-sort-key="artist" tabindex="0" data-tip="点击按歌手排序">歌手</th>
-            <th class="bl-album-col" scope="col" data-sort-scope="blacklist" data-sort-key="album" tabindex="0" data-tip="点击按专辑排序">专辑</th>
-            <th class="bl-time-col" scope="col" data-sort-scope="blacklist" data-sort-key="time" tabindex="0" data-tip="点击按加入时间排序">加入时间</th>
-            <th class="bl-status-col" scope="col">回收站状态</th>
-            <th class="bl-op-col" scope="col">操作</th>
+            <th class="trash-check-col" scope="col" aria-label="选择" data-i18n-aria="ui.modal.s100"><input type="checkbox" id="blacklist-check-all" class="trash-check-all" aria-label="全选或取消全选黑名单规则" data-i18n-aria="ui.modal.s112" data-tip="全选 / 取消全选" data-i18n-tip="ui.modal.s102" /></th>
+            <th class="bl-name" scope="col" data-sort-scope="blacklist" data-sort-key="name" tabindex="0" data-tip="点击按歌曲排序" data-i18n="ui.modal.s104" data-i18n-tip="ui.modal.s103">歌曲</th>
+            <th class="bl-artist-col" scope="col" data-sort-scope="blacklist" data-sort-key="artist" tabindex="0" data-tip="点击按歌手排序" data-i18n="ui.modal.s066" data-i18n-tip="ui.modal.s105">歌手</th>
+            <th class="bl-album-col" scope="col" data-sort-scope="blacklist" data-sort-key="album" tabindex="0" data-tip="点击按专辑排序" data-i18n="ui.modal.s067" data-i18n-tip="ui.modal.s113">专辑</th>
+            <th class="bl-time-col" scope="col" data-sort-scope="blacklist" data-sort-key="time" tabindex="0" data-tip="点击按加入时间排序" data-i18n="ui.modal.s115" data-i18n-tip="ui.modal.s114">加入时间</th>
+            <th class="bl-status-col" scope="col" data-i18n="ui.modal.s116">回收站状态</th>
+            <th class="bl-op-col" scope="col" data-i18n="ui.modal.s111">操作</th>
           </tr></thead>
           <tbody id="trash-body"></tbody>
         </table>
-        <div class="trash-empty" id="trash-empty-state" hidden>回收站是空的</div>
+        <div class="trash-empty" id="trash-empty-state" hidden data-i18n="ui.modal.s117">回收站是空的</div>
       </div>
       <!-- 回收站私有试听：独立 <audio> + 弹窗底部试听条，主播放器队列 / 自动EQ / 歌词 / 封面全不介入 -->
       <div class="modal-actions trash-modal-actions" id="trash-preview-bar-wrap">
         <div class="trash-preview-bar dup-preview-bar" id="trash-preview-bar">
-          <button id="trash-preview-toggle" class="dup-preview-icon" type="button" aria-label="暂停试听" data-tip="暂停试听"></button>
-          <input id="trash-preview-seek" class="dup-preview-seek trash-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" disabled />
+          <button id="trash-preview-toggle" class="dup-preview-icon" type="button" aria-label="暂停试听" data-i18n-aria="ui.modal.s118" data-tip="暂停试听" data-i18n-tip="ui.modal.s118"></button>
+          <input id="trash-preview-seek" class="dup-preview-seek trash-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" data-i18n-aria="ui.modal.s119" disabled />
           <span id="trash-preview-time" class="dup-preview-time">0:00 / 0:00</span>
           <span class="trash-preview-name" id="trash-preview-name"></span>
-          <button id="trash-preview-stop" class="dup-preview-icon" type="button" data-tip="关闭试听" aria-label="关闭试听"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+          <button id="trash-preview-stop" class="dup-preview-icon" type="button" data-tip="关闭试听" data-i18n-tip="ui.modal.s120" aria-label="关闭试听" data-i18n-aria="ui.modal.s120"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
         </div>
       </div>
       <audio id="trash-preview-audio" preload="none"></audio>
@@ -1247,33 +1264,33 @@
     <div class="modal dup-modal">
       <div class="dup-head">
         <div class="dup-head-text">
-          <h3>重复文件处理</h3>
+          <h3 data-i18n="ui.modal.s121">重复文件处理</h3>
         </div>
-        <button class="dup-preview-icon" id="dup-close" type="button" data-tip="关闭重复文件处理（Esc）" aria-label="关闭重复文件处理"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+        <button class="dup-preview-icon" id="dup-close" type="button" data-tip="关闭重复文件处理（Esc）" data-i18n-tip="ui.modal.s122" aria-label="关闭重复文件处理" data-i18n-aria="ui.modal.s123"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
       </div>
       <div class="dup-body">
         <div class="dup-count-row">
           <div class="dup-count" id="dup-count"></div>
-          <button id="set-dup-clear-history" class="md-btn danger dup-clear-pill" type="button" data-tip="清除后可重新对比同一首歌">清除历史</button>
+          <button id="set-dup-clear-history" class="md-btn danger dup-clear-pill" type="button" data-tip="清除后可重新对比同一首歌" data-i18n="ui.modal.s125" data-i18n-tip="ui.modal.s124">清除历史</button>
         </div>
         <div class="dup-path" id="dup-path"></div>
         <div id="dup-groups" class="dup-groups"></div>
       </div>
       <div class="modal-actions dup-actions">
         <div class="dup-preview-bar" id="dup-preview-bar">
-          <button id="dup-preview-toggle" class="dup-preview-icon" type="button" aria-label="试听" data-tip="试听" disabled></button>
-          <input id="dup-preview-seek" class="dup-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" disabled />
+          <button id="dup-preview-toggle" class="dup-preview-icon" type="button" aria-label="试听" data-i18n-aria="ui.modal.s126" data-tip="试听" data-i18n-tip="ui.modal.s126" disabled></button>
+          <input id="dup-preview-seek" class="dup-preview-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="试听进度" data-i18n-aria="ui.modal.s119" disabled />
           <span id="dup-preview-time" class="dup-preview-time">0:00 / 0:00</span>
         </div>
         <div class="dup-action-btns">
-          <div class="seg dup-bulk-seg" id="dup-bulk-seg" role="group" aria-label="批量选择模式">
+          <div class="seg dup-bulk-seg" id="dup-bulk-seg" role="group" aria-label="批量选择模式" data-i18n-aria="ui.modal.s127">
             <span class="seg-indicator" aria-hidden="true"></span>
-            <button class="seg-btn" type="button" data-bulk="quality" aria-pressed="false" data-tip="逐组勾选音质最高的版本，只改选择">选音质</button>
-            <button class="seg-btn active" type="button" data-bulk="custom" aria-pressed="true" data-tip="手动逐组选择">自定义</button>
-            <button class="seg-btn" type="button" data-bulk="size" aria-pressed="false" data-tip="逐组勾选体积最大的版本，只改选择">选体积</button>
+            <button class="seg-btn" type="button" data-bulk="quality" aria-pressed="false" data-tip="逐组勾选音质最高的版本，只改选择" data-i18n="ui.modal.s129" data-i18n-tip="ui.modal.s128">选音质</button>
+            <button class="seg-btn active" type="button" data-bulk="custom" aria-pressed="true" data-tip="手动逐组选择" data-i18n="ui.modal.s131" data-i18n-tip="ui.modal.s130">自定义</button>
+            <button class="seg-btn" type="button" data-bulk="size" aria-pressed="false" data-tip="逐组勾选体积最大的版本，只改选择" data-i18n="ui.modal.s133" data-i18n-tip="ui.modal.s132">选体积</button>
           </div>
-          <button id="dup-later" class="md-btn" type="button">稍后处理</button>
-          <button id="dup-apply" class="md-btn primary" type="button">应用所选</button>
+          <button id="dup-later" class="md-btn" type="button" data-i18n="ui.modal.s134">稍后处理</button>
+          <button id="dup-apply" class="md-btn primary" type="button" data-i18n="ui.modal.s135">应用所选</button>
         </div>
       </div>
       <audio id="dup-preview-audio" preload="none"></audio>
@@ -1291,41 +1308,41 @@
           </svg>
         </div>
         <div class="imp-head-text">
-          <h3>导入文件夹</h3>
-          <p>把本地音乐加入曲库</p>
+          <h3 data-i18n="ui.modal.s136">导入文件夹</h3>
+          <p data-i18n="ui.modal.s155">把本地音乐加入曲库</p>
         </div>
-        <button class="imp-close" id="import-close" type="button" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+        <button class="imp-close" id="import-close" type="button" aria-label="关闭" data-i18n-aria="ui.modal.s137"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
       </div>
 
       <div class="imp-body">
         <div class="imp-field">
-          <label class="imp-label" for="import-input">源文件夹</label>
+          <label class="imp-label" for="import-input" data-i18n="ui.modal.s138">源文件夹</label>
           <div class="directory-picker imp-picker">
-            <input id="import-input" type="text" autocomplete="off" placeholder="选择要导入的文件夹" />
+            <input id="import-input" type="text" autocomplete="off" placeholder="选择要导入的文件夹" data-i18n-ph="ui.modal.s139" />
             <button id="import-browse" class="md-btn imp-browse" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
-              </svg>浏览…
+              </svg><span data-i18n="ui.modal.s156">浏览…</span>
             </button>
           </div>
-          <p class="imp-help">含子目录的音频与加密文件一并处理</p>
+          <p class="imp-help" data-i18n="ui.modal.s140">含子目录的音频与加密文件一并处理</p>
         </div>
 
         <div class="imp-field">
-          <span class="imp-label">导入方式</span>
+          <span class="imp-label" data-i18n="ui.modal.s023">导入方式</span>
           <div class="scheme-options imp-options">
             <label class="imp-option">
               <input type="radio" name="import-mode" value="copy" checked />
               <span class="imp-option-body">
-                <span class="imp-option-title">复制<span class="imp-badge">推荐</span></span>
-                <span class="imp-option-desc">保留源文件，把副本加入曲库</span>
+                <span class="imp-option-title" data-i18n="ui.modal.s027">复制<span class="imp-badge" data-i18n="ui.modal.s141">推荐</span></span>
+                <span class="imp-option-desc" data-i18n="ui.modal.s142">保留源文件，把副本加入曲库</span>
               </span>
             </label>
             <label class="imp-option">
               <input type="radio" name="import-mode" value="move" />
               <span class="imp-option-body">
-                <span class="imp-option-title">移动</span>
-                <span class="imp-option-desc">源文件移入曲库，原位置不再保留</span>
+                <span class="imp-option-title" data-i18n="ui.modal.s029">移动</span>
+                <span class="imp-option-desc" data-i18n="ui.modal.s143">源文件移入曲库，原位置不再保留</span>
               </span>
             </label>
           </div>
@@ -1333,32 +1350,32 @@
       </div>
 
       <div class="modal-actions imp-actions">
-        <button id="import-cancel" class="md-btn" type="button">取消</button>
-        <button id="import-run" class="md-btn primary" type="button">开始导入</button>
+        <button id="import-cancel" class="md-btn" type="button" data-i18n="ui.modal.s006">取消</button>
+        <button id="import-run" class="md-btn primary" type="button" data-i18n="ui.modal.s144">开始导入</button>
       </div>
     </div>
   </div>
 
   <!-- v1.6.4：常显「多选」触发胶囊 + 内联划出操作项，与音质组共用 .capsule-group 模型 -->
   <div class="capsule-group multi-capsule" id="multi-capsule">
-    <button id="multi-trigger" class="cap-trigger" type="button" aria-expanded="false" aria-pressed="false">多选</button>
+    <button id="multi-trigger" class="cap-trigger" type="button" aria-expanded="false" aria-pressed="false" data-i18n="ui.modal.s145">多选</button>
     <div class="capsule-items" id="multi-items" hidden>
-      <button id="multi-select-all" class="cap-item" type="button" aria-pressed="false" data-tip="全选当前列表；已全选时取消全选">全选</button>
-      <button id="multi-invert" class="cap-item" type="button" data-tip="反转当前列表勾选">反选</button>
-      <button id="multi-export" class="cap-item" type="button" disabled data-tip="导出勾选歌曲">导出</button>
-      <button id="multi-delete" class="cap-item cap-item-danger" type="button" disabled data-tip="删除勾选歌曲，移入回收站">删除</button>
+      <button id="multi-select-all" class="cap-item" type="button" aria-pressed="false" data-tip="全选当前列表；已全选时取消全选" data-i18n="ui.modal.s147" data-i18n-tip="ui.modal.s146">全选</button>
+      <button id="multi-invert" class="cap-item" type="button" data-tip="反转当前列表勾选" data-i18n="ui.modal.s149" data-i18n-tip="ui.modal.s148">反选</button>
+      <button id="multi-export" class="cap-item" type="button" disabled data-tip="导出勾选歌曲" data-i18n="ui.modal.s151" data-i18n-tip="ui.modal.s150">导出</button>
+      <button id="multi-delete" class="cap-item cap-item-danger" type="button" disabled data-tip="删除勾选歌曲，移入回收站" data-i18n="ui.modal.s153" data-i18n-tip="ui.modal.s152">删除</button>
     </div>
-    <span class="multi-selected-count" id="multi-selected-count" hidden>已选 0 首</span>
+    <span class="multi-selected-count" id="multi-selected-count" hidden data-i18n="ui.modal.s154">已选 0 首</span>
   </div>
 
-  <!-- v1.6.0：批量导出确认弹窗（公共弹窗尺寸 2 档 + 5 条滚动界，复用重复窗口关闭约定） -->
+  <!-- v1.6.0：批量导出确认弹窗（v1.8.2 固定宽档全列 + 5 条滚动界，复用重复窗口关闭约定） -->
   <div class="modal-mask" id="export-modal" hidden>
-    <div class="modal export-modal modal-size-narrow">
+    <div class="modal export-modal modal-size-wide">
       <div class="dup-head export-head">
         <div class="dup-head-text">
-          <h3 id="export-title">确认导出歌曲</h3>
+          <h3 id="export-title" data-i18n="ui.export.s001">歌曲导出/转码</h3>
         </div>
-        <button class="dup-preview-icon" id="export-close" type="button" data-tip="关闭导出确认（Esc）" aria-label="关闭导出确认"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+        <button class="dup-preview-icon" id="export-close" type="button" data-tip="关闭导出确认（Esc）" data-i18n-tip="ui.export.s002" aria-label="关闭导出确认" data-i18n-aria="ui.export.s003"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
       </div>
       <div class="export-body">
         <p class="modal-hint" id="export-hint"></p>
@@ -1368,10 +1385,43 @@
             <tbody id="export-list"></tbody>
           </table>
         </div>
+        <!-- v1.8.0：导出转码行（仅导出场景显示，删除流程隐藏；默认「不转码（直接复制）」） -->
+        <div class="export-transcode-row" id="export-transcode-row" hidden>
+          <label class="export-dir-label" for="export-transcode-target" data-i18n="ui.export.s010">导出格式：</label>
+          <select id="export-transcode-target" class="export-transcode-select" aria-label="导出格式" data-i18n-aria="ui.export.s011">
+            <option value="none" data-i18n="ui.export.s012">不转码（直接复制）</option>
+            <option value="mp3" data-i18n="ui.export.s013">MP3</option>
+            <option value="flac" data-i18n="ui.export.s014">FLAC（无损）</option>
+            <option value="wav" data-i18n="ui.export.s015">WAV（无损）</option>
+          </select>
+          <select id="export-transcode-bitrate" class="export-transcode-select" aria-label="MP3 码率" data-i18n-aria="ui.export.s016" hidden>
+            <option value="128">128 kbps</option>
+            <option value="192" selected>192 kbps</option>
+            <option value="320">320 kbps</option>
+          </select>
+          <label class="export-check export-chip" data-tip="默认保留封面（WAV / AIFF 无封面能力；源封面为 PNG 或 JPEG 时写入）" data-i18n-tip="ui.export.s018"><input type="checkbox" id="export-keep-cover" checked /><span class="export-chip-pill" data-i18n="ui.export.s017">保留封面</span></label>
+          <label class="export-check export-chip" data-tip="仅用于 MP3→MP3：源码率低于所选档位时直接复制原文件，不重编码、不提升音质；取消勾选则这些曲目无法导出。" data-i18n-tip="ui.export.s020"><input type="checkbox" id="export-copy-low-bitrate" checked /><span class="export-chip-pill" data-i18n="ui.export.s019">源码率低于目标档时直接复制（不转码）</span></label>
+        </div>
+        <!-- v1.6.15：导出目标文件夹行（仅导出场景显示，删除流程隐藏；二次确认只读锁定） -->
+        <div class="export-dir-row" id="export-dir-row" hidden>
+          <label class="export-dir-label" for="export-dir-input" data-i18n="ui.export.s004">目标文件夹：</label>
+          <input id="export-dir-input" class="export-dir-input" type="text" autocomplete="off" spellcheck="false" placeholder="选择或填写导出目标文件夹" data-i18n-ph="ui.export.s005" aria-describedby="export-dir-status" />
+          <button id="export-dir-browse" class="md-btn sm" type="button" data-tip="浏览选择目标文件夹" data-i18n-tip="ui.export.s006" aria-label="浏览选择目标文件夹" data-i18n="ui.export.s007" data-i18n-aria="ui.export.s006">浏览</button>
+        </div>
+        <div class="export-dir-status" id="export-dir-status" role="status" aria-live="polite" hidden></div>
       </div>
       <div class="modal-actions export-actions">
-        <button id="export-cancel" class="md-btn" type="button">取消</button>
-        <button id="export-confirm" class="md-btn primary" type="button">确认导出</button>
+        <div class="export-status-col" id="export-status-col" hidden>
+          <div class="export-transcode-summary" id="export-transcode-summary" hidden>
+            <span id="export-transcode-summary-text"></span>
+            <button id="export-clear-unsupported" class="md-btn sm" type="button" data-tip="取消所有不支持当前导出格式的曲目勾选" data-i18n-tip="ui.export.s023" data-i18n-aria="ui.export.s023" data-i18n="ui.export.s022">取消不兼容勾选</button>
+          </div>
+          <div class="export-result-line" id="export-result-line" hidden></div>
+        </div>
+        <div class="export-action-btns">
+          <button id="export-cancel" class="md-btn" type="button" data-i18n="ui.export.s008">取消</button>
+          <button id="export-confirm" class="md-btn primary" type="button" data-i18n="ui.export.s009">确认导出</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1398,6 +1448,7 @@
 
   <!-- 多语言骨架：字典 + t() 同步加载，必须早于 core.js（否则 boot 内 applyI18n 无运行时） -->
   <script src="lang/zh-CN.js"></script>
+  <script src="lang/en.js"></script>
   <script src="lang/i18n.js"></script>
   <script src="core.js"></script>
   <script src="app.js"></script>

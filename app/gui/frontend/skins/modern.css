@@ -155,6 +155,14 @@ html.skin-modern .brand-name {
 }
 /* v0.23.6：主界面常驻只显示「空谷」；完整品牌名改为悬停 / 键盘聚焦气泡。 */
 html.skin-modern .brand-cn { font-size: 20px; font-weight: 400; line-height: 1; }
+/* v1.7.2：英文常驻品牌 KongGu 比「空谷」宽，仅在英文态缩字号 + 限宽截断，
+   与顶行右侧窗口三键（尤其最小化键）保持安全间距；中文态规则与栅格零变化，
+   完整品牌名 KongGu · Kmusic 仍由悬停 / 键盘聚焦气泡呈现。 */
+html.skin-modern[data-locale="en"] .brand-cn {
+  font-size: 14px; font-weight: 500; letter-spacing: 0;
+  max-width: 58px; overflow: hidden; text-overflow: ellipsis; display: inline-block;
+}
+html.skin-modern[data-locale="en"] .win-controls { gap: 0; }
 html.skin-modern .brand-cn::after {
   top: calc(100% + 8px); bottom: auto; left: 0;
   background: var(--rail-base); color: var(--rail-text);
@@ -319,6 +327,13 @@ html.skin-modern .topbar-search #search::placeholder { color: var(--rail-muted);
 /* v1.5.14：清除 × 颜色随皮肤变量走，与左侧放大镜 .topbar-search::before 同口径。 */
 html.skin-modern .search-clear { color: var(--rail-muted); right: 4px; }
 html.skin-modern .search-clear:hover { color: var(--text); background: var(--primary-soft); }
+/* v1.7.4：下拉右边界不越左侧栏右边界——left 12px + width (236-24=212px) = 224px <= rail 236px。 */
+html.skin-modern .search-dropdown {
+  width: calc(var(--rail-w) - 24px);
+  background: var(--surface); border-color: var(--rail-line);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+}
+html.skin-modern .search-dd-head.sep { border-top-color: var(--rail-line); }
 /* v0.12.4：与 classic 一致，聚焦只改边框 / 底色，位置与尺寸一字不动。 */
 html.skin-modern .topbar-search #search:focus {
   outline: none;
@@ -333,11 +348,14 @@ html.skin-modern .topbar-extras { display: none; }
    框架层贴紧、无圆角、无 gap；靠底色深浅（surface / surface-2）与
    0.5px 分隔线分块。圆角只用于控件（12px）与浮层外壳（16px）。 */
 html.skin-modern .layout { padding: 0; gap: 0; }
-/* v0.21.4：二级/三级面板之间也不留框架缝（base.css 的 12px gap 在 modern 归零）。 */
-html.skin-modern .playlists-pane { gap: 0; }
-html.skin-modern .list-pane,
-html.skin-modern .pl-sidebar,
-html.skin-modern .pl-main {
+/* v1.6.12：二级/三级面板之间不留框架缝；底色 / 外框 / 视觉主题纹理统一画在 .playlists-pane 上，
+   两个子面板透明不再分别绘制，消除底色深浅差与纹理原点错位、双高光、双内发光接缝。 */
+html.skin-modern .playlists-pane {
+  gap: 0; border-radius: 0; box-shadow: none;
+  background: var(--panel-bg);
+  border: 0.5px solid var(--divider);
+}
+html.skin-modern .list-pane {
   /* v1.3.27：框架层恢复 0 圆角，消除贴边四角露出的浅色底边；
      v1.3.17 误把已弹窗化的 .trash-pane 与本组共用 16px，导致主内容区四角漏白。 */
   border-radius: 0; box-shadow: none;
@@ -350,7 +368,29 @@ html.skin-modern .trash-pane {
   background: var(--panel-bg);
   border: 0.5px solid var(--divider);
 }
-html.skin-modern .pl-sidebar { background: var(--panel-bg-2); }
+html.skin-modern .pl-sidebar,
+html.skin-modern .pl-main {
+  border-radius: 0; box-shadow: none;
+  background: transparent; border: 0;
+}
+/* v1.7.18：二级与三级之间用加深底色差 + 右缘柔和内阴影分层（不使用 backdrop-filter，
+   避免 U8 fixed 后代包含块回归）；纹理仍只由 .playlists-pane 单层绘制跨二三级连续，
+   边框统一 0.5px --divider。泛音左上 46% 白高光会冲淡浅色差，单独补偿到 12%。
+   二级折叠 / 专辑墙铺满时底色差、晕影与竖线全撤。 */
+html.skin-modern .pl-sidebar {
+  background-color: color-mix(in srgb, var(--text-muted) 8%, transparent);
+  box-shadow: inset -12px 0 16px -10px color-mix(in srgb, var(--text-muted) 22%, transparent);
+  border-right: 0.5px solid var(--divider);
+  border-right-color: inherit; /* 随 .playlists-pane 外框色在实底/薄暮/泛音下自动同色 */
+}
+html.skin-modern[data-visual-theme="liquid"] .pl-sidebar {
+  background-color: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  box-shadow: inset -14px 0 18px -10px color-mix(in srgb, var(--text-muted) 30%, transparent);
+}
+html.skin-modern body.group-collapsed .pl-sidebar,
+html.skin-modern #albums-pane.album-wall .pl-sidebar {
+  border-right: 0; background-color: transparent; box-shadow: none;
+}
 /* v0.21.4：三级曲目表左缘贴齐面板，sticky 表头背景不再留出一条空带；
    th/td 原有 12px + 首列 6px 内边距保留，表头文字起点恰好与 .pl-main-head 的 18px 对齐。
    只改左右，不改 padding-top（J9 贴顶断言）与底部留白。 */
@@ -458,8 +498,8 @@ html.skin-modern #btn-favorites .fav-entry-count {
 html.skin-modern #btn-favorites.active .fav-entry-count {
   background: color-mix(in srgb, var(--rail-text) 14%, transparent); color: var(--rail-text);
 }
-/* v0.21.4：收藏视图条是框架横向条，圆角残留归零，与筛选条 / 三级页头一致。 */
-html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: 0; }
+/* v0.21.4：收藏视图条是框架横向条，圆角残留归零；v1.6.11 改透明，与筛选条 / 三级页头透出同款主题纹理。 */
+html.skin-modern .favorites-bar { background: transparent; border-radius: 0; }
 
 /* ============================================================
    v0.20.9：主题风格覆盖层（风格 × 明暗正交，布局令牌零改动）
@@ -473,8 +513,10 @@ html.skin-modern .favorites-bar { background: var(--surface-2); border-radius: 0
             无 transform/perspective，与实心主题同性能。
    禁止改 --surface 自身（v0.20.8 自引用 bug：主界面恒实心、设置页独透）。
    ============================================================ */
+/* v1.6.12：scifi 渐变/网格画在整块 .playlists-pane 上，与 .list-pane 同口径、跨二三级连续 */
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
-html.skin-modern[data-visual-theme="scifi"] .pl-main {
+html.skin-modern[data-visual-theme="scifi"] .playlists-pane,
+html.skin-modern[data-visual-theme="scifi"] #albums-pane.album-wall .pl-main {
   /* v0.20.16：科幻渐变加强——斜向 28% + 网格 16%，一眼可辨 */
   background-image:
     linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, transparent) 0%, transparent 62%),
@@ -489,6 +531,7 @@ html.skin-modern[data-visual-theme="scifi"] .player {
     color-mix(in srgb, var(--primary) 26%, transparent) 100%);
 }
 html.skin-modern[data-visual-theme="scifi"] .list-pane,
+html.skin-modern[data-visual-theme="scifi"] .playlists-pane,
 html.skin-modern[data-visual-theme="scifi"] .player {
   border-color: color-mix(in srgb, var(--primary) 55%, var(--divider));
   box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--primary) 60%, transparent);
@@ -498,8 +541,10 @@ html.skin-modern[data-visual-theme="scifi"] .player {
    左上径向聚光 + 斜向光泽 + 右下主色底缘反光 + 三向内发光（顶 / 左 / 底）。
    纯 background-image / box-shadow / border-color，零 backdrop-filter、
    零 transform、零新合成层（U8/U9 fixed 后代包含块回归守护）。 */
+/* v1.6.12：泛音高光/内发光（含深色变体）画在整块 .playlists-pane 上，消除双高光与接缝 */
 html.skin-modern[data-visual-theme="liquid"] .list-pane,
-html.skin-modern[data-visual-theme="liquid"] .pl-main,
+html.skin-modern[data-visual-theme="liquid"] .playlists-pane,
+html.skin-modern[data-visual-theme="liquid"] #albums-pane.album-wall .pl-main,
 html.skin-modern[data-visual-theme="liquid"] .player {
   background-image:
     radial-gradient(120% 90% at 0% 0%, rgba(255,255,255,.46) 0%, rgba(255,255,255,.14) 30%, transparent 62%),
@@ -514,7 +559,8 @@ html.skin-modern[data-visual-theme="liquid"] .player {
   border-color: color-mix(in srgb, #fff 48%, var(--divider));
 }
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .list-pane,
-html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .pl-main,
+html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .playlists-pane,
+html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] #albums-pane.album-wall .pl-main,
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .player {
   background-image:
     radial-gradient(120% 90% at 0% 0%, rgba(255,255,255,.26) 0%, rgba(255,255,255,.08) 30%, transparent 62%),
@@ -547,6 +593,8 @@ html.skin-modern[data-visual-theme="scifi"] #settings-modal .settings-head,
 html.skin-modern[data-visual-theme="scifi"] #settings-modal .settings-nav,
 html.skin-modern[data-visual-theme="scifi"] .lyrics-drawer,
 html.skin-modern[data-visual-theme="scifi"] .eq-drawer,
+html.skin-modern[data-visual-theme="scifi"] .queue-drawer,
+html.skin-modern[data-visual-theme="scifi"] .progress-panel,
 html.skin-modern[data-visual-theme="scifi"] .now-view,
 html.skin-modern[data-visual-theme="scifi"] .hint-bar,
 html.skin-modern[data-visual-theme="scifi"] .update-bar {
@@ -564,6 +612,8 @@ html.skin-modern[data-visual-theme="liquid"] #settings-modal .settings-head,
 html.skin-modern[data-visual-theme="liquid"] #settings-modal .settings-nav,
 html.skin-modern[data-visual-theme="liquid"] .lyrics-drawer,
 html.skin-modern[data-visual-theme="liquid"] .eq-drawer,
+html.skin-modern[data-visual-theme="liquid"] .queue-drawer,
+html.skin-modern[data-visual-theme="liquid"] .progress-panel,
 html.skin-modern[data-visual-theme="liquid"] .now-view,
 html.skin-modern[data-visual-theme="liquid"] .hint-bar,
 html.skin-modern[data-visual-theme="liquid"] .update-bar {
@@ -579,6 +629,8 @@ html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] #settings-modal 
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] #settings-modal .settings-nav,
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .lyrics-drawer,
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .eq-drawer,
+html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .queue-drawer,
+html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .progress-panel,
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .now-view,
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .hint-bar,
 html[data-theme="dark"].skin-modern[data-visual-theme="liquid"] .update-bar {
@@ -1154,7 +1206,7 @@ html.skin-modern #settings-modal .plugin-global-actions{margin:0;justify-content
   html.skin-modern #settings-modal .plugin-block-head,
   html.skin-modern #settings-modal .plugin-block-main{grid-column:1/-1;grid-row:auto}
   html.skin-modern #settings-modal .plugin-item{grid-template-columns:minmax(0,1fr);row-gap:8px}
-  html.skin-modern #settings-modal .plugin-item-ctrl{grid-column:1;justify-self:end}
+  html.skin-modern #settings-modal .plugin-item-ctrl{grid-column:1;justify-self:end;justify-content:flex-end}
 }
 html.skin-modern #settings-modal .plugin-list{margin:0}
 html.skin-modern #settings-modal .plugin-item{display:grid;grid-template-columns:var(--set-label-col) minmax(0,1fr);column-gap:var(--set-col-gap);row-gap:2px;padding:12px 0}
@@ -1221,7 +1273,8 @@ html.skin-modern #settings-modal .src-pane #src-info-block .src-title-row{
 }
 html.skin-modern #settings-modal .src-pane #src-info-block .src-head-row h4,
 html.skin-modern #settings-modal .src-pane #src-info-block #src-detail-title{margin:0; font-size:13px; line-height:1.2}
-html.skin-modern #settings-modal .plugin-item-ctrl .seg{width:auto; min-width:var(--set-action-col); max-width:100%; flex:0 1 auto}
+html.skin-modern #settings-modal .plugin-item-ctrl .seg{width:auto; min-width:max(var(--set-action-col), 140px); max-width:100%; flex:0 0 auto}
+html.skin-modern #settings-modal .plugin-item-ctrl{display:flex; flex-wrap:wrap; align-items:center; gap:10px 12px; min-width:0; max-width:100%}
 html.skin-modern #settings-modal .plugin-item-ctrl .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}
 
 /* ============================================================
@@ -1253,8 +1306,20 @@ html.mini-player .player { height: 100vh; gap: 6px; padding: 0 84px 0 8px; }
    - compact-ultra (<640px)：再隐藏音量条，仅保留静音图标（仍可切静音）。
    不改动 state.visible 与 [ui] 列宽配置，窗口恢复足够宽后原样回来。
    ============================================================ */
-html.skin-modern.compact-bare .player { grid-template-columns: minmax(0, 1fr) auto; }
-html.compact-bare .player-info { display: none; }
+/* v1.8.4：精简态独立布局，以上紧凑兜底不再作用于 html.mini-player（JS 也会摘掉类，双保险）。 */
+html.skin-modern.compact-bare:not(.mini-player) .player { grid-template-columns: minmax(0, 1fr) auto; }
+html.compact-bare:not(.mini-player) .player-info { display: none; }
 html.compact-bare #track-table thead th[data-col-key]:not([data-col-key="name"]),
 html.compact-bare #track-table tbody td[data-compact-hide="1"] { display: none; }
 html.compact-ultra #volume { display: none; }
+
+/* ============================================================
+   v1.8.5：窄屏插件行根因修复
+   上方 v0.22.15 的窄屏单栏规则被后续无条件 .plugin-item 两列规则覆盖，
+   导致窄屏下右栏控件被挤进标签列（宽 --set-label-col）并纵向折行；
+   这里在文件末尾重新声明窄屏单栏，让 seg / 外链 / meta 占满整行宽度。
+   ============================================================ */
+@media (max-width: 999.99px) {
+  html.skin-modern #settings-modal .plugin-item { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  html.skin-modern #settings-modal .plugin-item-ctrl { grid-column: 1; justify-self: end; justify-content: flex-end; max-width: 100%; }
+}

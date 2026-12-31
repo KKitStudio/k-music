@@ -66,6 +66,16 @@ pub fn take_detailed() -> Geometry {
     *detailed().lock().unwrap()
 }
 
+/// v1.8.4：精简态（迷你窗）活动标记。迷你窗是 360×48、远小于详细下限，
+/// 且几何只是会话内的临时形态，不应被 track() 当作详细窗几何记录 / 触发下限刷新。
+static MINI_ACTIVE: AtomicBool = AtomicBool::new(false);
+pub fn set_mini_active(on: bool) {
+    MINI_ACTIVE.store(on, Ordering::SeqCst);
+}
+pub fn mini_active() -> bool {
+    MINI_ACTIVE.load(Ordering::SeqCst)
+}
+
 /// v1.2.3：由详细窗快照派生精简窗坐标——右下角贴合详细窗右下角。
 /// x/y 为物理像素，w/h 这里也返回物理尺寸，供 set_position 使用；
 /// set_size 仍用 MINI_W/MINI_H 的逻辑值，避免高 DPI 下 CSS 视口被缩小。
@@ -187,13 +197,64 @@ pub fn clamp_geometry_to_rect(g: Geometry, rect: Rect, floor: (u32, u32)) -> Geo
     let w = g.w.min(avail_w.saturating_sub(PAD as u32)).max(floor.0);
     let h = g.h.min(avail_h.saturating_sub(PAD as u32)).max(floor.1);
     let max_x = (rx2 - PAD - w as i64).max(rx1 + PAD);
-    let max_y = (ry2 - PAD - h as i64).max(rx1 + PAD);
+    // v1.8.4：y 轴上下界必须取 ry1（此前误用 rx1，右侧副屏 / 非零原点屏会把窗口夹到屏外）。
+    let max_y = (ry2 - PAD - h as i64).max(ry1 + PAD);
     Geometry {
         x: (g.x as i64).clamp(rx1 + PAD, max_x) as i32,
-        y: (g.y as i64).clamp(rx1 + PAD, max_y) as i32,
+        y: (g.y as i64).clamp(ry1 + PAD, max_y) as i32,
         w,
         h,
         ..g
+    }
+}
+
+/// v1.8.4：取几何中心所在显示器的缩放因子（缺省回退当前窗口缩放）。
+/// 迷你窗被拖到不同 DPI 的显示器后还原时，下限必须按详细窗将要回去的那块屏计算，
+/// 不能误用迷你窗当前所在屏的 scale_factor。
+pub fn scale_for_geometry_rects(g: &Geometry, monitors: &[(Rect, f64)]) -> Option<f64> {
+    let cx = g.x as i64 + g.w as i64 / 2;
+    let cy = g.y as i64 + g.h as i64 / 2;
+    monitors.iter().find_map(|&((rx1, ry1, rx2, ry2), scale)| {
+        (cx >= rx1 && cx < rx2 && cy >= ry1 && cy < ry2 && scale.is_finite() && scale > 0.0)
+            .then_some(scale)
+    })
+}
+
+pub fn scale_for_geometry(win: &WebviewWindow, g: &Geometry) -> f64 {
+    let monitors: Vec<(Rect, f64)> = win
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            (
+                (
+                    p.x as i64,
+                    p.y as i64,
+                    p.x as i64 + s.width as i64,
+                    p.y as i64 + s.height as i64,
+                ),
+                m.scale_factor(),
+            )
+        })
+        .collect();
+    scale_for_geometry_rects(g, &monitors).unwrap_or_else(|| win.scale_factor().unwrap_or(1.0))
+}
+
+/// v1.8.4：落盘前最终几何。精简态期间窗口是 360×48 的迷你矩形（且可能已从最大化
+/// 取消最大化），状态文件必须写回进入精简态前的详细快照与其最大化态，不能把迷你
+/// 坐标 / 临时非最大化态写进 kqk-window.state。
+pub fn persisted_geometry(
+    state: Geometry,
+    detailed: Geometry,
+    mini: bool,
+    win_maximized: bool,
+) -> Geometry {
+    if mini {
+        Geometry { maximized: detailed.maximized, ..detailed }
+    } else {
+        Geometry { maximized: win_maximized, ..state }
     }
 }
 
@@ -363,11 +424,14 @@ type SharedGeometry = Arc<Mutex<(Geometry, bool)>>;
 
 fn persist(state: &SharedGeometry, path: &Path, win: &WebviewWindow) {
     let mut guard = state.lock().unwrap();
+    let mini = mini_active();
     // 第二项是 dirty 标记：用户从未动过窗口且没有历史状态时不写盘，保持系统默认居中。
-    if !guard.1 {
+    // v1.8.4：精简态下即使未拖动过主窗口也要落盘，避免「开着迷你窗退出」丢掉详细几何。
+    if !guard.1 && !mini {
         return;
     }
-    guard.0.maximized = win.is_maximized().unwrap_or(false);
+    let d = take_detailed();
+    guard.0 = persisted_geometry(guard.0, d, mini, win.is_maximized().unwrap_or(false));
     save(path, &guard.0);
     guard.1 = false; // Destroyed 紧随 CloseRequested 时不重复写
 }
@@ -404,8 +468,16 @@ pub fn track(
 
     win.on_window_event(move |event| match event {
         WindowEvent::Moved(p) => {
-            if event_win.is_maximized().unwrap_or(false) {
+            if mini_active() || event_win.is_maximized().unwrap_or(false) {
                 return;
+            }
+            // v1.8.4：精简态 / 过渡态窗口小于有效下限（360×48），坐标绝不写进详细状态。
+            let raw_size = s_floor_moved.load(Ordering::Relaxed);
+            let (fw, fh) = ((raw_size >> 32) as u32, raw_size as u32);
+            if let Ok(sz) = event_win.inner_size() {
+                if sz.width < fw || sz.height < fh {
+                    return;
+                }
             }
             // v1.4.8：同 DPI 跨屏拖动也会切换工作区，需同步重算有效下限。
             refresh_floor(
@@ -418,25 +490,47 @@ pub fn track(
             guard.0.x = p.x;
             guard.0.y = p.y;
             guard.1 = true;
+            drop(guard);
+            // v1.8.4：详细快照同步跟随非最大化移动，最大化后进入精简态不回落启动旧位置。
+            let mut d = detailed().lock().unwrap();
+            d.x = p.x;
+            d.y = p.y;
+            d.maximized = false;
         }
         WindowEvent::Resized(s) => {
             // v0.14.13：双击标题栏 / 贴靠 / 任务栏按钮等外部操作也走此事件。
             // 必须在下面的「最大化期间跳过几何更新」早退之前同步，供前端
             // resize 校准图标；自绘按钮的 toggle 也经此事件落到同一权威值。
             serve::set_window_maximized(event_win.is_maximized().unwrap_or(false));
-            if event_win.is_maximized().unwrap_or(false) {
+            if mini_active() || event_win.is_maximized().unwrap_or(false) {
                 return;
             }
             let raw = s_floor_resized.load(Ordering::Relaxed);
             let (fw, fh) = ((raw >> 32) as u32, raw as u32);
-            let mut guard = s_resized.lock().unwrap();
             if s.width >= fw && s.height >= fh {
+                let mut guard = s_resized.lock().unwrap();
                 guard.0.w = s.width;
                 guard.0.h = s.height;
                 guard.1 = true;
+                drop(guard);
+                let mut d = detailed().lock().unwrap();
+                d.w = s.width;
+                d.h = s.height;
+                d.maximized = false;
             }
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            // v1.8.4：精简窗跨屏拖动 / 迷你态 DPI 变化不得按详细下限把窗口顶回大尺寸。
+            if mini_active() {
+                return;
+            }
+            let raw_size = s_floor_scale.load(Ordering::Relaxed);
+            let (fw, fh) = ((raw_size >> 32) as u32, raw_size as u32);
+            if let Ok(sz) = event_win.inner_size() {
+                if sz.width < fw || sz.height < fh {
+                    return;
+                }
+            }
             // v1.4.6：改系统缩放后重算有效物理下限，避免旧下限再次被系统强压。
             refresh_floor(&event_win, &s_floor_scale, *scale_factor, None);
         }
@@ -581,6 +675,58 @@ mod tests {
         assert_eq!((c2.w, c2.h), (1400, 900));
         assert!(c2.x as i64 + c2.w as i64 <= 1920 - 8);
         assert_eq!(c2.y as i64 + c2.h as i64, 1080 - 8);
+    }
+
+    #[test]
+    fn clamp_geometry_respects_y_origin_on_offset_monitors() {
+        // v1.8.4：右侧副屏（x 原点 1920、y 原点 0）y 轴必须按 ry1 计算，不能误用 rx1。
+        let right = (1920, 0, 3840, 1040);
+        let inside = Geometry { x: 2000, y: 120, w: 1280, h: 800, maximized: false };
+        let c = clamp_geometry_to_rect(inside, right, (MIN_W, MIN_H));
+        assert_eq!((c.x, c.y), (2000, 120));
+        // 越界（如从迷你坐标还原）必须夹回副屏内，绝不能跑到 y≈1928 整窗出屏。
+        let out = Geometry { x: 5000, y: 5000, w: 1280, h: 800, maximized: false };
+        let c2 = clamp_geometry_to_rect(out, right, (MIN_W, MIN_H));
+        assert_eq!((c2.x, c2.y), (3840 - 8 - 1280, 1040 - 8 - 800));
+        assert!(c2.y >= 8 && c2.y + c2.h as i32 <= 1040 - 8);
+        // 上方副屏（负 y 原点）y 下限按 ry1=-1080 而非 rx1=0。
+        let top = (0, -1080, 1920, 0);
+        let c3 = clamp_geometry_to_rect(
+            Geometry { x: 100, y: -2000, w: 1280, h: 800, maximized: false },
+            top,
+            (MIN_W, MIN_H),
+        );
+        assert_eq!(c3.y, -1080 + 8);
+    }
+
+    #[test]
+    fn persisted_geometry_uses_detailed_snapshot_while_mini() {
+        // v1.8.4：关在精简态时不能把迷你坐标 / 临时非最大化态写进状态文件。
+        let mini_state = Geometry { x: 2504, y: 1784, w: 1641, h: 1084, maximized: false };
+        let detailed = Geometry { x: 1403, y: 772, w: 1641, h: 1084, maximized: true };
+        assert_eq!(
+            persisted_geometry(mini_state, detailed, true, false),
+            Geometry { x: 1403, y: 772, w: 1641, h: 1084, maximized: true }
+        );
+        // 非精简态仍以当前窗口几何 + 实时最大化态为准。
+        assert_eq!(
+            persisted_geometry(detailed, mini_state, false, true),
+            Geometry { x: 1403, y: 772, w: 1641, h: 1084, maximized: true }
+        );
+        assert_eq!(
+            persisted_geometry(detailed, mini_state, false, false),
+            Geometry { x: 1403, y: 772, w: 1641, h: 1084, maximized: false }
+        );
+    }
+
+    #[test]
+    fn scale_for_geometry_matches_monitor_containing_center() {
+        let monitors = [((0, 0, 3840, 2160), 1.5), ((3840, 0, 6400, 1600), 1.0)];
+        let on_primary = Geometry { x: 1403, y: 772, w: 1641, h: 1084, maximized: false };
+        let on_second = Geometry { x: 4200, y: 200, w: 1080, h: 720, maximized: false };
+        assert_eq!(scale_for_geometry_rects(&on_primary, &monitors), Some(1.5));
+        assert_eq!(scale_for_geometry_rects(&on_second, &monitors), Some(1.0));
+        assert_eq!(scale_for_geometry_rects(&sample(), &[]), None);
     }
 
     #[test]

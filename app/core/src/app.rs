@@ -10,6 +10,11 @@
 
 /// 产品名称（窗口标题 / 顶栏品牌 / 关于面板）。
 pub const APP_NAME: &str = "空谷 · Kmusic";
+/// 英文完整品牌名（与 `APP_NAME` 同层，用于英文界面 / 窗口标题 / 关于面板）。
+pub const APP_NAME_EN: &str = "KongGu · Kmusic";
+/// 顶栏常驻简称：中文「空谷」/ 英文「KongGu」；完整品牌名走悬停 / 聚焦气泡。
+pub const APP_SHORT_CN: &str = "空谷";
+pub const APP_SHORT_EN: &str = "KongGu";
 /// 历史代号（2026-11-02 改名前为 musicMT；保留以便识别旧安装与旧文档）。
 pub const APP_LEGACY_NAME: &str = "musicMT";
 /// 版本号：取自 Cargo 包版本，与 `Cargo.toml` 的 `[workspace.package] version` 一致。
@@ -35,12 +40,64 @@ pub const APP_HOMEPAGE: &str = "https://github.com/KKitStudio/k-music";
 pub const APP_LICENSE: &str = "GPL-3.0";
 /// 一句话简介。
 pub const APP_DESCRIPTION: &str = "本地曲库管理 + 桌面播放器";
+/// 英文一句话简介（「关于」面板英文态）。
+pub const APP_DESCRIPTION_EN: &str = "Local library manager + desktop player";
 /// 技术栈摘要（关于面板展示用）。
 pub const APP_TECH: &str = "Rust · Tauri 2 · SQLite(rusqlite) · lofty · axum";
+
+// 系统显示语言解析：Win32 `GetUserDefaultUILanguage()` 的主语言 id（低 10 位）。
+// 所有 `zh-*`（0x04，含简中 / 繁中 / 香港 / 新加坡）按项目口径统一落简体中文，其余落 English。
+// 非 Windows 平台（Linux CI / demo 夹具）固定 zh-CN，避免测试机差异。
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetUserDefaultUILanguage() -> u16;
+}
+
+pub fn system_locale() -> &'static str {
+    #[cfg(windows)]
+    {
+        let lang_id = unsafe { GetUserDefaultUILanguage() };
+        if (lang_id & 0x3ff) == 0x04 { "zh-CN" } else { "en" }
+    }
+    #[cfg(not(windows))]
+    {
+        "zh-CN"
+    }
+}
+
+/// 语言档位（zh-CN / system / en）→ 实际生效 locale。
+pub fn effective_locale(language: &str) -> &'static str {
+    match language {
+        "en" => "en",
+        "zh-CN" => "zh-CN",
+        _ => system_locale(),
+    }
+}
+
+/// 按生效 locale 取完整品牌名。
+pub fn name_for(locale: &str) -> &'static str {
+    if locale == "en" { APP_NAME_EN } else { APP_NAME }
+}
+
+/// 按生效 locale 取顶栏简称。
+pub fn short_name_for(locale: &str) -> &'static str {
+    if locale == "en" { APP_SHORT_EN } else { APP_SHORT_CN }
+}
+
+/// 按生效 locale 取一句话简介。
+pub fn description_for(locale: &str) -> &'static str {
+    if locale == "en" { APP_DESCRIPTION_EN } else { APP_DESCRIPTION }
+}
 
 /// 带版本号的窗口标题（例：`空谷 · Kmusic v0.2.0`）。
 pub fn title() -> String {
     format!("{APP_NAME} v{APP_VERSION}")
+}
+
+/// 按生效 locale 取带版本号的窗口标题。
+pub fn title_for(locale: &str) -> String {
+    format!("{} v{APP_VERSION}", name_for(locale))
 }
 
 /// 带版本号的应用标识（例：`空谷 · Kmusic v0.2.0`），供 CLI / 日志等场景复用。

@@ -115,6 +115,7 @@ ShowUninstDetails show
 
 ; Recursively scans $R0 for a .mt directory or a common audio file.
 ; Sets $8 to "1" on the first match. Uses $R0..$R3 and the stack.
+; NSIS has no StrCmpI: StrCmp is already case-insensitive (use LogicLib S== for case-sensitive).
 Function un.CheckLibraryInDir
   FindFirst $R1 $R2 "$R0\*.*"
   IfErrors 0 CheckEntry
@@ -126,7 +127,7 @@ CheckEntry:
   IfFileExists "$R0\$R2\*.*" 0 CheckAudioFile
 
   ; A .mt directory means a music library lives inside $INSTDIR.
-  StrCmpI $R2 ".mt" LibraryFound
+  StrCmp $R2 ".mt" LibraryFound
 
   ; Recurse into other subdirectories, saving this level's path and handle.
   Push $R0
@@ -140,14 +141,14 @@ CheckEntry:
 
 CheckAudioFile:
   StrCpy $R3 "$R2" 4 -4
-  StrCmpI $R3 ".mp3" LibraryFound
-  StrCmpI $R3 ".wav" LibraryFound
-  StrCmpI $R3 ".m4a" LibraryFound
-  StrCmpI $R3 ".ogg" LibraryFound
-  StrCmpI $R3 ".aac" LibraryFound
+  StrCmp $R3 ".mp3" LibraryFound
+  StrCmp $R3 ".wav" LibraryFound
+  StrCmp $R3 ".m4a" LibraryFound
+  StrCmp $R3 ".ogg" LibraryFound
+  StrCmp $R3 ".aac" LibraryFound
   StrCpy $R3 "$R2" 5 -5
-  StrCmpI $R3 ".flac" LibraryFound
-  StrCmpI $R3 ".opus" LibraryFound
+  StrCmp $R3 ".flac" LibraryFound
+  StrCmp $R3 ".opus" LibraryFound
 
 CheckNext:
   FindNext $R1 $R2

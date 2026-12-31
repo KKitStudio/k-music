@@ -37,6 +37,9 @@ pub struct Config {
     pub netease: NeteaseConfig,
     #[serde(rename = "ncm")]
     pub converter: ConverterConfig,
+    /// v1.8.5：FFmpeg 转码插件（只记录路径，不复制文件）。
+    #[serde(default)]
+    pub transcode: TranscodeConfig,
     pub scanner: ScannerConfig,
     pub import: ImportConfig,
     pub library: LibraryConfig,
@@ -167,9 +170,9 @@ fn default_enabled() -> bool {
     true
 }
 
-/// NCM 命令模板默认值。
+/// NCM 命令模板默认值（`{tool}` 加引号，路径含空格时各平台均可正确拆词）。
 fn default_command_template() -> String {
-    r#"{tool} "{input}""#.to_string()
+    crate::encrypted::CONVERTERS[0].template.to_string()
 }
 
 impl Default for ConverterConfig {
@@ -183,10 +186,10 @@ impl Default for ConverterConfig {
 }
 
 impl ConverterConfig {
-    /// 转换工具就绪：插件启用、工具文件存在且对应规格式已实现调用。
+    /// 转换工具就绪：插件启用、工具文件存在且可执行（Unix 校验权限位）、对应规格式已实现调用。
     pub fn tool_ready(&self) -> bool {
         self.enabled
-            && self.tool_path.is_file()
+            && crate::is_executable_file(&self.tool_path)
             && crate::encrypted::spec_for_tool(&self.tool_path)
                 .map(|s| s.callable)
                 .unwrap_or(true)
@@ -195,7 +198,7 @@ impl ConverterConfig {
     /// 参与转换路由的全部可用工具（配置路径 + plugin 目录探测，去重）。
     pub fn installed_tools(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        if self.enabled && self.tool_path.is_file() {
+        if self.enabled && crate::is_executable_file(&self.tool_path) {
             out.push(self.tool_path.clone());
         }
         for p in detect_all_converter_tools() {
@@ -204,6 +207,31 @@ impl ConverterConfig {
             }
         }
         out
+    }
+}
+
+/// v1.8.5：FFmpeg 转码插件配置（app 级 `[transcode]`）。
+/// 工具不复制、不随包分发：`tool_path` 仅记录用户所选 ffmpeg 可执行文件的绝对路径。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscodeConfig {
+    /// 转码插件启用开关。禁用/未配置时导出回退内置编码器（MP3/FLAC/WAV）。
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    /// ffmpeg 可执行文件路径；空或指向不存在文件 = 未配置。
+    #[serde(default)]
+    pub tool_path: PathBuf,
+}
+
+impl Default for TranscodeConfig {
+    fn default() -> Self {
+        Self { enabled: true, tool_path: PathBuf::new() }
+    }
+}
+
+impl TranscodeConfig {
+    /// 插件就绪：已启用且所记录路径的可执行文件存在（Unix 校验权限位）。
+    pub fn ready(&self) -> bool {
+        self.enabled && crate::is_executable_file(&self.tool_path)
     }
 }
 
@@ -448,8 +476,6 @@ fn default_browse_group_expanded() -> bool { true }
 /// 布局皮肤：v0.15.0 起唯一 modern。字段保留仅为兼容旧配置（classic 等值读时自动回退 modern）。
 /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「界面布局皮肤」，后者换「背景图」。
 fn default_layout_skin() -> String { "modern".to_string() }
-/// 列表密度：comfortable(舒适) / compact(紧凑)。默认 comfortable。
-fn default_list_density() -> String { "comfortable".to_string() }
 
 /// 枚举型字符串钳制：非法值一律回退默认，避免前端拿到未登记源 / 频率而拼出意外 URL。
 pub fn clamp_update_source(v: &str) -> String {
@@ -526,16 +552,16 @@ where
 
 // ---- 自动播放列表（无名播放列表）生成上限 n（FR-17，属应用设置，不随曲库切换）----
 pub const AUTO_PLAYLIST_COUNT_UNLIMITED: u32 = 0;
-pub const AUTO_PLAYLIST_COUNT_MIN: u32 = 1;
-// v0.21.31：上限 200→999；v1.6.3：设置→列表三档 seg（20 / 999 / 无限制），0 表示无限制。
-pub const AUTO_PLAYLIST_COUNT_MAX: u32 = 999;
+pub const AUTO_PLAYLIST_COUNT_MIN: u32 = 20;
+// v0.21.31：上限 200→999；v1.7.10：999→99（与 0=无限制 拉开梯度）；设置→列表三档 seg（20 / 99 / 无限制）。
+pub const AUTO_PLAYLIST_COUNT_MAX: u32 = 99;
 pub const AUTO_PLAYLIST_COUNT_DEFAULT: u32 = 20;
 
 fn default_auto_playlist_count() -> u32 {
     AUTO_PLAYLIST_COUNT_DEFAULT
 }
 
-/// n 的宽容归一化：0 表示无限制；负数 / 非数字 / NaN / 无穷回退默认，其余四舍五入并钳制到 [1, 999]。
+/// n 的宽容归一化：0 表示无限制；负数 / 非数字 / NaN / 无穷回退默认，其余四舍五入并钳制到 [20, 99]。
 pub fn clamp_auto_playlist_count(n: f64) -> u32 {
     if !n.is_finite() {
         return AUTO_PLAYLIST_COUNT_DEFAULT;
@@ -562,7 +588,7 @@ where
     impl<'de> Visitor<'de> for CountVisitor {
         type Value = u32;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("0 或 1..=999 的整数（0 表示无限制，也接受数字字符串）")
+            f.write_str("0 或 20..=99 的整数（0 表示无限制，也接受数字字符串）")
         }
         fn visit_i64<E: Error>(self, v: i64) -> std::result::Result<u32, E> {
             Ok(clamp_auto_playlist_count(v as f64))
@@ -640,6 +666,10 @@ pub struct UiConfig {
     /// 主题模式：light(浅色) / system(跟随系统) / dark(暗色)。默认 light（v0.11.4 起，用户要求首屏浅色）。
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// 界面语言：zh-CN(中文) / system(跟随 Windows 显示语言，默认) / en(English)。
+    /// v1.7.0 b 级：与主题模式正交，落 app 级 `[ui]`，非法值回退 system。
+    #[serde(default = "default_language")]
+    pub language: String,
     /// 手动主题色（#RRGGBB，空串 = 无主题色：侧栏走出厂纯深底 #222/#191919，按钮用 CSS 默认蓝）。
     /// #37 起恢复消费：前端写 `--primary` / `--primary-dark`，并同步原生标题栏颜色。
     /// v0.20.6 起出厂默认改为空串（= README 界面预览同款深底侧栏）；选色后走 has-accent 染色。
@@ -660,10 +690,6 @@ pub struct UiConfig {
     /// 与 `skin_type`/`skin_preset`（底层背景皮肤）正交：前者换「界面布局皮肤」，后者换「背景图」。
     #[serde(default = "default_layout_skin")]
     pub layout_skin: String,
-    /// 列表密度（行高/内边距）：comfortable(舒适) / compact(紧凑)。默认 comfortable。
-    /// 纯前端布局呈现，不改数据；落 app 级 [ui]，重启沿用。
-    #[serde(default = "default_list_density")]
-    pub list_density: String,
     /// 是否曾由前端显式保存过外观方案。
     /// 用于区分「旧版本从未写入外观（此时应把 localStorage 里的老偏好迁移进配置）」与
     /// 「用户显式把主题设成默认值」——两者在字段值上完全一样，必须靠这个标志判别。
@@ -671,7 +697,7 @@ pub struct UiConfig {
     /// 首跑须走 `if (cfg.saved)` 分支保留该默认，而非被 `!saved` 迁移分支清空皮肤。
     #[serde(default = "default_appearance_saved")]
     pub appearance_saved: bool,
-    /// 自动（无名）播放列表最多列入的歌曲数 n（默认 20 / 上限 999 / 下限 1；v0.21.31 起设置页无入口，改配置文件后重启生效）。
+    /// 自动（无名）播放列表最多列入的歌曲数 n（默认 20 / 三档 seg 20·99·无限制 / 手改区间 20..=99，0=无限制）。
     /// **只约束队列生成器**：不读不改任何列表的 DB 内容、UI 行数、导出内容；
     /// 有名播放列表的队列恒为列表全量，不受 n 影响（FR-17 已拍板）。
     /// 属应用设置，落在 app 级 `kqk-app.toml`，切换曲库不随之变化。
@@ -754,6 +780,15 @@ pub struct UiConfig {
     pub trash_width_time: f64,
     #[serde(default = "default_trash_width_op")]
     pub trash_width_op: f64,
+    // ---- v1.7.9：搜索历史 / 最近导出目录（app 级 [ui]）----
+    // GUI 后端使用随机端口，localStorage 按 origin 隔离导致每次重启读不到旧值，
+    // 因此这两项与外观/列宽一样以 kqk-app.toml 的 [ui] 段为权威源。
+    /// 最近搜索词（最多 5 条，最新在前；空数组 = 无历史）。
+    #[serde(default)]
+    pub search_history: Vec<String>,
+    /// 最近一次成功导出的目标目录（空串 = 未设置）。
+    #[serde(default)]
+    pub last_export_dir: String,
 }
 
 impl Default for UiConfig {
@@ -770,12 +805,12 @@ impl Default for UiConfig {
             width_imported_at: default_width_imported_at(),
             width_created_at: default_width_created_at(),
             theme: default_theme(),
+            language: default_language(),
             accent: default_accent(),
             skin_type: default_skin_type(),
             skin_preset: default_skin_preset(),
             skin_accent: default_skin_accent(),
             layout_skin: default_layout_skin(),
-            list_density: default_list_density(),
             appearance_saved: default_appearance_saved(),
             auto_playlist_count: default_auto_playlist_count(),
             sidebar_width: default_sidebar_width(),
@@ -801,6 +836,8 @@ impl Default for UiConfig {
             trash_width_reason: default_trash_width_reason(),
             trash_width_time: default_trash_width_time(),
             trash_width_op: default_trash_width_op(),
+            search_history: Vec::new(),
+            last_export_dir: String::new(),
         }
     }
 }
@@ -955,6 +992,9 @@ impl UiConfig {
         if !THEME_MODES.contains(&self.theme.as_str()) {
             self.theme = default_theme();
         }
+        if !LANGUAGE_MODES.contains(&self.language.as_str()) {
+            self.language = default_language();
+        }
         if !self.accent.is_empty() && !is_hex_color(&self.accent) {
             self.accent.clear();
         }
@@ -981,10 +1021,6 @@ impl UiConfig {
         if !VISUAL_THEMES.contains(&self.visual_theme.as_str()) {
             self.visual_theme = default_visual_theme();
         }
-        // 列表密度：只认 comfortable / compact，其余回退默认 comfortable。
-        if !matches!(self.list_density.as_str(), "comfortable" | "compact") {
-            self.list_density = default_list_density();
-        }
         // 自动播放列表上限：双保险（反序列化已归一化，这里防止运行期被直接赋值越界；0=无限制）。
         self.auto_playlist_count = self.auto_playlist_count.min(AUTO_PLAYLIST_COUNT_MAX);
         // FR-24：侧栏宽度 / 音量。独立 px 与 0–100 音量，**不参与 8 列占比守恒归一化**。
@@ -1007,6 +1043,19 @@ impl UiConfig {
         // 布尔总闸与子项不做强制联动——A3 要求关闭总闸时子项值保留、只灰显禁用。
         self.update_source = clamp_update_source(&self.update_source);
         self.update_check_interval = clamp_update_interval(&self.update_check_interval);
+        // v1.7.9：搜索历史去重 / 去空 / 限长 5 条；导出目录去空白并限制合理长度。
+        let mut seen = std::collections::HashSet::new();
+        self.search_history = self.search_history.iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty() && s.len() <= 200)
+            .filter(|s| seen.insert(s.to_string()))
+            .take(5)
+            .map(|s| s.to_string())
+            .collect();
+        self.last_export_dir = self.last_export_dir.trim().to_string();
+        if self.last_export_dir.len() > 1024 {
+            self.last_export_dir.clear();
+        }
     }
 }
 
@@ -1225,8 +1274,15 @@ impl WindowConfig {
 /// 合法的主题模式（与前端 #ap-theme-seg 的三个分段按钮一致）。
 pub const THEME_MODES: [&str; 3] = ["light", "system", "dark"];
 
+/// 合法的界面语言档位（与前端 #ap-language-seg 的三个分段按钮一致）。
+/// `system` = 跟随 Windows 显示语言（zh-* → 简体中文，其余 → English）。
+pub const LANGUAGE_MODES: [&str; 3] = ["zh-CN", "system", "en"];
+
 fn default_theme() -> String {
     "light".to_string()
+}
+fn default_language() -> String {
+    "system".to_string()
 }
 /// 手动主题色出厂默认：空串 = 无主题色（v0.20.6 起，出厂深底侧栏 + CSS 默认蓝按钮，即界面预览同款）。
 /// 选色后走 has-accent 染色；色板「默认」项即写回空串。
@@ -1441,6 +1497,9 @@ pub struct AppSettings {
     pub netease: NeteaseConfig,
     #[serde(default, rename = "ncm")]
     pub converter: ConverterConfig,
+    /// v1.8.5：FFmpeg 转码插件配置（`[transcode]`）；缺段时默认启用 + 空路径。
+    #[serde(default)]
+    pub transcode: TranscodeConfig,
     #[serde(default)]
     pub scanner: ScannerConfig,
     #[serde(default)]
@@ -1562,8 +1621,9 @@ pub fn default_app_settings() -> AppSettings {
         converter: ConverterConfig {
             enabled: true,
             tool_path: PathBuf::new(), // 未安装（安装后写入 <exe目录>/plugin/ 下工具路径）
-            command_template: r#"{tool} "{input}""#.into(),
+            command_template: default_command_template(),
         },
+        transcode: TranscodeConfig::default(),
         scanner: ScannerConfig::default(),
         import: ImportConfig {
             default_mode: "copy".into(),
@@ -1691,6 +1751,7 @@ impl Config {
             paths,
             netease: app.netease.clone(),
             converter: app.converter.clone(),
+            transcode: app.transcode.clone(),
             scanner: app.scanner.clone(),
             import,
             library: lib.library.clone(),
@@ -1716,6 +1777,7 @@ impl Config {
                 meta: ConfigMeta::default(),
                 netease: self.netease.clone(),
                 converter: self.converter.clone(),
+                transcode: self.transcode.clone(),
                 scanner: self.scanner.clone(),
                 import: self.import.clone(),
                 server: self.server.clone(),
@@ -1957,7 +2019,7 @@ pub fn update_meta_in_place(path: &Path, meta: &ConfigMeta) -> Result<()> {
 }
 
 /// `[ui]` 段的字段顺序（新增键按此顺序追加，保证输出稳定可读）。
-pub const UI_FIELD_ORDER: [&str; 42] = [
+pub const UI_FIELD_ORDER: [&str; 44] = [
     "track_columns",
     "track_columns_saved",
     "width_name",
@@ -1988,11 +2050,10 @@ pub const UI_FIELD_ORDER: [&str; 42] = [
     "update_check_enabled",
     "update_source",
     "update_check_interval",
-    // 布局皮肤与列表密度：部分更新语义，追加到段尾（保持 FR-30 四键位置不变）。
+    // 布局皮肤：部分更新语义，追加到段尾（保持 FR-30 四键位置不变）。
     // 此前 layout_skin 漏挂 UI_FIELD_ORDER，导致落盘时被 upsert_ui_section 丢弃、重启即回退 classic；
-    // 此处一并补挂，使两项偏好真正持久化。
+    // 此处一并补挂，使该偏好真正持久化。
     "layout_skin",
-    "list_density",
     // 交互增强 b 级：托盘最小化 / 关闭行为（追加到段尾，保持既有键序不变）。
     "close_to_tray",
     "minimize_to_tray",
@@ -2005,7 +2066,86 @@ pub const UI_FIELD_ORDER: [&str; 42] = [
     // v1.3.24：歌曲回收站列宽占比（追加到段尾，保持既有键序不变）。
     "trash_width_name", "trash_width_artist", "trash_width_source",
     "trash_width_reason", "trash_width_time", "trash_width_op",
+    // v1.7.0：界面语言档位（追加到段尾，保持既有键序不变）。
+    "language",
+    // v1.7.9：搜索历史 / 最近导出目录（追加到段尾，保持既有键序不变）。
+    "search_history", "last_export_dir",
 ];
+
+/// 已下线但仍可能残留在旧配置文件中的键（按段分组）。
+///
+/// 兼容：serde 默认忽略未知键，含这些键的老配置照常解析、不判冲突、其它字段不受影响；
+/// 清理：启动（`load_startup`）与任意 `upsert_section` 写盘都会按本表剥离这些无效项，
+///       用户注释、有效键与真正的自定义未知键原样保留。
+const RETIRED_CONFIG_KEYS: &[(&str, &[&str])] = &[(
+    "ui",
+    &[
+        "list_density",   // v1.7.13：精简列表密度设置，固定舒适档
+        "bg_alpha",       // v1.2.8 下线
+        "layout_library", // v0.21.3 下线
+        "layout_playlists",
+        "layout_albums",
+        "layout_artists",
+        "detail_collapsed", // v0.21.3 下线
+    ],
+)];
+
+fn retired_keys_for(section: &str) -> &'static [&'static str] {
+    RETIRED_CONFIG_KEYS
+        .iter()
+        .find(|(s, _)| *s == section)
+        .map(|(_, keys)| *keys)
+        .unwrap_or(&[])
+}
+
+/// 剥离配置文件里已下线的无效键；保留注释、有效键与自定义未知键，重复调用幂等。
+pub fn cleanup_retired_keys(text: &str) -> String {
+    let mut out: Vec<String> = Vec::with_capacity(text.lines().count());
+    let mut current_section = String::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if let Some(header) = trimmed.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            // 子表（如 [ui.sub]）不属于父段直属键，切换段名避免误删。
+            current_section = header.trim().trim_start_matches('[').to_string();
+            out.push(line.to_string());
+            continue;
+        }
+        let retired = retired_keys_for(&current_section);
+        let key = line.split('=').next().unwrap_or("").trim();
+        if !retired.is_empty() && retired.contains(&key) {
+            // 多行值（数组 / 内联表）的续行一并剥离，避免残留语法碎片。
+            let mut depth = toml_bracket_depth(line);
+            while depth > 0 {
+                match lines.peek() {
+                    Some(nl) if !nl.trim_start().starts_with('[') => {
+                        let nl = lines.next().unwrap();
+                        depth += toml_bracket_depth(nl);
+                    }
+                    _ => break,
+                }
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    let mut s = out.join("\n");
+    if !s.is_empty() && !s.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// 就地清理配置文件中的已下线无效键；无变化时连文件时间戳都不触碰。
+pub fn cleanup_retired_config_file(path: &Path) -> Result<bool> {
+    let text = std::fs::read_to_string(path)?;
+    let cleaned = cleanup_retired_keys(&text);
+    if cleaned == text {
+        return Ok(false);
+    }
+    atomic_write_text(path, &cleaned)?;
+    Ok(true)
+}
 
 /// 仅读取 `[ui]` 段中的托盘开关（供关闭 / 最小化时实时决策）。
 /// 轻量解析，避免触发 `load_startup` 的冲突备份逻辑；键缺失或文件不存在时回退 false。
@@ -2103,6 +2243,7 @@ pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &t
         }
     }
     let header = format!("[{section}]");
+    let retired = retired_keys_for(section);
     let mut out: Vec<String> = Vec::new();
     let mut lines = text.lines().peekable();
     let mut found = false;
@@ -2117,7 +2258,8 @@ pub fn upsert_section(text: &str, section: &str, field_order: &[&str], table: &t
                 }
                 let l = lines.next().unwrap();
                 let key = l.split('=').next().unwrap_or("").trim().to_string();
-                let skip = nested.contains(&key);
+                // 已下线键视同跳过：写盘时顺带清理旧配置里的无效项，不回写、不保留。
+                let skip = nested.contains(&key) || retired.contains(&key.as_str());
                 let known = !skip && !key.is_empty() && new_line_for.contains_key(&key);
                 if known {
                     out.push(new_line_for[&key].clone());
@@ -3053,6 +3195,16 @@ pub fn load_startup() -> Result<LoadedConfig> {
         }
     }
 
+    // v1.7.13：启动自动清理旧配置里已下线的无效键（如 list_density / bg_alpha / 旧 layout_*）。
+    // 兼容阶段 serde 已忽略未知键；这里只做就地剥离，注释与有效键原样保留、无残留则不触碰文件。
+    if app_existed {
+        match cleanup_retired_config_file(&app_path) {
+            Ok(true) => eprintln!("[config] 已清理 app 配置中的失效项"),
+            Ok(false) => {}
+            Err(e) => eprintln!("[config] 清理 app 配置失效项失败：{e}"),
+        }
+    }
+
     // 当前曲库：路径存在且已初始化 .mt/config.toml 才算已配置。
     let current = app
         .last_library_dir
@@ -3269,13 +3421,14 @@ pub fn build_library_config(library_dir: &Path, scheme: &str, name: &str) -> Con
 }
 
 /// 在 `<exe目录>/plugin/` 下检测全部已登记的转换工具（按能力表优先级排列）。
+/// 须存在且可执行（类 Unix 无执行位时不视为可用，避免「探测到但启动失败」）。
 pub fn detect_all_converter_tools() -> Vec<PathBuf> {
     let dir = plugin_dir();
     let mut found = Vec::new();
     for spec in crate::encrypted::CONVERTERS {
         for name in spec.tool_names {
             let p = dir.join(name);
-            if p.is_file() {
+            if crate::is_executable_file(&p) {
                 found.push(p);
                 break;
             }
@@ -3313,7 +3466,7 @@ const README_TEXT: &str = r#"空谷 · Kmusic 曲库数据目录
 - config.toml   本曲库的配置文件（曲库名称、文件结构方案、目录布局）
 - library.db    本曲库的音频索引数据库（扫描抽取的音质元数据）
 - app.log       运行日志（仅 GUI 运行诊断）
-- tools/        NCM 解密工具（ncmdump.exe）存放处，应用会自动检测并使用
+- tools/        NCM 解密工具（ncmdump）存放处，应用会自动检测并使用
 - trash/        待删除区（右键「删除歌曲」移入，可手动取回）
 - pending-duplicates.json / pending-duplicates/
                 重复文件的未决组与挂起文件（FR-22）
@@ -3327,7 +3480,7 @@ const README_TEXT: &str = r#"空谷 · Kmusic 曲库数据目录
 - 当你不再需要该曲库、或要移除/迁移曲库时，可以【安全删除整个 .mt 文件夹】，
   这只会清除该曲库的索引与配置，音乐文件不受影响。
 - 应用自身的设置（主题、NCM 工具、导入源等）不在本目录，而在程序所在目录的 kqk-app.toml。
-- 如需使用 NCM 解密功能，请把 ncmdump.exe 放入 tools/ 目录
+- 如需使用 NCM 解密功能，请把 ncmdump（Windows 下为 ncmdump.exe）放入 tools/ 目录
   （或在应用内「指定 NCM 工具」，应用会自动复制到此目录）。
 "#;
 
@@ -3458,6 +3611,29 @@ mod config_tests {
     fn fallback_library_name_uses_dir_stem() {
         assert_eq!(fallback_library_name(Path::new("/music/My Cool Library")), "My Cool Library");
         assert_eq!(fallback_library_name(Path::new("")), "我的曲库");
+    }
+
+    #[test]
+    fn transcode_config_defaults_and_serde() {
+        let d = TranscodeConfig::default();
+        assert!(d.enabled);
+        assert!(d.tool_path.as_os_str().is_empty());
+        // 老配置缺 [transcode] 段 → 默认启用 + 空路径
+        let app: AppSettings = toml::from_str("[meta]\nconfig_version = \"1.8.4\"\n").expect("解析当前配置");
+        assert!(app.transcode.enabled);
+        assert!(app.transcode.tool_path.as_os_str().is_empty());
+        let app: AppSettings = toml::from_str("[transcode]\nenabled = false\ntool_path = \"D:/bin/ffmpeg.exe\"\n").unwrap();
+        assert!(!app.transcode.enabled);
+        assert_eq!(app.transcode.tool_path, PathBuf::from("D:/bin/ffmpeg.exe"));
+    }
+
+    #[test]
+    fn default_converter_template_matches_registry_and_quotes_tool() {
+        assert_eq!(default_command_template(), crate::encrypted::CONVERTERS[0].template);
+        assert_eq!(default_command_template(), r#""{tool}" "{input}""#);
+        assert_ne!(default_command_template(), crate::encrypted::LEGACY_DEFAULT_TEMPLATE);
+        assert_eq!(ConverterConfig::default().command_template, default_command_template());
+        assert_eq!(default_app_settings().converter.command_template, default_command_template());
     }
 
     #[test]
@@ -3829,13 +4005,15 @@ track_columns = ["name", "artist"]
     #[test]
     fn auto_playlist_count_defaults_and_clamps() {
         assert_eq!(AUTO_PLAYLIST_COUNT_DEFAULT, 20);
-        assert_eq!(AUTO_PLAYLIST_COUNT_MAX, 999);
-        assert_eq!(AUTO_PLAYLIST_COUNT_MIN, 1);
+        assert_eq!(AUTO_PLAYLIST_COUNT_MAX, 99);
+        assert_eq!(AUTO_PLAYLIST_COUNT_MIN, 20);
         assert_eq!(AUTO_PLAYLIST_COUNT_UNLIMITED, 0);
         assert_eq!(UiConfig::default().auto_playlist_count, 20);
         assert_eq!(clamp_auto_playlist_count(20.4), 20);
         assert_eq!(clamp_auto_playlist_count(20.6), 21);
-        assert_eq!(clamp_auto_playlist_count(9999.0), 999);
+        assert_eq!(clamp_auto_playlist_count(1.0), 20, "低于下限收敛到默认 20，杜绝单曲队列");
+        assert_eq!(clamp_auto_playlist_count(99.0), 99);
+        assert_eq!(clamp_auto_playlist_count(9999.0), 99);
         assert_eq!(clamp_auto_playlist_count(-5.0), 20);
         assert_eq!(clamp_auto_playlist_count(0.0), 0, "0 表示无限制");
         assert_eq!(clamp_auto_playlist_count(f64::NAN), 20);
@@ -3846,7 +4024,7 @@ track_columns = ["name", "artist"]
         assert_eq!(ui.auto_playlist_count, 0, "sanitize 保留 0（无限制）");
         ui.auto_playlist_count = 9999;
         ui.sanitize();
-        assert_eq!(ui.auto_playlist_count, 999, "sanitize 把越界值钳到上限");
+        assert_eq!(ui.auto_playlist_count, 99, "sanitize 把越界值钳到上限");
     }
 
     #[test]
@@ -3861,7 +4039,9 @@ track_columns = ["name", "artist"]
         let ui: UiConfig = toml::from_str("auto_playlist_count = \"abc\"").unwrap();
         assert_eq!(ui.auto_playlist_count, 20);
         let ui: UiConfig = toml::from_str("auto_playlist_count = 999999").unwrap();
-        assert_eq!(ui.auto_playlist_count, 999);
+        assert_eq!(ui.auto_playlist_count, 99);
+        let ui: UiConfig = toml::from_str("auto_playlist_count = 1").unwrap();
+        assert_eq!(ui.auto_playlist_count, 20, "手改 1 收敛到默认 20");
         let ui: UiConfig = toml::from_str("auto_playlist_count = 0").unwrap();
         assert_eq!(ui.auto_playlist_count, 0, "0 表示无限制");
         let ui: UiConfig = toml::from_str("auto_playlist_count = \"0\"").unwrap();
@@ -3884,11 +4064,15 @@ track_columns = ["name", "artist"]
         assert_eq!(back.auto_playlist_count, 33);
         // v0.21.3：删除 4 个 layout_* + detail_collapsed 后共 35 项；v0.25.0 加 trash_auto_clean → 36；
         // v1.1.2 加 browse_group_expanded → 37；v1.2.8 删除 bg_alpha → 36；v1.3.24 加 7 个 trash_width_* → 43；v1.3.26 去 trash_width_album → 42。
-        assert_eq!(UI_FIELD_ORDER.len(), 42);
-        assert_eq!(UI_FIELD_ORDER[36], "trash_width_name");
-        assert_eq!(UI_FIELD_ORDER[41], "trash_width_op");
-        assert_eq!(UI_FIELD_ORDER[34], "trash_auto_clean");
-        assert_eq!(UI_FIELD_ORDER[35], "browse_group_expanded");
+        // v1.7.9 加 search_history / last_export_dir → 45；v1.7.13 删 list_density → 44。
+        assert_eq!(UI_FIELD_ORDER.len(), 44);
+        assert_eq!(UI_FIELD_ORDER[41], "language");
+        assert_eq!(UI_FIELD_ORDER[42], "search_history");
+        assert_eq!(UI_FIELD_ORDER[43], "last_export_dir");
+        assert_eq!(UI_FIELD_ORDER[35], "trash_width_name");
+        assert_eq!(UI_FIELD_ORDER[40], "trash_width_op");
+        assert_eq!(UI_FIELD_ORDER[33], "trash_auto_clean");
+        assert_eq!(UI_FIELD_ORDER[34], "browse_group_expanded");
         assert_eq!(UI_FIELD_ORDER[16], "auto_playlist_count");
         assert_eq!(UI_FIELD_ORDER[22], "muted");
         assert_eq!(UI_FIELD_ORDER[23], "lyrics_opacity");
@@ -3898,8 +4082,7 @@ track_columns = ["name", "artist"]
         assert_eq!(UI_FIELD_ORDER[27], "update_source");
         assert_eq!(UI_FIELD_ORDER[28], "update_check_interval");
         assert_eq!(UI_FIELD_ORDER[29], "layout_skin");
-        assert_eq!(UI_FIELD_ORDER[30], "list_density");
-        assert_eq!(UI_FIELD_ORDER[33], "visual_theme");
+        assert_eq!(UI_FIELD_ORDER[32], "visual_theme");
     }
 
     #[test]
@@ -4104,7 +4287,14 @@ library_dir = "D:/NetEase/music"
 
 [ui]
 track_columns = ["name", "artist"]
+list_density = "compact"
+bg_alpha = 80
+layout_library = 2
+detail_collapsed = [
+    true,
+]
 # ui 段内的注释
+my_ui_extra = "keep"
 
 [custom]
 my_own_key = 42
@@ -4112,20 +4302,71 @@ my_own_key = 42
         let mut ui = UiConfig::default();
         ui.set_width("name", 40.0);
         let out = upsert_ui_section(orig, &ui);
-        // 注释与未知键原样保留。
+        // 注释与真正的自定义未知键原样保留。
         assert!(out.contains("# 这是用户手写的注释"));
         assert!(out.contains("# ui 段内的注释"));
         assert!(out.contains("my_own_key = 42"));
+        assert!(out.contains("my_ui_extra = \"keep\""));
         assert!(out.contains("last_library_dir = 'D:\\music\\lib'"));
         assert!(out.contains("[netease]"));
-        // [ui] 段被替换为新值；失效的 layout_* / detail_collapsed 不再被写回。
+        // [ui] 段被替换为新值；已下线键（含多行值）在写盘时一并剥离。
         assert!(out.contains("width_name = 40"));
+        assert!(!out.contains("list_density"));
+        assert!(!out.contains("bg_alpha"));
         assert!(!out.contains("layout_library"));
         assert!(!out.contains("detail_collapsed"));
         // 结果应能被重新解析回来。
         let doc: toml::Table = toml::from_str(&out).expect("替换后的配置应能解析");
         let back: UiConfig = doc["ui"].clone().try_into().expect("[ui] 表应能转成 UiConfig");
         assert_eq!(back.width_for("name"), 40.0);
+    }
+
+    #[test]
+    fn retired_ui_keys_compat_and_cleanup() {
+        // 兼容：含各种已下线键（含无效值）的旧配置照常解析，不判冲突。
+        let legacy = r#"# 用户注释
+last_library_dir = 'D:\music\lib'
+
+[ui]
+theme = "dark"
+list_density = "compact"
+bg_alpha = 80
+layout_library = 2
+layout_playlists = 1
+layout_albums = 1
+layout_artists = 1
+detail_collapsed = true
+my_ui_extra = "keep"
+
+[custom]
+my_own_key = 42
+"#;
+        let parsed: AppSettings = toml::from_str(legacy).expect("含失效键的旧配置应能解析");
+        assert_eq!(parsed.ui.theme, "dark");
+
+        // 清理：只剥离清单内失效键，注释 / 有效键 / 自定义未知键原样保留，且幂等。
+        let cleaned = cleanup_retired_keys(legacy);
+        assert!(cleaned.contains("# 用户注释"));
+        assert!(cleaned.contains("theme = \"dark\""));
+        assert!(cleaned.contains("my_ui_extra = \"keep\""));
+        assert!(cleaned.contains("[custom]\nmy_own_key = 42"));
+        for key in RETIRED_CONFIG_KEYS[0].1 {
+            assert!(!cleaned.contains(&format!("{key} =")), "失效键 {key} 应被清理");
+        }
+        let doc: toml::Table = toml::from_str(&cleaned).expect("清理后仍应能解析");
+        let back: UiConfig = doc["ui"].clone().try_into().expect("[ui] 表应能转成 UiConfig");
+        assert_eq!(back.theme, "dark");
+        assert_eq!(cleanup_retired_keys(&cleaned), cleaned, "清理应幂等");
+
+        // 就地清理：无变化时不动文件，有变化时写盘。
+        let dir = std::env::temp_dir().join("kqk_retired_keys_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("应能建临时目录");
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, legacy).expect("应能写初始文件");
+        assert!(cleanup_retired_config_file(&path).expect("清理应成功"));
+        assert_eq!(std::fs::read_to_string(&path).expect("应能读回"), cleaned);
+        assert!(!cleanup_retired_config_file(&path).expect("再次清理应成功"));
     }
 
     #[test]
@@ -4182,6 +4423,31 @@ my_own_key = 42
         assert!(back.width_for("album") > 18.0, "专辑列应比默认更宽：{}", back.width_for("album"));
         let sum: f64 = all_track_column_keys().iter().map(|k| back.width_for(k)).sum();
         assert!((sum - 100.0).abs() < 0.01, "落盘后占比之和应为 100，实为 {sum}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_history_and_export_dir_roundtrip_survive_restart() {
+        let dir = std::env::temp_dir().join(format!("kqk_history_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("应能建临时目录");
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, "[ui]\ntheme = \"light\"\n").expect("应能写初始文件");
+
+        let mut ui = UiConfig::default();
+        ui.search_history = vec![
+            "  夜曲  ".into(), "夜曲".into(), "".into(), "晴天".into(), "稻香".into(),
+            "七里香".into(), "告白气球".into(),
+        ];
+        ui.last_export_dir = "  D:\\Export\\Music  ".into();
+        save_ui_in_place(&path, &ui).expect("保存应成功");
+
+        let text = std::fs::read_to_string(&path).expect("应能读回");
+        assert!(text.contains("search_history") && text.contains("last_export_dir"));
+        let doc: toml::Table = toml::from_str(&text).expect("落盘文件应能解析");
+        let back: UiConfig = doc["ui"].clone().try_into().expect("[ui] 表应能转成 UiConfig");
+        assert_eq!(back.search_history, vec!["夜曲", "晴天", "稻香", "七里香", "告白气球"]);
+        assert_eq!(back.last_export_dir, "D:\\Export\\Music");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

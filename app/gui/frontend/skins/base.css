@@ -205,6 +205,44 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
 .search-clear[hidden] { display: none; }
 .search-clear svg { width: 15px; height: 15px; display: block; }
 .search-clear:hover { color: #fff; background: rgba(255, 255, 255, .14); }
+/* v1.7.4 / v1.7.5：搜索历史 / 联想下拉——两套皮肤共用同一 DOM 与交互，仅宽度 / 配色按皮肤变量适配。
+   锚定 .topbar-search，宽 100%（classic 与搜索框等宽 200px）；max-height 280px 为静态兜底，
+   渲染时由 core.js::syncSearchDropdownMaxHeight() 按 #tab-sources 下沿动态封顶（紧凑窗口同步生效）。 */
+.search-dropdown {
+  position: absolute; left: 0; top: calc(100% + 6px);
+  width: 100%; max-height: 280px; overflow-y: auto;
+  z-index: 60; padding: 4px; box-sizing: border-box;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--divider); border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.search-dropdown[hidden] { display: none; }
+.search-dd-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 3px 8px; font-size: 11px; color: var(--text-soft);
+}
+/* v1.7.5：组间细线 + 单份间距，沿用全站分区口径。 */
+.search-dd-head.sep { margin-top: 4px; padding-top: 7px; border-top: 1px solid var(--divider); }
+.search-dd-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* v1.7.5：输入词弱高亮——与悬停/选中态同色系，取消浏览器默认黄底。 */
+.search-dd-kw {
+  color: var(--primary); background: var(--primary-soft);
+  border-radius: 2px; padding: 0 1px; font-weight: 600;
+}
+.search-dd-clear {
+  flex: none; padding: 2px 4px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--primary); font: inherit; font-size: 11px; cursor: pointer;
+}
+.search-dd-clear:hover { background: var(--primary-soft); }
+.search-dd-item {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px;
+  padding: 4px 8px; box-sizing: border-box;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text);
+  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.search-dd-item:hover, .search-dd-item.active { background: var(--primary-soft); }
+.search-dd-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-dd-count { flex: none; font-size: 11px; color: var(--text-soft); }
 .topbar-search #search::placeholder { color: rgba(255, 255, 255, .78); }
 /* v0.12.4：用户反馈「点击后搜索框挪到界面中间顶部」，故取消聚焦浮层。
    只给边框 / 底色 / 轻微光晕反馈，绝不改 position / left / top / width / height；
@@ -257,6 +295,11 @@ body, .topbar, .toolbar, .sidebar, .player, .modal,
   background: color-mix(in srgb, var(--primary) 9%, var(--chip-bg));
   color: var(--primary);
   filter: none;
+}
+/* v1.7.3：英文态设置按钮通用防溢出兜底（中文态 100px/38px 栅格零变化）。 */
+html[data-locale="en"] #settings-modal .md-btn {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 13px; padding: 0 6px;
 }
 
 /* v1.3.14：弱提示收敛为轻量圆角浮条（toast），主界面与弹窗内同一语言。
@@ -481,10 +524,10 @@ html body.hint-over-modal .hint-wrap[hidden] { transform: translateX(-50%) trans
   border-radius: var(--radius); background: var(--surface);
   border: 1px solid var(--divider); box-shadow: var(--shadow-sm); min-height: 0;
 }
-/* UI 打磨：二级/三级头部固定等高，令两条下边框线对齐；二级按钮统一 xs 迷你档 */
+/* v1.6.11：二级/三级头部统一 42px 高、18px 左右内边距，令两条下边框线与一级筛选条对齐；二级按钮统一 xs 迷你档 */
 .pl-sidebar-head {
   display: flex; align-items: center; justify-content: space-between;
-  height: 50px; padding: 0 16px; border-bottom: 1px solid var(--divider); font-size: 14px; font-weight: 600;
+  height: 42px; padding: 0 18px; border-bottom: 1px solid var(--divider); font-size: 13px; font-weight: 600;
 }
 .pl-sidebar-head .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; }
 /* v1.6.9：二级栏「新建 / 操作」并排，操作开关默认收起行内 3 图标，释放播放列表名称宽度 */
@@ -494,14 +537,15 @@ html body.hint-over-modal .hint-wrap[hidden] { transform: translateX(-50%) trans
   color: var(--primary); font-weight: 600;
   box-shadow: inset 0 0 0 0.5px var(--primary);
 }
-.pl-list { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1; }
+/* v1.6.11：二级行内边距 6px+12px=18px 与头部/三级表首列文字起点对齐；行高与 hover/selected 底色同歌曲表 */
+.pl-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; }
 .pl-list li:not(.pl-empty) {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 10px 12px; border-radius: 9px; cursor: pointer; font-size: 14px;
+  padding: 9px 12px; border-radius: 9px; cursor: pointer; font-size: 14px;
 }
-.pl-list li.pl-empty { padding: 10px 12px; border-radius: 9px; cursor: default; }
-.pl-list li:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
-.pl-list li.selected { background: color-mix(in srgb, var(--primary) 18%, transparent); font-weight: 600; }
+.pl-list li.pl-empty { padding: 9px 12px; border-radius: 9px; cursor: default; }
+.pl-list li:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
+.pl-list li.selected { background: color-mix(in srgb, var(--primary) 18%, transparent); }
 .pl-list li.pl-empty { color: var(--text-soft); cursor: default; }
 .pl-list li.pl-empty:hover { background: transparent; }
 .pl-list .pl-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -553,18 +597,16 @@ html body.hint-over-modal .hint-wrap[hidden] { transform: translateX(-50%) trans
 }
 .gcard-name { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gcard-count { font-size: 11px; color: var(--text-soft); }
-body.density-compact .pl-list.grid-view { gap: 6px; padding: 6px; }
-body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2px; }
-
 .pl-main {
   flex: 1; display: flex; flex-direction: column; min-height: 0;
   background: var(--surface); border-radius: var(--radius);
   border: 1px solid var(--divider); box-shadow: var(--shadow-sm); overflow: hidden;
 }
+/* v1.6.11：与 .filter-bar / .pl-sidebar-head 同高透明，透出面板主题纹理（薄暮/泛音） */
 .pl-main-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  height: 50px; padding: 0 18px; font-size: 15px; font-weight: 600; color: var(--text);
-  border-bottom: 1px solid var(--divider); background: var(--surface-2);
+  height: 42px; padding: 0 18px; font-size: 14px; font-weight: 600; color: var(--text);
+  border-bottom: 1px solid var(--divider); background: transparent;
 }
 /* v0.17.9：选中播放列表后头部出现长提示 + 5 枚按钮。原先 .pl-head-actions 为 flex:none，
    固定 688px 固有宽度会连同 pane/ .pl-main 的 min-width:auto 把整块顶出 .layout，
@@ -702,18 +744,18 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 .track-table tbody tr:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
 .track-table tbody tr.selected { background: color-mix(in srgb, var(--primary) 18%, transparent); }
 .track-table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
-/* v1.1.5：当前播放曲整行淡高亮 12%（低于 selected 18%，高于 hover 9%），无左竖条；♪ 仍由 syncTrackMarks 维护。 */
-.track-table tbody tr.track-playing { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+/* v1.1.5 / v1.7.20：当前播放曲整行高亮 16%（低于 selected 18%，高于 hover 9%），无左竖条；♪ 仍由 syncTrackMarks 维护；与队列当前行同档。 */
+.track-table tbody tr.track-playing { background: color-mix(in srgb, var(--primary) 16%, transparent); }
 .track-table tbody tr.track-playing:hover { background: color-mix(in srgb, var(--primary) 18%, transparent); }
 .track-table tbody tr.selected.track-playing { background: color-mix(in srgb, var(--primary) 18%, transparent); }
-/* v1.0.2 / v1.1.5：定位当前曲的一次性行闪烁——峰值 34%，尾部落到播放态 12%（非播放行归 0）。 */
+/* v1.0.2 / v1.7.20：定位当前曲的一次性行闪烁——峰值 34%，尾部落到播放态 16%（非播放行归 0）。 */
 .track-table tbody tr.track-locate-flash { --locate-end: transparent; animation: track-locate-flash 900ms ease-out; }
-.track-table tbody tr.track-playing.track-locate-flash { --locate-end: color-mix(in srgb, var(--primary) 12%, transparent); }
+.track-table tbody tr.track-playing.track-locate-flash { --locate-end: color-mix(in srgb, var(--primary) 16%, transparent); }
 .track-table tbody tr.track-locate-flash td:first-child { animation: track-locate-flash-bar 900ms ease-out; }
 @keyframes track-locate-flash {
   0% { background: transparent; }
   18% { background: color-mix(in srgb, var(--primary) 34%, transparent); }
-  60% { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+  60% { background: color-mix(in srgb, var(--primary) 16%, transparent); }
   100% { background: var(--locate-end, transparent); }
 }
 @keyframes track-locate-flash-bar {
@@ -792,17 +834,22 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 /* 播放栏工具组四枚按钮统一 28px 方形 + flex 居中，消除字符 / 词字 / SVG / emoji 的高度与宽度差异。 */
 .player-extras .md-btn { display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; min-width: 28px; padding: 0; border-radius: 8px; }
+/* v1.7.3：英文态「Lyrics」比中文「词」宽，仅英文态加宽；中文态 28px 栅格零变化。 */
+html[data-locale="en"] .player-extras #btn-lyrics { width: 34px; min-width: 34px; }
 
 /* ---------- 全部曲库筛选条（#33：音质四档平铺按钮，无下拉、无「已收藏」） ---------- */
+/* v1.6.11：与二级/三级头部统一 42px 高、18px 内边距、--divider 分隔线，透出面板主题纹理 */
 .filter-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.18));
+  height: 42px; padding: 0 18px;
+  border-bottom: 1px solid var(--divider);
 }
-.filter-label { font-size: 12px; color: var(--text-dim, #9aa0a6); flex: none; }
+.filter-label { font-size: 12px; color: var(--text-soft); flex: none; }
 .filter-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+/* v1.7.7：作者 display:flex 会盖过 UA [hidden]，须显式兜底（同 .filter-bar[hidden]）。 */
+.filter-chips[hidden] { display: none; }
 .filter-chip { white-space: nowrap; flex: none; }
 /* v1.6.5：筛选 chip 与胶囊选中态统一浅底描边，全令牌化、不写死色值。 */
 .filter-chip.active,
@@ -887,24 +934,14 @@ body.density-compact .pl-list.grid-view li:not(.pl-empty) { padding: 4px; gap: 2
 }
 .favorites-bar {
   display: flex; align-items: center; gap: 10px;
-  padding: 8px 14px; background: var(--surface-2);
-  border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.18));
+  height: 42px; padding: 0 18px; background: transparent;
+  border-bottom: 1px solid var(--divider);
 }
 .fav-bar-title { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--text); }
 .fav-bar-title .fav-svg { width: 14px; height: 14px; fill: #e5484d; flex: none; }
 .fav-bar-count { font-size: 12px; color: var(--text-soft); }
 /* #35：只剩「播放全部」一个按钮，第二个按钮的 margin 复位规则已删。 */
 .favorites-bar .md-btn { margin-left: auto; }
-
-/* ---------- 列表密度（comfortable 默认 / compact 紧凑）----------
-   纯布局呈现，不改数据；两套皮肤共用（modern.css 经 @import 继承）。
-   仅压缩行高 / 内边距，不触碰颜色令牌，避免与主题 / 皮肤背景冲突。 */
-body.density-compact .track-table td { padding: 5px 12px; }
-/* 表头浮层化后 th 高度恒为 0，紧凑密度只压缩浮层高度（数据行仍按上面 5px）。 */
-body.density-compact .track-table thead th .th-face,
-body.density-compact .col-resizer { height: 31px; }
-body.density-compact .pl-list li:not(.pl-empty) { padding: 6px 12px; }
-body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 
 /* ---------- 列宽可调（表头分隔线拖拽） ---------- */
 /* 业务列（带 data-col-key）右侧放一条可拖拽的手柄；拖动时该列与右邻列宽度此消彼长，
@@ -926,7 +963,7 @@ body.density-compact .pl-list li.pl-empty { padding: 6px 12px; }
 body.col-resizing { user-select: none; cursor: col-resize !important; }
 body.col-resizing * { cursor: col-resize !important; }
 /* v0.21.35：seg 开/关切换 ↔ 既有 checkbox 的通用桥。
-   v0.21.36：spin-seg 样式与列表密度 seg 完全同源（实心滑动指示块 + 250ms 动画都是
+   v0.21.36：spin-seg 样式与外观分段 seg 完全同源（实心滑动指示块 + 250ms 动画都是
    .seg-indicator 全局规则，这里只补窄按钮内边距与最小宽度，使「开/关」两枚按钮不显局促）。 */
 .spin-seg .seg-btn { padding: 7px 16px; min-width: 56px; text-align: center; }
 #settings-modal .spin-seg .seg-btn { padding: 7px 15px; border-radius: 8px; }
@@ -1158,30 +1195,72 @@ html.is-resizing *::after { animation-play-state: paused !important; }
 .player-extras .volume-mute-btn { width: 28px; height: 28px; padding: 0; font-size: 14px; flex: none; }
 
 /* ---------- 播放队列面板 ---------- */
+/* v1.7.16：320px 紧凑抽屉，头部单行 + 右侧三项胶囊分组，三横握把拖拽排序 */
 .queue-drawer {
   position: fixed; right: 18px; bottom: 86px; z-index: 45;
-  width: min(440px, calc(100vw - 36px)); max-height: 60vh;
+  width: min(320px, calc(100vw - 36px)); max-height: 46vh;
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--surface); border: 1px solid var(--divider);
   border-radius: var(--radius); box-shadow: var(--shadow-lg);
 }
 .queue-drawer[hidden] { display: none; }
-.queue-drawer-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+.queue-drawer-head { display: flex; align-items: center; gap: 4px; padding: 7px 8px;
   border-bottom: 1px solid var(--divider); }
-.queue-drawer-title { font-weight: 600; font-size: 14px; flex: 1; min-width: 0;
+.queue-drawer-head .md-btn { height: var(--btn-h-xs); padding: 0 7px; font-size: 11.5px; }
+.queue-drawer-title { font-weight: 600; font-size: 13px; flex: 1; min-width: 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.queue-count { font-size: 12px; color: var(--text-soft); flex: none; }
+.queue-count { font-size: 11px; color: var(--text-soft); flex: none; white-space: nowrap; }
+/* 右侧三项统一胶囊分组（与多选 .capsule-group 同外壳、同 2px 内间隔） */
+.queue-actions-capsule { height: var(--btn-h-xs); gap: 1px; padding: 1px; }
+.queue-actions-capsule .cap-item {
+  height: calc(var(--btn-h-xs) - 2px); padding: 0 7px; font-size: 11.5px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.queue-actions-capsule .cap-item:disabled { opacity: .5; cursor: default; }
+/* v1.7.16：作者 display:inline-flex 会盖过 UA [hidden]，显式兜底（同 v1.7.7 .filter-chips） */
+.queue-actions-capsule .cap-item[hidden] { display: none; }
 .queue-list { list-style: none; margin: 0; padding: 6px 0; overflow-y: auto; flex: 1; }
-.queue-list li { display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+.queue-list li { display: flex; align-items: center; gap: 6px; padding: 7px 10px;
   font-size: 13px; cursor: pointer; }
 .queue-list li:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
-.queue-list li.is-current { background: color-mix(in srgb, var(--primary) 16%, transparent);
-  font-weight: 600; }
-.queue-list .q-idx { width: 26px; flex: none; text-align: right; color: var(--text-soft); }
+/* v1.7.20：内容行不加粗，与主表 .track-playing 同档 16%；hover 18% 与主表一致，当前曲由序号主色标识 */
+.queue-list li.is-current { background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.queue-list li.is-current:hover { background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.queue-list li.is-current .q-idx { color: var(--primary); }
+.queue-list .q-idx { width: 22px; flex: none; text-align: right; color: var(--text-soft); }
+.queue-list .q-grip {
+  width: 16px; height: 20px; flex: none; border-radius: 4px; cursor: grab; user-select: none;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted);
+}
+.queue-list .q-grip:active { cursor: grabbing; }
+.queue-list .q-grip:hover { color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.queue-list .q-grip svg { width: 12px; height: 12px; display: block; }
+.queue-list li.q-drag-source { opacity: .45; }
+.queue-list li.q-drop-before { box-shadow: inset 0 2px 0 var(--primary); }
+.queue-list li.q-drop-after { box-shadow: inset 0 -2px 0 var(--primary); }
 .queue-list .q-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.queue-list .q-artist { width: 100px; flex: none; color: var(--text-soft);
+.queue-list .q-artist { flex: 0 1 72px; min-width: 0; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.queue-list .q-next { flex: none; }
+/* v1.7.8 固定分页（每页 60，仅多页显示）；v1.7.15 并入头部单行，图标键统一 xs 档 */
+.queue-pager { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.queue-pager[hidden] { display: none; }
+/* flex 居中：.md-btn svg 为 display:block，缺 flex 会靠左（与 .player-extras .md-btn 同口径） */
+.queue-icon-btn { display: inline-flex; align-items: center; justify-content: center;
+  width: var(--btn-h-xs); padding: 0 !important; }
+.queue-icon-btn svg { width: 14px; height: 14px; display: block; }
+/* v1.7.8：保存歌单「新建 / 覆盖已有」选择器 */
+.save-pl-modes { display: flex; gap: 8px; margin-bottom: 8px; }
+.save-pl-filter { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.save-pl-list { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow-y: auto;
+  border: 1px solid var(--divider); border-radius: var(--radius); }
+.save-pl-list li { padding: 7px 10px; cursor: pointer; font-size: 13px;
+  display: flex; justify-content: space-between; gap: 8px; }
+.save-pl-list li:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); }
+/* v1.7.19：与队列当前行同口径——底色 12% + 歌名主色，不靠字重 */
+.save-pl-list li.is-selected { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.save-pl-list li.is-selected .save-pl-name { color: var(--primary); }
+.save-pl-list .pl-empty { color: var(--text-soft); cursor: default; }
 
 /* ---------- 歌曲列表右键菜单 ---------- */
 .ctx-menu {
@@ -1693,7 +1772,7 @@ input[type="radio"], input[type="checkbox"] {
 /* v0.21.16：分段左右切换的即时按压反馈（时长走既有 transition，modern 100ms 档）。
    仅 :active 瞬间缩放，不改变选中态最终样式；reduce 放行见本文件末尾动效豁免块。 */
 .seg-btn:active { transform: scale(.97); }
-/* #33：布局 / 列表密度复用同一分段控件；文案较长时允许换行，不溢出设置面板。 */
+/* #33：外观页分段控件复用同一 .seg 样式；文案较长时允许换行，不溢出设置面板。 */
 .appearance-block .seg { max-width: 100%; flex-wrap: wrap; }
 
 /* #37（用户拍板推翻 FR-29 的「勿复活」条目）：主题色色板 / 自定义取色器恢复。
@@ -1872,7 +1951,7 @@ html.has-accent {
 #settings-modal #src-import,
 #settings-modal #src-dup-open,
 #settings-modal #set-apply-filter,
-#settings-modal #plugin-install, #settings-modal #plugin-open-dir, #settings-modal #plugin-refresh {
+#settings-modal #plugin-open-dir, #settings-modal #plugin-refresh {
   width: var(--set-btn-w); height: var(--btn-h-md); text-align: center; padding: 0 10px;
 }
 #settings-modal .directory-picker { gap: 8px; margin-bottom: 4px; }
@@ -2047,7 +2126,7 @@ html.has-accent {
   .track-table tbody tr.track-locate-flash,
   .track-table tbody tr.track-locate-flash td:first-child { animation: none !important; }
   .track-table tbody tr.track-locate-flash {
-    background: color-mix(in srgb, var(--primary) 12%, transparent) !important;
+    background: color-mix(in srgb, var(--primary) 16%, transparent) !important;
   }
   .track-table tbody tr.track-locate-flash td:first-child {
     box-shadow: inset 3px 0 0 var(--primary) !important;
@@ -2111,10 +2190,16 @@ html.has-accent {
 .export-modal {
   padding: 0; text-align: left; display: flex; flex-direction: column;
   overflow: hidden; max-height: calc(100vh - 48px);
+  /* v1.8.12：去掉专辑列 + 压缩列宽后窗口收窄；v1.8.13：常显说明列后再收到 700px，歌名列相应变短。 */
+  width: min(700px, calc(100vw - 32px));
 }
 .export-head { cursor: move; }
 .export-body { padding: 12px 18px 6px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
-.export-body .modal-hint { margin-bottom: 10px; }
+/* v1.8.14：提示行去掉额外按钮，固定两行高度上限（确认/运行/完成文案长短变化不再带动弹窗高度）。 */
+.export-body #export-hint {
+  min-height: 38px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 /* v1.6.2：正式列表样式（表头 + 行首常驻复选框 + 多列内存信息），独立于浮层化主表头 */
 .export-table-wrap { border: 1px solid var(--divider); border-radius: 8px; overflow: hidden; }
 .export-table-wrap.is-scroll { max-height: 240px; overflow-y: auto; }
@@ -2132,12 +2217,85 @@ html.has-accent {
 }
 .export-table tbody tr:last-child td { border-bottom: 0; }
 .export-table tbody tr.is-unchecked { opacity: .45; }
-.export-table .ex-check-col { width: 34px; text-align: center; }
-.export-table .ex-num-col { width: 36px; color: var(--text-soft); }
+.export-table .ex-check-col { width: 32px; text-align: center; }
+.export-table .ex-num-col { width: 32px; color: var(--text-soft); }
+/* v1.8.12：导出列精简（去掉专辑）后显式压缩各列宽度，歌名列自适应剩余宽度。 */
+.export-table th[data-sort-col="artist"] { width: 110px; }
+.export-table th[data-sort-col="format"] { width: 52px; }
+.export-table th[data-sort-col="quality"] { width: 58px; }
+.export-table th[data-sort-col="size"] { width: 70px; }
+.export-table th[data-sort-col="duration"] { width: 56px; }
 .export-table .ex-name { color: var(--text); font-weight: 600; }
+/* v1.8.1：导出确认弹窗行尾「说明」列（仅有不兼容行时出现；窄档不隐藏，单行省略） */
+.export-table .ex-note-col { width: 104px; }
+.export-table thead th.ex-note-col { cursor: default; }
+.export-table tbody td.ex-note-col { color: var(--danger, #d33a3a); font-size: 11px; cursor: default; }
+.export-table tbody td.ex-note-col[data-tip] { cursor: help; }
+.export-table tbody td.ex-note-col.is-ok { color: var(--text); }
+.export-table tbody td.ex-note-col.is-skip { color: var(--text-soft); }
+.export-table tbody td.ex-note-col.is-fail { color: var(--danger, #d33a3a); }
+.export-table tbody td.ex-note-col.is-run { color: var(--primary-dark, var(--primary)); }
+.export-table tbody td.ex-note-col.is-wait { color: var(--text-soft); opacity: .72; }
 .export-table .ex-sort { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--primary); }
-.export-modal.modal-size-narrow .export-table .ex-col-opt { display: none; }
+/* v1.8.2：导出/删除确认弹窗固定宽档全列，不再按数量隐藏可选列（数量只影响 .is-scroll 高度）。 */
 .export-actions { margin: 0; padding: 12px 18px; border-top: 1px solid var(--divider); }
+/* v1.8.13/v1.8.14：确认按钮最小宽度固定（容纳「确认导出 (N)」），文案在「确认导出 (N) / 导出中… / 完成」间切换时按钮左缘与相邻取消按钮不来回跳。 */
+#export-confirm { min-width: 132px; }
+/* v1.6.15：导出目标文件夹行（编辑框 + 浏览按钮，删除流程隐藏） */
+.export-dir-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.export-dir-row[hidden], .export-dir-status[hidden] { display: none; }
+.export-dir-label { flex: none; font-size: 12px; font-weight: 600; color: var(--text-soft); white-space: nowrap; }
+.export-dir-input { flex: 0 1 300px; width: 300px; max-width: 100%; min-width: 0; height: 28px; padding: 0 8px; border-radius: 6px; border: 0.5px solid var(--divider); background: var(--surface); color: var(--text); font-size: 12px; }
+.export-dir-input[readonly] { background: var(--surface-2); color: var(--text-soft); }
+.export-dir-input.is-invalid { border-color: var(--danger, #d33a3a); }
+.export-dir-row .md-btn { flex: none; height: 28px; margin-left: auto; }
+.export-dir-row .md-btn[hidden] { display: none; }
+.export-dir-status { margin-top: 6px; font-size: 11px; color: var(--danger, #d33a3a); }
+.export-dir-status.is-ok { color: var(--text-soft); }
+.export-transcode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
+.export-transcode-row[hidden] { display: none; }
+.export-transcode-select { height: 28px; padding: 0 6px; border-radius: 6px; border: 0.5px solid var(--divider); background: var(--surface); color: var(--text); font-size: 12px; }
+.export-transcode-select[hidden] { display: none; }
+.export-check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-soft); white-space: nowrap; cursor: pointer; }
+.export-check[hidden] { display: none; }
+.export-check input { margin: 0; }
+.export-check.is-disabled { opacity: .5; cursor: default; }
+/* v1.8.14：保留封面 / 低码率直复制 改为与「智能EQ」同源的胶囊开关（.switch-chip 视觉），
+   底层仍是原生 checkbox（保留 checked/disabled/change 语义与键盘可达性）。 */
+.export-check.export-chip { position: relative; gap: 0; cursor: pointer; }
+.export-check.export-chip.is-disabled { opacity: 1; cursor: default; }
+.export-chip input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.export-chip .export-chip-pill {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 9px;
+  border: 0.5px solid var(--divider); border-radius: 13px;
+  background: var(--chip-bg); color: var(--text-soft); font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.export-chip:hover input:not(:disabled) + .export-chip-pill { border-color: var(--primary); color: var(--text); }
+.export-chip input:checked + .export-chip-pill {
+  background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600;
+}
+.export-chip input:focus-visible + .export-chip-pill { outline: 2px solid var(--primary); outline-offset: 2px; }
+.export-chip input:disabled + .export-chip-pill { opacity: .45; cursor: not-allowed; }
+/* v1.8.15：底部左侧状态列固定最小高度（第一行汇总常显，第二行写导出结果/错误与可点目录），
+   右侧按钮组始终靠右，导出完成不再切换大标题/隐藏控件，避免弹窗与按钮跳动。 */
+.export-actions { justify-content: flex-start; flex-wrap: nowrap; }
+.export-action-btns { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+.export-status-col { display: flex; flex-direction: column; justify-content: center; gap: 2px; flex: 1 1 auto; min-width: 0; min-height: 44px; }
+.export-status-col[hidden] { display: none; }
+.export-transcode-summary { display: flex; align-items: center; gap: 0 8px; margin-top: 0; min-width: 0; font-size: 11px; color: var(--text-soft); white-space: nowrap; overflow: hidden; }
+.export-transcode-summary[hidden] { display: none; }
+#export-transcode-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-transcode-summary.is-bad { color: var(--danger, #d33a3a); }
+.export-transcode-summary .md-btn { flex: none; height: 24px; }
+.export-transcode-summary .md-btn[hidden] { display: none; }
+.export-result-line { display: flex; align-items: center; min-width: 0; height: 16px; font-size: 11px; line-height: 16px; color: var(--text-soft); white-space: nowrap; overflow: hidden; }
+.export-result-line[hidden] { display: none; }
+.export-result-line.is-bad { color: var(--danger, #d33a3a); }
+.export-result-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-dir-link { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-dir-link:hover { color: var(--primary-dark, var(--primary)); }
+.export-dir-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
+.ex-tp-mark { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-right: 4px; border-radius: 50%; background: var(--danger, #d33a3a); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; vertical-align: 1px; cursor: help; }
 .row-check { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
 .track-table tbody tr.is-checked { background: color-mix(in srgb, var(--primary) 9%, transparent); }
 
@@ -2420,8 +2578,8 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .about-version-btn:hover { color: var(--primary-dark); text-decoration: underline; text-underline-offset: 2px; }
 .about-version-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .about-version-btn.is-checking { color: var(--text-soft); text-decoration: none; cursor: progress; }
-.net-check-hint { margin-left: 8px; font-size: 12px; color: var(--text-soft); }
-.net-check-hint[hidden] { display: none; }
+.update-check-hint { margin-left: 8px; font-size: 12px; color: var(--text-soft); }
+.update-check-hint[hidden] { display: none; }
 /* v0.21.35：项目主页外链同口径——默认主色无下划线，hover 加下划线 */
 #about-homepage { color: var(--primary); text-decoration: none; }
 #about-homepage:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -2789,7 +2947,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   column-gap: var(--set-col-gap); row-gap: 2px; align-items: start;
 }
 #settings-modal .plugin-item-main { min-width: 0; }
-#settings-modal .plugin-item-ctrl { grid-column: 2; justify-self: start; align-self: center; }
+#settings-modal .plugin-item-ctrl { grid-column: 2; justify-self: start; align-self: center; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; min-width: 0; max-width: 100%; }
 #settings-modal .plugin-item-ctrl .seg { width: var(--set-action-col); max-width: 100%; flex-wrap: nowrap; white-space: nowrap; }
 #settings-modal .plugin-item-ctrl .seg-btn { flex: 1 1 0; min-width: 0; text-align: center; padding-left: 6px; padding-right: 6px; }
 #settings-modal .plugin-item-ctrl .md-btn { width: var(--set-action-col); max-width: 100%; height: var(--btn-h-md); margin: 0; padding: 0 10px; }
@@ -2802,12 +2960,15 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .plugin-badge.warn { color: #FF7D00; background: rgba(255, 125, 0, .1); }
 #settings-modal .plugin-badge.muted { color: var(--text-soft); background: var(--divider); }
 #settings-modal .plugin-desc { margin-top: 6px; font-size: 12px; color: var(--text-soft); line-height: 1.5; }
+#settings-modal .plugin-item[data-id="transcode"] .plugin-desc { white-space: pre-line; }
 #settings-modal .plugin-meta { margin-top: 6px; font-size: 12px; color: var(--text-soft); }
 #settings-modal .plugin-empty { padding: 16px; text-align: center; color: var(--text-soft); font-size: 12px; }
 @media (max-width: 999.99px) {
   #settings-modal .settings-pane[data-pane="plugins"] .plugin-block { grid-template-columns: minmax(0, 1fr); }
   #settings-modal .plugin-item { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
-  #settings-modal .plugin-item-ctrl { grid-column: 1; justify-self: end; }
+  #settings-modal .plugin-item-ctrl { grid-column: 1; justify-self: end; justify-content: flex-end; }
+  #settings-modal .plugin-side-meta { align-items: flex-end; }
+  #settings-modal .plugin-path-row { display: none; }
 }
 
 /* ---------- v0.12.7 曲源总览 / 进度控制 / rail 曲源页（只追加，不改既有规则） ---------- */
@@ -2959,11 +3120,11 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 /* rail 曲源页：复用 .playlists-pane / .pl-sidebar / .pl-main 骨架，仅补头部与计数 */
 .sources-view-pane .pl-sidebar-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  height: 42px; padding: 0 12px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--divider);
+  height: 42px; padding: 0 18px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--divider);
 }
 .sources-view-pane .pl-sidebar-head .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; }
 .sources-view-pane .pl-main-head {
-  display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px;
+  display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px;
   font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--divider);
 }
 .sources-view-pane .sv-count { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-soft); }
@@ -3190,7 +3351,20 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 #settings-modal .src-pane .src-mode-wrap > .src-label{margin:0; white-space:nowrap}
 #settings-modal .src-pane .src-state-wrap .seg,
 #settings-modal .src-pane .src-mode-wrap .seg{justify-self:start; max-width:100%}
-#settings-modal .plugin-item-ctrl .seg{width:auto; min-width:var(--set-action-col); max-width:100%}
+#settings-modal .plugin-item-ctrl .seg{width:auto; min-width:max(var(--set-action-col), 140px); max-width:100%; flex: 0 0 auto}
+#settings-modal .seg.is-disabled { opacity: .5; }
+#settings-modal .seg.is-disabled .seg-btn { cursor: not-allowed; }
+#settings-modal .seg.is-disabled .seg-btn:hover { background: transparent; color: var(--text-soft); }
+#settings-modal .plugin-side-text { font-size: 12px; color: var(--text-soft); white-space: nowrap; }
+#settings-modal .plugin-side-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; flex: 1 1 0; min-width: 0; max-width: 100%; font-size: 12px; line-height: 1.5; color: var(--text-soft); }
+#settings-modal .plugin-item[data-id="transcode"] .plugin-item-ctrl { width: 100%; }
+#settings-modal .plugin-side-links .plugin-link { white-space: nowrap; }
+#settings-modal .plugin-side-links .plugin-side-prefix { white-space: nowrap; }
+#settings-modal .plugin-side-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; font-size: 11px; line-height: 1.5; color: var(--text-soft); }
+#settings-modal .plugin-side-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#settings-modal .plugin-path-row { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+#settings-modal .plugin-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#settings-modal .plugin-link { color: var(--primary); cursor: pointer; text-decoration: underline; }
 #settings-modal .plugin-item-ctrl .seg-btn{padding-left:15px; padding-right:15px; flex:1 1 0; min-width:0}
 
 /* ============================================================

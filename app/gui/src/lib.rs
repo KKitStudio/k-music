@@ -93,6 +93,11 @@ fn window_control(action: &'static str) {
         // 迷你尺寸低于有效下限，必须先下调 set_min_size 才能 set_size 成功。
         // v1.4.6：下限与迷你尺寸统一走物理口径，与 window_state 全模块一致。
         "mini-enter" => {
+            // v1.8.4：重复 enter 直接忽略，避免二次压缩把迷你几何写进详细快照。
+            if window_state::mini_active() {
+                return;
+            }
+            window_state::set_mini_active(true);
             let rects = window_state::work_rects(&win);
             let primary = rects.first().copied().unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
             let scale = win.scale_factor().unwrap_or(1.0);
@@ -130,13 +135,18 @@ fn window_control(action: &'static str) {
             let _ = win.set_position(Position::Physical(PhysicalPosition::new(m.x, m.y)));
         }
         "mini-exit" => {
+            if !window_state::mini_active() {
+                return;
+            }
             let rects = window_state::work_rects(&win);
             let primary = rects.first().copied().unwrap_or((0, 0, i64::from(u32::MAX), i64::from(u32::MAX)));
             let raw = window_state::take_detailed();
             let restore_rect = window_state::work_rect_for_geometry(&raw, &rects).unwrap_or(primary);
+            // v1.8.4：下限按详细窗将要回去的目标屏 DPI 计算，不能误用迷你窗当前所在屏；
+            // 迷你窗拖到不同 DPI 显示器后再还原也不会被错误放大/缩小。
             let floor = window_state::effective_floor_physical(
                 restore_rect,
-                win.scale_factor().unwrap_or(1.0),
+                window_state::scale_for_geometry(&win, &raw),
             );
             // 迷你期间工作区 / DPI 可能变化：还原快照先 clamp 进所在屏工作区，再按有效下限恢复。
             let g = window_state::clamp_geometry_to_rect(raw, restore_rect, floor);
@@ -147,6 +157,7 @@ fn window_control(action: &'static str) {
                 let _ = win.maximize();
             }
             window_state::remember_detailed(window_state::Geometry { maximized: false, ..g });
+            window_state::set_mini_active(false);
         }
         // v0.20.15：首帧就绪后显示主窗口并把冷启动实例置前（用户刚点开应用，
         // 预期窗口到前台；不置前时只在任务栏闪一下，容易被当成「没点中」）。
@@ -157,6 +168,13 @@ fn window_control(action: &'static str) {
             if let Some(p) = BOOT_LOG_PATH.get() {
                 mt_core::log::write_to(p, "gui-boot", "window shown (deferred show)");
             }
+        }
+        // v1.7.2：语言切换后即时同步原生窗口标题（白名单两档，与启动 title_for 同源）。
+        "locale-zh-CN" => {
+            let _ = win.set_title(&mt_core::app::title_for("zh-CN"));
+        }
+        "locale-en" => {
+            let _ = win.set_title(&mt_core::app::title_for("en"));
         }
         _ => {}
     }
@@ -285,30 +303,48 @@ struct TrayMenuItems {
     prev: tauri::menu::MenuItem<tauri::Wry>,
     next: tauri::menu::MenuItem<tauri::Wry>,
     mute: tauri::menu::MenuItem<tauri::Wry>,
+    settings: tauri::menu::MenuItem<tauri::Wry>,
+    quit: tauri::menu::MenuItem<tauri::Wry>,
 }
 static TRAY_ITEMS: OnceLock<TrayMenuItems> = OnceLock::new();
 
 /// 托盘菜单项文案 / 灰显状态（零 JS 反调，仅经已注册 sink 更新；sink 未注册时静默无操作）。
+/// v1.7.0：按 `s.locale` 同步中英文文案，确保切换语言后托盘不残留中文 / 英文孤岛。
 fn apply_tray_state(s: mt_core::serve::TrayState) {
     let Some(app) = APP_HANDLE.get() else { return };
     let Some(win) = app.get_webview_window("main") else { return };
     let Some(items) = TRAY_ITEMS.get() else { return };
+    let en = s.locale == "en";
     let title_text = if !s.has_track {
-        "未在播放".to_string()
+        if en { "Not Playing".to_string() } else { "未在播放".to_string() }
     } else if s.playing {
         format!("{} - {}", s.title, s.artist)
+    } else if en {
+        format!("Paused: {} - {}", s.title, s.artist)
     } else {
         format!("已暂停：{} - {}", s.title, s.artist)
     };
     let _ = items.title.set_text(&title_text);
     let _ = items.title.set_enabled(false);
     let visible = win.is_visible().unwrap_or(true);
-    let _ = items.show_hide.set_text(if visible { "隐藏主窗口" } else { "显示主窗口" });
-    let _ = items.play_pause.set_text(if s.playing { "暂停" } else { "播放" });
+    let (hide_txt, show_txt) = if en { ("Hide Main Window", "Show Main Window") } else { ("隐藏主窗口", "显示主窗口") };
+    let _ = items.show_hide.set_text(if visible { hide_txt } else { show_txt });
+    let (pause_txt, play_txt) = if en { ("Pause", "Play") } else { ("暂停", "播放") };
+    let _ = items.play_pause.set_text(if s.playing { pause_txt } else { play_txt });
     let _ = items.play_pause.set_enabled(s.has_track);
+    let _ = items.prev.set_text(if en { "Previous" } else { "上一首" });
+    let _ = items.next.set_text(if en { "Next" } else { "下一首" });
     let _ = items.prev.set_enabled(s.has_track);
     let _ = items.next.set_enabled(s.has_track);
-    let _ = items.mute.set_text(if s.muted { "取消静音" } else { "静音" });
+    let (unmute_txt, mute_txt) = if en { ("Unmute", "Mute") } else { ("取消静音", "静音") };
+    let _ = items.mute.set_text(if s.muted { unmute_txt } else { mute_txt });
+    let _ = items.settings.set_text(if en { "Settings…" } else { "设置…" });
+    let quit_label = if en {
+        format!("Quit {}", mt_core::app::APP_NAME_EN)
+    } else {
+        mt_core::app::APP_NAME.to_string()
+    };
+    let _ = items.quit.set_text(&quit_label);
 }
 
 /// 由托盘菜单项触发的前端命令（白名单，计划 N2/N5）。仅 `eval` 顶层 `window.kqkCommand`。
@@ -320,25 +356,31 @@ fn tray_eval(app: &tauri::AppHandle, cmd: &str) {
 
 /// 创建系统托盘 + 右键菜单；失败返回 false（R1 降级：两开关强制按 false 生效）。
 #[cfg(windows)]
-fn create_tray(app: &tauri::AppHandle) -> bool {
+fn create_tray(app: &tauri::AppHandle, locale: &str) -> bool {
+    let en = locale == "en";
     let icon = match app.default_window_icon() {
         Some(i) => i.clone(),
         None => { eprintln!("托盘创建失败：缺少窗口图标"); return false; }
     };
-    let title_item = match MenuItem::with_id(app, "tray_title", "未在播放", false, None::<&str>) {
+    let title_item = match MenuItem::with_id(app, "tray_title", if en { "Not Playing" } else { "未在播放" }, false, None::<&str>) {
         Ok(m) => m,
         Err(e) => { eprintln!("托盘菜单创建失败: {e}"); return false; }
     };
-    let show_hide_item = MenuItem::with_id(app, "show_hide", "隐藏主窗口", true, None::<&str>).unwrap();
+    let show_hide_item = MenuItem::with_id(app, "show_hide", if en { "Hide Main Window" } else { "隐藏主窗口" }, true, None::<&str>).unwrap();
     let sep1 = PredefinedMenuItem::separator(app).unwrap();
-    let play_pause_item = MenuItem::with_id(app, "play_pause", "暂停", true, None::<&str>).unwrap();
-    let prev_item = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>).unwrap();
-    let next_item = MenuItem::with_id(app, "next", "下一首", true, None::<&str>).unwrap();
+    let play_pause_item = MenuItem::with_id(app, "play_pause", if en { "Pause" } else { "暂停" }, true, None::<&str>).unwrap();
+    let prev_item = MenuItem::with_id(app, "prev", if en { "Previous" } else { "上一首" }, true, None::<&str>).unwrap();
+    let next_item = MenuItem::with_id(app, "next", if en { "Next" } else { "下一首" }, true, None::<&str>).unwrap();
     let sep2 = PredefinedMenuItem::separator(app).unwrap();
-    let mute_item = MenuItem::with_id(app, "mute", "静音", true, None::<&str>).unwrap();
-    let settings_item = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>).unwrap();
+    let mute_item = MenuItem::with_id(app, "mute", if en { "Mute" } else { "静音" }, true, None::<&str>).unwrap();
+    let settings_item = MenuItem::with_id(app, "settings", if en { "Settings…" } else { "设置…" }, true, None::<&str>).unwrap();
     let sep3 = PredefinedMenuItem::separator(app).unwrap();
-    let quit_item = MenuItem::with_id(app, "quit", "退出 空谷 · Kmusic", true, None::<&str>).unwrap();
+    let quit_label = if en {
+        format!("Quit {}", mt_core::app::APP_NAME_EN)
+    } else {
+        mt_core::app::APP_NAME.to_string()
+    };
+    let quit_item = MenuItem::with_id(app, "quit", &quit_label, true, None::<&str>).unwrap();
     let items: &[&dyn tauri::menu::IsMenuItem<tauri::Wry>] = &[
         &title_item,
         &show_hide_item,
@@ -358,7 +400,7 @@ fn create_tray(app: &tauri::AppHandle) -> bool {
     };
     let tray = TrayIconBuilder::with_id("main")
         .icon(icon)
-        .tooltip("空谷 · Kmusic")
+        .tooltip(mt_core::app::name_for(locale))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -408,12 +450,14 @@ fn create_tray(app: &tauri::AppHandle) -> bool {
         prev: prev_item,
         next: next_item,
         mute: mute_item,
+        settings: settings_item,
+        quit: quit_item,
     });
     true
 }
 
 #[cfg(not(windows))]
-fn create_tray(_app: &tauri::AppHandle) -> bool {
+fn create_tray(_app: &tauri::AppHandle, _locale: &str) -> bool {
     false
 }
 
@@ -574,7 +618,7 @@ pub fn run() {
             let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
             let init_logical = (floor.0 as f64 / s, floor.1 as f64 / s);
             let win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(uri))
-                .title(mt_core::app::title())
+                .title(mt_core::app::title_for(mt_core::app::effective_locale(&loaded.cfg.ui.language)))
                 // v0.18.10：允许「启动后自动播放」在无用户手势时开始播放。
                 // 自定义参数会覆盖 wry 默认禁用段，必须原样保留后再追加。
                 .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required")
@@ -610,7 +654,7 @@ pub fn run() {
             let tray_atomic = Arc::new(AtomicBool::new(false));
             let _ = TRAY_AVAILABLE.set(tray_atomic.clone());
             window_state::track(&win, window_state_path.clone(), tray_atomic.clone(), app_cfg_path.clone(), floor, work_rects);
-            let tray_ok = create_tray(app.handle());
+            let tray_ok = create_tray(app.handle(), mt_core::app::effective_locale(&loaded.cfg.ui.language));
             tray_atomic.store(tray_ok, Ordering::Relaxed);
             serve::set_tray_available(tray_ok);
             #[cfg(windows)]

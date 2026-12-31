@@ -14,7 +14,7 @@ pub use rusqlite::Connection as SqliteConnection;
 /// `artist="CloudMusic"` 等错误身份必须失效重抽。
 pub const SOURCE_CACHE_SCHEMA_VERSION: i64 = 3;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TrackView {
@@ -236,6 +236,9 @@ fn init_schema(conn: &Connection) -> Result<()> {
             updated_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_pi_playlist ON playlist_items(playlist_id);
+        -- v1.7.6：邻居定位索引。move_playlist_item 按 (playlist_id, position, local_id)
+        -- 直接取上/下一项，避免每次 ±1 拖拽全表 ORDER BY 扫描。
+        CREATE INDEX IF NOT EXISTS idx_pi_order ON playlist_items(playlist_id, position, local_id);
         -- v0.17.8：NCM 转换短路缓存。与 download_records 的 ncm_origin 三列解耦，
         -- 转换后无论入库还是判重跳过都记一条，避免旧库 NULL 列导致短路永不命中、
         -- 以及「转换→判 Skip→不写标记→重复转换」死循环。主键即短路三元组。
@@ -955,6 +958,86 @@ pub fn list_tracks(
     Ok(out)
 }
 
+/// v1.7.4：搜索框联想下拉的轻量建议项（名称 + 副信息 + 命中曲目数）。
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SuggestItem {
+    pub name: String,
+    pub sub: String,
+    pub count: i64,
+}
+
+/// v1.7.4：搜索联想结果——按「歌曲 / 歌手 / 专辑」三类各取最多 limit 条。
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SearchSuggest {
+    pub q: String,
+    pub songs: Vec<SuggestItem>,
+    pub artists: Vec<SuggestItem>,
+    pub albums: Vec<SuggestItem>,
+    pub has_matches: bool,
+}
+
+/// v1.7.4：搜索联想查询——与 list_tracks 同口径（SQLite LIKE %kw%，% / _ 为通配符，
+/// ASCII 不区分大小写），只取去重名称 + 曲目数，不构造完整 TrackView、不设全量 LIMIT。
+/// 排序：前缀命中优先，其次按名称排序；每类 LIMIT limit。
+pub fn suggest_search(conn: &Connection, q: &str, limit: i64) -> Result<SearchSuggest> {
+    let kw = q.trim();
+    if kw.is_empty() || limit <= 0 {
+        return Ok(SearchSuggest::default());
+    }
+    let like = format!("%{}%", kw);
+    let prefix = format!("{}%", kw);
+    let mut songs = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT dr.name, COALESCE(MIN(dr.artist), ''), COUNT(*)
+             FROM download_records dr
+             WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND dr.name LIKE ?1
+             GROUP BY dr.name
+             ORDER BY CASE WHEN dr.name LIKE ?2 THEN 0 ELSE 1 END, dr.name COLLATE NOCASE, dr.name
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![like, prefix, limit], |r| {
+            Ok(SuggestItem { name: r.get(0)?, sub: r.get(1)?, count: r.get(2)? })
+        })?;
+        for row in rows { songs.push(row?); }
+    }
+    let mut artists = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT dr.artist, '', COUNT(*)
+             FROM download_records dr
+             WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND dr.artist LIKE ?1
+             GROUP BY dr.artist
+             ORDER BY CASE WHEN dr.artist LIKE ?2 THEN 0 ELSE 1 END, dr.artist COLLATE NOCASE, dr.artist
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![like, prefix, limit], |r| {
+            Ok(SuggestItem { name: r.get(0)?, sub: String::new(), count: r.get(2)? })
+        })?;
+        for row in rows { artists.push(row?); }
+    }
+    let mut albums = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT dr.album, '', COUNT(*)
+             FROM download_records dr
+             WHERE dr.status='downloaded' AND dr.file_path IS NOT NULL AND dr.album LIKE ?1
+             GROUP BY dr.album
+             ORDER BY CASE WHEN dr.album LIKE ?2 THEN 0 ELSE 1 END, dr.album COLLATE NOCASE, dr.album
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![like, prefix, limit], |r| {
+            Ok(SuggestItem { name: r.get(0)?, sub: String::new(), count: r.get(2)? })
+        })?;
+        for row in rows { albums.push(row?); }
+    }
+    Ok(SearchSuggest {
+        q: kw.to_string(),
+        has_matches: !songs.is_empty() || !artists.is_empty() || !albums.is_empty(),
+        songs, artists, albums,
+    })
+}
+
 /// EQ 批量入队等内部任务用的轻量曲目行（不取 TrackView 展示字段，不读任何文件）。
 #[derive(Debug, Clone)]
 pub struct TrackMinimal {
@@ -1577,6 +1660,37 @@ pub fn create_playlist_with_tracks(
     Ok(id)
 }
 
+/// 用给定 local_id 序列整单覆盖已有播放列表（单事务，保序去重，position 连续 1..N）。
+/// 歌单本身与名称不动；不存在的 playlist_id 报错。供播放队列「保存 / 覆盖歌单」用。
+pub fn replace_playlist_items(
+    conn: &Connection,
+    playlist_id: i64,
+    local_ids: &[i64],
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if !playlist_exists(&tx, playlist_id)? {
+        bail!("播放列表不存在或已被删除");
+    }
+    tx.execute(
+        "DELETE FROM playlist_items WHERE playlist_id=?1",
+        params![playlist_id],
+    )?;
+    let mut pos = 1i64;
+    let mut seen = HashSet::new();
+    for lid in local_ids {
+        if *lid <= 0 || !seen.insert(*lid) {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO playlist_items(playlist_id, local_id, position) VALUES(?1,?2,?3)",
+            params![playlist_id, lid, pos],
+        )?;
+        pos += 1;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// 复制播放列表为新命名列表（单事务，保留曲目顺序与 position）。
 pub fn duplicate_playlist(conn: &Connection, source_id: i64, name: &str) -> Result<i64> {
     let tx = conn.unchecked_transaction()?;
@@ -1754,31 +1868,40 @@ pub fn move_playlist_item(
     if delta != -1 && delta != 1 {
         return Ok(false);
     }
-    let rows: Vec<(i64, i64)> = {
-        let mut stmt = conn.prepare(
-            "SELECT local_id, position FROM playlist_items
-             WHERE playlist_id=?1 ORDER BY position, local_id",
-        )?;
-        let rows = stmt
-            .query_map(params![playlist_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
-    };
-    let idx = match rows.iter().position(|(id, _)| *id == local_id) {
-        Some(i) => i as i64,
-        None => return Ok(false),
-    };
-    let target = idx + delta;
-    if target < 0 || target >= rows.len() as i64 {
+    // v1.7.6：借 idx_pi_order(playlist_id, position, local_id) 用行值比较直接取
+    // 「ORDER BY position, local_id」的上/下一项，取代全表排序读；查询与交换同处事务，
+    // 保证邻居快照一致，避免中途失败留下两行同 position 的不确定顺序。
+    let tx = conn.unchecked_transaction()?;
+    let own_pos: Option<i64> = tx
+        .query_row(
+            "SELECT position FROM playlist_items WHERE playlist_id=?1 AND local_id=?2",
+            params![playlist_id, local_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(own_pos) = own_pos else {
         return Ok(false);
-    }
-    let (_, own_pos) = rows[idx as usize];
-    let (other_id, other_pos) = rows[target as usize];
+    };
+    let sql = if delta > 0 {
+        "SELECT local_id, position FROM playlist_items
+         WHERE playlist_id=?1 AND (position, local_id) > (?2, ?3)
+         ORDER BY position, local_id LIMIT 1"
+    } else {
+        "SELECT local_id, position FROM playlist_items
+         WHERE playlist_id=?1 AND (position, local_id) < (?2, ?3)
+         ORDER BY position DESC, local_id DESC LIMIT 1"
+    };
+    let neighbor: Option<(i64, i64)> = tx
+        .query_row(sql, params![playlist_id, own_pos, local_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let Some((other_id, other_pos)) = neighbor else {
+        return Ok(false);
+    };
     if own_pos == other_pos {
         return Ok(false);
     }
-    // 事务内交换，避免中途失败留下两行同 position 的不确定顺序。
-    let tx = conn.unchecked_transaction()?;
     tx.execute(
         "UPDATE playlist_items SET position=?1 WHERE playlist_id=?2 AND local_id=?3",
         params![other_pos, playlist_id, local_id],
@@ -2281,6 +2404,29 @@ mod playlist_tests {
     }
 
     #[test]
+    fn replace_playlist_items_keeps_name_and_dedups_with_contiguous_positions() {
+        let c = test_conn();
+        insert_missing_tracks(&c, &[1, 2, 3, 4]);
+        let id = create_playlist_with_tracks(&c, "周末", &[1, 2, 3]).unwrap();
+        replace_playlist_items(&c, id, &[3, -1, 1, 3, 2]).unwrap();
+        let rows = get_playlist_tracks(&c, id).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.local_id).collect::<Vec<_>>(),
+            vec![3, 1, 2],
+            "整单覆盖跳过非正数、去重并保序"
+        );
+        assert_eq!(
+            rows.iter().map(|r| r.position).collect::<Vec<_>>(),
+            vec![1, 2, 3],
+            "position 连续 1..N，无空洞与并列（兼容 idx_pi_order 邻居查询）"
+        );
+        assert_eq!(list_playlists(&c).unwrap()[0].name, "周末", "歌单名与 id 不动");
+        replace_playlist_items(&c, id, &[]).unwrap();
+        assert!(get_playlist_tracks(&c, id).unwrap().is_empty(), "空序列清空条目");
+        assert!(replace_playlist_items(&c, 9999, &[1]).is_err(), "不存在的歌单应报错");
+    }
+
+    #[test]
     fn duplicate_playlist_keeps_order_and_rejects_dup_name() {
         let c = test_conn();
         insert_missing_tracks(&c, &[1, 2, 3]);
@@ -2338,6 +2484,42 @@ mod playlist_tests {
         remove_from_playlist(&c, id, 1).unwrap();
         assert!(move_playlist_item(&c, id, 2, -1).unwrap());
         assert_eq!(ids(&c), vec![2, 3]);
+    }
+
+    #[test]
+    fn move_playlist_item_keeps_exact_order_with_holes_and_ties() {
+        let c = test_conn();
+        let id = create_playlist(&c, "重排边界").unwrap();
+        insert_missing_tracks(&c, &[1, 2, 3, 4]);
+        for i in 1..=4 {
+            add_to_playlist(&c, id, i).unwrap();
+        }
+        // 制造 position 空洞与同 position 并列，验证邻居查询与 ORDER BY position, local_id 完全等价。
+        c.execute(
+            "DELETE FROM playlist_items WHERE playlist_id=?1 AND local_id=2",
+            params![id],
+        ).unwrap();
+        c.execute(
+            "UPDATE playlist_items SET position=10 WHERE playlist_id=?1 AND local_id IN (3,4)",
+            params![id],
+        ).unwrap();
+        let ids = |c: &Connection| {
+            get_playlist_tracks(c, id)
+                .unwrap()
+                .into_iter()
+                .map(|t| t.local_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&c), vec![1, 3, 4]); // position: 1, 10, 10
+        assert!(move_playlist_item(&c, id, 1, 1).unwrap());
+        assert_eq!(ids(&c), vec![3, 1, 4]); // 1 ↔ 3
+        assert!(
+            !move_playlist_item(&c, id, 1, 1).unwrap(),
+            "同 position 的相邻项不交换（与既有口径一致）"
+        );
+        assert_eq!(ids(&c), vec![3, 1, 4]);
+        assert!(move_playlist_item(&c, id, 3, 1).unwrap());
+        assert_eq!(ids(&c), vec![1, 3, 4]);
     }
 
     #[test]
@@ -2438,6 +2620,31 @@ mod group_tests {
 
         let unknown = get_tracks_by_artist(&c, "未知艺人").unwrap();
         assert_eq!(unknown.len(), 2);
+    }
+
+    #[test]
+    fn suggest_search_groups_by_song_artist_album_with_counts() {
+        let c = test_conn();
+        seed(&c);
+        // 空词 / 空白词不产生联想。
+        assert!(!suggest_search(&c, "  ", 3).unwrap().has_matches);
+        // 「曲」命中 5 首歌名；「周」命中歌手 周杰伦(2)；「范」命中专辑 范特西(2)。
+        let s = suggest_search(&c, "曲", 2).unwrap();
+        assert!(s.has_matches);
+        assert_eq!(s.songs.len(), 2, "每类 LIMIT 2");
+        assert_eq!(s.songs[0].name, "曲一");
+        assert_eq!(s.songs[0].sub, "周杰伦");
+        assert_eq!(s.songs[0].count, 1);
+        let s = suggest_search(&c, "周", 3).unwrap();
+        assert_eq!(s.artists.len(), 1);
+        assert_eq!(s.artists[0].name, "周杰伦");
+        assert_eq!(s.artists[0].count, 2);
+        let s = suggest_search(&c, "范", 3).unwrap();
+        assert_eq!(s.albums.len(), 1);
+        assert_eq!(s.albums[0].name, "范特西");
+        assert_eq!(s.albums[0].count, 2);
+        let s = suggest_search(&c, "不存在的词", 3).unwrap();
+        assert!(!s.has_matches);
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod config;
 pub mod db;
 pub mod duplicates;
 pub mod encrypted;
+pub mod ffmpeg;
 pub mod eq_features;
 pub mod import;
 pub mod library;
@@ -22,6 +23,7 @@ pub mod serve;
 pub mod tags;
 pub mod track_delete_batch;
 pub mod track_export;
+pub mod transcode;
 pub mod trash;
 
 pub type Result<T> = anyhow::Result<T>;
@@ -37,6 +39,26 @@ pub fn is_playable_audio(path: &std::path::Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
         Some(ext) => PLAYABLE_EXTS.contains(&ext.to_ascii_lowercase().as_str()),
         None => false,
+    }
+}
+
+/// 外部工具可用性判定：必须是真实文件；类 Unix 平台还要求带可执行权限位
+/// （否则即使探测到文件，`Command` 也会因 EACCES 启动失败）。
+/// Windows 由系统按扩展名判定可执行性，`is_file` 即可。
+pub fn is_executable_file(path: &std::path::Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }
 

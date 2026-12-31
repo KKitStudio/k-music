@@ -24,6 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 FRONTEND = os.path.normpath(os.path.join(HERE, '..', 'frontend'))
 DICT_PATH = os.path.join(FRONTEND, 'lang', 'zh-CN.js')
+EN_PATH = os.path.join(FRONTEND, 'lang', 'en.js')
 HTML_PATH = os.path.join(FRONTEND, 'index.html')
 JS_FILES = [os.path.join(FRONTEND, n) for n in ('core.js', 'app.js')]
 PILOT_MARKER = 'id="ap-tray-section"'
@@ -31,8 +32,14 @@ PILOT_MARKER = 'id="ap-tray-section"'
 ENTRY_RE = re.compile(r"^\s*'([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)'\s*:\s*'(.*?)'\s*,?\s*$")
 KEY_SHAPE_RE = re.compile(r'^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+$')
 HAN_RE = re.compile(r'[\u4e00-\u9fff]')
-DATA_I18N_RE = re.compile(r'data-i18n="([^"]+)"')
-T_CALL_RE = re.compile(r"\bt\(\s*'([^']+)'")
+DATA_I18N_RE = re.compile(r'data-i18n(?:-en|-tip|-aria|-ph)?="([^"]+)"')
+PLACEHOLDER_RE = re.compile(r'\{(\w+)\}')
+# v1.7.2：识别 t(...) 调用中（含三元分支）的全部语义 key 字面量，
+# 避免动态按状态选 key 时漏检引用 / 误报未使用；'column.' + k 这类前缀拼接在下方过滤。
+T_CALL_RE = re.compile(r"\bt\(\s*((?:[^()]|\([^()]*\))*)\)")
+T_KEY_RE = re.compile(r"'([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)'")
+# 动态拼接 key 的前缀（如 t('column.' + k, ...)）：对应字典条目按前缀登记为已使用。
+DYNAMIC_KEY_PREFIXES = ('column.',)
 
 
 def read(path):
@@ -70,15 +77,34 @@ def main():
     checks.append('字典条目 %d 条 / 重复 %d / 非法 key %d'
                   % (len(entries), len(dup), len(bad_shape)))
 
+    # 1b. v1.7.0：中英字典 key 与插值占位严格对称
+    en_entries = parse_dictionary(read(EN_PATH)) if os.path.isfile(EN_PATH) else []
+    en_map = dict(en_entries)
+    zh_map = dict(entries)
+    missing_en = sorted(set(zh_map) - set(en_map))
+    extra_en = sorted(set(en_map) - set(zh_map))
+    if missing_en:
+        failures.append('en.js 缺失 key：%s' % ', '.join(missing_en[:12]))
+    if extra_en:
+        failures.append('en.js 多出 key：%s' % ', '.join(extra_en[:12]))
+    bad_ph = [k for k in sorted(set(zh_map) & set(en_map))
+              if set(PLACEHOLDER_RE.findall(zh_map[k])) != set(PLACEHOLDER_RE.findall(en_map[k]))]
+    if bad_ph:
+        failures.append('中英插值占位不一致：%s' % ', '.join(bad_ph[:12]))
+    checks.append('英文条目 %d 条 / 缺失 %d / 多出 %d / 占位不一致 %d'
+                  % (len(en_entries), len(missing_en), len(extra_en), len(bad_ph)))
+
     # 2. 引用覆盖与未使用条目
     html = read(HTML_PATH)
     html_refs = DATA_I18N_RE.findall(html)
     js_refs = []
     for path in JS_FILES:
         if os.path.isfile(path):
-            js_refs.extend(T_CALL_RE.findall(read(path)))
+            for call in T_CALL_RE.findall(read(path)):
+                js_refs.extend(k for k in T_KEY_RE.findall(call) if not k.endswith('.'))
     used = set(html_refs + js_refs)
     dict_keys = set(keys)
+    used.update(k for k in dict_keys if k.startswith(DYNAMIC_KEY_PREFIXES))
     absent = sorted(used - dict_keys)
     unused = sorted(dict_keys - used)
     if absent:

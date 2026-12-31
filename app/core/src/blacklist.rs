@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::Result;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -103,6 +104,18 @@ pub fn contains_key(cfg: &Config, k: &str) -> bool {
         return false;
     }
     read_store(cfg).entries.iter().any(|e| e.key == k)
+}
+
+/// 一次加载全部归一化规则键，供批量校验 / 导入在循环外取快照，
+/// 避免对每个候选重复读盘并解析 `blacklist.json`。
+/// 空键按 `contains_key` 口径过滤；坏文件沿用 `read_store` 的空黑名单兜底。
+pub fn load_keys(cfg: &Config) -> HashSet<String> {
+    read_store(cfg)
+        .entries
+        .into_iter()
+        .map(|e| e.key)
+        .filter(|k| !k.is_empty())
+        .collect()
 }
 
 /// 幂等加入：同键不新增，只刷新加入时间与展示快照。
@@ -204,6 +217,25 @@ mod tests {
         assert_eq!(clear(&cfg).unwrap(), 2);
         assert_eq!(clear(&cfg).unwrap(), 0);
         assert!(list(&cfg).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn load_keys_matches_contains_and_tolerates_bad_file() {
+        let (cfg, base) = test_cfg("load_keys");
+        let k1 = add(&cfg, "Banned", Some("Artist"), Some("Album")).unwrap().key;
+        let k2 = add(&cfg, "Other", None, None).unwrap().key;
+        let keys = load_keys(&cfg);
+        assert_eq!(keys.len(), 2);
+        assert!(keys.contains(&k1) && keys.contains(&k2));
+        assert!(!keys.contains(&key("Allowed", Some("Artist"), None)));
+        assert_eq!(keys.contains(&k1), contains_key(&cfg, &k1));
+        // 空键与 contains_key 口径一致（恒不命中）。
+        assert!(!keys.contains(""));
+        // 坏 JSON 沿用空黑名单兜底，不 panic。
+        std::fs::write(store_path(&cfg), "{not valid json").unwrap();
+        assert!(load_keys(&cfg).is_empty());
+        assert!(!contains_key(&cfg, &k1));
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -35,6 +35,8 @@ pub enum ImportAction {
     Move,
     /// 调用 NCM 工具转换（解密转码）。
     Convert,
+    /// v1.8.0：导出转码（内置编码器输出 MP3 / FLAC / WAV）。
+    Transcode,
     /// 阶段处置（当前用于重复文件挂起等待对比决策）。
     Stage,
     /// 目标已存在且大小一致，跳过。
@@ -49,6 +51,7 @@ impl ImportAction {
             ImportAction::Copy => "copy",
             ImportAction::Move => "move",
             ImportAction::Convert => "convert",
+            ImportAction::Transcode => "transcode",
             ImportAction::Stage => "stage",
             ImportAction::Skip => "skip",
         }
@@ -89,6 +92,9 @@ pub struct ProgressEntry {
     pub status: EntryStatus,
     /// 补充说明（失败原因等）。
     pub message: String,
+    /// v1.8.12：导出日志关联的曲目 local_id（导入日志为 None 且不序列化，保持旧 JSON 不变）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_id: Option<i64>,
 }
 
 /// 随进度快照带回的「本次新入库曲目」，供前端在导入过程中分批刷新歌曲列表。
@@ -116,6 +122,9 @@ pub struct ImportProgress {
     pub current_file: String,
     /// 当前动作。
     pub current_action: Option<ImportAction>,
+    /// v1.8.12：导出任务当前处理曲目的 local_id（导入/重组为空），供导出窗口逐行标「导出中…」。
+    #[serde(default)]
+    pub current_local_id: Option<i64>,
     /// 结果计数：已转换成功、等待归位入库的 .ncm 数（阶段①解码）。
     /// 与 `imported` 并列，供进度面板「已转换待入库 / 已入库」两行展示；**非进度分子**，
     /// v0.17.4 流式下逐首归位，`processed / total` 仍按源文件单一口径。
@@ -306,6 +315,7 @@ impl ProgressTracker {
             g.running = false;
             g.current_file.clear();
             g.current_action = None;
+            g.current_local_id = None;
         }
         self.emit();
     }
@@ -325,6 +335,18 @@ impl ProgressTracker {
             let mut g = self.inner.lock().unwrap();
             g.current_file = name.to_string();
             g.current_action = None;
+            g.current_local_id = None;
+        }
+        self.emit();
+    }
+
+    /// v1.8.12：导出开始处理某曲目（带 local_id，供导出窗口把当前行标为「导出中…」）。
+    pub fn begin_export_file(&self, local_id: i64, name: &str) {
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.current_file = name.to_string();
+            g.current_action = None;
+            g.current_local_id = Some(local_id);
         }
         self.emit();
     }
@@ -340,6 +362,22 @@ impl ProgressTracker {
 
     /// 追加一条动作日志。**不改变**任何计数（计数由 `end_file` 统一结算）。
     pub fn log(&self, action: ImportAction, name: &str, status: EntryStatus, message: &str) {
+        self.log_entry(None, action, name, status, message);
+    }
+
+    /// v1.8.12：导出用 — 动作日志带曲目 local_id，前端按行映射导出结果。
+    pub fn log_track(&self, local_id: i64, action: ImportAction, name: &str, status: EntryStatus, message: &str) {
+        self.log_entry(Some(local_id), action, name, status, message);
+    }
+
+    fn log_entry(
+        &self,
+        local_id: Option<i64>,
+        action: ImportAction,
+        name: &str,
+        status: EntryStatus,
+        message: &str,
+    ) {
         let seq = {
             let mut s = self.seq.lock().unwrap();
             *s += 1;
@@ -353,6 +391,7 @@ impl ProgressTracker {
                 name: name.to_string(),
                 status,
                 message: message.to_string(),
+                local_id,
             };
             g.recent.insert(0, entry.clone());
             if g.recent.len() > RECENT_LIMIT {
@@ -714,5 +753,31 @@ mod tests {
         t.end_file(EntryStatus::Imported);
         assert_eq!(t.snapshot().processed, 1, "end_file 不再重复推进进度");
         assert_eq!(t.snapshot().imported, 1, "end_file 推进结果计数");
+    }
+
+    #[test]
+    fn export_progress_carries_local_id_and_clears_on_finish() {
+        let t = ProgressTracker::new();
+        t.start("批量导出歌曲");
+        t.set_total(1);
+        t.begin_export_file(901, "歌");
+        assert_eq!(t.snapshot().current_local_id, Some(901));
+        assert_eq!(t.snapshot().current_file, "歌");
+        t.log_track(901, ImportAction::Copy, "歌", EntryStatus::Imported, "");
+        t.end_file(EntryStatus::Imported);
+        let entries = t.entries_after(0);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].local_id, Some(901));
+        // 导入日志不带 local_id 且序列化不出现该字段（保持旧 JSON 口径）。
+        t.log(ImportAction::Copy, "a.mp3", EntryStatus::Imported, "");
+        let import_entries = t.entries_after(entries[0].seq);
+        assert_eq!(import_entries.len(), 1);
+        assert_eq!(import_entries[0].local_id, None);
+        assert!(!serde_json::to_string(&import_entries[0]).unwrap().contains("local_id"));
+        t.begin_file("b.mp3");
+        assert_eq!(t.snapshot().current_local_id, None, "导入 begin_file 清掉导出当前 id");
+        t.begin_export_file(902, "c");
+        t.finish();
+        assert_eq!(t.snapshot().current_local_id, None, "finish 清掉当前 id");
     }
 }

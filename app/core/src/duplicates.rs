@@ -1180,10 +1180,12 @@ fn finalize_with_hook_inner(
     // v1.3.23：已决策候选短路记忆按需加载（仅在库内身份命中且有待决策候选时读一次 JSONL）。
     let mut decided_memory: Option<HashSet<(String, i64)>> = None;
     // v1.4.0：黑名单按「歌名+歌手+专辑」在分桶前拦截，永不入库、不建重复组、不触发自动替换。
+    // v1.7.6：规则键在循环外一次加载，避免逐候选反复读盘 / 解析 blacklist.json。
     // 逐首结算 on_begin/on_settled，保证 hook 契约「每个候选恰好一次」。
+    let blacklist_keys = blacklist::load_keys(cfg);
     let mut blacklisted = vec![false; n];
     for (i, c) in candidates.iter().enumerate() {
-        if blacklist::contains(cfg, &c.name, Some(&c.artist), c.album.as_deref()) {
+        if blacklist_keys.contains(&blacklist::key(&c.name, Some(&c.artist), c.album.as_deref())) {
             blacklisted[i] = true;
             if let Some(h) = hook { h.on_begin(i, c); }
             out.skipped += 1;
@@ -1888,13 +1890,14 @@ pub fn apply_decisions_with_progress(
 
 /// v1.4.0：挂起组内任一候选或库内版本命中黑名单，则整组不得入库。
 fn group_blacklisted(cfg: &Config, group: &DuplicateGroup) -> bool {
+    let keys = blacklist::load_keys(cfg);
     if let Some(e) = &group.existing {
-        if blacklist::contains(cfg, &e.name, e.artist.as_deref(), e.album.as_deref()) {
+        if keys.contains(&blacklist::key(&e.name, e.artist.as_deref(), e.album.as_deref())) {
             return true;
         }
     }
     group.candidates.iter().any(|c| {
-        blacklist::contains(cfg, &c.name, Some(&c.artist), c.album.as_deref())
+        keys.contains(&blacklist::key(&c.name, Some(&c.artist), c.album.as_deref()))
     })
 }
 

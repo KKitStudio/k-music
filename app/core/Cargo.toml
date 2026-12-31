@@ -14,6 +14,9 @@ lofty = "0.21"
 # v0.19.0 b 级：音频特征驱动的智能均衡器 —— 解码代表性片段 + FFT。
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "aac", "ogg", "vorbis", "wav", "pcm", "isomp4"] }
 rustfft = "6.4"
+# v1.8.0 b 级：导出转码 —— 纯 Rust 编码器（解码复用 symphonia，零新增解码依赖）。
+rusty_mp3 = "0.8"
+flacenc = { version = "0.5.1", default-features = false, features = ["par"] }
 # 仅启用实际用到的 tokio feature（axum 已强制拉齐 rt/net/time/sync/io-util/macros）。
 # 实际用到：rt-multi-thread(new_multi_thread)、net(TcpListener)、time、sync、signal(ctrl_c)。
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "signal", "macros", "io-util"] }

@@ -721,10 +721,13 @@ pub fn convert_encrypted(cfg: &Config, input: &Path) -> Result<PathBuf> {
     let tools = cfg.converter.installed_tools();
     let (spec, tool) = crate::encrypted::pick_converter_for_config(input, &cfg.converter.tool_path, &tools)
         .ok_or_else(|| anyhow::anyhow!("未配置可用于该加密文件的转换工具"))?;
-    let template = if cfg.converter.command_template != crate::encrypted::CONVERTERS[0].template {
-        cfg.converter.command_template.as_str()
-    } else {
+    // 默认模板（含旧版未加引号的默认值）一律取能力规格模板；其余按用户自定义模板原样展开。
+    let is_default_template = cfg.converter.command_template == crate::encrypted::CONVERTERS[0].template
+        || cfg.converter.command_template == crate::encrypted::LEGACY_DEFAULT_TEMPLATE;
+    let template = if is_default_template {
         spec.template
+    } else {
+        cfg.converter.command_template.as_str()
     };
     let cmd = crate::encrypted::expand_template(template, &tool, input);
     let parts = shell_split(&cmd);
@@ -792,6 +795,28 @@ fn shell_split(s: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+#[cfg(test)]
+mod shell_split_tests {
+    use super::shell_split;
+
+    #[test]
+    fn quoted_tool_and_input_with_spaces_split_into_two() {
+        let parts = shell_split(r#""C:/Program Files/plugin/ncmdump.exe" "D:/a b/x.ncm""#);
+        assert_eq!(
+            parts,
+            vec![
+                "C:/Program Files/plugin/ncmdump.exe".to_string(),
+                "D:/a b/x.ncm".to_string()
+            ]
+        );
+        let parts = shell_split(r#""/opt/my app/ncmdump" "/music/a b/c.ncm""#);
+        assert_eq!(
+            parts,
+            vec!["/opt/my app/ncmdump".to_string(), "/music/a b/c.ncm".to_string()]
+        );
+    }
 }
 
 #[cfg(test)]

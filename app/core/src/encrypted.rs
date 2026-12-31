@@ -228,24 +228,30 @@ const ALL_ENCRYPTED_SUFFIXES: &[&str] = &[
 ];
 
 /// 已登记的转换插件，按优先级从高到低排列。
+/// `tool_names` 同时登记带 `.exe` 与无后缀名，兼容 Windows 与 Unix（Linux / macOS）；
+/// 各平台实际探测时按存在且可执行判定，名称顺序只决定同目录多份并存时的优先级。
 pub const CONVERTERS: &[ConverterSpec] = &[
     ConverterSpec {
         id: "ncmdump",
-        tool_names: &["ncmdump.exe", "ncmdump", "ncmpy.exe"],
+        tool_names: &["ncmdump.exe", "ncmdump", "ncmpy.exe", "ncmpy"],
         formats: &[".ncm"],
         priority: 100,
-        template: r#"{tool} "{input}""#,
+        template: r#""{tool}" "{input}""#,
         callable: true,
     },
     ConverterSpec {
         id: "musickey",
-        tool_names: &["musickey-cli.exe", "musickey.exe"],
+        tool_names: &["musickey-cli.exe", "musickey-cli", "musickey.exe", "musickey"],
         formats: ALL_ENCRYPTED_SUFFIXES,
         priority: 50,
-        template: r#"{tool} "{input}" -o "{input_dir}" --force --no-embed-cover -q"#,
+        template: r#""{tool}" "{input}" -o "{input_dir}" --force --no-embed-cover -q"#,
         callable: false,
     },
 ];
+
+/// 旧版默认模板（`{tool}` 未加引号）：升级前的配置仍按默认模板处理，
+/// 避免含空格路径在 Unix 下被 `shell_split` 拆错（见 `library::convert_encrypted`）。
+pub const LEGACY_DEFAULT_TEMPLATE: &str = r#"{tool} "{input}""#;
 
 impl ConverterSpec {
     pub fn supports(&self, suffix: &str) -> bool {
@@ -278,13 +284,16 @@ pub fn pick_converter_for_config(
 ) -> Option<(&'static ConverterSpec, PathBuf)> {
     let fmt = format_of(path)?;
     let mut best: Option<(&'static ConverterSpec, PathBuf)> = None;
-    if configured.is_file() {
+    if crate::is_executable_file(configured) {
         let spec = configured_spec();
         if spec.supports(fmt.suffix) {
             best = Some((spec, configured.to_path_buf()));
         }
     }
     for tool in detected {
+        if !crate::is_executable_file(tool) {
+            continue;
+        }
         let Some(spec) = spec_for_tool(tool) else { continue };
         if !spec.callable || !spec.supports(fmt.suffix) {
             continue;
@@ -394,5 +403,44 @@ mod tests {
             s,
             r#"C:/app/plugin/tool.exe "D:/lib/.mt/convert/a.ncm" -o "D:/lib/.mt/convert""#
         );
+    }
+
+    #[test]
+    fn default_template_quotes_tool_and_is_style_stable() {
+        // 默认模板必须给 {tool} 加引号，含空格路径才能被 shell_split 正确还原。
+        assert_eq!(CONVERTERS[0].template, r#""{tool}" "{input}""#);
+        assert_ne!(LEGACY_DEFAULT_TEMPLATE, CONVERTERS[0].template);
+    }
+
+    #[test]
+    fn tool_names_cover_windows_and_unix_binaries() {
+        let ncm = &CONVERTERS[0];
+        for name in ["ncmdump.exe", "ncmdump", "ncmpy.exe", "ncmpy"] {
+            assert!(ncm.matches_tool_name(name), "{name} 应被识别为 ncmdump 插件");
+        }
+        assert_eq!(spec_for_tool(Path::new("/app/plugin/ncmdump")).map(|s| s.id), Some("ncmdump"));
+        assert_eq!(spec_for_tool(Path::new("/app/plugin/ncmpy")).map(|s| s.id), Some("ncmdump"));
+        assert_eq!(spec_for_tool(Path::new("/app/plugin/ncmdump.exe")).map(|s| s.id), Some("ncmdump"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pick_converter_for_config_requires_executable_bit_on_unix() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mt_enc_exec_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("ncmdump");
+        std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!crate::is_executable_file(&tool));
+        assert!(pick_converter_for_config(Path::new("a.ncm"), &tool, &[]).is_none());
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(crate::is_executable_file(&tool));
+        assert_eq!(
+            pick_converter_for_config(Path::new("a.ncm"), &tool, &[]).map(|(s, p)| (s.id, p)),
+            Some(("ncmdump", tool.clone()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

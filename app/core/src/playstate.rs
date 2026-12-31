@@ -10,8 +10,9 @@ use crate::Result;
 use crate::blacklist;
 use crate::config::Config;
 use anyhow::bail;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params, params_from_iter};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,8 +23,12 @@ const FILE_NAME: &str = "playstate.json";
 static WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 fn write_lock() -> &'static Mutex<()> { WRITE_LOCK.get_or_init(|| Mutex::new(())) }
-/// 队列最大长度（v0.21.31 起 auto_playlist_count 上限 999，仍被 5000 覆盖；有名列表全量可能更长）。
+/// 队列最大长度（v1.7.10 起 auto_playlist_count 上限 99，仍被 5000 覆盖；有名列表全量可能更长）。
 const MAX_QUEUE_LEN: usize = 5000;
+// v1.7.6：批量校验 SQL 每批参数数（远低于 SQLite 默认 32766 上限）。
+const VALIDATE_SQL_BATCH: usize = 500;
+const VALIDATE_SQL_PREFIX: &str = "SELECT local_id, name, artist, album FROM download_records \
+     WHERE COALESCE(unavailable,0)=0 AND local_id IN (";
 
 pub fn state_path(cfg: &Config) -> PathBuf {
     cfg.paths.app_data.join(FILE_NAME)
@@ -39,25 +44,48 @@ pub fn validate(cfg: &Config, conn: &Connection, state: &Value) -> bool {
     if queue.is_empty() || queue.len() > MAX_QUEUE_LEN {
         return false;
     }
+    let mut ids = Vec::with_capacity(queue.len());
     for v in queue {
-        let id = match v.as_i64() {
-            Some(i) if i > 0 => i,
+        match v.as_i64() {
+            Some(i) if i > 0 => ids.push(i),
             _ => return false,
+        }
+    }
+    // v1.7.6：分批批量查回有效曲目元数据 + 黑名单键一次加载，
+    // 替代逐 id 单行 SQL 与逐条读 blacklist.json（原为 O(N) 次读盘）。
+    let unique: Vec<i64> = ids.iter().copied().collect::<HashSet<_>>().into_iter().collect();
+    let mut valid: HashMap<i64, (Option<String>, Option<String>, Option<String>)> = HashMap::new();
+    let mut sql = String::with_capacity(VALIDATE_SQL_PREFIX.len() + VALIDATE_SQL_BATCH * 3);
+    for chunk in unique.chunks(VALIDATE_SQL_BATCH) {
+        sql.clear();
+        sql.push_str(VALIDATE_SQL_PREFIX);
+        sql.push_str(&vec!["?"; chunk.len()].join(","));
+        sql.push(')');
+        let mut stmt = match conn.prepare(&sql) {
+            Ok(s) => s,
+            Err(_) => return false,
         };
-        let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
-            .query_row(
-                "SELECT name, artist, album FROM download_records
-                 WHERE local_id=?1 AND COALESCE(unavailable,0)=0",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .unwrap_or(None);
-        let Some((name, artist, album)) = row else {
+        let rows = match stmt.query_map(params_from_iter(chunk.iter()), |r| {
+            Ok((r.get::<_, i64>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
+        }) {
+            Ok(it) => it,
+            Err(_) => return false,
+        };
+        for row in rows {
+            match row {
+                Ok((id, meta)) => { valid.insert(id, meta); }
+                Err(_) => return false,
+            }
+        }
+    }
+    // v1.4.0：黑名单曲目不恢复进播放队列（任一失效 id 仍按既有语义丢弃整份队列）。
+    let keys = blacklist::load_keys(cfg);
+    for id in &ids {
+        let Some((name, artist, album)) = valid.get(id) else {
             return false;
         };
-        // v1.4.0：黑名单曲目不恢复进播放队列（任一失效 id 仍按既有语义丢弃整份队列）。
-        if blacklist::contains(cfg, name.as_deref().unwrap_or(""), artist.as_deref(), album.as_deref()) {
+        let k = blacklist::key(name.as_deref().unwrap_or(""), artist.as_deref(), album.as_deref());
+        if keys.contains(&k) {
             return false;
         }
     }
@@ -167,6 +195,24 @@ mod tests {
         assert!(!validate(&cfg, &c, &json!({ "queue": [0], "index": 0 })), "非正 id 应拒绝");
         blacklist::add(&cfg, "Song", Some("Artist"), Some("Album")).unwrap();
         assert!(!validate(&cfg, &c, &json!({ "queue": [1, 2], "index": 0 })), "黑名单曲目应拒绝");
+        let _ = std::fs::remove_dir_all(&cfg.paths.app_data);
+    }
+
+    #[test]
+    fn validate_batches_over_sql_limit_and_checks_blacklist_once() {
+        let cfg = test_cfg();
+        let all: Vec<i64> = (1..=1051).collect();
+        let c = conn_with(&all);
+        let queue: Vec<Value> = all.iter().map(|&i| json!(i)).collect();
+        let st = json!({ "queue": queue, "index": 700 });
+        assert!(validate(&cfg, &c, &st), "跨 3 批均应校验通过");
+        c.execute("UPDATE download_records SET unavailable=1 WHERE local_id=750", [])
+            .unwrap();
+        assert!(!validate(&cfg, &c, &st), "跨批不可访问曲目应拒绝整份队列");
+        c.execute("UPDATE download_records SET unavailable=0 WHERE local_id=750", [])
+            .unwrap();
+        blacklist::add(&cfg, "Song", Some("Artist"), Some("Album")).unwrap();
+        assert!(!validate(&cfg, &c, &st), "黑名单批量命中应拒绝整份队列");
         let _ = std::fs::remove_dir_all(&cfg.paths.app_data);
     }
 

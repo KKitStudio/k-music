@@ -186,7 +186,7 @@ fn validate_patch(patch: &TagPatch) -> Result<()> {
 /// lofty 0.21.1 的 FLAC 写路径（flac/write.rs:127）把「块长度」当文件偏移去改
 /// last-block 标志，且 preferred_padding=0 时根本不写该标志，导致写出的 FLAC
 /// 元数据链断裂、回读失败。此处只修补 FLAC 规范的 metadata 块末位，其余序列化仍由 lofty 完成。
-fn fix_flac_last_block(path: &Path) -> Result<()> {
+pub(crate) fn fix_flac_last_block(path: &Path) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
     let len = f.metadata()?.len();
@@ -230,7 +230,7 @@ fn fix_flac_last_block(path: &Path) -> Result<()> {
 
 /// lofty 的 MPEG 写路径不会截断文件尾的旧 ID3v1 块，需显式剥离，
 /// 否则部分读取路径（含 audio_meta 的 ID3v1 兜底）会拿到旧身份。
-fn strip_id3v1(path: &Path) -> Result<()> {
+pub(crate) fn strip_id3v1(path: &Path) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
     let len = f.metadata()?.len();

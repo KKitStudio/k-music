@@ -321,8 +321,8 @@
         <div class="pl-sidebar-head">
           <span data-i18n="ui.main.s038">播放列表</span>
           <div class="pl-sidebar-actions">
-            <button id="pl-new" class="md-btn" type="button" data-i18n="ui.main.s054">新建</button>
-            <button id="pl-row-actions-toggle" class="md-btn" type="button" aria-pressed="false" data-tip="显示或隐藏列表行操作图标" data-i18n="ui.main.s056" data-i18n-tip="ui.main.s055">操作</button>
+            <button id="pl-new" class="md-btn icon-btn" type="button" data-tip="新建" data-i18n-tip="ui.main.s054" aria-label="新建" data-i18n-aria="ui.main.s054"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button id="pl-row-actions-toggle" class="md-btn icon-btn" type="button" aria-pressed="false" data-tip="显示或隐藏列表行操作图标" data-i18n-tip="ui.main.s055" aria-label="操作" data-i18n-aria="ui.main.s056"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h7M15 7h5M4 17h1M9 17h11"/><circle cx="13" cy="7" r="2"/><circle cx="7" cy="17" r="2"/></svg></button>
           </div>
         </div>
         <ul id="pl-list" class="pl-list">
@@ -405,7 +405,7 @@
       <div class="pl-sidebar">
         <div class="pl-sidebar-head">
           <span data-i18n="sources.tab">曲源</span>
-          <button id="sv-refresh" class="md-btn sm" type="button" data-i18n="sources.refresh">刷新</button>
+          <button id="sv-refresh" class="md-btn icon-btn" type="button" data-tip="刷新" data-i18n-tip="sources.refresh" aria-label="刷新" data-i18n-aria="sources.refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
         </div>
         <ul id="sv-list" class="pl-list">
           <li class="pl-empty" data-i18n="ui.main.s073">暂无曲源</li>
@@ -1162,6 +1162,7 @@
       </div>
       <div class="modal-actions">
         <button id="pl-dialog-cancel" class="md-btn" type="button" data-i18n="ui.modal.s006">取消</button>
+        <button id="pl-dialog-import" class="md-btn" type="button" hidden data-i18n="ui.playlist.import_txt">导入 TXT</button>
         <button id="pl-dialog-ok" class="md-btn primary" type="button" data-i18n="ui.modal.s074">确定</button>
       </div>
     </div>
@@ -1399,8 +1400,8 @@
             <option value="192" selected>192 kbps</option>
             <option value="320">320 kbps</option>
           </select>
-          <label class="export-check export-chip" data-tip="默认保留封面（WAV / AIFF 无封面能力；源封面为 PNG 或 JPEG 时写入）" data-i18n-tip="ui.export.s018"><input type="checkbox" id="export-keep-cover" checked /><span class="export-chip-pill" data-i18n="ui.export.s017">保留封面</span></label>
-          <label class="export-check export-chip" data-tip="仅用于 MP3→MP3：源码率低于所选档位时直接复制原文件，不重编码、不提升音质；取消勾选则这些曲目无法导出。" data-i18n-tip="ui.export.s020"><input type="checkbox" id="export-copy-low-bitrate" checked /><span class="export-chip-pill" data-i18n="ui.export.s019">源码率低于目标档时直接复制（不转码）</span></label>
+          <label class="export-check export-chip" data-tip="保留封面（源封面为 PNG 或 JPEG 时写入；WAV / AIFF / WMA 不支持封面）" data-i18n-tip="ui.export.s018"><input type="checkbox" id="export-keep-cover" checked /><span class="export-chip-pill" data-i18n="ui.export.s017">保留封面</span></label>
+          <label class="export-check export-chip" data-tip="有损格式同格式转码时：源码率低于所选档位（如 128→192）时直接复制原文件，不重编码、不提升音质；取消勾选则这些曲目无法导出。" data-i18n-tip="ui.export.s020"><input type="checkbox" id="export-copy-low-bitrate" checked /><span class="export-chip-pill" data-i18n="ui.export.s019">源码率低于目标档时直接复制（不转码）</span></label>
         </div>
         <!-- v1.6.15：导出目标文件夹行（仅导出场景显示，删除流程隐藏；二次确认只读锁定） -->
         <div class="export-dir-row" id="export-dir-row" hidden>

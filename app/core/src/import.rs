@@ -913,6 +913,22 @@ fn import_batch(
 
     for item in &items {
         tracker.wait_if_paused();
+        // v1.8.17：协作式停止后不再抽取 / 转码 / 记短路缓存后续文件，直接按「已停止，未处理」结算本首。
+        // 此前只在归位阶段（finalize_with_hook）检查取消，循环仍会 stage 临时副本并写 ncm_processed。
+        if tracker.is_cancelled() {
+            tracker.begin_file(&item.fname);
+            tracker.log(ImportAction::Skip, &item.fname, EntryStatus::Skipped, "已停止，未处理");
+            tracker.end_file(EntryStatus::Skipped);
+            res.skipped += 1;
+            res.outcomes.push(FileOutcome {
+                status: "skipped".to_string(),
+                fname: item.fname.clone(),
+                local_id: None,
+                reason: "已停止，未处理".to_string(),
+            });
+            tracker.advance();
+            continue;
+        }
         tracker.begin_file(&item.fname);
 
         // 构造本首候选（Audio / Ncm 两条路径），失败或无工具走就地结算。

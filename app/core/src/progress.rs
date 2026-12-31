@@ -214,12 +214,23 @@ impl ProgressTracker {
 
     /// v1.0.0：原子占用——先在 inner 锁内判 running，抢不到则**不碰** cancel/pause/inner/seq，
     /// 避免被拒的第二个请求清掉在途任务的取消状态与序号游标。返回是否抢到。
+    /// v1.8.17：判 running 与置 running 收入同一把 inner 锁内，消除并发 try_start 的 TOCTOU
+    /// （此前解锁后再调 force_start，两请求可同时通过检查互相覆盖）。
     pub fn try_start(&self, source: &str, ui_mode: &str) -> bool {
         {
-            let g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap();
             if g.running { return false; }
+            self.cancel.store(false, Ordering::Relaxed);
+            self.pause.store(false, Ordering::Relaxed);
+            *g = ImportProgress {
+                running: true,
+                source: source.to_string(),
+                ui_mode: ui_mode.to_string(),
+                ..Default::default()
+            };
         }
-        self.force_start(source, ui_mode);
+        *self.seq.lock().unwrap() = 0;
+        self.emit();
         true
     }
 
@@ -779,5 +790,25 @@ mod tests {
         t.begin_export_file(902, "c");
         t.finish();
         assert_eq!(t.snapshot().current_local_id, None, "finish 清掉当前 id");
+    }
+
+    #[test]
+    fn try_start_is_exclusive_under_concurrency() {
+        for _ in 0..20 {
+            let tracker = std::sync::Arc::new(ProgressTracker::new());
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let mut handles = Vec::new();
+            for i in 0..2 {
+                let t = tracker.clone();
+                let b = barrier.clone();
+                handles.push(std::thread::spawn(move || {
+                    b.wait();
+                    t.try_start(&format!("任务{i}"), "panel")
+                }));
+            }
+            let started = handles.into_iter().map(|h| h.join().unwrap()).filter(|b| *b).count();
+            assert_eq!(started, 1, "并发 try_start 必须恰好一个成功（不存在 TOCTOU 双开）");
+            assert!(tracker.snapshot().running);
+        }
     }
 }

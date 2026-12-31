@@ -6,7 +6,7 @@
 //! - 规则：MP3 仅接受合法 MP3 采样率（32/44.1/48、16/22.05/24、8/11.025/12 kHz）且声道 ≤ 2；
 //!   有损源不允许转无损目标；同格式源码率低于目标档默认拒绝（可用 `copy_low_bitrate_mp3` 放行为直接复制）；
 //!   同格式不降码率直接复制；FLAC 整首驻留内存，估算解码 PCM 超 400 MB 拒绝；
-//! - 元数据：以曲库 DB 的曲名/艺人/专辑/流派/年份写入目标格式标签；封面仅 PNG/JPEG 且目标为 MP3/FLAC 时写入。
+//! - 元数据：以曲库 DB 的曲名/艺人/专辑/流派/年份写入目标格式标签；封面仅 PNG/JPEG 时写入，WAV/AIFF/WMA 不写封面。
 
 use crate::db::TrackView;
 use crate::ffmpeg::{FfmpegInfo, FfmpegTool};
@@ -832,7 +832,9 @@ pub(crate) fn write_output_tags(
         tag.insert_text(ItemKey::Lyrics, text.to_string());
     }
     // v1.8.5：WAV / AIFF 无封面能力（同既有 WAV 口径）；OPUS 封面试测支持，写入失败不影响音频。
-    if keep_cover && !matches!(target, TranscodeTarget::Wav | TranscodeTarget::Aiff) {
+    if keep_cover
+        && !matches!(target, TranscodeTarget::Wav | TranscodeTarget::Aiff | TranscodeTarget::Wma)
+    {
         if let Some(data) = crate::audio_meta::extract_cover(src) {
             match sniff_image(&data) {
                 Some(mime) => {

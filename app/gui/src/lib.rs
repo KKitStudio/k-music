@@ -45,10 +45,11 @@ pub(crate) fn flush_playstate_from_webview_then(on_done: impl FnOnce() + Send + 
     let done_cb = done.clone();
     if win.eval_with_callback(script, move |text| {
         if fired_cb.swap(true, Ordering::AcqRel) { return; }
-        if serve::cache_playstate_snapshot_json(&text) {
-            serve::save_cached_playstate_snapshot();
-        } else {
-            // B 路兜底：WebView 取不到时用播放期内存上报的位置补写已落盘的 playstate。
+        // v1.8.17：缓存成功但落盘失败（返回 false）同样回落到位置快照，不再静默丢位置。
+        let saved = serve::cache_playstate_snapshot_json(&text)
+            && serve::save_cached_playstate_snapshot();
+        if !saved {
+            // B 路兜底：WebView 取不到 / 落盘失败时用播放期内存上报的位置补写已落盘的 playstate。
             serve::save_position_snapshot();
         }
         if let Some(f) = done_cb.lock().unwrap_or_else(|e| e.into_inner()).take() { f(); }

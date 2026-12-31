@@ -3,7 +3,7 @@ resolver = "2"
 members = ["app/core", "app/cli", "app/gui"]
 
 [workspace.package]
-version = "1.8.15"
+version = "1.8.17"
 edition = "2021"
 license = "GPL-3.0"
 homepage = "https://github.com/KKitStudio/k-music"

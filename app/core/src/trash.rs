@@ -61,6 +61,9 @@ pub struct TrashEntry {
     pub source_kind: String,
     /// 原播放列表 id 列表，恢复时逐条重新挂回。
     pub playlist_ids: Vec<i64>,
+    /// 删除前是否已收藏；恢复时写回 download_records.favorite（旧 manifest 缺字段按未收藏）。
+    #[serde(default)]
+    pub favorite: bool,
     /// EQ 特征身份（artist+name+duration 哈希），彻底删除时防误伤清理。
     pub eq_identity: String,
     /// v1.4.0：运行时派生字段，不落 manifest；供前端显示「已拉黑」徽标与解除图标。
@@ -158,22 +161,22 @@ fn entry_from_row(
     let row: Option<(
         Option<String>, Option<String>, Option<i64>, Option<String>, Option<i64>,
         Option<i64>, Option<i64>, Option<i64>, Option<String>, i64, Option<i64>,
-        Option<String>, Option<i64>, String,
+        Option<String>, Option<i64>, String, i64,
     )> = conn
         .query_row(
             "SELECT artist,album,duration_ms,format,sample_rate,bit_depth,bitrate,channels,
-                    quality_tier,file_size,created_at,genre,year,source_kind
+                    quality_tier,file_size,created_at,genre,year,source_kind,COALESCE(favorite,0)
              FROM download_records WHERE local_id=?1",
             params![local_id],
             |r| Ok((
                 r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?,
                 r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?,
-                r.get(12)?, r.get(13)?,
+                r.get(12)?, r.get(13)?, r.get(14)?,
             )),
         )
         .optional()?;
     let (artist, album, duration_ms, format, sample_rate, bit_depth, bitrate, channels,
-         quality_tier, file_size, created_at, genre, year, source_kind) = row
+         quality_tier, file_size, created_at, genre, year, source_kind, favorite) = row
         .ok_or_else(|| anyhow::anyhow!("曲目记录已不存在：local_id={}", local_id))?;
     let eq_identity = eq_features::identity_hash(artist.as_deref().unwrap_or(""), &name, duration_ms);
     Ok(TrashEntry {
@@ -198,6 +201,7 @@ fn entry_from_row(
         year,
         source_kind,
         playlist_ids: playlist_ids_for(conn, local_id),
+        favorite: favorite != 0,
         eq_identity,
         blacklisted: false,
         blacklist_key: String::new(),
@@ -291,6 +295,7 @@ pub fn register_auto(
         year: None,
         source_kind: meta.source_kind,
         playlist_ids: Vec::new(),
+        favorite: false,
         eq_identity,
         blacklisted: false,
         blacklist_key: String::new(),
@@ -369,18 +374,27 @@ pub fn auto_clean(cfg: &Config) -> Result<usize> {
     let cutoff = now_ms() - AUTO_CLEAN_DAYS * DAY_MS;
     let mut keep = Vec::with_capacity(m.entries.len());
     let mut removed = 0usize;
+    let mut changed = false;
     for entry in m.entries.into_iter() {
         if entry.deleted_at < cutoff {
             let file = trash_dir(cfg).join(&entry.stored_name);
-            if file.is_file() && std::fs::remove_file(&file).is_ok() {
-                removed += 1;
+            let present = file.is_file();
+            // 文件删除失败时保留条目（下次重试）：此前无论成败都从 manifest 丢弃，失败条目会永久失控。
+            let gone = !present || std::fs::remove_file(&file).is_ok();
+            if gone {
+                if present {
+                    removed += 1;
+                }
+                changed = true;
+                maybe_cleanup_eq(cfg, &entry.eq_identity);
+            } else {
+                keep.push(entry);
             }
-            maybe_cleanup_eq(cfg, &entry.eq_identity);
         } else {
             keep.push(entry);
         }
     }
-    if removed > 0 {
+    if changed {
         m.entries = keep;
         write_manifest(cfg, &m)?;
     }
@@ -454,6 +468,10 @@ pub fn restore(cfg: &Config, conn: &Connection, id: &str) -> Result<i64> {
         params![dest.to_string_lossy()],
         |r| r.get(0),
     )?;
+    // 删除前的收藏标记随条目保存，恢复时写回（与曲源 / 元数据 / 播放列表引用同为无损恢复口径）。
+    if entry.favorite {
+        db::set_favorite(conn, new_id, true)?;
+    }
     for pid in &entry.playlist_ids {
         if db::playlist_exists(conn, *pid)? {
             db::add_to_playlist(conn, *pid, new_id)?;
@@ -687,6 +705,80 @@ mod tests {
         restore(&cfg, &conn, &tid).unwrap();
         assert!(!crate::blacklist::contains(&cfg, "Banned", Some("Artist"), Some("Album")));
         assert!(list(&cfg).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn restore_keeps_favorite_flag() {
+        let (cfg, base) = test_cfg("restore_fav");
+        let (conn, id) = insert_track(&cfg, "FavSong", "local_scan");
+        db::set_favorite(&conn, id, true).unwrap();
+        let src = cfg.paths.download_root.join("FavSong.flac");
+        std::fs::write(&src, b"audio").unwrap();
+        let stored = "FavSong.flac".to_string();
+        let tid = register_manual(&cfg, &conn, id, &src, stored.clone(), "FavSong".to_string()).unwrap();
+        db::delete_track(&conn, id).unwrap();
+        std::fs::rename(&src, trash_dir(&cfg).join(&stored)).unwrap();
+        assert!(list(&cfg)[0].favorite, "回收站条目应记录删除前的收藏状态");
+        let new_id = restore(&cfg, &conn, &tid).unwrap();
+        let fav: i64 = conn.query_row(
+            "SELECT favorite FROM download_records WHERE local_id=?1",
+            params![new_id],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(fav, 1, "恢复后收藏标记不得丢失");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn auto_clean_keeps_entries_whose_file_delete_fails() {
+        let (cfg, base) = test_cfg("autoclean_fail");
+        let src = cfg.paths.download_root.join("Stuck.flac");
+        std::fs::write(&src, b"audio").unwrap();
+        let stored = "Stuck.flac".to_string();
+        register_auto(&cfg, &src, stored.clone(), AutoMeta {
+            name: "Stuck".into(), artist: Some("Artist".into()), duration_ms: Some(200000),
+            source_kind: "local_scan".into(), ..AutoMeta::default()
+        }).unwrap();
+        let stored_path = trash_dir(&cfg).join(&stored);
+        std::fs::rename(&src, &stored_path).unwrap();
+        let mp = manifest_path(&cfg);
+        let mut m: Manifest = serde_json::from_str(&std::fs::read_to_string(&mp).unwrap()).unwrap();
+        m.entries[0].deleted_at = now_ms() - 31 * DAY_MS;
+        std::fs::write(&mp, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+
+        // 制造删除失败：Windows 以不含 FILE_SHARE_DELETE 的句柄占用文件；Unix 锁住回收站目录。
+        #[cfg(windows)]
+        let _blocker = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&stored_path)
+                .unwrap()
+        };
+        #[cfg(not(windows))]
+        let _restore_perm = {
+            use std::os::unix::fs::PermissionsExt;
+            let td = trash_dir(&cfg);
+            let orig = std::fs::metadata(&td).unwrap().permissions();
+            let mut ro = orig.clone();
+            ro.set_mode(0o555);
+            std::fs::set_permissions(&td, ro).unwrap();
+            (td, orig)
+        };
+
+        let removed = auto_clean(&cfg).unwrap();
+        assert_eq!(removed, 0, "删除失败不得计入已清理");
+        assert_eq!(list(&cfg).len(), 1, "删除失败的条目必须保留在 manifest 供下次重试");
+
+        #[cfg(not(windows))]
+        {
+            let (td, orig) = _restore_perm;
+            std::fs::set_permissions(&td, orig).unwrap();
+        }
+        #[cfg(windows)]
+        drop(_blocker);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -5207,7 +5207,14 @@ function removeFromQueue(id) {
     renderQueueUI();
     syncPlayingMark();
     notifyTrayState();
-    savePlaystate();
+    // v1.8.17：队列清空时显式清空后端播放态（与 clearQueue 同口径）。此前 savePlaystate 遇空队列
+    // 直接 return，后端仍保留旧队列，重启后已移除的歌曲会复活。
+    clearTimeout(playstateTimer);
+    api('/api/playstate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clear: true }),
+    });
   }
   setHintOk('已从队列移除');
 }
@@ -5670,6 +5677,7 @@ let dialogResolve = null;
 let dialogCancelValue = null;
 let dialogBeforeOk = null;
 let dialogOnExtra = null;
+let dialogImportHandler = null;
 function showDialog(opts) {
   return new Promise((resolve) => {
     // v1.0.0：覆盖式语义不变，但先把旧 Promise 按取消 settle，避免其 await 永久悬挂。
@@ -5683,6 +5691,20 @@ function showDialog(opts) {
     dialogCancelValue = Object.prototype.hasOwnProperty.call(opts, 'cancelValue') ? opts.cancelValue : null;
     dialogBeforeOk = typeof opts.beforeOk === 'function' ? opts.beforeOk : null;
     dialogOnExtra = typeof opts.onExtra === 'function' ? opts.onExtra : null;
+    // v1.8.16：可选第三按钮「导入 TXT」（仅新建播放列表流程显示）；点击先选文件，取消则留在弹窗。
+    dialogImportHandler = null;
+    const impBtn = $('pl-dialog-import');
+    if (impBtn) {
+      impBtn.hidden = !opts.importTxt;
+      if (opts.importTxt) {
+        dialogImportHandler = async () => {
+          const { data } = await api('/api/pick-playlist-file', { method: 'POST' });
+          if (!data || !data.ok) { setHint((data && data.error) || t('ui.playlist.pick_fail', { _fallback: '选择歌单文件失败' })); return; }
+          if (data.canceled || !data.path) return;
+          closeDialog({ importPath: String(data.path) });
+        };
+      }
+    }
     $('pl-dialog-title').textContent = opts.title || '';
     $('pl-dialog-title').classList.toggle('dialog-title-accent', !!opts.titleAccent);
     // v0.25.0：删除确认等需要富文本排版时用 html（调用方负责转义）；否则维持纯文本。
@@ -5698,8 +5720,8 @@ function showDialog(opts) {
     const report = opts.report || [];
     rep.hidden = !report.length;
     rep.innerHTML = report.map((x) => `<li>${esc(x)}</li>`).join('');
-    $('pl-dialog-ok').textContent = opts.okText || '确定';
-    $('pl-dialog-cancel').textContent = opts.cancelText || '取消';
+    $('pl-dialog-ok').textContent = opts.okText || t('ui.modal.s074', { _fallback: '确定' });
+    $('pl-dialog-cancel').textContent = opts.cancelText || t('ui.modal.s006', { _fallback: '取消' });
     $('pl-dialog-cancel').hidden = !!report.length && !opts.input;
     // v1.7.8：可选扩展区（保存/覆盖歌单的选择器）；无 extraHtml 时彻底复位，旧弹窗零变化。
     const extra = $('pl-dialog-extra');
@@ -5718,13 +5740,16 @@ function closeDialog(val) {
   dialogResolve = null;
   if (r) r(val);
 }
-$('pl-dialog-ok').addEventListener('click', () => {
+$('pl-dialog-ok').addEventListener('click', () => { submitDialog(); });
+$('pl-dialog-cancel').addEventListener('click', () => closeDialog(dialogCancelValue));
+$('pl-dialog-import').addEventListener('click', () => { if (dialogImportHandler) dialogImportHandler(); });
+// v1.8.17：输入框回车与「确定」按钮走同一提交路径（此前绕过 beforeOk 的校验 / 保存前置逻辑）。
+function submitDialog() {
   if (dialogBeforeOk && dialogBeforeOk() === false) return;
   closeDialog($('pl-dialog-input').hidden ? true : $('pl-dialog-input').value);
-});
-$('pl-dialog-cancel').addEventListener('click', () => closeDialog(dialogCancelValue));
+}
 $('pl-dialog-input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') closeDialog(e.target.value);
+  if (e.key === 'Enter') submitDialog();
   if (e.key === 'Escape') closeDialog(dialogCancelValue);
 });
 
@@ -6650,14 +6675,24 @@ async function trashEmpty() {
 }
 
 async function trashRestoreAll() {
+  // v1.8.17：与 trashRestoreSelected 同口径跳过 auto_replace（后端拒绝恢复），并提示跳过数。
   const rows = Array.from(document.querySelectorAll('#trash-body tr[data-id]'));
-  const ids = rows.map((tr) => tr.dataset.id).filter(Boolean);
+  const allIds = rows.map((tr) => tr.dataset.id).filter(Boolean);
+  const ids = allIds.filter((id) => trashEntries.some((e) => e.id === id && e.reason !== 'auto_replace'));
+  const skipped = allIds.length - ids.length;
+  if (!ids.length) {
+    if (skipped > 0) setHint('自动替换的旧版本不支持恢复（跳过 ' + skipped + ' 首）');
+    return;
+  }
   let restored = 0;
   for (const id of ids) {
     const r = await ctxPost('/api/trash/restore', { id });
     if (r.data && r.data.ok) restored++;
   }
-  if (restored > 0) { setHintOk('已恢复 ' + restored + ' 首'); reloadCurrentTracks(); }
+  if (restored > 0) {
+    setHintOk('已恢复 ' + restored + ' 首' + (skipped > 0 ? '（跳过 ' + skipped + ' 首自动替换的旧版本）' : ''));
+    reloadCurrentTracks();
+  }
   await loadTrash();
 }
 
@@ -6993,15 +7028,19 @@ function syncTrashAuto(on) {
 }
 
 async function setTrashAuto(on) {
+  const prev = !!state.trashAutoClean;
   syncTrashAuto(on);
   const r = await api('/api/ui-prefs', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ trash_auto_clean: !!on }),
   }).catch(() => ({ data: null }));
   if (!r.data || !r.data.ok) {
-    // 保存失败回滚到 state 里的权威值。
-    syncTrashAuto(state.trashAutoClean);
+    // 保存失败回滚到上次已确认的权威值（state 不提前改，避免回滚到未生效的新值）。
+    syncTrashAuto(prev);
     setHint('保存自动清理设置失败');
+  } else {
+    // v1.8.17：保存成功后同步 state，后续失败回滚与重开弹窗回显才是最新值。
+    state.trashAutoClean = !!on;
   }
 }
 
@@ -8387,13 +8426,19 @@ document.addEventListener('keydown', (e) => {
   if (ctxEscConsumed) { ctxEscConsumed = false; return; }
   if (closeAllCapsuleGroups()) return;
   if (!$('tag-editor-modal').hidden) { closeTagEditor(); return; }
-  if (!$('export-modal').hidden) { closeExportConfirm(false); return; }
+  // v1.8.17：导出运行态 Esc 与取消 / 关闭按钮同守卫，不强行关闭弹窗（与 export-cancel / export-close 一致）。
+  if (!$('export-modal').hidden) {
+    if (exportConfirmState && exportConfirmState.phase === 'running') return;
+    closeExportConfirm(false);
+    return;
+  }
   if (!$('duplicates-modal').hidden) { closeDuplicatesDialog(); return; }
   if (!$('trash-modal').hidden) { closeTrashModal(); return; }
   if (!$('init-wizard').hidden) return;              // 向导不可 Esc 关闭
   if (!$('enc-organize-modal').hidden) { $('enc-organize-cancel').click(); return; } // v0.21.24 Esc 全覆盖
   if (!$('import-modal').hidden) { closeImportModal(); return; }
-  if (!$('pl-dialog-modal').hidden && !$('pl-dialog-input').hidden) { $('pl-dialog-cancel').click(); return; }
+  // v1.8.17：所有通用对话框均可 Esc 关闭（含无输入框的确认 / 报告弹窗）；按取消值收口。
+  if (!$('pl-dialog-modal').hidden) { closeDialog(dialogCancelValue); return; }
   if (!$('settings-modal').hidden) $('settings-modal').hidden = true;
   if (state.multiSelect) { setMultiSelect(false); return; }
 });
@@ -9077,27 +9122,78 @@ function renderPlaylists() {
 }
 
 // 新建播放列表：弹窗输入名称 → 后端创建 → 自动选中并打开。
+// v1.8.16：弹窗底部另提供「导入 TXT」——从歌单文件（`歌名 - 歌手`）匹配本地曲库生成列表，
+// 列表名取文件名（后端按重名自动追加 (2)/(3)），不读输入框文字。
 async function createPlaylistFlow() {
   const raw = await showDialog({
-    title: '新建播放列表',
-    text: '名称不能为空、不超过 60 个字符，且不与已有列表重名。',
-    input: true, okText: '创建',
+    title: t('ui.playlist.new_title', { _fallback: '新建播放列表' }),
+    text: t('ui.playlist.new_text', { _fallback: '名称不能为空、不超过 60 个字符，且不与已有列表重名。' }),
+    input: true,
+    okText: t('ui.playlist.create_btn', { _fallback: '创建' }),
+    importTxt: true,
   });
-  if (raw === null) return;
+  if (raw && typeof raw === 'object' && raw.importPath) {
+    await importPlaylistFileFlow(raw.importPath);
+    return;
+  }
+  if (raw === null || typeof raw !== 'string') return;
   const name = String(raw).trim();
   if (!name) return;
-  setHint('创建播放列表中…');
+  setHint(t('ui.playlist.creating', { _fallback: '创建播放列表中…' }));
   const { data } = await api('/api/playlists', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name }),
   });
-  if (!data || !data.ok) { setHint((data && data.error) || '创建播放列表失败'); return; }
+  if (!data || !data.ok) {
+    setHint((data && data.error) || t('ui.playlist.create_fail', { _fallback: '创建播放列表失败' }));
+    return;
+  }
   await loadPlaylists();
   await selectPlaylist(data.id); // 自动选中新建列表
-  setHintOk('已创建播放列表：' + name);
+  setHintOk(t('ui.playlist.create_ok', { name, _fallback: '已创建播放列表：' + name }));
 }
 $('pl-new').addEventListener('click', createPlaylistFlow);
+
+// v1.8.16：导入歌单文件（TXT / M3U8 / JSON / CSV）→ 匹配本地曲库 → 新建并选中列表 → 报告未匹配/歧义/重复。
+async function importPlaylistFileFlow(filePath) {
+  setHint(t('ui.playlist.importing', { _fallback: '导入歌单中…' }));
+  const { data } = await api('/api/playlist-import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file: filePath }),
+  });
+  if (!data || !data.ok) {
+    setHint((data && data.error) || t('ui.playlist.import_fail', { _fallback: '导入播放列表失败' }));
+    return;
+  }
+  await loadPlaylists();
+  if (data.playlist_id) await selectPlaylist(data.playlist_id);
+  const rep = data.report || {};
+  const total = Number(data.total) || 0;
+  const matched = Number(data.matched) || 0;
+  const lines = [
+    t('ui.playlist.import_summary', {
+      total, matched, name: data.name,
+      _fallback: '共 ' + total + ' 首，匹配本地曲库 ' + matched + ' 首，已生成播放列表「' + data.name + '」。',
+    }),
+  ];
+  const pushGroup = (title, arr) => {
+    if (!Array.isArray(arr) || !arr.length) return;
+    lines.push(t('ui.playlist.import_report_group', { title, n: arr.length, _fallback: title + '（' + arr.length + '）：' }));
+    arr.forEach((x) => lines.push('  ' + x));
+  };
+  pushGroup(t('ui.playlist.imp_unmatched', { _fallback: '未匹配' }), rep.unmatched);
+  pushGroup(t('ui.playlist.imp_ambiguous', { _fallback: '多副本歧义' }), rep.ambiguous);
+  pushGroup(t('ui.playlist.imp_dups', { _fallback: '重复曲目' }), rep.duplicate_ids);
+  pushGroup(t('ui.playlist.imp_content_dups', { _fallback: '内容重复' }), rep.content_duplicates);
+  await showDialog({
+    title: t('ui.playlist.import_done_title', { _fallback: '导入完成' }),
+    report: lines,
+    okText: t('ui.playlist.ok', { _fallback: '好' }),
+  });
+  setHintOk(t('ui.playlist.import_ok', { name: data.name, _fallback: '已导入播放列表：' + data.name }));
+}
 
 // v1.6.9：「操作」开关仅会话内，控制列表行三图标是否常显（默认收起，释放列表名宽度）。
 $('pl-row-actions-toggle').addEventListener('click', () => {
@@ -9647,14 +9743,15 @@ function toggleRowCheck(id, shift) {
 }
 
 // v1.6.2：正式列表确认弹窗（表头 + 行首常驻复选框 + 内存多列信息 + 列头排序）
+// v1.8.17：列名走 t()，英文界面不再出现中文表头孤岛。
 const EXPORT_COLS = [
-  { key: 'name', label: '歌名' },
-  { key: 'artist', label: '艺人' },
+  { key: 'name', label: () => t('ui.main.s030', { _fallback: '歌名' }) },
+  { key: 'artist', label: () => t('column.artist', { _fallback: '艺人' }) },
   // v1.8.12：去掉「专辑」列并压缩列宽，让导出确认弹窗更紧凑（导出与删除确认共用）。
-  { key: 'format', label: '格式' },
-  { key: 'quality', label: '音质', opt: true },
-  { key: 'size', label: '大小', opt: true },
-  { key: 'duration', label: '时长', opt: true },
+  { key: 'format', label: () => t('ui.export.s069', { _fallback: '格式' }) },
+  { key: 'quality', label: () => t('column.quality_tier', { _fallback: '音质' }), opt: true },
+  { key: 'size', label: () => t('ui.export.s070', { _fallback: '大小' }), opt: true },
+  { key: 'duration', label: () => t('column.duration_ms', { _fallback: '时长' }), opt: true },
 ];
 let exportConfirmState = null;
 // v1.6.15 / v1.7.9：记住最近一次成功导出的目标目录（[ui].last_export_dir 持久化，跨重启）。
@@ -9738,7 +9835,8 @@ const EXPORT_PLUGIN_FORMATS = [
 ];
 const EXPORT_BITRATES = { mp3: [128, 192, 320], m4a: [128, 192, 256, 320], opus: [96, 128, 160, 192, 256], wma: [128, 192] };
 const EXPORT_LOSSY_TARGETS = ['mp3', 'm4a', 'opus', 'wma'];
-const EXPORT_NO_COVER_TARGETS = ['wav', 'aiff'];
+// v1.8.17：WMA（ffmpeg -metadata 直写标签）不内嵌封面，与 WAV / AIFF 同列为无封面目标。
+const EXPORT_NO_COVER_TARGETS = ['wav', 'aiff', 'wma'];
 
 // v1.8.1：拒绝原因机器码 → 行尾短标签 / 悬浮纯人话说明（仅 Reject 时出现；未知 code 回退后端中文 reason）。
 function exportRejectLabel(pf) {
@@ -9789,14 +9887,18 @@ function syncExportTargetOptions(st) {
   const sel = $('export-transcode-target');
   if (!sel) return;
   const ready = transcodePluginReady();
-  const have = new Set(Array.from(sel.options).map((o) => o.value));
   EXPORT_PLUGIN_FORMATS.forEach((f) => {
-    if (ready && !have.has(f.v)) {
+    if (!ready) return;
+    const existing = sel.querySelector('option[value="' + f.v + '"]');
+    if (!existing) {
       const o = document.createElement('option');
       o.value = f.v;
       o.id = 'export-target-' + f.v;
       o.textContent = f.label();
       sel.append(o);
+    } else {
+      // v1.8.17：已创建的插件格式选项随语言切换刷新文案（此前只在首次创建时取 t()）。
+      existing.textContent = f.label();
     }
   });
   if (!ready) {
@@ -10193,7 +10295,7 @@ function renderExportConfirmTable() {
   const showNote = true;
   head.innerHTML = '<th class="ex-check-col"><input type="checkbox" class="row-check ex-all-check" id="export-all-check" aria-label="全选弹窗列表"' + (locked ? ' disabled' : '') + ' /></th>' +
     '<th class="ex-num-col">#</th>' +
-    EXPORT_COLS.map((c) => '<th data-sort-col="' + c.key + '"' + (c.opt ? ' class="ex-col-opt"' : '') + '>' + c.label +
+    EXPORT_COLS.map((c) => '<th data-sort-col="' + c.key + '"' + (c.opt ? ' class="ex-col-opt"' : '') + '>' + esc(c.label()) +
       (st.sortKey === c.key ? '<span class="ex-sort">' + (st.sortDir === 1 ? '↑' : '↓') + '</span>' : '') + '</th>').join('') +
     (showNote ? '<th class="ex-note-col">' + esc(t('ui.export.s025', { _fallback: '说明' })) + '</th>' : '');
   const all = $('export-all-check');
@@ -10698,6 +10800,9 @@ async function deletePlaylist(id) {
   if (state.currentPlaylist && Number(state.currentPlaylist.id) === Number(pl.id)) {
     state.currentPlaylist = null;
     state.viewSelection.playlists = null;
+    // v1.8.17：删除当前查看的播放列表时同步清空曲目缓存并退出多选，避免残留旧列表勾选态 / 曲目池。
+    state.playlistTracks = [];
+    if (state.multiSelect) setMultiSelect(false);
     $('pl-title').textContent = '播放列表内容';
     $('pl-add-current-wrap').hidden = true;
     $('pl-content').innerHTML = browsePlaceholderHtml(t('view.select_playlist', { _fallback: '请从左侧选择一个播放列表查看歌曲' }));
@@ -13034,9 +13139,12 @@ function buildPluginLinks(container) {
 }
 
 function pluginStatusOf(loading, p) {
-  if (loading) return { text: '检测中…', cls: 'muted' };
-  if (!p || !p.installed) return { text: '未安装', cls: 'muted' };
-  return p.enabled ? { text: '已启用', cls: 'ok' } : { text: '已停用', cls: 'warn' };
+  // v1.8.17：状态词走 t()，英文界面不再出现中文孤岛。
+  if (loading) return { text: t('ui.plugins.s027', { _fallback: '检测中…' }), cls: 'muted' };
+  if (!p || !p.installed) return { text: t('ui.plugins.s028', { _fallback: '未安装' }), cls: 'muted' };
+  return p.enabled
+    ? { text: t('ui.plugins.s030', { _fallback: '已启用' }), cls: 'ok' }
+    : { text: t('ui.plugins.s029', { _fallback: '已停用' }), cls: 'warn' };
 }
 
 /** 未安装时的行内安装按钮：按行固定类型（ncm = 复制进 plugin/；transcode = 仅记录路径）。 */
@@ -13149,8 +13257,8 @@ async function installPlugin(id) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: pid }),
   });
-  if (!data || !data.ok) { setHint((data && data.error) || '安装失败'); return; }
-  if (data.canceled) { setHint('已取消'); return; }
+  if (!data || !data.ok) { setHint((data && data.error) || t('ui.plugins.s031', { _fallback: '安装失败' })); return; }
+  if (data.canceled) { setHint(t('ui.plugins.s032', { _fallback: '已取消' })); return; }
   const installedId = data.id || (pid === 'auto' ? '' : pid);
   if (installedId === 'transcode') {
     setHintOk(t('ui.plugins.s024', {
@@ -13158,7 +13266,10 @@ async function installPlugin(id) {
       _fallback: '已记录 FFmpeg 路径：' + (data.tool_path || '') + '（仅引用，不复制文件；移动或删除后请重新安装）',
     }));
   } else {
-    setHintOk('自定义插件已安装：' + data.tool_path);
+    setHintOk(t('ui.plugins.s033', {
+      path: data.tool_path || '',
+      _fallback: '自定义插件已安装：' + (data.tool_path || ''),
+    }));
   }
   await refreshStatus();
   await refreshPluginsPage();
@@ -13169,9 +13280,12 @@ async function openPluginDir() {
   try {
     const { data } = await api('/api/plugins/open-dir', { method: 'POST' });
     if (data && data.ok) return;
-    setHint((data && data.error) || '打开插件目录失败');
+    setHint((data && data.error) || t('ui.plugins.s034', { _fallback: '打开插件目录失败' }));
   } catch (e) {
-    setHint('打开插件目录失败：' + (e && e.message ? e.message : e));
+    setHint(t('ui.plugins.s035', {
+      err: e && e.message ? e.message : String(e),
+      _fallback: '打开插件目录失败：' + (e && e.message ? e.message : e),
+    }));
   }
 }
 
@@ -13730,6 +13844,18 @@ function applyLocaleNow(language) {
   renderTracks();
   renderPlaylists();
   renderTrash();
+  // v1.8.17：补齐动态出口重绘——队列抽屉、插件页、导出弹窗（列头 / 格式选项 / 预检文案）与搜索联想下拉。
+  renderQueueUI();
+  if (Array.isArray(state.plugins) && state.plugins.length) renderPluginsPage();
+  if (!$('export-modal').hidden && exportConfirmState && exportConfirmState.phase !== 'running') {
+    syncExportTranscodeUi(exportConfirmState);
+    renderExportConfirmTable();
+  }
+  if (!$('search-dropdown').hidden) {
+    const sq = $('search') ? $('search').value.trim() : '';
+    if (!sq) renderSearchHistoryDropdown();
+    else refreshSearchSuggest(sq);
+  }
   updateMediaSessionMetadata();
   loadAbout();       // GET /api/about → 关于页名称/描述 + document.title
   notifyTrayState(); // POST /api/tray/state → 后端按 [ui].language 同步托盘菜单

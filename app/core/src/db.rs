@@ -1637,7 +1637,8 @@ pub fn create_playlist(conn: &Connection, name: &str) -> Result<i64> {
 }
 
 /// 新建播放列表并一次性按序写入曲目（保存当前播放队列用，单事务）。
-/// 非正数 local_id 跳过；重复 id 由 `INSERT OR IGNORE` 去重，保留首次出现顺序。
+/// 非正数 local_id 跳过；重复 id 去重保留首次出现顺序；position 连续 1..N
+/// （与 add_to_playlist 首曲 position=1、replace_playlist_items 1..N 同口径）。
 pub fn create_playlist_with_tracks(
     conn: &Connection,
     name: &str,
@@ -1645,9 +1646,10 @@ pub fn create_playlist_with_tracks(
 ) -> Result<i64> {
     let tx = conn.unchecked_transaction()?;
     let id = create_playlist(&tx, name)?;
-    let mut pos = 0i64;
+    let mut pos = 1i64;
+    let mut seen = HashSet::new();
     for lid in local_ids {
-        if *lid <= 0 {
+        if *lid <= 0 || !seen.insert(*lid) {
             continue;
         }
         tx.execute(
@@ -2398,6 +2400,11 @@ mod playlist_tests {
             rows.iter().map(|r| r.local_id).collect::<Vec<_>>(),
             vec![3, 1, 2],
             "跳过非正数、去重并保留队列顺序"
+        );
+        assert_eq!(
+            rows.iter().map(|r| r.position).collect::<Vec<_>>(),
+            vec![1, 2, 3],
+            "position 连续 1..N，与 replace_playlist_items 同口径"
         );
         assert!(create_playlist_with_tracks(&c, "保存歌单", &[1]).is_err(), "重名仍应拒绝");
         assert_eq!(list_playlists(&c).unwrap().len(), 1, "重名失败不得留下空列表");

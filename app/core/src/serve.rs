@@ -334,6 +334,16 @@ fn err_json(msg: &str) -> Response {
     axum::Json(serde_json::json!({ "ok": false, "error": msg })).into_response()
 }
 
+/// v1.8.17：原生对话框标题 / 过滤名跟随界面语言（与前端 / 关于页共用 `app::effective_locale`）。
+fn ui_locale_is_en(cfg: &Config) -> bool {
+    crate::app::effective_locale(&cfg.ui.language) == "en"
+}
+
+/// 按是否英文取对应文案（两者均须为静态字面量，便于直接传给 rfd 的 `&str` 参数）。
+fn ui_tr(en: bool, zh: &'static str, en_text: &'static str) -> &'static str {
+    if en { en_text } else { zh }
+}
+
 /// 原生窗口标题栏颜色回调（GUI 壳注册）。
 ///
 /// WebView 内的 `.topbar` 由 CSS 变量 `--primary` 着色，而 Windows 原生标题栏由 DWM 绘制，
@@ -815,6 +825,8 @@ fn build_router(
         .route("/api/library-history/remove", post(library_history_remove_handler))
         .route("/api/library-name", post(library_name_handler))
         .route("/api/pick-folder", post(pick_folder_handler))
+        // v1.8.16：歌单文件选择（原生对话框，限 TXT / M3U / JSON / CSV，供新建弹窗「导入 TXT」使用）。
+        .route("/api/pick-playlist-file", post(pick_playlist_file_handler))
         // v1.8.11：导出完成态「打开文件夹」（校验绝对路径且目录存在后交给系统文件管理器）。
         .route("/api/open-folder", post(open_folder_handler))
         .route("/api/encrypted/organize", post(encrypted_organize_handler))
@@ -1752,7 +1764,10 @@ async fn playlist_import_handler(
     // v0.18.5：锁序统一为「先 clone cfg 释放，再拿连接」，消除与 playstate 旧写法的 ABBA 隐患。
     let cfg = st.cfg.lock().unwrap().clone();
     let conn = st.conn.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let res = blocking(move || -> Result<serde_json::Value> {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         let parsed = crate::playlist_io::parse_file(&file)?;
         let c = conn.lock().unwrap();
         let root = cfg.paths.download_root.clone();
@@ -1766,10 +1781,8 @@ async fn playlist_import_handler(
             name_override
         };
         let name = crate::playlist_io::unique_name(&c, &base)?;
-        let id = db::create_playlist(&c, &name)?;
-        for lid in &resolved.local_ids {
-            db::add_to_playlist(&c, id, *lid)?;
-        }
+        // v1.8.16：建列表 + 批量写条目收进同一事务，失败不留空列表。
+        let id = db::create_playlist_with_tracks(&c, &name, &resolved.local_ids)?;
         Ok(serde_json::json!({
             "playlist_id": id,
             "name": name,
@@ -2971,8 +2984,9 @@ struct PluginDescriptor {
     id: &'static str,
     name: &'static str,
     description: &'static str,
-    /// 原生选文件对话框标题。
+    /// 原生选文件对话框标题（中文 / 英文，v1.8.17 起跟随界面语言）。
     pick_title: &'static str,
+    pick_title_en: &'static str,
     /// 文件过滤器：（显示名, 扩展名列表）；`None` = 不限制（Unix 可执行文件通常无扩展名）。
     file_filter: Option<(&'static str, &'static [&'static str])>,
     /// true = 选中后复制到 plugin 目录再引用（ncm 单文件工具）；
@@ -2993,6 +3007,7 @@ const PLUGIN_DESCRIPTORS: &[PluginDescriptor] = &[
         name: "NCM插件",
         description: "需自备 ncmdump 工具",
         pick_title: "选择 NCM 解密工具（ncmdump）",
+        pick_title_en: "Select NCM decrypt tool (ncmdump)",
         file_filter: PLUGIN_FILE_FILTER,
         copy_on_pick: true,
     },
@@ -3001,6 +3016,7 @@ const PLUGIN_DESCRIPTORS: &[PluginDescriptor] = &[
         name: "音频转码",
         description: "需自备 FFmpeg 可执行文件（仅记录路径，不复制文件）",
         pick_title: "选择 FFmpeg 可执行文件",
+        pick_title_en: "Select FFmpeg executable",
         file_filter: PLUGIN_FILE_FILTER,
         copy_on_pick: false,
     },
@@ -3066,16 +3082,6 @@ fn plugin_apply_detected(cfg: &mut Config, id: &str, path: &Path) -> bool {
     }
 }
 
-/// 工具文件是否位于 plugin_dir 内（直接子文件，或 canonicalize 后仍在目录内）。
-/// 列表 installed 判定与删除前置校验共用此口径，根除「删除按钮可见但必失败」。
-fn plugin_file_in_dir(tool: &Path, dir: &Path) -> bool {
-    if tool.as_os_str().is_empty() { return false; }
-    tool.parent().map(|p| p == dir).unwrap_or(false)
-        || tool.canonicalize().ok()
-            .and_then(|c| c.parent().map(|p| p == dir))
-            .unwrap_or(false)
-}
-
 /// 从工具文件名提取版本（如 ncmdump-1.5.1.exe → 1.5.1），失败留空由前端显示「—」。
 fn plugin_version_from_path(tool: &Path) -> String {
     let stem = tool.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -3091,7 +3097,6 @@ fn plugin_version_from_path(tool: &Path) -> String {
 async fn plugins_list_handler(State(st): State<AppState>) -> Response {
     let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let mut cfg = st.cfg.lock().unwrap().clone();
-    let dir = crate::config::plugin_dir();
     let mut dirty = false;
     if let Some(ref found) = crate::config::detect_converter_tool() {
         dirty |= plugin_apply_detected(&mut cfg, "ncm", found);
@@ -3102,7 +3107,7 @@ async fn plugins_list_handler(State(st): State<AppState>) -> Response {
     }
     if dirty {
         let app_cp = st.app_config_path.lock().unwrap().clone();
-        if let Err(e) = cfg.save_app(&app_cp) {
+        if let Err(e) = config::save_plugin_in_place(&app_cp, &cfg.converter, &cfg.transcode) {
             return err_json(&format!("保存插件探测结果失败：{e}"));
         }
         *st.cfg.lock().unwrap() = cfg.clone();
@@ -3114,7 +3119,9 @@ async fn plugins_list_handler(State(st): State<AppState>) -> Response {
             let enabled = plugin_enabled(&cfg, spec.id).unwrap_or(false);
             let file_name = tool.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
             let (installed, version, missing_encoders): (bool, String, Vec<String>) = if spec.copy_on_pick {
-                let installed = crate::is_executable_file(&tool) && plugin_file_in_dir(&tool, &dir);
+                // v1.8.17：installed 与状态栏 `tool_ready()` 同口径（可执行文件存在即可，不再要求位于 plugin/）。
+                // 用户手工/旧版配置把工具放在别处时，此前插件页显示「未安装」而实际转换可用。
+                let installed = crate::is_executable_file(&tool);
                 (installed, plugin_version_from_path(&tool), Vec::new())
             } else {
                 let installed = crate::is_executable_file(&tool);
@@ -3140,7 +3147,9 @@ async fn plugins_list_handler(State(st): State<AppState>) -> Response {
                 }
                 (installed, info.map(|i| i.version).unwrap_or_default(), missing)
             };
-            let caps = crate::encrypted::CONVERTERS.iter().find(|c| c.id == spec.id);
+            // v1.8.17：能力规格按工具文件名查 `encrypted::CONVERTERS`（id 为 ncmdump/musickey）；
+            // 此前用 spec.id（ncm/transcode）查恒不命中，callable 恒 true、formats 恒空、priority 恒 0。
+            let caps = if spec.id == "ncm" { crate::encrypted::spec_for_tool(&tool) } else { None };
             let callable = caps.map(|c| c.callable).unwrap_or(true);
             let ready = if spec.copy_on_pick { installed && enabled && callable } else { installed && enabled };
             let mut v = serde_json::json!({
@@ -3255,7 +3264,12 @@ async fn plugin_open_dir_handler() -> Response {
         }
     }
     #[cfg(not(windows))]
-    let _ = &dir;
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        if let Err(e) = std::process::Command::new(opener).arg(&dir).spawn() {
+            return err_json(&format!("无法打开文件夹：{e}"));
+        }
+    }
     axum::Json(serde_json::json!({
         "ok": true,
         "path": dir.to_string_lossy(),
@@ -3283,7 +3297,7 @@ async fn plugin_toggle_handler(
         return err_json("未知插件");
     }
     let app_cp = st.app_config_path.lock().unwrap().clone();
-    if let Err(e) = cfg.save_app(&app_cp) {
+    if let Err(e) = config::save_plugin_in_place(&app_cp, &cfg.converter, &cfg.transcode) {
         return err_json(&format!("保存配置失败：{e}"));
     }
     *st.cfg.lock().unwrap() = cfg;
@@ -3318,15 +3332,21 @@ async fn plugin_install_handler(
         Some(spec)
     };
     let init_dir = crate::config::app_dir();
+    let en = ui_locale_is_en(&st.cfg.lock().unwrap());
     let pick_title = explicit_spec
-        .map(|s| s.pick_title.to_string())
-        .unwrap_or_else(|| "选择插件文件（ncmdump / ncmpy / ffmpeg）".to_string());
+        .map(|s| ui_tr(en, s.pick_title, s.pick_title_en).to_string())
+        .unwrap_or_else(|| {
+            ui_tr(en, "选择插件文件（ncmdump / ncmpy / ffmpeg）", "Select plugin file (ncmdump / ncmpy / ffmpeg)")
+                .to_string()
+        });
     let filter = explicit_spec.map(|s| s.file_filter).unwrap_or(PLUGIN_FILE_FILTER);
     let picked = blocking(move || {
         let mut dlg = rfd::FileDialog::new()
             .set_title(&pick_title)
             .set_directory(init_dir);
         if let Some((label, exts)) = filter {
+            // 过滤名跟随界面语言：Windows 上该标签对用户可见；Unix 无过滤（None）不涉及。
+            let label = if en { "Executable" } else { label };
             dlg = dlg.add_filter(label, exts);
         }
         dlg.pick_file()
@@ -3384,7 +3404,7 @@ async fn plugin_install_handler(
     }
     let tool_ready = if spec.copy_on_pick { cfg.converter.tool_ready() } else { cfg.transcode.ready() };
     let app_cp = st.app_config_path.lock().unwrap().clone();
-    if let Err(e) = cfg.save_app(&app_cp) {
+    if let Err(e) = config::save_plugin_in_place(&app_cp, &cfg.converter, &cfg.transcode) {
         return err_json(&format!("保存配置失败：{e}"));
     }
     *st.cfg.lock().unwrap() = cfg;
@@ -3425,7 +3445,10 @@ async fn encrypted_organize_handler(
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
-    let res = blocking(move || {
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
+    let res = blocking(move || -> Result<import::ImportResult> {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         let c = conn.lock().unwrap();
         let mut r = import::ImportResult::default();
         for p in &paths {
@@ -3489,10 +3512,14 @@ async fn encrypted_organize_handler(
                 }
             }
         }
-        r
+        Ok(r)
     })
     .await;
     tracker.finish();
+    let res = match res {
+        Ok(r) => r,
+        Err(e) => return err_json(&e.to_string()),
+    };
     // 清空共享散件列表：已处理的自然消失；失败/用户遗留的由下次扫描重新发现。
     st.last_encrypted_found.lock().unwrap().clear();
     enqueue_eq_for_import(&st, &res.outcomes); // v0.24.2：只排本次入库曲目，不扫全库
@@ -3546,8 +3573,11 @@ async fn reorganize_handler(
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
     let t = tracker.clone();
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
 
     match blocking(move || -> Result<serde_json::Value> {
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         let c = conn.lock().unwrap();
         let rows = db::list_tracks(&c, None, None, false, false)?;
         let mut cfg = cfg;
@@ -3731,10 +3761,13 @@ fn rollback_reorg(conn: &Connection, mapping: &[ReorgMove]) -> usize {
 
 async fn pick_library_directory_handler(State(st): State<AppState>) -> Response {
     let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
-    let current_dir = st.cfg.lock().unwrap().paths.download_root.clone();
+    let (current_dir, en) = {
+        let g = st.cfg.lock().unwrap();
+        (g.paths.download_root.clone(), ui_locale_is_en(&g))
+    };
     let resp = match blocking(move || {
         rfd::FileDialog::new()
-            .set_title("选择本地曲库目录")
+            .set_title(ui_tr(en, "选择本地曲库目录", "Select library folder"))
             .set_directory(current_dir)
             .pick_folder()
     })
@@ -3785,19 +3818,24 @@ async fn columns_post_handler(
     }
     // 显示列属 app 级偏好 → 写 app 配置文件（kqk-app.toml）。
     let app_cp = st.app_config_path.lock().unwrap().clone();
+    // v1.8.17：先改副本写盘成功后再替换内存，写盘失败时内存配置保持原值（与 ui-prefs 同口径）。
+    let mut next_ui = st.cfg.lock().unwrap().ui.clone();
+    next_ui.track_columns = cols.clone();
+    // 打上「用户显式保存过」标记：后续启动时不再自动回填任何时间列，
+    // 用户主动隐藏导入时间 / 主动打开创建时间的选择都能被完整保留。
+    next_ui.track_columns_saved = true;
+    next_ui.sanitize();
+    // 与布局 / 列宽一致走「[ui] 段就地更新」：不要 save_app() 整份重写，
+    // 否则用户在 app 配置里手写的注释 / 未知键会被这次勾选操作抹掉。
+    if let Err(e) = config::save_ui_in_place(&app_cp, &next_ui) {
+        return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
+            .into_response();
+    }
     {
         let mut g = st.cfg.lock().unwrap();
         g.ui.track_columns = cols.clone();
-        // 打上「用户显式保存过」标记：后续启动时不再自动回填任何时间列，
-        // 用户主动隐藏导入时间 / 主动打开创建时间的选择都能被完整保留。
         g.ui.track_columns_saved = true;
         g.ui.sanitize();
-        // 与布局 / 列宽一致走「[ui] 段就地更新」：不要 save_app() 整份重写，
-        // 否则用户在 app 配置里手写的注释 / 未知键会被这次勾选操作抹掉。
-        if let Err(e) = config::save_ui_in_place(&app_cp, &g.ui) {
-            return axum::Json(serde_json::json!({ "ok": false, "error": format!("保存失败：{e}") }))
-                .into_response();
-        }
     }
     axum::Json(serde_json::json!({ "ok": true, "columns": cols })).into_response()
 }
@@ -4320,7 +4358,10 @@ async fn pick_folder_handler(
     req: Option<axum::Json<PickFolderReq>>,
 ) -> Response {
     let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
-    let current_dir = st.cfg.lock().unwrap().paths.download_root.clone();
+    let (current_dir, en) = {
+        let g = st.cfg.lock().unwrap();
+        (g.paths.download_root.clone(), ui_locale_is_en(&g))
+    };
     // v1.6.15：允许调用方传上次导出目录作为浏览起点；不存在时回退曲库根，兼容无 body 的旧调用。
     let start_dir = req
         .and_then(|axum::Json(r)| r.dir)
@@ -4330,7 +4371,7 @@ async fn pick_folder_handler(
         .unwrap_or_else(|| PathBuf::from(current_dir));
     let resp = match blocking(move || {
         rfd::FileDialog::new()
-            .set_title("选择文件夹")
+            .set_title(ui_tr(en, "选择文件夹", "Select folder"))
             .set_directory(start_dir)
             .pick_folder()
     })
@@ -4349,6 +4390,35 @@ async fn pick_folder_handler(
     };
     restore_focus_after_dialog();
     resp
+}
+
+/// v1.8.16：选择要导入的播放列表文件（原生对话框）；取消返回 canceled。
+async fn pick_playlist_file_handler(State(st): State<AppState>) -> Response {
+    let _dialog_permit = dialog_gate().acquire().await.expect("dialog gate closed");
+    let en = ui_locale_is_en(&st.cfg.lock().unwrap());
+    let picked = blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(ui_tr(en, "选择歌单文件", "Select playlist file"))
+            .add_filter(
+                ui_tr(en, "歌单文件", "Playlist files"),
+                &["txt", "m3u", "m3u8", "json", "csv"],
+            )
+            .pick_file()
+    })
+    .await;
+    restore_focus_after_dialog();
+    match picked {
+        Some(path) => axum::Json(serde_json::json!({
+            "ok": true,
+            "path": path.to_string_lossy()
+        }))
+        .into_response(),
+        None => axum::Json(serde_json::json!({
+            "ok": true,
+            "canceled": true
+        }))
+        .into_response(),
+    }
 }
 
 /// v0.19.7：从最近曲库移除一条。**只改 app 配置**，不删曲库文件夹、不切库、不动曲库级配置。
@@ -4377,6 +4447,7 @@ async fn library_history_remove_handler(
             .into_response();
         }
     }
+    let _config_permit = st.config_write.lock().await; // v1.0.0：配置写串行闸
     let app_cp = st.app_config_path.lock().unwrap().clone();
     match blocking(move || config::remove_recent_library(&app_cp, &target)).await {
         Ok(list) => {
@@ -4429,7 +4500,8 @@ async fn library_name_handler(
     let cp = st.config_path.lock().unwrap().clone();
     let mut cfg = st.cfg.lock().unwrap().clone();
     cfg.library.name = name.clone();
-    if let Err(e) = cfg.save_library(&cp) {
+    // v1.8.17：就地更新 `[library]` 段，不再 save_library() 整份重写（保留手写注释 / 未知键 / 键序）。
+    if let Err(e) = config::save_library_in_place(&cp, &cfg.library) {
         return err_json(&format!("保存配置失败：{e}"));
     }
     *st.cfg.lock().unwrap() = cfg.clone();
@@ -4463,7 +4535,8 @@ async fn netease_library_dir_handler(
     let app_cp = st.app_config_path.lock().unwrap().clone();
     let mut cfg = st.cfg.lock().unwrap().clone();
     cfg.netease.library_dir = path;
-    if let Err(e) = cfg.save_app(&app_cp) {
+    // v1.8.17：就地更新 `[netease]` 段，不再 save_app() 整份重写。
+    if let Err(e) = config::save_netease_in_place(&app_cp, &cfg.netease) {
         return err_json(&format!("保存配置失败：{e}"));
     }
     *st.cfg.lock().unwrap() = cfg.clone();
@@ -4487,9 +4560,12 @@ async fn import_netease_handler(State(st): State<AppState>) -> Response {
         return err_json("已有导入或整理任务在进行中");
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         import::import_netease_library_with_progress(&cfg, &c, &t)
     })
     .await;
@@ -4936,6 +5012,8 @@ async fn sources_import_handler(
         return err_json("已有导入或整理任务在进行中");
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let t = tracker.clone();
     let path = PathBuf::from(&s.path);
     let protected_source = s.protected_source;
@@ -4944,6 +5022,7 @@ async fn sources_import_handler(
     let source_id_for_task = source_id.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         import::import_source_with_progress_options(
             &cfg, &c, &path, protected_source, mode, &source_id_for_task, &t, query.force,
         )
@@ -4978,7 +5057,9 @@ async fn sources_import_handler(
             "intra_source_skipped": r.intra_source_skipped,
             "upgraded": r.upgraded,
             "lower_quality_ignored": r.lower_quality_ignored,
-            "already_decided_skipped": r.already_decided_skipped
+            "already_decided_skipped": r.already_decided_skipped,
+            "restored": r.restored,
+            "outcomes": r.outcomes
             }))
             .into_response()
         }
@@ -5096,9 +5177,12 @@ async fn import_handler(
         return err_json("已有导入或整理任务在进行中");
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let t = tracker.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         import::import_folder_with_progress(
             &cfg,
             &c,
@@ -5119,7 +5203,11 @@ async fn import_handler(
                 "failed": r.failed, "held": r.held,
                 "filtered": r.filtered, "intra_source_skipped": r.intra_source_skipped,
                 "upgraded": r.upgraded, "lower_quality_ignored": r.lower_quality_ignored,
-                "already_decided_skipped": r.already_decided_skipped
+                "already_decided_skipped": r.already_decided_skipped,
+                // v1.8.17：与曲源导入 / 拖入 / 网易云导入同口径补齐字段（此前前端读加密跳过数恒为 undefined）。
+                "ncm_skipped": r.encrypted_skipped, "encrypted_skipped": r.encrypted_skipped,
+                "platform_counts": r.platform_counts, "restored": r.restored,
+                "outcomes": r.outcomes
             }))
         }
         .into_response(),
@@ -5161,10 +5249,13 @@ async fn import_files_handler(
         return err_json("已有导入或整理任务在进行中");
     }
     let _task_guard = TaskGuard::new(&st); // v1.0.0：在途任务计数，切库 drain 等待
+    let epoch_arc = st.library_epoch.clone();
+    let expected_epoch = epoch_arc.load(Ordering::Acquire);
     let t = tracker.clone();
     let paths_for_task = paths.clone();
     let res = blocking(move || {
         let c = conn.lock().unwrap();
+        guard_library_epoch(&epoch_arc, expected_epoch)?;
         import::import_paths(
             &cfg,
             &c,

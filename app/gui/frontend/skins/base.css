@@ -530,6 +530,16 @@ html body.hint-over-modal .hint-wrap[hidden] { transform: translateX(-50%) trans
   height: 42px; padding: 0 18px; border-bottom: 1px solid var(--divider); font-size: 13px; font-weight: 600;
 }
 .pl-sidebar-head .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; }
+/* v1.8.16：二级列表头部「新建 / 操作 / 刷新」改为 24px 图标按钮（内联 SVG，无文字）；沿用 chip 底与文本色，不套顶栏 icon-btn 的反白样式 */
+.pl-sidebar-head .md-btn.icon-btn {
+  width: var(--btn-h-xs); height: var(--btn-h-xs); padding: 0; border-radius: 6px;
+  background: var(--chip-bg); color: var(--text); box-shadow: none;
+}
+.pl-sidebar-head .md-btn.icon-btn:hover {
+  background: color-mix(in srgb, var(--primary) 10%, var(--chip-bg));
+  color: var(--primary); filter: none; box-shadow: none;
+}
+.pl-sidebar-head .md-btn.icon-btn svg { width: 15px; height: 15px; display: block; }
 /* v1.6.9：二级栏「新建 / 操作」并排，操作开关默认收起行内 3 图标，释放播放列表名称宽度 */
 .pl-sidebar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 #pl-row-actions-toggle.is-on {
@@ -3123,6 +3133,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
   height: 42px; padding: 0 18px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--divider);
 }
 .sources-view-pane .pl-sidebar-head .md-btn { height: var(--btn-h-xs); padding: 0 8px; font-size: 11.5px; }
+.sources-view-pane .pl-sidebar-head .md-btn.icon-btn { width: var(--btn-h-xs); padding: 0; }
 .sources-view-pane .pl-main-head {
   display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px;
   font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--divider);
@@ -3157,6 +3168,7 @@ body.group-collapsed .pl-sidebar .pane-mini-icon { display: none; }
 .wiz-mode-options .imp-option-desc { display: block; margin-top: 2px; font-size: 12px; color: var(--text-soft); }
 /* v0.21.24：通用对话框纯确认场景可隐藏取消键 */
 #pl-dialog-cancel[hidden] { display: none; }
+#pl-dialog-import[hidden] { display: none; }
 
 /* ============ v0.25.0 歌曲回收站 ============ */
 /* 删除确认弹窗：标题歌名醒目 + 正文分区 */

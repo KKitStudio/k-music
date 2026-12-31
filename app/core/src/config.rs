@@ -2397,6 +2397,56 @@ pub fn save_import_in_place(path: &Path, import: &ImportConfig) -> Result<()> {
     Ok(())
 }
 
+/// v1.8.17：曲库级 `[library]` / app 级 `[netease]` 与插件 `[ncm]` / `[transcode]` 段就地更新。
+/// 与 `save_ui_in_place` 同策略：只替换已知键，注释 / 未知键 / 键序原样保留；缺段在末尾追加。
+/// 替代此前少数 handler 用 `save_app` / `save_library` 整份重写导致手写注释与未知键被抹掉的写法。
+const LIBRARY_FIELD_ORDER: [&str; 2] = ["file_scheme", "name"];
+const NETEASE_FIELD_ORDER: [&str; 1] = ["library_dir"];
+const NCM_FIELD_ORDER: [&str; 3] = ["enabled", "tool_path", "command_template"];
+const TRANSCODE_FIELD_ORDER: [&str; 2] = ["enabled", "tool_path"];
+
+pub fn upsert_library_section(text: &str, library: &LibraryConfig) -> String {
+    upsert_section(text, "library", &LIBRARY_FIELD_ORDER, &table_of(library))
+}
+
+pub fn save_library_in_place(path: &Path, library: &LibraryConfig) -> Result<()> {
+    let text = read_toml_for_in_place(path)?;
+    let new_text = inject_meta(&upsert_library_section(&text, library), &ConfigMeta::current());
+    atomic_write_text(path, &new_text)?;
+    Ok(())
+}
+
+pub fn upsert_netease_section(text: &str, netease: &NeteaseConfig) -> String {
+    upsert_section(text, "netease", &NETEASE_FIELD_ORDER, &table_of(netease))
+}
+
+pub fn save_netease_in_place(path: &Path, netease: &NeteaseConfig) -> Result<()> {
+    write_section_pref(path, "netease", &NETEASE_FIELD_ORDER, table_of(netease))
+}
+
+pub fn upsert_plugin_sections(
+    text: &str,
+    converter: &ConverterConfig,
+    transcode: &TranscodeConfig,
+) -> String {
+    let t = upsert_section(text, "ncm", &NCM_FIELD_ORDER, &table_of(converter));
+    upsert_section(&t, "transcode", &TRANSCODE_FIELD_ORDER, &table_of(transcode))
+}
+
+pub fn save_plugin_in_place(
+    path: &Path,
+    converter: &ConverterConfig,
+    transcode: &TranscodeConfig,
+) -> Result<()> {
+    let text = read_toml_for_in_place(path)?;
+    let new_text = inject_meta(
+        &upsert_plugin_sections(&text, converter, transcode),
+        &ConfigMeta::current(),
+    );
+    atomic_write_text(path, &new_text)?;
+    Ok(())
+}
+
 /// 迁移标记段：区分「从未迁移」与「用户已删空来源」，避免旧单值每次启动复活。
 const SOURCES_META_HEADER: &str = "[sources_meta]";
 
@@ -4974,6 +5024,71 @@ path = "E:/Music/Penny"
             .filter(|n| n.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "不应残留临时文件：{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_library_in_place_preserves_comments_and_unknown_keys() {
+        let dir = std::env::temp_dir().join(format!("kqk_lib_inplace_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        // 曲库级配置：注释 + 未知键 + 缺 name
+        std::fs::write(&path, "# 用户注释\n[library]\nfile_scheme = \"flat\"\ncustom_key = 7\n").unwrap();
+        let lib = LibraryConfig { file_scheme: "artist_album".into(), name: "新名字".into() };
+        save_library_in_place(&path, &lib).unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("# 用户注释") && after.contains("custom_key = 7"), "注释与未知键不得被抹掉：{after}");
+        let parsed: toml::Value = toml::from_str(&after).expect("必须是合法 TOML");
+        assert_eq!(parsed["library"]["file_scheme"].as_str(), Some("artist_album"));
+        assert_eq!(parsed["library"]["name"].as_str(), Some("新名字"));
+        assert!(parsed["meta"].is_table(), "应写入 [meta] 版本信息");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_netease_in_place_preserves_comments_and_unknown_keys() {
+        let dir = std::env::temp_dir().join(format!("kqk_netease_inplace_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, "# 顶层注释\n[netease]\n# 目录注释\nlibrary_dir = \"\"\ncustom_key = 9\n[ui]\ntheme = \"dark\"\n").unwrap();
+        let netease = NeteaseConfig { library_dir: PathBuf::from("D:/CloudMusic") };
+        save_netease_in_place(&path, &netease).unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("# 顶层注释") && after.contains("custom_key = 9"), "注释与未知键不得被抹掉：{after}");
+        let parsed: toml::Value = toml::from_str(&after).expect("必须是合法 TOML");
+        assert_eq!(parsed["netease"]["library_dir"].as_str(), Some("D:/CloudMusic"));
+        assert_eq!(parsed["ui"]["theme"].as_str(), Some("dark"));
+        assert!(parsed["meta"].is_table(), "应写入 [meta] 版本信息");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_plugin_in_place_preserves_comments_and_unknown_keys() {
+        let dir = std::env::temp_dir().join(format!("kqk_plugin_inplace_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kqk-app.toml");
+        std::fs::write(&path, "# 顶层注释\n[ncm]\nenabled = true\ntool_path = \"\"\ncustom_ncm = 1\n[transcode]\nenabled = true\ntool_path = \"\"\ncustom_tc = 2\n[ui]\ntheme = \"light\"\n").unwrap();
+        let converter = ConverterConfig {
+            enabled: false,
+            tool_path: PathBuf::from("C:/tools/ncmdump.exe"),
+            command_template: default_command_template(),
+        };
+        let transcode = TranscodeConfig { enabled: true, tool_path: PathBuf::from("C:/tools/ffmpeg.exe") };
+        save_plugin_in_place(&path, &converter, &transcode).unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after.contains("# 顶层注释") && after.contains("custom_ncm = 1") && after.contains("custom_tc = 2"),
+            "注释与未知键不得被抹掉：{after}"
+        );
+        let parsed: toml::Value = toml::from_str(&after).expect("必须是合法 TOML");
+        assert_eq!(parsed["ncm"]["enabled"].as_bool(), Some(false));
+        assert_eq!(parsed["ncm"]["tool_path"].as_str(), Some("C:/tools/ncmdump.exe"));
+        assert_eq!(parsed["transcode"]["tool_path"].as_str(), Some("C:/tools/ffmpeg.exe"));
+        assert_eq!(parsed["ui"]["theme"].as_str(), Some("light"));
+        assert!(parsed["meta"].is_table(), "应写入 [meta] 版本信息");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -182,9 +182,18 @@ pub struct ParsedPlaylist {
     pub entries: Vec<ImportEntry>,
 }
 
-/// 按扩展名分派解析：M3U8 / JSON / CSV。网易云本地导出常见为这三类。
+/// 播放列表文本解码：优先 UTF-8（含 BOM），失败回退 GB18030（Windows 记事本另存常见）。
+fn decode_text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => encoding_rs::GB18030.decode(bytes).0.into_owned(),
+    }
+}
+
+/// 按扩展名分派解析：M3U8 / JSON / CSV / TXT（`歌名 - 歌手`，网易云歌单导出站格式）。
 pub fn parse_file(path: &Path) -> Result<ParsedPlaylist> {
-    let text = std::fs::read_to_string(path)?;
+    let bytes = std::fs::read(path)?;
+    let text = decode_text(&bytes);
     let text = text.trim_start_matches('\u{feff}'); // UTF-8 BOM 容错
     let ext = path
         .extension()
@@ -195,7 +204,8 @@ pub fn parse_file(path: &Path) -> Result<ParsedPlaylist> {
         "m3u" | "m3u8" => parse_m3u(text),
         "json" => parse_json(text)?,
         "csv" => parse_csv(text),
-        _ => bail!("不支持的播放列表格式：.{ext}（支持 .m3u / .m3u8 / .json / .csv）"),
+        "txt" => parse_txt(text),
+        _ => bail!("不支持的播放列表格式：.{ext}（支持 .txt / .m3u / .m3u8 / .json / .csv）"),
     };
     if parsed.name.as_deref().unwrap_or("").trim().is_empty() {
         parsed.name = path
@@ -314,6 +324,41 @@ fn parse_json(text: &str) -> Result<ParsedPlaylist> {
     Ok(out)
 }
 
+/// TXT 歌单（网易云歌单导出站格式）：每行 `歌名 - 歌手`，多歌手用 ` / ` 分隔。
+/// 列表名不写在文件里，由 `parse_file` 回退为文件名主名。
+fn parse_txt(text: &str) -> ParsedPlaylist {
+    let mut out = ParsedPlaylist::default();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (name, artist) = split_txt_line(line);
+        out.entries.push(ImportEntry {
+            path: None,
+            name: if name.is_empty() { None } else { Some(name) },
+            artist,
+            duration_ms: None,
+        });
+    }
+    out
+}
+
+/// TXT 行按第一个破折号分隔符拆成「歌名」「歌手」；无分隔符时整行当歌名。
+fn split_txt_line(s: &str) -> (String, Option<String>) {
+    for sep in [" - ", " – ", " — "] {
+        if let Some(i) = s.find(sep) {
+            let name = s[..i].trim();
+            let artist = s[i + sep.len()..].trim();
+            return (
+                name.to_string(),
+                if artist.is_empty() { None } else { Some(artist.to_string()) },
+            );
+        }
+    }
+    (s.trim().to_string(), None)
+}
+
 fn parse_csv(text: &str) -> ParsedPlaylist {
     let mut out = ParsedPlaylist::default();
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
@@ -385,6 +430,72 @@ fn key2(a: &str, b: &str) -> (String, String) {
     (a.trim().to_ascii_lowercase(), b.trim().to_ascii_lowercase())
 }
 
+/// 文本归一化：全角 ASCII → 半角、小写、合并空白（`小美满（童声版）` 与 `小美满(童声版)` 等价）。
+fn norm_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_space = false;
+    for ch in s.chars() {
+        let c = match ch {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            '\u{3000}' => ' ',
+            _ => ch,
+        };
+        for lc in c.to_lowercase() {
+            if lc.is_whitespace() {
+                if !prev_space && !out.is_empty() {
+                    out.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                out.push(lc);
+                prev_space = false;
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+/// 歌手拆分为归一化 token 集合：按 `/ 、 , & ; |` 等常见多艺人分隔符拆分；
+/// 带括号别名的 token 额外登记括号前的名字（如「好好（张轩睿）」→ 也登记「好好」）。
+fn artist_tokens(s: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for part in s.split(|c: char| {
+        matches!(c, '/' | '／' | '、' | ',' | '，' | ';' | '；' | '&' | '＆' | '|' | '｜')
+    }) {
+        let n = norm_text(part);
+        if n.is_empty() {
+            continue;
+        }
+        if let Some(base) = n.split('(').next().map(str::trim) {
+            if !base.is_empty() {
+                out.insert(base.to_string());
+            }
+        }
+        out.insert(n);
+    }
+    out
+}
+
+/// 标签匹配的艺人亲密度：4 集合完全一致 > 3 有交集（交集数越高越前）> 2 本地无艺人或包含关系 > 1 无关。
+fn artist_rank(entry_tokens: &HashSet<String>, entry_norm: &str, local: &Candidate) -> (u8, usize) {
+    let local_tokens = artist_tokens(&local.artist);
+    if local_tokens.is_empty() {
+        return (2, 0);
+    }
+    if !entry_tokens.is_empty() && local_tokens == *entry_tokens {
+        return (4, entry_tokens.len());
+    }
+    let overlap = entry_tokens.iter().filter(|t| local_tokens.contains(*t)).count();
+    if overlap > 0 {
+        return (3, overlap);
+    }
+    let ln = norm_text(&local.artist);
+    if !entry_norm.is_empty() && !ln.is_empty() && (ln.contains(entry_norm) || entry_norm.contains(&ln)) {
+        return (2, 0);
+    }
+    (1, 0)
+}
+
 /// 把外部条目匹配成本地 `local_id[]`，并在**写 DB 之前**完成两级去重。
 pub fn resolve(conn: &Connection, root: &Path, parsed: &ParsedPlaylist) -> Result<Resolved> {
     let mut stmt = conn.prepare(
@@ -407,20 +518,15 @@ pub fn resolve(conn: &Connection, root: &Path, parsed: &ParsedPlaylist) -> Resul
     drop(stmt);
 
     let mut by_path: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut by_title_artist: HashMap<(String, String), Vec<usize>> = HashMap::new();
     let mut by_basename_artist: HashMap<(String, String), Vec<usize>> = HashMap::new();
     let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, c) in candidates.iter().enumerate() {
         by_path.entry(norm_path(&c.file_path)).or_default().push(i);
-        by_title_artist
-            .entry(key2(&c.name, &c.artist))
-            .or_default()
-            .push(i);
         by_basename_artist
             .entry(key2(&basename_stem(&c.file_path), &c.artist))
             .or_default()
             .push(i);
-        by_title.entry(c.name.trim().to_ascii_lowercase()).or_default().push(i);
+        by_title.entry(norm_text(&c.name)).or_default().push(i);
     }
 
     let root_abs = root.to_string_lossy().replace('\\', "/");
@@ -452,16 +558,22 @@ pub fn resolve(conn: &Connection, root: &Path, parsed: &ParsedPlaylist) -> Resul
                 }
             }
         }
-        // ④ 标签：曲名 + 艺人；缺艺人时退化为仅曲名。
+        // ④ 标签：曲名归一化相等；有歌手时按艺人集合亲疏排序（完全一致 > 有交集 > 本地无艺人/包含 > 无关），
+        //    无歌手或都不相关时退回仅曲名。网易云 TXT 多歌手以「 / 」分隔，本地标签可能只存其中一位。
         if hits.is_empty() {
             if let Some(n) = e.name.as_deref() {
-                if let Some(a) = e.artist.as_deref() {
-                    if let Some(v) = by_title_artist.get(&key2(n, a)) {
-                        hits = v.clone();
-                    }
-                }
-                if hits.is_empty() {
-                    if let Some(v) = by_title.get(&n.trim().to_ascii_lowercase()) {
+                let nt = norm_text(n);
+                if let Some(v) = by_title.get(&nt) {
+                    if let Some(a) = e.artist.as_deref() {
+                        let entry_tokens = artist_tokens(a);
+                        let a_norm = norm_text(a);
+                        let mut ranked: Vec<(usize, (u8, usize))> = v
+                            .iter()
+                            .map(|&i| (i, artist_rank(&entry_tokens, &a_norm, &candidates[i])))
+                            .collect();
+                        ranked.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
+                        hits = ranked.into_iter().map(|(i, _)| i).collect();
+                    } else {
                         hits = v.clone();
                     }
                 }
@@ -508,9 +620,11 @@ pub fn resolve(conn: &Connection, root: &Path, parsed: &ParsedPlaylist) -> Resul
     Ok(Resolved { local_ids, report })
 }
 
-/// 供 handler 生成不与现有列表重名的名称（同名时追加「 (导入 N)」）。
+/// 供 handler 生成不与现有列表重名的名称：重名时依次追加 ` (2)`、` (3)`…，超长截断主名保住后缀。
 pub fn unique_name(conn: &Connection, base: &str) -> Result<String> {
-    if base.trim().is_empty() {
+    let base = base.trim().chars().take(crate::db::MAX_PLAYLIST_NAME_CHARS).collect::<String>();
+    let base = base.trim();
+    if base.is_empty() {
         bail!("导入的播放列表名称为空");
     }
     let exists = |n: &str| -> Result<bool> {
@@ -523,8 +637,13 @@ pub fn unique_name(conn: &Connection, base: &str) -> Result<String> {
     if !exists(base)? {
         return Ok(base.to_string());
     }
-    for i in 1..1000 {
-        let cand = format!("{} (导入{})", base, if i == 1 { String::new() } else { format!(" {i}") });
+    let fit = |suffix: &str| -> String {
+        let keep = crate::db::MAX_PLAYLIST_NAME_CHARS.saturating_sub(suffix.chars().count());
+        let head: String = base.chars().take(keep).collect();
+        format!("{}{suffix}", head.trim_end())
+    };
+    for i in 2..1000 {
+        let cand = fit(&format!(" ({i})"));
         if !exists(&cand)? {
             return Ok(cand);
         }
@@ -646,5 +765,82 @@ mod tests {
             relative_path(Path::new("D:/music"), Path::new("E:/other/A.flac")),
             "E:/other/A.flac"
         );
+    }
+
+    #[test]
+    fn txt_playlist_parses_title_dash_artist_with_multi_artists() {
+        let txt = "\u{feff}给我一个拥抱 - 李昕融\n小了白了兔 - 南偿 / Minto薄荷糖\n小美满(童声版) - 慕凡声乐工作室 / 石梓宸\n好好（张轩睿） - 好好\n没有分隔符的歌\n";
+        let p = parse_txt(txt.trim_start_matches('\u{feff}'));
+        assert_eq!(p.entries.len(), 5);
+        assert_eq!(p.entries[0].name.as_deref(), Some("给我一个拥抱"));
+        assert_eq!(p.entries[0].artist.as_deref(), Some("李昕融"));
+        assert_eq!(p.entries[1].name.as_deref(), Some("小了白了兔"));
+        assert_eq!(p.entries[1].artist.as_deref(), Some("南偿 / Minto薄荷糖"));
+        assert_eq!(p.entries[4].name.as_deref(), Some("没有分隔符的歌"));
+        assert_eq!(p.entries[4].artist, None);
+    }
+
+    #[test]
+    fn decode_text_falls_back_to_gb18030() {
+        let (bytes, _, _) = encoding_rs::GB18030.encode("晴天 - 周杰伦");
+        assert_eq!(decode_text(&bytes), "晴天 - 周杰伦");
+        assert_eq!(decode_text("晴天 - 周杰伦".as_bytes()), "晴天 - 周杰伦");
+    }
+
+    #[test]
+    fn resolve_matches_multi_artist_and_fullwidth_normalized() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE download_records(local_id INTEGER PRIMARY KEY, name TEXT, artist TEXT,
+             duration_ms INTEGER, file_path TEXT, status TEXT);",
+        )
+        .unwrap();
+        let ins = |id: i64, n: &str, a: &str, p: &str| {
+            c.execute(
+                "INSERT INTO download_records VALUES(?1,?2,?3,?4,?5,'downloaded')",
+                rusqlite::params![id, n, a, 180000, p],
+            )
+            .unwrap();
+        };
+        ins(1, "小了白了兔", "南偿/Minto薄荷糖", "D:/music/a.flac");
+        ins(2, "小美满(童声版)", "慕凡声乐工作室", "D:/music/b.flac");
+        // 同名不同歌手：按艺人集合亲疏排序，应优先命中 ZARD 而非仅靠 DB 顺序。
+        ins(3, "突然", "某人", "D:/music/c.flac");
+        ins(4, "突然", "ZARD", "D:/music/d.flac");
+        let p = parse_txt(
+            "小了白了兔 - 南偿 / Minto薄荷糖\n小美满（童声版） - 慕凡声乐工作室 / 石梓宸\n突然 - ZARD\n",
+        );
+        let r = resolve(&c, Path::new("D:/music"), &p).unwrap();
+        assert_eq!(r.local_ids, vec![1, 2, 4]);
+        assert_eq!(r.report.unmatched.len(), 0);
+        assert_eq!(r.report.ambiguous.len(), 1, "同名多候选仍按既有口径报告歧义");
+    }
+
+    #[test]
+    fn unique_name_uses_numbered_suffix_and_respects_max_len() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE playlists(id INTEGER PRIMARY KEY, name TEXT);").unwrap();
+        c.execute("INSERT INTO playlists(name) VALUES('丫丫')", []).unwrap();
+        assert_eq!(unique_name(&c, "丫丫").unwrap(), "丫丫 (2)");
+        c.execute("INSERT INTO playlists(name) VALUES('丫丫 (2)')", []).unwrap();
+        assert_eq!(unique_name(&c, "丫丫").unwrap(), "丫丫 (3)");
+
+        let long = "歌".repeat(70);
+        let c2 = Connection::open_in_memory().unwrap();
+        c2.execute_batch("CREATE TABLE playlists(id INTEGER PRIMARY KEY, name TEXT);").unwrap();
+        let first = unique_name(&c2, &long).unwrap();
+        assert_eq!(first.chars().count(), 60, "首次导入也须截断到 60 字上限");
+        c2.execute("INSERT INTO playlists(name) VALUES(?1)", rusqlite::params![first]).unwrap();
+        let second = unique_name(&c2, &long).unwrap();
+        assert_eq!(second.chars().count(), 60);
+        assert!(second.ends_with(" (2)"), "超长重名截断主名、保留后缀");
+    }
+
+    #[test]
+    fn artist_tokens_splits_fullwidth_slash() {
+        let toks = artist_tokens("甲／乙");
+        assert!(toks.contains("甲") && toks.contains("乙"), "全角斜杠与半角同等拆分：{toks:?}");
+        let toks2 = artist_tokens("甲/乙");
+        assert_eq!(toks, toks2, "全角与半角写法拆分结果一致");
     }
 }
